@@ -1,0 +1,56 @@
+//! Discord's rate limits. Nothing here reads a clock: times are milliseconds since any fixed moment.
+//!
+//! `count` is the only place that grants a request, and it is proved never to go over the limit.
+
+#![targets("x86_64-linux")]
+
+mod limiter;
+
+pub use limiter::{Limiter, Report};
+
+/// Gives the new count if one more request fits.
+#[total]
+pub fn count(used: u32, limit: u32) -> Option<u32>
+    requires { used ≤ limit }
+    ensures within { (next : ℕ) → result ≡ Some next → (next ≤ limit) × (next ≡ used + 1) }
+    ensures full { result ≡ None → used ≡ limit }
+{
+    if used < limit { Some(used + 1) } else { None }
+}
+
+/// A number of requests in a stretch of time.
+#[derive(Clone, Copy, Debug)]
+pub struct Window {
+    limit: u32,
+    used: u32,
+    length: u64,
+    /// When the count starts again. It is 0 before the first request.
+    ends_at: u64,
+    ghost within: { used ≤ limit },
+}
+
+impl Window {
+    /// Allows `limit` requests in each `length` milliseconds.
+    #[total]
+    pub fn new(limit: u32, length: u64) -> Window {
+        Window { limit, used: 0, length, ends_at: 0 }
+    }
+
+    /// Counts a request, or says how many milliseconds to wait first.
+    #[total]
+    pub fn take(&mut self, now: u64) -> Result<(), u64> {
+        if now >= self.ends_at {
+            *self = Window { limit: self.limit, used: 0, length: self.length, ends_at: now.saturating_add(self.length) };
+        }
+        match count(self.used, self.limit) {
+            Some(used) => {
+                *self = Window { limit: self.limit, used, length: self.length, ends_at: self.ends_at };
+                Ok(())
+            }
+            None => Err(self.ends_at.saturating_sub(now).max(1)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

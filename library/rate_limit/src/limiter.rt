@@ -1,0 +1,116 @@
+//! Which requests may go out now.
+
+use crate::Window;
+use std::collections::HashMap;
+
+/// Discord allows a bot 50 requests a second over all routes.
+const GLOBAL: u32 = 50;
+
+/// What a response's headers say of its route's limit.
+#[derive(Clone, Debug, Drop)]
+pub struct Report {
+    /// `X-RateLimit-Bucket`. Routes with the same one share their limit.
+    pub bucket: Option<String>,
+    /// `X-RateLimit-Remaining`
+    pub remaining: Option<u32>,
+    /// `X-RateLimit-Reset-After`, or how long a 429 says to wait, in milliseconds.
+    pub reset_after: Option<u64>,
+    /// Whether this is a 429.
+    pub is_refused: bool,
+    /// Whether that 429 is for the whole bot.
+    pub is_global: bool,
+}
+
+#[derive(Clone, Copy)]
+struct Bucket {
+    remaining: u32,
+    resets_at: u64,
+}
+
+/// Keeps count for the whole bot and for each route. A route is a method, a path without its smaller ids, and the
+/// channel, server or webhook that it is about.
+#[derive(Drop)]
+pub struct Limiter {
+    global: Window,
+    /// No request goes out before this.
+    blocked_until: u64,
+    /// The bucket of each route that Discord named one for.
+    names: HashMap<String, String>,
+    buckets: HashMap<String, Bucket>,
+}
+
+impl Limiter {
+    pub fn new() -> Limiter {
+        Limiter {
+            global: Window::new(GLOBAL, 1000),
+            blocked_until: 0,
+            names: HashMap::new(),
+            buckets: HashMap::new(),
+        }
+    }
+
+    /// Counts a request, or says how many milliseconds to wait before asking again.
+    pub fn take(&mut self, route: &str, now: u64) -> Result<(), u64> {
+        if now < self.blocked_until {
+            return Err(self.blocked_until.saturating_sub(now));
+        }
+        let key = self.key_of(route);
+        let bucket = self.buckets.get(&key).copied();
+        if let Some(bucket) = bucket {
+            if now < bucket.resets_at && bucket.remaining == 0 {
+                return Err(bucket.resets_at.saturating_sub(now));
+            }
+        }
+        self.global.take(now)?;
+        if let Some(bucket) = bucket {
+            if now < bucket.resets_at {
+                let remaining = bucket.remaining.saturating_sub(1);
+                self.buckets.insert(key, Bucket { remaining, resets_at: bucket.resets_at });
+            } else {
+                self.buckets.remove(&key);
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes in what Discord answered.
+    pub fn update(&mut self, route: &str, report: Report, now: u64) {
+        let wait = report.reset_after.unwrap_or(1000);
+        let resets_at = now.saturating_add(wait);
+        if report.is_refused && report.is_global {
+            self.blocked_until = self.blocked_until.max(resets_at);
+            return;
+        }
+        if let Some(name) = &report.bucket {
+            let mut name = name.clone();
+            // Routes of different channels have the same bucket's name, but not the same limit.
+            name.push(' ');
+            name.push_str(major_part(route));
+            self.names.insert(route.to_string(), name);
+        }
+        let key = self.key_of(route);
+        let told = if report.is_refused { Some(0) } else { report.remaining };
+        let Some(told) = told else { return };
+        // Requests that are still on their way aren't in Discord's count, so within one window the lower count wins.
+        let remaining = match self.buckets.get(&key) {
+            Some(old) if now < old.resets_at => old.remaining.min(told),
+            _ => told,
+        };
+        self.buckets.insert(key, Bucket { remaining, resets_at });
+    }
+
+    fn key_of(&self, route: &str) -> String {
+        match self.names.get(&route.to_string()) {
+            Some(name) => name.clone(),
+            None => route.to_string(),
+        }
+    }
+}
+
+/// The part of a route after its last space, which is the channel, server or webhook.
+fn major_part(route: &str) -> &str {
+    match route.rsplit_once(' ') {
+        Some((_, major)) => major,
+        None => "",
+    }
+}
