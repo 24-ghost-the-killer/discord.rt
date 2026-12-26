@@ -1,0 +1,30 @@
+from RattleGenerated.Prelude use Bool, false, true
+from Rattle.gateway.types use
+    Phase, Connecting, Greeting, Identifying, Leaving, Offline, Online, Resuming, Stopped
+
+-- Which phase may follow which. Every phase but `Stopped` may also lead to `Stopped`.
+abbrev pub allowed : Phase → Phase → Bool
+allowed Offline Connecting = true
+allowed Offline Stopped = true
+allowed Connecting Greeting = true
+allowed Connecting Offline = true
+allowed Connecting Stopped = true
+allowed Greeting Identifying = true
+allowed Greeting Resuming = true
+allowed Greeting Leaving = true
+allowed Greeting Offline = true
+allowed Greeting Stopped = true
+allowed Identifying Online = true
+allowed Identifying Leaving = true
+allowed Identifying Offline = true
+allowed Identifying Stopped = true
+allowed Resuming Online = true
+allowed Resuming Leaving = true
+allowed Resuming Offline = true
+allowed Resuming Stopped = true
+allowed Online Leaving = true
+allowed Online Offline = true
+allowed Online Stopped = true
+allowed Leaving Offline = true
+allowed Leaving Stopped = true
+allowed _ _ = false

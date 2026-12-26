@@ -304,6 +304,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "discord_rt"
+version = "0.1.0"
+dependencies = [
+ "gateway",
+ "json",
+]
+
+[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -319,6 +327,15 @@ name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
+name = "e2e"
+version = "0.1.0"
+dependencies = [
+ "mock-discord",
+ "serde_json",
+ "tokio",
+]
 
 [[package]]
 name = "equivalent"
@@ -407,6 +424,10 @@ dependencies = [
  "pin-project-lite",
  "slab",
 ]
+
+[[package]]
+name = "gateway"
+version = "0.1.0"
 
 [[package]]
 name = "generic-array"
@@ -795,6 +816,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "json"
+version = "0.1.0"
+
+[[package]]
 name = "libc"
 version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -890,6 +915,13 @@ name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
+
+[[package]]
+name = "ping"
+version = "0.1.0"
+dependencies = [
+ "discord_rt",
+]
 
 [[package]]
 name = "pkg-config"

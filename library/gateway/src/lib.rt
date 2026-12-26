@@ -1,0 +1,74 @@
+//! The life of a gateway connection, as a pure state machine.
+//!
+//! It does no IO and reads no clock. The client tells it what happened, and does what the new phase asks for.
+//! `specs/Lib.antt` has the table of allowed transitions, and `step` is proved to make no other.
+
+#![targets("x86_64-linux")]
+
+#[derive(Clone, Copy)]
+pub enum Phase {
+    /// There is no connection. The client opens one when its wait is over.
+    Offline,
+    /// The WebSocket is being opened.
+    Connecting,
+    /// The socket is open, and Discord's Hello has yet to come.
+    Greeting,
+    /// Identify was sent, for a new session.
+    Identifying,
+    /// Resume was sent, for the last session.
+    Resuming,
+    /// Events are coming in.
+    Online,
+    /// The bot is closing the connection, and will open another.
+    Leaving,
+    /// It is over for good.
+    Stopped,
+}
+
+#[derive(Clone, Copy)]
+pub enum Event {
+    /// The wait before a connection is over.
+    Dial,
+    /// The socket is open.
+    Opened,
+    /// Hello came, and there is no session to resume.
+    HelloFresh,
+    /// Hello came, and there is a session to resume.
+    HelloAgain,
+    /// READY or RESUMED came.
+    Accepted,
+    /// Discord asked for a reconnect, ended the session or stopped answering heartbeats.
+    Abandon,
+    /// The socket is closed, and the bot may connect again.
+    Lost,
+    /// The socket is closed with a code after which no bot may reconnect, or the bot is shutting down.
+    Fatal,
+}
+
+/// Gives the next phase, or `None` if the event can't happen in this one. The client then ignores the event.
+///
+/// ```rattle
+/// let next = step(Phase::Offline, Event::Dial); // Some(Phase::Connecting)
+/// ```
+#[total]
+pub fn step(phase: Phase, event: Event) -> Option<Phase>
+    ensures { (next : types.Phase) → result ≡ Some next → specs.allowed phase next ≡ true }
+{
+    match (phase, event) {
+        (Phase::Stopped, _) => None,
+        (_, Event::Fatal) => Some(Phase::Stopped),
+        (Phase::Offline, Event::Dial) => Some(Phase::Connecting),
+        (Phase::Offline, _) => None,
+        (_, Event::Lost) => Some(Phase::Offline),
+        (Phase::Connecting, Event::Opened) => Some(Phase::Greeting),
+        (Phase::Greeting, Event::HelloFresh) => Some(Phase::Identifying),
+        (Phase::Greeting, Event::HelloAgain) => Some(Phase::Resuming),
+        (Phase::Identifying, Event::Accepted) => Some(Phase::Online),
+        (Phase::Resuming, Event::Accepted) => Some(Phase::Online),
+        (Phase::Greeting, Event::Abandon) => Some(Phase::Leaving),
+        (Phase::Identifying, Event::Abandon) => Some(Phase::Leaving),
+        (Phase::Resuming, Event::Abandon) => Some(Phase::Leaving),
+        (Phase::Online, Event::Abandon) => Some(Phase::Leaving),
+        _ => None,
+    }
+}

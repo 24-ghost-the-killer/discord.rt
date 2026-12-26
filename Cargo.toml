@@ -1,6 +1,14 @@
 [workspace]
 resolver = "3"
-members = ["bridge", "tests/mock-discord"]
+members = [
+    "bridge",
+    "tests/e2e",
+    "tests/mock-discord",
+    "tests/rustc/discord_rt",
+    "tests/rustc/gateway",
+    "tests/rustc/json",
+    "tests/rustc/ping",
+]
 
 [workspace.package]
 version = "0.1.0"

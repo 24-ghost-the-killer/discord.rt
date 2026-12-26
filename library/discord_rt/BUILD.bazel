@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "discord_rt",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//library/gateway",
+        "//library/json",
+        "@rattle//library/std",
+    ],
+)
