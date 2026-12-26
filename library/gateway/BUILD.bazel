@@ -10,4 +10,6 @@ rattle_test(
     name = "gateway_test",
     size = "small",
     crate = ":gateway",
+    # The library itself is proved. This only skips the proof of the program that runs its tests.
+    proved = False,
 )

@@ -1,0 +1,38 @@
+use crate::{AfterClose, Event, Phase, after_close, step, wait_before_retry};
+
+fn run(events: &[Event]) -> Option<Phase> {
+    let mut phase = Phase::Offline;
+    for event in events.iter() {
+        phase = step(phase, *event)?;
+    }
+    Some(phase)
+}
+
+#[test]
+fn connects_and_resumes() {
+    let fresh = [Event::Dial, Event::Opened, Event::HelloFresh, Event::Accepted];
+    assert!(run(fresh.as_slice()) == Some(Phase::Online));
+    let again = [
+        Event::Dial, Event::Opened, Event::HelloFresh, Event::Accepted, Event::Abandon, Event::Lost, Event::Dial,
+        Event::Opened, Event::HelloAgain, Event::Accepted,
+    ];
+    assert!(run(again.as_slice()) == Some(Phase::Online));
+}
+
+#[test]
+fn ignores_what_makes_no_sense() {
+    assert!(run([Event::Accepted].as_slice()).is_none() && run([Event::Dial, Event::Dial].as_slice()).is_none());
+    assert!(run([Event::Fatal, Event::Dial].as_slice()).is_none());
+}
+
+#[test]
+fn sorts_close_codes() {
+    assert!(matches!(after_close(Some(4004)), AfterClose::Stop(_)));
+    assert!(matches!(after_close(Some(4009)), AfterClose::StartOver));
+    assert!(matches!(after_close(None), AfterClose::Resume) && matches!(after_close(Some(4000)), AfterClose::Resume));
+}
+
+#[test]
+fn waits_longer_each_time() {
+    assert!(wait_before_retry(0) == 1000 && wait_before_retry(3) == 8000 && wait_before_retry(4000000000) == 64000);
+}

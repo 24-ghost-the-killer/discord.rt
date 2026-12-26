@@ -5,7 +5,7 @@
 
 #![targets("x86_64-linux")]
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     /// There is no connection. The client opens one when its wait is over.
     Offline,
@@ -25,7 +25,7 @@ pub enum Phase {
     Stopped,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
     /// The wait before a connection is over.
     Dial,
@@ -72,3 +72,48 @@ pub fn step(phase: Phase, event: Event) -> Option<Phase>
         _ => None,
     }
 }
+
+/// What to do after Discord closed the connection.
+#[derive(Clone, Copy, Debug)]
+pub enum AfterClose {
+    /// Connect again and resume the session.
+    Resume,
+    /// Connect again with a new session.
+    StartOver,
+    /// Don't connect again. Discord would refuse the bot each time.
+    Stop(&'static str),
+}
+
+/// Sorts Discord's close codes. An unknown one, or none, is a lost connection.
+#[total]
+pub fn after_close(code: Option<u16>) -> AfterClose {
+    match code {
+        Some(4004) => AfterClose::Stop("Discord doesn't accept the token"),
+        Some(4010) => AfterClose::Stop("the shard is invalid"),
+        Some(4011) => AfterClose::Stop("the bot is in so many servers that it needs sharding"),
+        Some(4012) => AfterClose::Stop("Discord no longer has this version of its API"),
+        Some(4013) => AfterClose::Stop("an intent is invalid"),
+        Some(4014) => AfterClose::Stop("a privileged intent isn't turned on in Discord's developer portal"),
+        // Closing with these two ends the session, as do a wrong sequence number and a timeout.
+        Some(1000 | 1001 | 4003 | 4007 | 4009) => AfterClose::StartOver,
+        _ => AfterClose::Resume,
+    }
+}
+
+/// How many milliseconds to wait before the next try, after this many failures in a row: 1 s, 2 s, 4 s and so on,
+/// up to 64 s. The client adds a random part, so that bots don't all return at once.
+#[total]
+pub fn wait_before_retry(failures: u32) -> u64 {
+    match failures {
+        0 => 1000,
+        1 => 2000,
+        2 => 4000,
+        3 => 8000,
+        4 => 16000,
+        5 => 32000,
+        _ => 64000,
+    }
+}
+
+#[cfg(test)]
+mod tests;
