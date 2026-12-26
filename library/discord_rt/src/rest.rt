@@ -65,12 +65,28 @@ impl Rest {
         self.call_with_files(method, path, body, &[])
     }
 
+    /// The same with one try, for a caller that tries again by itself.
+    pub(crate) fn call_once(&self, method: &str, path: &str) -> Result<Value, Error> {
+        self.prepare_and_send(method, path, None, &[], 1)
+    }
+
     pub(crate) fn call_with_files(
         &self,
         method: &str,
         path: &str,
         body: Option<Value>,
         files: &[(String, Vec<u8>)],
+    ) -> Result<Value, Error> {
+        self.prepare_and_send(method, path, body, files, TRIES)
+    }
+
+    fn prepare_and_send(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        files: &[(String, Vec<u8>)],
+        most_tries: u32,
     ) -> Result<Value, Error> {
         let mut full = "/api/v10".to_string();
         full.push_str(path);
@@ -89,16 +105,16 @@ impl Rest {
             }
         }
         let bytes = request.to_bytes()?;
-        self.send(method, route_of(method, path).as_str(), bytes.as_slice())
+        self.send(method, route_of(method, path).as_str(), bytes.as_slice(), most_tries)
     }
 
-    fn send(&self, method: &str, route: &str, bytes: &[u8]) -> Result<Value, Error> {
+    fn send(&self, method: &str, route: &str, bytes: &[u8], most_tries: u32) -> Result<Value, Error> {
         // A message that is sent twice shows twice, so that isn't tried again unless Discord surely didn't take it.
         let is_repeatable = method != "POST";
         let mut tries = 0u32;
         loop {
             tries = tries.saturating_add(1);
-            let is_last = tries >= TRIES;
+            let is_last = tries >= most_tries;
             self.wait_for_turn(route)?;
             let response = match self.exchange(bytes) {
                 Ok(response) => response,

@@ -24,10 +24,10 @@ fn refuses_a_tunnel_elsewhere() {
 
 #[test]
 fn names_routes() {
-    assert!(route_of("GET", "/channels/12/messages/34").as_str() == "GET /major/messages/id 12");
-    assert!(route_of("GET", "/channels/12/messages?limit=5").as_str() == "GET /major/messages 12");
-    assert!(route_of("PUT", "/channels/1/messages/2/reactions/%F0/@me").as_str() == "PUT /major/messages/id/reactions 1");
-    assert!(route_of("POST", "/webhooks/1/tok").as_str() == "POST /major/token 1/tok");
+    assert!(route_of("GET", "/channels/12/messages/34").as_str() == "GET /channels/major/messages/id 12");
+    assert!(route_of("GET", "/channels/12/messages?limit=5").as_str() == "GET /channels/major/messages 12");
+    assert!(route_of("PUT", "/channels/1/messages/2/reactions/%F0/@me").as_str() == "PUT /channels/major/messages/id/reactions 1");
+    assert!(route_of("POST", "/webhooks/1/tok").as_str() == "POST /webhooks/major/token 1/tok");
     // Tokens of interactions are all different, so they can't be a part of the name.
     assert!(route_of("POST", "/interactions/1/tok/callback") == route_of("POST", "/interactions/2/other/callback"));
     assert!(encode("a:1/\u{e9}").as_str() == "a%3A1%2F%C3%A9");

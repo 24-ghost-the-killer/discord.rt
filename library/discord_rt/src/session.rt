@@ -137,7 +137,7 @@ impl Session {
 
     /// Asks Discord whether the bot may start another session today. Too many get its token reset.
     fn may_start(&mut self) -> Result<bool, Error> {
-        match self.rest.call("GET", "/gateway/bot", None) {
+        match self.rest.call_once("GET", "/gateway/bot") {
             Ok(answer) => {
                 let limit = answer.get("session_start_limit");
                 if limit.get("remaining").as_u64() != Some(0) {
