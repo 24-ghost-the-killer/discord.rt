@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "websocket",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//library/http",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "websocket_test",
+    size = "small",
+    crate = ":websocket",
+    # The library itself is proved. This only skips the proof of the program that runs its tests.
+    proved = False,
+)

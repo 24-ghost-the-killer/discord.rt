@@ -1,0 +1,31 @@
+//! The HTTP request that starts a WebSocket, and the check of its answer.
+
+use crate::base64::encode;
+use crate::sha1::sha1;
+use http::{Request, Response};
+
+/// The request. The nonce has to be random, and new for each connection.
+pub fn handshake(host: &str, path: &str, nonce: &[u8; 16]) -> Request {
+    Request::new("GET", path, host)
+        .header("Connection", "Upgrade")
+        .header("Upgrade", "websocket")
+        .header("Sec-WebSocket-Version", "13")
+        .header("Sec-WebSocket-Key", encode(nonce).as_str())
+}
+
+/// Whether this answers that request, so that frames follow.
+pub fn accepts(response: &Response, nonce: &[u8; 16]) -> bool {
+    let mut key = encode(nonce);
+    key.push_str("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    let expected = accept_key(key.as_str());
+    let upgrades = match response.header("Upgrade") {
+        Some(it) => it.eq_ignore_ascii_case("websocket"),
+        None => false,
+    };
+    response.status == 101 && upgrades && response.header("Sec-WebSocket-Accept") == Some(expected.as_str())
+}
+
+/// What a server answers, given the key with the RFC's fixed text after it. Only a server needs it, as in tests.
+pub fn accept_key(key: &str) -> String {
+    encode(&sha1(key.as_bytes()))
+}

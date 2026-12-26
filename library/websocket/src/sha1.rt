@@ -1,0 +1,77 @@
+//! SHA-1. The handshake needs it to tell a WebSocket server from another one. It protects nothing.
+
+pub fn sha1(message: &[u8]) -> [u8; 20] {
+    let mut padded = message.to_vec();
+    let bits = (message.len() as u64).wrapping_mul(8);
+    padded.push(0x80);
+    while padded.len() & 63 != 56 {
+        padded.push(0);
+    }
+    padded.extend_from_slice(&bits.to_be_bytes());
+
+    let mut state = (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32, 0xc3d2e1f0u32);
+    for block in padded.chunks(64) {
+        let words = schedule(block);
+        let (mut a, mut b, mut c, mut d, mut e) = state;
+        let mut round = 0u32;
+        for word in words.iter() {
+            let (mixed, constant) = if round < 20 {
+                ((b & c) | (!b & d), 0x5a827999u32)
+            } else if round < 40 {
+                (b ^ c ^ d, 0x6ed9eba1u32)
+            } else if round < 60 {
+                ((b & c) | (b & d) | (c & d), 0x8f1bbcdcu32)
+            } else {
+                (b ^ c ^ d, 0xca62c1d6u32)
+            };
+            let next = a.rotate_left(5).wrapping_add(mixed).wrapping_add(e).wrapping_add(constant).wrapping_add(*word);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = next;
+            round = round.wrapping_add(1);
+        }
+        state = (
+            state.0.wrapping_add(a),
+            state.1.wrapping_add(b),
+            state.2.wrapping_add(c),
+            state.3.wrapping_add(d),
+            state.4.wrapping_add(e),
+        );
+    }
+
+    let mut digest = [0u8; 20];
+    let words = [state.0, state.1, state.2, state.3, state.4];
+    for (place, word) in digest.chunks_mut(4).zip(words.iter()) {
+        for (byte, value) in place.iter_mut().zip(word.to_be_bytes().iter()) {
+            *byte = *value;
+        }
+    }
+    digest
+}
+
+/// The block's 80 words.
+fn schedule(block: &[u8]) -> Vec<u32> {
+    let mut words: Vec<u32> = Vec::new();
+    for part in block.chunks(4) {
+        let mut word = 0u32;
+        for byte in part.iter() {
+            word = word << 8 | *byte as u32;
+        }
+        words.push(word);
+    }
+    while words.len() < 80 {
+        let end = words.len();
+        let mixed = back(&words, end, 3) ^ back(&words, end, 8) ^ back(&words, end, 14) ^ back(&words, end, 16);
+        words.push(mixed.rotate_left(1));
+    }
+    words
+}
+
+fn back(words: &Vec<u32>, end: usize, by: usize) -> u32 {
+    match words.get(end.wrapping_sub(by)) {
+        Some(word) => *word,
+        None => 0,
+    }
+}

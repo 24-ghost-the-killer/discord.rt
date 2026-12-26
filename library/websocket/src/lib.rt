@@ -1,0 +1,15 @@
+//! WebSocket (RFC 6455) for a client: the handshake and the frames, with no connection of its own.
+
+#![targets("x86_64-linux")]
+
+mod base64;
+mod frame;
+mod handshake;
+mod sha1;
+
+pub use base64::encode as to_base64;
+pub use frame::{Decoder, Error, Message, close_frame, pong_frame, text_frame};
+pub use handshake::{accept_key, accepts, handshake};
+
+#[cfg(test)]
+mod tests;

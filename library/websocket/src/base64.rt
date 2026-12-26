@@ -1,0 +1,33 @@
+//! Base64, with padding.
+
+const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub fn encode(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for part in bytes.chunks(3) {
+        let first = byte_at(part, 0);
+        let second = byte_at(part, 1);
+        let third = byte_at(part, 2);
+        let group = first << 16 | second << 8 | third;
+        out.push(digit(group >> 18));
+        out.push(digit(group >> 12));
+        out.push(if part.len() > 1 { digit(group >> 6) } else { '=' });
+        out.push(if part.len() > 2 { digit(group) } else { '=' });
+    }
+    out
+}
+
+fn byte_at(part: &[u8], at: usize) -> u32 {
+    match part.get(at) {
+        Some(byte) => *byte as u32,
+        None => 0,
+    }
+}
+
+/// The digit for the lowest six bits.
+fn digit(group: u32) -> char {
+    match DIGITS.get((group & 63) as usize) {
+        Some(byte) => *byte as char,
+        None => '=',
+    }
+}

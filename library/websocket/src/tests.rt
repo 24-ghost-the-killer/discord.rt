@@ -1,0 +1,119 @@
+use crate::sha1::sha1;
+use crate::{Decoder, Message, accepts, close_frame, handshake, pong_frame, text_frame, to_base64};
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for byte in bytes.iter() {
+        for digit in [*byte as u32 >> 4, *byte as u32 & 15] {
+            out.push(char::from_digit(digit, 16).unwrap_or('?'));
+        }
+    }
+    out
+}
+
+/// What the decoder makes of these bytes, when they come one at a time or all at once.
+fn decode(bytes: &[u8], at_once: bool) -> Option<Vec<Message>> {
+    let mut decoder = Decoder::new();
+    let mut messages = Vec::new();
+    let size = if at_once { bytes.len().max(1) } else { 1 };
+    for part in bytes.chunks(size) {
+        decoder.push(part);
+        loop {
+            match decoder.next() {
+                Ok(Some(message)) => messages.push(message),
+                Ok(None) => break,
+                Err(_) => return None,
+            }
+        }
+    }
+    Some(messages)
+}
+
+fn is_text(message: Option<&Message>, expected: &str) -> bool {
+    match message {
+        Some(Message::Text(text)) => text.as_str() == expected,
+        _ => false,
+    }
+}
+
+#[test]
+fn hashes() {
+    assert!(hex(&sha1(b"")).as_str() == "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+    assert!(hex(&sha1(b"abc")).as_str() == "a9993e364706816aba3e25717850c26c9cd0d89d");
+    let long = b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    assert!(hex(&sha1(long)).as_str() == "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
+}
+
+#[test]
+fn encodes_base64() {
+    assert!(to_base64(b"").as_str() == "" && to_base64(b"f").as_str() == "Zg==");
+    assert!(to_base64(b"fo").as_str() == "Zm8=" && to_base64(b"foobar").as_str() == "Zm9vYmFy");
+}
+
+/// The example of RFC 6455.
+#[test]
+fn checks_the_handshake() {
+    let nonce = *b"the sample nonce";
+    let Ok(bytes) = handshake("h", "/", &nonce).to_bytes() else { panic!() };
+    let Ok(text) = String::from_utf8(bytes) else { panic!() };
+    assert!(text.as_str().contains("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"));
+
+    let answer = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: WebSocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n";
+    let mut stream = answer.as_bytes();
+    let Ok(response) = http::read_head(&mut stream) else { panic!() };
+    assert!(accepts(&response, &nonce) && !accepts(&response, b"another nonce 16"));
+}
+
+#[test]
+fn writes_frames() {
+    // Another example of the RFC.
+    let hello = [0x81u8, 0x85, 0x37, 0xfa, 0x21, 0x3d, 0x7f, 0x9f, 0x4d, 0x51, 0x58];
+    assert!(text_frame("Hello", [0x37, 0xfa, 0x21, 0x3d]).as_slice() == hello.as_slice());
+    assert!(close_frame(1000, [0; 4]).as_slice() == [0x88u8, 0x82, 0, 0, 0, 0, 3, 232].as_slice());
+    let long = "x".repeat(300);
+    assert!(text_frame(long.as_str(), [0; 4]).get(..4) == Some([0x81u8, 0xfe, 1, 44].as_slice()));
+    let longer = "x".repeat(70000);
+    assert!(text_frame(longer.as_str(), [0; 4]).get(..10) == Some([0x81u8, 0xff, 0, 0, 0, 0, 0, 1, 0x11, 0x70].as_slice()));
+    assert!(pong_frame(long.as_bytes(), [0; 4]).len() == 131);
+}
+
+#[test]
+fn reads_messages_in_parts() {
+    // "Hel" and "lo", with a ping between them, and then a close with 4000 and "x".
+    let bytes = [
+        0x01u8, 3, b'H', b'e', b'l', 0x89, 1, b'p', 0x80, 2, b'l', b'o', 0x88, 3, 0x0f, 0xa0, b'x',
+    ];
+    for at_once in [true, false] {
+        let Some(messages) = decode(bytes.as_slice(), at_once) else { panic!() };
+        assert!(messages.len() == 3 && is_text(messages.get(1), "Hello"));
+        assert!(matches!(messages.get(0), Some(Message::Ping(it)) if it.as_slice() == b"p"));
+        assert!(matches!(messages.get(2), Some(Message::Close(Some(4000), it)) if it.as_str() == "x"));
+    }
+}
+
+#[test]
+fn reads_long_messages() {
+    let mut bytes = vec![0x81u8, 126, 1, 44];
+    bytes.extend_from_slice("y".repeat(300).as_bytes());
+    let Some(messages) = decode(bytes.as_slice(), true) else { panic!() };
+    assert!(is_text(messages.get(0), "y".repeat(300).as_str()));
+}
+
+#[test]
+fn refuses_broken_frames() {
+    let too_long = [0x81u8, 127, 0, 0, 0, 0, 1, 0, 0, 1];
+    let endless = [0x81u8, 127, 255, 255, 255, 255, 255, 255, 255, 255];
+    assert!(decode(too_long.as_slice(), true).is_none() && decode(endless.as_slice(), true).is_none());
+    for bytes in [
+        [0x81u8, 0x81, 0, 0, 0, 0], // masked
+        [0xc1, 1, b'a', 0, 0, 0],   // compressed
+        [0x80, 1, b'a', 0, 0, 0],   // goes on from nothing
+        [0x01, 0, 0x81, 0, 0, 0],   // one within another
+        [0x81, 1, 0xff, 0, 0, 0],   // not UTF-8
+        [0x88, 1, 3, 0, 0, 0],      // half a code
+        [0x09, 0, 0, 0, 0, 0],      // a ping in parts
+        [0x83, 0, 0, 0, 0, 0],      // unknown
+    ] {
+        assert!(decode(bytes.as_slice(), true).is_none());
+    }
+}

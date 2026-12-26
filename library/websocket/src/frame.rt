@@ -1,0 +1,209 @@
+//! Frames, and the messages that they make up.
+
+/// How long a message may be, in bytes.
+pub const MAX_MESSAGE: usize = 16777216;
+
+const CONTINUATION: u8 = 0;
+const TEXT: u8 = 1;
+const BINARY: u8 = 2;
+const CLOSE: u8 = 8;
+const PING: u8 = 9;
+const PONG: u8 = 10;
+
+#[derive(Clone, Debug, Drop)]
+pub enum Message {
+    Text(String),
+    Binary(Vec<u8>),
+    /// The client answers with `pong_frame` and the same bytes.
+    Ping(Vec<u8>),
+    Pong(Vec<u8>),
+    /// The server closes the connection, with a code unless it gave none.
+    Close(Option<u16>, String),
+}
+
+/// The server broke the protocol. The connection is of no more use.
+#[derive(Clone, Copy, Debug)]
+pub struct Error {
+    pub message: &'static str,
+}
+
+/// A frame with a text. The mask has to be random, and new for each frame.
+pub fn text_frame(text: &str, mask: [u8; 4]) -> Vec<u8> {
+    frame(TEXT, text.as_bytes(), mask)
+}
+
+/// The answer to a ping. A longer payload than a control frame can have is cut off.
+pub fn pong_frame(payload: &[u8], mask: [u8; 4]) -> Vec<u8> {
+    frame(PONG, control_part(payload), mask)
+}
+
+pub fn close_frame(code: u16, mask: [u8; 4]) -> Vec<u8> {
+    frame(CLOSE, &code.to_be_bytes(), mask)
+}
+
+fn control_part(payload: &[u8]) -> &[u8] {
+    match payload.get(..125) {
+        Some(part) => part,
+        None => payload,
+    }
+}
+
+fn frame(kind: u8, payload: &[u8], mask: [u8; 4]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.push(0x80 | kind);
+    let length = payload.len();
+    if length < 126 {
+        out.push(0x80 | length as u8);
+    } else if length < 65536 {
+        out.push(0x80 | 126);
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+    } else {
+        out.push(0x80 | 127);
+        out.extend_from_slice(&(length as u64).to_be_bytes());
+    }
+    out.extend_from_slice(&mask);
+    for (byte, key) in payload.iter().zip(mask.iter().cycle()) {
+        out.push(*byte ^ *key);
+    }
+    out
+}
+
+/// Turns the bytes that come in into messages, however the network cut them.
+///
+/// ```rattle
+/// decoder.push(&buffer[..count]);
+/// while let Some(message) = decoder.next()? { .. }
+/// ```
+#[derive(Drop)]
+pub struct Decoder {
+    input: Vec<u8>,
+    /// How much of the input is used up.
+    at: usize,
+    /// The kind of the message whose parts are coming in, and those so far.
+    kind: Option<u8>,
+    parts: Vec<u8>,
+}
+
+#[derive(Clone, Copy)]
+struct Head {
+    is_last: bool,
+    kind: u8,
+    /// Where the payload is in the input.
+    start: usize,
+    end: usize,
+}
+
+impl Decoder {
+    pub fn new() -> Decoder {
+        Decoder { input: Vec::new(), at: 0, kind: None, parts: Vec::new() }
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) {
+        if self.at > 0 {
+            let rest = match self.input.get(self.at..) {
+                Some(rest) => rest.to_vec(),
+                None => Vec::new(),
+            };
+            self.input = rest;
+            self.at = 0;
+        }
+        self.input.extend_from_slice(bytes);
+    }
+
+    /// The next message, or `None` until more bytes come.
+    pub fn next(&mut self) -> Result<Option<Message>, Error> {
+        loop {
+            let Some(head) = self.head()? else { return Ok(None) };
+            let payload = match self.input.get(head.start..head.end) {
+                Some(payload) => payload.to_vec(),
+                None => return Ok(None),
+            };
+            self.at = head.end;
+            if let Some(message) = self.take(head, payload)? {
+                return Ok(Some(message));
+            }
+        }
+    }
+
+    fn byte(&self, offset: usize) -> Option<u8> {
+        self.input.get(self.at.saturating_add(offset)).copied()
+    }
+
+    /// Reads a frame's head, if all of it is here.
+    fn head(&self) -> Result<Option<Head>, Error> {
+        let (Some(first), Some(second)) = (self.byte(0), self.byte(1)) else { return Ok(None) };
+        if first & 0x70 != 0 {
+            return Err(Error { message: "a frame uses an extension that nobody asked for" });
+        }
+        if second & 0x80 != 0 {
+            return Err(Error { message: "a server's frame is masked" });
+        }
+        let (kind, is_last) = (first & 15, first & 0x80 != 0);
+        let short = second & 127;
+        if kind >= 8 && (short > 125 || !is_last) {
+            return Err(Error { message: "a control frame is too long or in parts" });
+        }
+        let extra: usize = if short == 126 { 2 } else if short == 127 { 8 } else { 0 };
+        let mut length = short as u64;
+        if extra > 0 {
+            length = 0;
+            for offset in 0..extra {
+                let Some(byte) = self.byte(offset.saturating_add(2)) else { return Ok(None) };
+                length = length << 8 | byte as u64;
+            }
+        }
+        if length > MAX_MESSAGE.saturating_sub(self.parts.len()) as u64 {
+            return Err(Error { message: "a message is too long" });
+        }
+        let start = self.at.saturating_add(2).saturating_add(extra);
+        Ok(Some(Head { is_last, kind, start, end: start.saturating_add(length as usize) }))
+    }
+
+    /// Takes a frame in, and gives the message that it completes.
+    fn take(&mut self, head: Head, payload: Vec<u8>) -> Result<Option<Message>, Error> {
+        match head.kind {
+            PING => return Ok(Some(Message::Ping(payload))),
+            PONG => return Ok(Some(Message::Pong(payload))),
+            CLOSE => return read_close(payload.as_slice()),
+            TEXT | BINARY => {
+                if self.kind.is_some() {
+                    return Err(Error { message: "a message starts within another" });
+                }
+                self.kind = Some(head.kind);
+            }
+            CONTINUATION => {
+                if self.kind.is_none() {
+                    return Err(Error { message: "a message goes on that never started" });
+                }
+            }
+            _ => return Err(Error { message: "a frame's kind is unknown" }),
+        }
+        self.parts.extend_from_slice(payload.as_slice());
+        if !head.is_last {
+            return Ok(None);
+        }
+        let whole = std::mem::replace(&mut self.parts, Vec::new());
+        let kind = self.kind;
+        self.kind = None;
+        if kind == Some(BINARY) {
+            return Ok(Some(Message::Binary(whole)));
+        }
+        match String::from_utf8(whole) {
+            Ok(text) => Ok(Some(Message::Text(text))),
+            Err(_) => Err(Error { message: "a text isn't UTF-8" }),
+        }
+    }
+}
+
+fn read_close(payload: &[u8]) -> Result<Option<Message>, Error> {
+    if payload.is_empty() {
+        return Ok(Some(Message::Close(None, String::new())));
+    }
+    let (Some(high), Some(low), Some(reason)) = (payload.get(0), payload.get(1), payload.get(2..)) else {
+        return Err(Error { message: "a close frame has half a code" });
+    };
+    match String::from_utf8(reason.to_vec()) {
+        Ok(reason) => Ok(Some(Message::Close(Some(u16::from_be_bytes([*high, *low])), reason))),
+        Err(_) => Err(Error { message: "a close frame's reason isn't UTF-8" }),
+    }
+}
