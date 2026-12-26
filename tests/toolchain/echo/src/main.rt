@@ -1,0 +1,29 @@
+//! Checks that a bot can wait for input and for a timer at once. The library's main loop has this shape.
+
+#![dialect(Rust)]
+
+use std::io;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
+use std::time::Duration;
+
+fn main() {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        for line in io::stdin().lines() {
+            let Ok(line) = line else { break };
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+
+    loop {
+        match receiver.recv_timeout(Duration::from_millis(100)) {
+            Ok(line) => println!("line {line}"),
+            Err(RecvTimeoutError::Timeout) => println!("tick"),
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    println!("end");
+}
