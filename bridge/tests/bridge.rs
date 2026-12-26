@@ -235,7 +235,8 @@ async fn sends_http_requests() {
     let header = |name: &str| headers.iter().find(|it| it.0 == name).map(|it| it.1.as_str());
     assert_eq!(header("authorization"), Some("Bot mock-token"));
     assert_eq!(header("x-audit-log-reason"), Some("a%0Ab"));
-    assert!(header("user-agent").unwrap().starts_with("DiscordBot ("));
+    let agent = concat!("DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, ", env!("CARGO_PKG_VERSION"), ")");
+    assert_eq!(header("user-agent"), Some(agent));
 }
 
 #[tokio::test]

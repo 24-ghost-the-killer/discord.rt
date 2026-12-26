@@ -9,8 +9,9 @@ use serde_json::value::RawValue;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-/// Discord asks for this form, with the library's URL. TODO: put this project's URL here before a real bot runs.
-const USER_AGENT: &str = concat!("DiscordBot (https://discord-rt.invalid, ", env!("CARGO_PKG_VERSION"), ")");
+/// Discord asks for this form, with the library's URL.
+const USER_AGENT: &str =
+    concat!("DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, ", env!("CARGO_PKG_VERSION"), ")");
 
 /// What is around a body in a reply. The headers that are passed on are far shorter.
 const ENVELOPE: usize = 64 * 1024;
