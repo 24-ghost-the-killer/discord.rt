@@ -1,0 +1,62 @@
+# discord.rt
+
+A Discord bot library for [Rattle](https://github.com/anthropics/rattle), written in Rattle.
+
+```rattle
+use discord_rt::{Client, Error, Event, NewMessage, Token, intents};
+
+fn run() -> Result<(), Error> {
+    let client = Client::new(Token::from_env()?, intents::GUILD_MESSAGES | intents::MESSAGE_CONTENT);
+    client.run(|context, event| {
+        if let Event::Message(message) = event {
+            if message.content.as_str() == "!ping" {
+                if let Err(error) = context.rest.reply(message, &NewMessage::text("Pong!")) {
+                    eprintln!("{error}");
+                }
+            }
+        }
+    })
+}
+
+fn main() -> u8 {
+    match run() {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    }
+}
+```
+
+## What it does
+
+- **Gateway**: connects, identifies, sends heartbeats, resumes a lost session and reconnects with growing waits.
+- **REST**: messages, files, reactions, channels, servers, members, roles, bans and direct messages. `Rest::call` reaches any other endpoint. It keeps to Discord's rate limits by itself.
+- **Interactions**: slash commands, menus, autocomplete, buttons, selects and forms.
+- **Safe by default**: a message notifies nobody unless you name whom it may. The token can't be printed.
+
+There is no cache, permission calculator, sharding or voice yet.
+
+## The parts
+
+| Folder | What it is |
+|---|---|
+| `library/discord_rt` | The public library |
+| `library/gateway` | Which step of a connection may follow which |
+| `library/rate_limit` | Discord's rate limits |
+| `library/websocket`, `library/http`, `library/json` | The formats on the wire |
+
+[docs/PROOFS.md](docs/PROOFS.md) says what is proved. Rattle is a research preview, so neither it nor this library is ready for anything that matters.
+
+## Building
+
+Rattle's compiler only runs on x86-64 Linux, so it runs in Docker here.
+
+```
+toolchain/install.sh                   # once
+toolchain/run.sh bazel test //...      # the tests, which need no token
+toolchain/run.sh bazel build //...     # the proofs too
+```
+
+A bot also needs [a tunnel](docs/TUNNEL.md), since Rattle has no TLS.
