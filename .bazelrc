@@ -1,2 +1,4 @@
+# Without this, a test run also checks every proof. `bazel build` is for that.
+test --build_tests_only
 test --test_output=errors
 try-import %workspace%/user.bazelrc

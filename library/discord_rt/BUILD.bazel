@@ -17,7 +17,8 @@ rattle_library(
 
 rattle_test(
     name = "discord_rt_test",
-    size = "small",
+    # It waits for real timers, and an emulated processor makes it slower still.
+    size = "medium",
     crate = ":discord_rt",
     proved = False,
 )
