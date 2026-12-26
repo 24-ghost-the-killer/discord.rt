@@ -1,0 +1,120 @@
+use crate::random::random;
+use crate::rest::AGENT;
+use crate::tunnel::connect;
+use crate::{Error, Tunnel};
+use json::Value;
+use std::io::{ErrorKind, Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
+use websocket::{Decoder, Message, accepts, close_frame, handshake, pong_frame, text_frame};
+
+const HOST: &str = "gateway.discord.gg";
+
+/// A WebSocket to Discord's gateway.
+#[derive(Drop)]
+pub(crate) struct Socket {
+    stream: TcpStream,
+    decoder: Decoder,
+}
+
+/// What came in.
+#[derive(Drop)]
+pub(crate) enum Incoming {
+    Payload(Value),
+    /// Nothing, in the time given.
+    Nothing,
+    /// The connection is over, with Discord's code if it gave one.
+    Closed(Option<u16>),
+}
+
+impl Socket {
+    pub(crate) fn open(tunnel: &Tunnel) -> Result<Socket, Error> {
+        let mut stream = connect(tunnel.gateway, Duration::from_secs(15))?;
+        let nonce = random::<16>()?;
+        let request = handshake(HOST, "/?v=10&encoding=json", &nonce).header("User-Agent", AGENT).to_bytes()?;
+        if let Err(error) = stream.write_all(request.as_slice()) {
+            return Err(Error::Connection(error.to_string()));
+        }
+        let response = http::read_head(&mut stream)?;
+        if !accepts(&response, &nonce) {
+            return Err(Error::BadAnswer(format!("the gateway answered the handshake with {}", response.status)));
+        }
+        Ok(Socket { stream, decoder: Decoder::new() })
+    }
+
+    pub(crate) fn send(&mut self, payload: &Value) -> Result<(), Error> {
+        let text = payload.to_json();
+        // Discord closes the connection after a longer one.
+        if text.len() > 4096 {
+            return Err(Error::Invalid("a gateway message is longer than 4096 bytes"));
+        }
+        self.write(text_frame(text.as_str(), random::<4>()?))
+    }
+
+    pub(crate) fn close(&mut self, code: u16) {
+        // The connection is given up either way.
+        if let Ok(mask) = random::<4>() {
+            let _ = self.write(close_frame(code, mask));
+        }
+    }
+
+    fn write(&mut self, frame: Vec<u8>) -> Result<(), Error> {
+        match self.stream.write_all(frame.as_slice()) {
+            Ok(()) => Ok(()),
+            Err(error) => Err(Error::Connection(error.to_string())),
+        }
+    }
+
+    /// Waits this long for the next payload.
+    pub(crate) fn receive(&mut self, wait: Duration) -> Incoming {
+        let mut buffer = [0u8; 16384];
+        loop {
+            match self.decoder.next() {
+                Err(error) => {
+                    eprintln!("discord.rt: the gateway broke the protocol: {}", error.message);
+                    return Incoming::Closed(None);
+                }
+                Ok(Some(message)) => match message {
+                    Message::Text(text) => match json::parse(text.as_str()) {
+                        Ok(payload) => return Incoming::Payload(payload),
+                        Err(error) => {
+                            eprintln!("discord.rt: ignored a payload that isn't JSON: {} at {}", error.message, error.at);
+                        }
+                    },
+                    Message::Close(code, _) => {
+                        self.close(1000);
+                        return Incoming::Closed(code);
+                    }
+                    Message::Ping(payload) => {
+                        let Ok(mask) = random::<4>() else { return Incoming::Closed(None) };
+                        if self.write(pong_frame(payload.as_slice(), mask)).is_err() {
+                            return Incoming::Closed(None);
+                        }
+                    }
+                    Message::Binary(_) => {}
+                    Message::Pong(_) => {}
+                },
+                Ok(None) => {
+                    // A timeout of zero would mean none.
+                    if self.stream.set_read_timeout(Some(wait.max(Duration::from_millis(1)))).is_err() {
+                        return Incoming::Closed(None);
+                    }
+                    match self.stream.read(&mut buffer) {
+                        Ok(0) => return Incoming::Closed(None),
+                        Ok(count) => {
+                            if let Some(part) = buffer.get(..count) {
+                                self.decoder.push(part);
+                            }
+                        }
+                        Err(error) => match error.kind() {
+                            ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted => {
+                                return Incoming::Nothing;
+                            }
+                            _ => return Incoming::Closed(None),
+                        },
+                    }
+                }
+            }
+        }
+    }
+}

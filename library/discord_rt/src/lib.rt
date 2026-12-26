@@ -1,0 +1,50 @@
+//! A Discord bot library.
+//!
+//! ```rattle
+//! let client = Client::new(Token::from_env()?, intents::GUILD_MESSAGES | intents::MESSAGE_CONTENT);
+//! client.run(|context, event| {
+//!     if let Event::Message(message) = event {
+//!         if message.content.as_str() == "!ping" {
+//!             let _ = context.rest.reply(message, &NewMessage::text("Pong!"));
+//!         }
+//!     }
+//! })?;
+//! ```
+//!
+//! Rattle has no TLS, so a tunnel on the same machine has to encrypt the connections. See `Tunnel`.
+
+#![targets("x86_64-linux")]
+
+mod api;
+mod build;
+mod client;
+mod error;
+mod event;
+pub mod intents;
+mod interact;
+mod model;
+mod multipart;
+mod random;
+mod rest;
+mod route;
+mod session;
+mod socket;
+mod token;
+mod tunnel;
+
+pub use build::{Embed, NewMessage};
+pub use client::{Client, Context, Stopper};
+pub use error::Error;
+pub use event::Event;
+pub use interact::{
+    Button, ButtonStyle, Command, CommandOption, Component, Interaction, InteractionKind, Modal, OptionKind, Reply,
+    Select, TextInput,
+};
+pub use json::Value;
+pub use model::{Attachment, Channel, Emoji, Guild, Member, Message, Reaction, Role, User};
+pub use rest::Rest;
+pub use token::Token;
+pub use tunnel::Tunnel;
+
+#[cfg(test)]
+mod tests;

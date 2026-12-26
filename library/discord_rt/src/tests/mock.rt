@@ -1,0 +1,230 @@
+//! A small Discord on this machine, with a script for what it does.
+
+use json::Value;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use crate::{Client, Token, Tunnel, intents};
+
+/// What the HTTP side got.
+#[derive(Clone, Debug, Drop)]
+pub struct Call {
+    pub line: String,
+    pub head: String,
+    pub body: Value,
+}
+
+#[derive(Clone, Drop)]
+pub struct Mock {
+    pub tunnel: Tunnel,
+    pub calls: Arc<Mutex<Vec<Call>>>,
+}
+
+fn port_of(listener: &TcpListener) -> u16 {
+    listener.local_addr().unwrap().port()
+}
+
+/// Starts it. `answer` gives the status, extra header lines and body for a call, given how many came before it.
+/// `gateway` plays each WebSocket connection, given its number.
+pub fn start(answer: fn(usize, &str) -> (u16, &'static str, &'static str), gateway: fn(usize, &mut Peer)) -> Mock {
+    let http = TcpListener::bind(("127.0.0.1", 0u16)).unwrap();
+    let sockets = TcpListener::bind(("127.0.0.1", 0u16)).unwrap();
+    let mock = Mock { tunnel: Tunnel::on_ports(port_of(&http), port_of(&sockets)), calls: Arc::new(Mutex::new(Vec::new())) };
+    let calls = mock.calls.clone();
+    thread::spawn(move || loop {
+        let (stream, _) = http.accept().unwrap();
+        let calls = calls.clone();
+        thread::spawn(move || serve(stream, &calls, answer));
+    });
+    thread::spawn(move || {
+        let mut number = 0;
+        loop {
+            let (stream, _) = sockets.accept().unwrap();
+            let mut peer = Peer::accept(stream);
+            gateway(number, &mut peer);
+            number = number.saturating_add(1);
+        }
+    });
+    mock
+}
+
+impl Mock {
+    pub fn client(&self) -> Client {
+        let token = Token::new("mock-token").unwrap();
+        Client::new(token, intents::GUILD_MESSAGES | intents::MESSAGE_CONTENT).tunnel(self.tunnel)
+    }
+
+    /// The calls whose first line starts like this.
+    pub fn calls_to(&self, start: &str) -> Vec<Call> {
+        let mut found = Vec::new();
+        for call in self.calls.lock().iter() {
+            if call.line.as_str().starts_with(start) {
+                found.push(call.clone());
+            }
+        }
+        found
+    }
+}
+
+/// Reads up to the empty line after the headers.
+fn read_head(stream: &mut TcpStream) -> Option<String> {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        if stream.read_exact(&mut byte).is_err() {
+            return None;
+        }
+        head.extend_from_slice(&byte);
+    }
+    String::from_utf8(head).ok()
+}
+
+fn header(head: &str, name: &str) -> Option<String> {
+    for line in head.split("\r\n") {
+        if let Some((left, right)) = line.split_once(": ") {
+            if left == name {
+                return Some(right.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn serve(mut stream: TcpStream, calls: &Mutex<Vec<Call>>, answer: fn(usize, &str) -> (u16, &'static str, &'static str)) {
+    while let Some(head) = read_head(&mut stream) {
+        let length = match header(head.as_str(), "Content-Length") {
+            Some(text) => text.parse::<usize>().unwrap(),
+            None => 0,
+        };
+        let mut body = vec![0u8; length];
+        stream.read_exact(body.as_mut_slice()).unwrap();
+        let body = match String::from_utf8(body) {
+            Ok(text) => json::parse(text.as_str()).unwrap_or(Value::Text(text)),
+            Err(_) => Value::Null,
+        };
+        let line = head.split("\r\n").next().unwrap().to_string();
+        let number = {
+            let mut calls = calls.lock();
+            let number = calls.len();
+            calls.push(Call { line: line.clone(), head, body });
+            number
+        };
+        let (status, extra, text) = answer(number, line.as_str());
+        let reply = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\n{extra}\r\n{text}", text.len());
+        stream.write_all(reply.as_bytes()).unwrap();
+    }
+}
+
+/// The bot's end of a WebSocket.
+#[derive(Drop)]
+pub struct Peer {
+    stream: TcpStream,
+    pub path: String,
+}
+
+impl Peer {
+    fn accept(mut stream: TcpStream) -> Peer {
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let head = read_head(&mut stream).unwrap();
+        let mut key = header(head.as_str(), "Sec-WebSocket-Key").unwrap();
+        // The library checks this answer, and its own tests check that code against the RFC's example.
+        key.push_str("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+        let accept = websocket::accept_key(key.as_str());
+        let answer = format!(
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+        );
+        stream.write_all(answer.as_bytes()).unwrap();
+        Peer { stream, path: head.split("\r\n").next().unwrap().to_string() }
+    }
+
+    fn frame(&mut self, kind: u8, payload: &[u8]) {
+        let mut frame = vec![0x80 | kind];
+        if payload.len() < 126 {
+            frame.push(payload.len() as u8);
+        } else {
+            frame.push(126);
+            frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        }
+        frame.extend_from_slice(payload);
+        // The bot may be gone already, which the test sees elsewhere.
+        let _ = self.stream.write_all(frame.as_slice());
+    }
+
+    pub fn send(&mut self, text: &str) {
+        self.frame(1, text.as_bytes());
+    }
+
+    pub fn hello(&mut self, interval: u64) {
+        self.send(format!("{{\"op\":10,\"d\":{{\"heartbeat_interval\":{interval}}}}}").as_str());
+    }
+
+    pub fn ready(&mut self) {
+        self.send("{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"user\":{\"id\":\"9\",\"username\":\"bot\",\"bot\":true}}}");
+    }
+
+    pub fn message(&mut self, sequence: u64, content: &str) {
+        self.send(
+            format!(
+                "{{\"op\":0,\"s\":{sequence},\"t\":\"MESSAGE_CREATE\",\"d\":{{\"id\":\"70\",\"channel_id\":\"80\",\"content\":\"{content}\",\"author\":{{\"id\":\"5\",\"username\":\"ann\"}},\"new_field\":[1]}}}}"
+            )
+            .as_str(),
+        );
+    }
+
+    pub fn close(&mut self, code: u16) {
+        self.frame(8, &code.to_be_bytes());
+    }
+
+    /// The next payload, or `None` at the end. A close frame gives an object with its code as `close`.
+    pub fn receive(&mut self) -> Option<Value> {
+        let mut head = [0u8; 2];
+        self.stream.read_exact(&mut head).ok()?;
+        let [first, second] = head;
+        assert!(second & 0x80 != 0);
+        let mut length = (second & 127) as usize;
+        if length == 126 {
+            let mut long = [0u8; 2];
+            self.stream.read_exact(&mut long).ok()?;
+            length = u16::from_be_bytes(long) as usize;
+        }
+        let mut mask = [0u8; 4];
+        self.stream.read_exact(&mut mask).ok()?;
+        let mut payload = vec![0u8; length];
+        self.stream.read_exact(payload.as_mut_slice()).ok()?;
+        let mut plain = Vec::new();
+        for (byte, key) in payload.iter().zip(mask.iter().cycle()) {
+            plain.push(*byte ^ *key);
+        }
+        if first & 15 == 8 {
+            let code = (*plain.get(0)? as u64) << 8 | *plain.get(1)? as u64;
+            return Some(Value::object().with("close", Value::from_u64(code)));
+        }
+        json::parse(String::from_utf8(plain).ok()?.as_str()).ok()
+    }
+
+    /// The next payload with this opcode. It answers heartbeats on the way.
+    pub fn expect(&mut self, op: u64) -> Value {
+        loop {
+            let payload = self.receive().unwrap();
+            let got = payload.get("op").as_u64();
+            if got == Some(1) {
+                self.send("{\"op\":11}");
+            }
+            if got == Some(op) {
+                return payload.get("d").clone();
+            }
+        }
+    }
+
+    /// Answers heartbeats until the bot leaves.
+    pub fn stay(&mut self) {
+        while let Some(payload) = self.receive() {
+            if payload.get("op").as_u64() == Some(1) {
+                self.send("{\"op\":11}");
+            }
+        }
+    }
+}

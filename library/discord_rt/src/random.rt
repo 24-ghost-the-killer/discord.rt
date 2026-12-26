@@ -1,0 +1,24 @@
+use crate::Error;
+use std::fs::File;
+use std::io::Read;
+
+/// Random bytes from the system, for masks, nonces and the boundaries of forms.
+pub(crate) fn random<const N: usize>() -> Result<[u8; N], Error> {
+    let read = || -> std::io::Result<[u8; N]> {
+        let mut bytes = [0u8; N];
+        File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        Ok(bytes)
+    };
+    match read() {
+        Ok(bytes) => Ok(bytes),
+        Err(_) => Err(Error::Invalid("the system gives no random bytes")),
+    }
+}
+
+/// A random number below 1000, to spread bots out.
+pub(crate) fn random_thousandths() -> u64 {
+    match random::<2>() {
+        Ok(bytes) => u16::from_le_bytes(bytes) as u64 % 1000,
+        Err(_) => 500,
+    }
+}

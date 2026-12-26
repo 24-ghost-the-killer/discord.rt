@@ -1,0 +1,59 @@
+/// Names the route of a request, as Discord counts its limits: the method and the path without its ids, and then the
+/// channel, server or webhook that it is about.
+pub(crate) fn route_of(method: &str, path: &str) -> String {
+    let path = match path.split_once('?') {
+        Some((path, _)) => path,
+        None => path,
+    };
+    let mut route = method.to_string();
+    route.push(' ');
+    let mut major = String::new();
+    let mut before = "";
+    let mut place = 0u32;
+    for part in path.split('/') {
+        if place == 2 && (before == "channels" || before == "guilds" || before == "webhooks") {
+            major = part.to_string();
+            route.push_str("/major");
+        } else if place == 3 && !major.is_empty() && path.starts_with("/webhooks/") {
+            // A webhook's token belongs to its id.
+            major.push('/');
+            major.push_str(part);
+            route.push_str("/token");
+        } else if place == 3 && path.starts_with("/interactions/") {
+            route.push_str("/token");
+        } else if before == "reactions" {
+            // All emojis and users share one limit.
+            break;
+        } else if is_id(part) {
+            route.push_str("/id");
+        } else if place > 0 {
+            route.push('/');
+            route.push_str(part);
+        }
+        before = part;
+        place = place.saturating_add(1);
+    }
+    route.push(' ');
+    route.push_str(major.as_str());
+    route
+}
+
+fn is_id(part: &str) -> bool {
+    !part.is_empty() && part.as_bytes().iter().all(|it| it.is_ascii_digit())
+}
+
+/// Writes text so that it can be a part of a path or a query.
+pub(crate) fn encode(text: &str) -> String {
+    let mut out = String::new();
+    for byte in text.as_bytes().iter() {
+        if byte.is_ascii_alphanumeric() || *byte == b'-' || *byte == b'_' || *byte == b'.' || *byte == b'~' {
+            out.push(*byte as char);
+        } else {
+            out.push('%');
+            for digit in [*byte as u32 >> 4, *byte as u32 & 15] {
+                out.push(char::from_digit(digit, 16).unwrap_or('0').to_ascii_uppercase());
+            }
+        }
+    }
+    out
+}

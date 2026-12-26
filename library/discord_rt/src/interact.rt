@@ -1,0 +1,524 @@
+//! Commands, buttons, menus and forms: what Discord offers a user, and what comes back.
+
+use crate::build::NewMessage;
+use crate::model::{Emoji, Member, Message, User};
+use json::Value;
+
+/// A command, to be registered with `Rest::set_commands`.
+///
+/// ```rattle
+/// let roll = Command::slash("roll", "Rolls a die")
+///     .option(CommandOption::new(OptionKind::Integer, "sides", "How many sides it has").required());
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct Command {
+    value: Value,
+    options: Vec<CommandOption>,
+}
+
+impl Command {
+    /// A command that users type, as in `/name`.
+    pub fn slash(name: &str, description: &str) -> Command {
+        let value = Command::of_kind(1, name).with("description", Value::from_text(description));
+        Command { value, options: Vec::new() }
+    }
+
+    /// An entry in the menu of a user.
+    pub fn on_user(name: &str) -> Command {
+        Command { value: Command::of_kind(2, name), options: Vec::new() }
+    }
+
+    /// An entry in the menu of a message.
+    pub fn on_message(name: &str) -> Command {
+        Command { value: Command::of_kind(3, name), options: Vec::new() }
+    }
+
+    fn of_kind(kind: u64, name: &str) -> Value {
+        Value::object().with("type", Value::from_u64(kind)).with("name", Value::from_text(name))
+    }
+
+    /// Adds an option. The required ones have to come first.
+    pub fn option(mut self, option: CommandOption) -> Command {
+        self.options.push(option);
+        self
+    }
+
+    /// Only shows it to members with all these permissions.
+    pub fn needs_permissions(self, permissions: u64) -> Command {
+        let Command { value, options } = self;
+        Command { value: value.with("default_member_permissions", Value::from_id(permissions)), options }
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        self.value.clone().with("options", options_value(&self.options))
+    }
+}
+
+fn options_value(options: &Vec<CommandOption>) -> Value {
+    let mut all = Vec::new();
+    for option in options.iter() {
+        all.push(option.to_value());
+    }
+    Value::Array(all)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum OptionKind {
+    Subcommand,
+    SubcommandGroup,
+    Text,
+    Integer,
+    Boolean,
+    User,
+    Channel,
+    Role,
+    Mentionable,
+    Number,
+    Attachment,
+}
+
+/// What a user can fill in after a command's name.
+#[derive(Clone, Debug, Drop)]
+pub struct CommandOption {
+    value: Value,
+    choices: Vec<Value>,
+    options: Vec<CommandOption>,
+}
+
+impl CommandOption {
+    pub fn new(kind: OptionKind, name: &str, description: &str) -> CommandOption {
+        let kind = match kind {
+            OptionKind::Subcommand => 1,
+            OptionKind::SubcommandGroup => 2,
+            OptionKind::Text => 3,
+            OptionKind::Integer => 4,
+            OptionKind::Boolean => 5,
+            OptionKind::User => 6,
+            OptionKind::Channel => 7,
+            OptionKind::Role => 8,
+            OptionKind::Mentionable => 9,
+            OptionKind::Number => 10,
+            OptionKind::Attachment => 11,
+        };
+        let value = Value::object()
+            .with("type", Value::from_u64(kind))
+            .with("name", Value::from_text(name))
+            .with("description", Value::from_text(description));
+        CommandOption { value, choices: Vec::new(), options: Vec::new() }
+    }
+
+    fn set(self, name: &str, value: Value) -> CommandOption {
+        let CommandOption { value: old, choices, options } = self;
+        CommandOption { value: old.with(name, value), choices, options }
+    }
+
+    pub fn required(self) -> CommandOption {
+        self.set("required", Value::Bool(true))
+    }
+
+    /// Asks the bot for suggestions as the user types. They come as `InteractionKind::Autocomplete`.
+    pub fn autocomplete(self) -> CommandOption {
+        self.set("autocomplete", Value::Bool(true))
+    }
+
+    /// Adds a text that the user can choose. With any, there is no other choice.
+    pub fn choice(mut self, name: &str, value: &str) -> CommandOption {
+        self.choices.push(choice(name, value));
+        self
+    }
+
+    /// Adds an option to a subcommand, or a subcommand to a group.
+    pub fn option(mut self, option: CommandOption) -> CommandOption {
+        self.options.push(option);
+        self
+    }
+
+    fn to_value(&self) -> Value {
+        let choices = if self.choices.is_empty() { None } else { Some(Value::Array(self.choices.clone())) };
+        let options = if self.options.is_empty() { None } else { Some(options_value(&self.options)) };
+        self.value.clone().with_some("choices", choices).with_some("options", options)
+    }
+}
+
+fn choice(name: &str, value: &str) -> Value {
+    Value::object().with("name", Value::from_text(name)).with("value", Value::from_text(value))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum ButtonStyle {
+    Primary,
+    Secondary,
+    Success,
+    Danger,
+}
+
+/// A button. Its id comes back when somebody presses it.
+#[derive(Clone, Debug, Drop)]
+pub struct Button(Value);
+
+impl Button {
+    pub fn new(style: ButtonStyle, id: &str, label: &str) -> Button {
+        let style = match style {
+            ButtonStyle::Primary => 1,
+            ButtonStyle::Secondary => 2,
+            ButtonStyle::Success => 3,
+            ButtonStyle::Danger => 4,
+        };
+        Button(Button::of_style(style, label).with("custom_id", Value::from_text(id)))
+    }
+
+    /// A button that opens a page. The bot isn't told.
+    pub fn link(url: &str, label: &str) -> Button {
+        Button(Button::of_style(5, label).with("url", Value::from_text(url)))
+    }
+
+    fn of_style(style: u64, label: &str) -> Value {
+        Value::object()
+            .with("type", Value::from_u64(2))
+            .with("style", Value::from_u64(style))
+            .with("label", Value::from_text(label))
+    }
+
+    pub fn emoji(self, emoji: &Emoji) -> Button {
+        let Button(value) = self;
+        Button(value.with("emoji", emoji.to_value()))
+    }
+
+    pub fn disabled(self) -> Button {
+        let Button(value) = self;
+        Button(value.with("disabled", Value::Bool(true)))
+    }
+}
+
+/// A menu. Its id comes back with what somebody chose.
+#[derive(Clone, Debug, Drop)]
+pub struct Select {
+    value: Value,
+    options: Option<Vec<Value>>,
+}
+
+impl Select {
+    /// A menu of texts, which `option` adds.
+    pub fn texts(id: &str) -> Select {
+        Select { value: Select::of_kind(3, id), options: Some(Vec::new()) }
+    }
+
+    pub fn users(id: &str) -> Select {
+        Select { value: Select::of_kind(5, id), options: None }
+    }
+
+    pub fn roles(id: &str) -> Select {
+        Select { value: Select::of_kind(6, id), options: None }
+    }
+
+    pub fn channels(id: &str) -> Select {
+        Select { value: Select::of_kind(8, id), options: None }
+    }
+
+    fn of_kind(kind: u64, id: &str) -> Value {
+        Value::object().with("type", Value::from_u64(kind)).with("custom_id", Value::from_text(id))
+    }
+
+    /// Adds a text to choose. The value comes back, and the label shows.
+    pub fn option(mut self, value: &str, label: &str) -> Select {
+        if let Some(options) = &mut self.options {
+            options.push(Value::object().with("label", Value::from_text(label)).with("value", Value::from_text(value)));
+        }
+        self
+    }
+
+    fn set(self, name: &str, value: Value) -> Select {
+        let Select { value: old, options } = self;
+        Select { value: old.with(name, value), options }
+    }
+
+    /// What shows before anything is chosen.
+    pub fn placeholder(self, text: &str) -> Select {
+        self.set("placeholder", Value::from_text(text))
+    }
+
+    /// How many can be chosen at once.
+    pub fn between(self, least: u64, most: u64) -> Select {
+        self.set("min_values", Value::from_u64(least)).set("max_values", Value::from_u64(most))
+    }
+}
+
+/// What a row of a message can hold.
+#[derive(Clone, Debug, Drop)]
+pub enum Component {
+    Button(Button),
+    Select(Select),
+}
+
+impl Component {
+    pub(crate) fn row(components: Vec<Component>) -> Value {
+        let mut all = Vec::new();
+        for component in components {
+            all.push(match component {
+                Component::Button(Button(value)) => value,
+                Component::Select(Select { value, options }) => match options {
+                    Some(options) => value.with("options", Value::Array(options)),
+                    None => value,
+                },
+            });
+        }
+        Value::object().with("type", Value::from_u64(1)).with("components", Value::Array(all))
+    }
+}
+
+/// A form that opens over Discord, as an answer to a command or a button.
+#[derive(Clone, Debug, Drop)]
+pub struct Modal {
+    id: String,
+    title: String,
+    rows: Vec<Value>,
+}
+
+impl Modal {
+    pub fn new(id: &str, title: &str) -> Modal {
+        Modal { id: id.to_string(), title: title.to_string(), rows: Vec::new() }
+    }
+
+    /// Adds a field. Discord takes five.
+    pub fn input(mut self, input: TextInput) -> Modal {
+        let TextInput(value) = input;
+        self.rows.push(Value::object().with("type", Value::from_u64(1)).with("components", Value::Array(vec![value])));
+        self
+    }
+
+    fn to_value(&self) -> Value {
+        Value::object()
+            .with("custom_id", Value::from_text(self.id.as_str()))
+            .with("title", Value::from_text(self.title.as_str()))
+            .with("components", Value::Array(self.rows.clone()))
+    }
+}
+
+/// A form's field for text. It has to be filled in, unless it is optional.
+#[derive(Clone, Debug, Drop)]
+pub struct TextInput(Value);
+
+impl TextInput {
+    /// A field with one line.
+    pub fn line(id: &str, label: &str) -> TextInput {
+        TextInput::of_style(1, id, label)
+    }
+
+    /// A field with many lines.
+    pub fn paragraph(id: &str, label: &str) -> TextInput {
+        TextInput::of_style(2, id, label)
+    }
+
+    fn of_style(style: u64, id: &str, label: &str) -> TextInput {
+        let value = Value::object()
+            .with("type", Value::from_u64(4))
+            .with("style", Value::from_u64(style))
+            .with("custom_id", Value::from_text(id))
+            .with("label", Value::from_text(label));
+        TextInput(value)
+    }
+
+    pub fn optional(self) -> TextInput {
+        let TextInput(value) = self;
+        TextInput(value.with("required", Value::Bool(false)))
+    }
+}
+
+/// An answer to an interaction.
+#[derive(Clone, Debug, Drop)]
+pub enum Reply {
+    Message(NewMessage),
+    /// Shows that the bot is thinking. `Rest::edit_answer` then has 15 minutes to follow. If it is hidden, only the
+    /// user sees both.
+    Later { is_hidden: bool },
+    /// Changes the message that has the button or the menu.
+    Update(NewMessage),
+    /// Changes nothing, for a button or a menu.
+    Nothing,
+    Modal(Modal),
+    /// Up to 25 suggestions for autocomplete, each with the name that shows and its value.
+    Suggestions(Vec<(String, String)>),
+}
+
+impl Reply {
+    /// An answer that all can see.
+    pub fn text(content: &str) -> Reply {
+        Reply::Message(NewMessage::text(content))
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        let (kind, data) = match self {
+            Reply::Message(message) => (4, message.to_value()),
+            Reply::Later { is_hidden } => {
+                (5, Value::object().with("flags", Value::from_u64(if *is_hidden { 64 } else { 0 })))
+            }
+            Reply::Nothing => (6, Value::object()),
+            Reply::Update(message) => (7, message.to_value()),
+            Reply::Suggestions(all) => {
+                let mut choices = Vec::new();
+                for it in all.iter() {
+                    choices.push(choice(it.0.as_str(), it.1.as_str()));
+                }
+                (8, Value::object().with("choices", Value::Array(choices)))
+            }
+            Reply::Modal(modal) => (9, modal.to_value()),
+        };
+        Value::object().with("type", Value::from_u64(kind)).with("data", data)
+    }
+
+    pub(crate) fn files(&self) -> &[(String, Vec<u8>)] {
+        match self {
+            Reply::Message(message) => message.files(),
+            Reply::Update(message) => message.files(),
+            _ => &[],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InteractionKind {
+    Command,
+    /// A button or a menu.
+    Component,
+    Autocomplete,
+    /// A form was sent.
+    Modal,
+}
+
+/// What a user did with a command, a button, a menu or a form.
+#[derive(Clone, Debug, Drop)]
+pub struct Interaction {
+    pub id: u64,
+    pub application_id: u64,
+    pub kind: InteractionKind,
+    /// The command's name, or the id that the bot gave to the button, menu or form.
+    pub name: String,
+    pub guild_id: Option<u64>,
+    pub channel_id: Option<u64>,
+    pub user: User,
+    /// Only in a server.
+    pub member: Option<Member>,
+    /// The message with the button or the menu.
+    pub message: Option<Message>,
+    /// What was chosen in a menu.
+    pub values: Vec<String>,
+    /// The user or message that a command from a menu is about.
+    pub target_id: Option<u64>,
+    pub data: Value,
+    /// Lets anyone answer in the bot's name for 15 minutes, so it isn't public.
+    token: String,
+}
+
+impl Interaction {
+    pub(crate) fn from_json(value: &Value) -> Option<Interaction> {
+        let kind = match value.get("type").as_u64()? {
+            2 => InteractionKind::Command,
+            3 => InteractionKind::Component,
+            4 => InteractionKind::Autocomplete,
+            5 => InteractionKind::Modal,
+            _ => return None,
+        };
+        let data = value.get("data");
+        let member = Member::from_json(value.get("member"));
+        let user = match User::from_json(value.get("user")) {
+            Some(user) => user,
+            None => User::from_json(value.get("member").get("user"))?,
+        };
+        let name = match kind {
+            InteractionKind::Command | InteractionKind::Autocomplete => data.get("name"),
+            InteractionKind::Component | InteractionKind::Modal => data.get("custom_id"),
+        };
+        let mut values = Vec::new();
+        for it in data.get("values").items().iter() {
+            if let Some(text) = it.as_text() {
+                values.push(text.to_string());
+            }
+        }
+        Some(Interaction {
+            id: value.get("id").as_id()?,
+            application_id: value.get("application_id").as_id()?,
+            kind,
+            name: name.as_text()?.to_string(),
+            guild_id: value.get("guild_id").as_id(),
+            channel_id: value.get("channel_id").as_id(),
+            user,
+            member,
+            message: Message::from_json(value.get("message")),
+            values,
+            target_id: data.get("target_id").as_id(),
+            data: data.clone(),
+            token: value.get("token").as_text()?.to_string(),
+        })
+    }
+
+    pub(crate) fn token(&self) -> &str {
+        self.token.as_str()
+    }
+
+    /// The subcommand that was used, after its group if it has one, as in `"group sub"`.
+    pub fn subcommand(&self) -> Option<String> {
+        let first = self.data.get("options").items().first()?;
+        match first.get("type").as_u64()? {
+            1 => Some(first.get("name").as_text()?.to_string()),
+            2 => {
+                let mut name = first.get("name").as_text()?.to_string();
+                name.push(' ');
+                name.push_str(first.get("options").items().first()?.get("name").as_text()?);
+                Some(name)
+            }
+            _ => None,
+        }
+    }
+
+    /// The value of an option, also within a subcommand. It is `Null` if the user left it out. Users, channels and
+    /// roles come as ids, which `as_id` reads.
+    ///
+    /// ```rattle
+    /// let sides = interaction.option("sides").as_u64().unwrap_or(6);
+    /// ```
+    pub fn option(&self, name: &str) -> &Value {
+        let mut options = self.data.get("options");
+        // A group holds a subcommand, which holds the options.
+        for _ in 0..2 {
+            if let Some(first) = options.items().first() {
+                if let Some(1 | 2) = first.get("type").as_u64() {
+                    options = first.get("options");
+                }
+            }
+        }
+        for option in options.items().iter() {
+            if option.get("name").as_text() == Some(name) {
+                return option.get("value");
+            }
+        }
+        self.data.get("no such option")
+    }
+
+    /// The option that the user is typing in, with its name and the text so far.
+    pub fn focused(&self) -> Option<(String, String)> {
+        let mut options = self.data.get("options");
+        for _ in 0..3 {
+            for option in options.items().iter() {
+                if option.get("focused").as_bool() == Some(true) {
+                    // Numbers come as text too while they are typed.
+                    let text = option.get("value").as_text().unwrap_or("");
+                    return Some((option.get("name").as_text()?.to_string(), text.to_string()));
+                }
+            }
+            options = options.items().first()?.get("options");
+        }
+        None
+    }
+
+    /// What was written in a form's field.
+    pub fn input(&self, id: &str) -> Option<&str> {
+        for row in self.data.get("components").items().iter() {
+            for field in row.get("components").items().iter() {
+                if field.get("custom_id").as_text() == Some(id) {
+                    return field.get("value").as_text();
+                }
+            }
+        }
+        None
+    }
+}

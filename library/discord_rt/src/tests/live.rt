@@ -1,0 +1,222 @@
+//! The whole library against the mock. Each script asserts what the bot sends, and a failure ends the test.
+
+use super::mock::{Peer, start};
+use crate::{Command, Error, Event, NewMessage, Rest, Token};
+
+const SENT: &str = "{\"id\":\"1\",\"channel_id\":\"80\",\"content\":\"\"}";
+
+fn usual(_: usize, line: &str) -> (u16, &'static str, &'static str) {
+    if line.contains("/gateway/bot") {
+        (200, "", "{\"url\":\"wss://x\",\"session_start_limit\":{\"remaining\":5}}")
+    } else {
+        (200, "", SENT)
+    }
+}
+
+/// Runs a bot that answers "ping" and stops at "stop". Gives how many messages it saw.
+fn answer_pings(client: crate::Client) -> Result<(), Error> {
+    client.run(|context, event| {
+        if let Event::Message(message) = event {
+            if message.content.as_str() == "ping" {
+                context.rest.reply(message, &NewMessage::text("pong @everyone")).unwrap();
+            }
+            if message.content.as_str() == "stop" {
+                context.stopper.stop();
+            }
+        }
+    })
+}
+
+fn identify(peer: &mut Peer) {
+    peer.hello(40000);
+    let data = peer.expect(2);
+    assert!(data.get("token").as_text() == Some("mock-token") && data.get("intents").as_u64() == Some(33280));
+    peer.ready();
+}
+
+#[test]
+fn answers_a_message() {
+    let mock = start(usual, |_, peer| {
+        assert!(peer.path.as_str() == "GET /?v=10&encoding=json HTTP/1.1");
+        identify(peer);
+        // None of these may stop the bot.
+        peer.send("not json");
+        peer.send("{\"op\":99}");
+        peer.send("[]");
+        peer.send("{\"op\":0,\"s\":2,\"t\":\"SOMETHING_NEW\",\"d\":null}");
+        peer.send("{\"op\":0,\"s\":3,\"t\":\"MESSAGE_CREATE\",\"d\":{}}");
+        peer.message(4, "ping");
+        peer.message(5, "stop");
+        peer.stay();
+    });
+    assert!(answer_pings(mock.client()).is_ok());
+
+    let calls = mock.calls_to("POST /api/v10/channels/80/messages ");
+    assert!(calls.len() == 1);
+    let call = calls.first().unwrap();
+    assert!(call.head.as_str().contains("\r\nAuthorization: Bot mock-token\r\n"));
+    assert!(call.head.as_str().contains("\r\nUser-Agent: DiscordBot ("));
+    assert!(call.body.get("content").as_text() == Some("pong @everyone"));
+    assert!(call.body.get("message_reference").get("message_id").as_id() == Some(70));
+    // The text can't ping anyone.
+    let allowed = call.body.get("allowed_mentions");
+    assert!(allowed.to_json().as_str() == "{\"parse\":[],\"users\":[],\"roles\":[],\"replied_user\":false}");
+}
+
+#[test]
+fn resumes_when_heartbeats_go_unanswered() {
+    let mock = start(usual, |number, peer| {
+        if number == 0 {
+            peer.hello(300);
+            peer.expect(2);
+            peer.ready();
+            peer.message(7, "hi");
+            // It gets no answer to its heartbeat, so it has to leave with a code that keeps the session.
+            loop {
+                let payload = peer.receive().unwrap();
+                if let Some(code) = payload.get("close").as_u64() {
+                    assert!(code == 4000);
+                    return;
+                }
+                assert!(payload.get("op").as_u64() == Some(1));
+            }
+        }
+        peer.hello(40000);
+        let data = peer.expect(6);
+        assert!(data.get("session_id").as_text() == Some("abc") && data.get("seq").as_u64() == Some(7));
+        assert!(data.get("token").as_text() == Some("mock-token"));
+        peer.send("{\"op\":0,\"s\":8,\"t\":\"RESUMED\",\"d\":{}}");
+        peer.message(9, "stop");
+        peer.stay();
+    });
+    assert!(answer_pings(mock.client()).is_ok());
+}
+
+#[test]
+fn starts_over_when_the_session_is_gone() {
+    let mock = start(usual, |number, peer| {
+        if number == 0 {
+            identify(peer);
+            peer.send("{\"op\":9,\"d\":false}");
+            peer.stay();
+        } else {
+            // It identifies again, and doesn't resume.
+            identify(peer);
+            peer.message(2, "stop");
+            peer.stay();
+        }
+    });
+    assert!(answer_pings(mock.client()).is_ok());
+}
+
+#[test]
+fn comes_back_when_the_connection_breaks() {
+    let mock = start(usual, |number, peer| {
+        if number == 0 {
+            identify(peer);
+            // Dropping the peer cuts the connection with no goodbye.
+            return;
+        }
+        peer.hello(40000);
+        peer.expect(6);
+        peer.send("{\"op\":0,\"s\":2,\"t\":\"RESUMED\",\"d\":{}}");
+        peer.message(3, "stop");
+        peer.stay();
+    });
+    assert!(answer_pings(mock.client()).is_ok());
+}
+
+#[test]
+fn stops_when_discord_refuses_the_token() {
+    let mock = start(usual, |_, peer| {
+        peer.hello(40000);
+        peer.expect(2);
+        peer.close(4004);
+    });
+    assert!(matches!(answer_pings(mock.client()), Err(Error::Unauthorized)));
+}
+
+#[test]
+fn stops_when_an_intent_is_not_allowed() {
+    let mock = start(usual, |_, peer| {
+        peer.hello(40000);
+        peer.expect(2);
+        peer.close(4014);
+    });
+    assert!(matches!(answer_pings(mock.client()), Err(Error::Refused(_))));
+}
+
+fn nobody(_: usize, _: &mut Peer) {}
+
+fn rest(answer: fn(usize, &str) -> (u16, &'static str, &'static str)) -> (super::mock::Mock, Rest) {
+    let mock = start(answer, nobody);
+    let rest = Rest::new(Token::new("mock-token").unwrap(), mock.tunnel).unwrap();
+    (mock, rest)
+}
+
+#[test]
+fn waits_when_it_is_rate_limited() {
+    let (mock, rest) = rest(|number, _| match number {
+        0 => (429, "X-RateLimit-Bucket: b\r\n", "{\"retry_after\":0.4,\"global\":false}"),
+        _ => (200, "", SENT),
+    });
+    let start = std::time::Instant::now();
+    assert!(rest.send_message(80, &NewMessage::text("x")).is_ok());
+    assert!(start.elapsed().as_millis() >= 400 && mock.calls_to("POST").len() == 2);
+}
+
+#[test]
+fn waits_before_a_limit_is_reached() {
+    let (mock, rest) = rest(|_, _| {
+        (200, "X-RateLimit-Bucket: b\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset-After: 0.3\r\n", SENT)
+    });
+    let start = std::time::Instant::now();
+    assert!(rest.send_message(80, &NewMessage::text("x")).is_ok());
+    assert!(rest.send_message(80, &NewMessage::text("y")).is_ok());
+    assert!(start.elapsed().as_millis() >= 300 && mock.calls_to("POST").len() == 2);
+}
+
+#[test]
+fn sends_a_message_only_once() {
+    let (mock, rest) = rest(|_, _| (502, "", ""));
+    assert!(matches!(rest.send_message(80, &NewMessage::text("x")), Err(Error::Discord { status: 502, .. })));
+    assert!(mock.calls_to("POST").len() == 1);
+    // Reading is safe to repeat.
+    assert!(rest.me().is_err() && mock.calls_to("GET").len() == 4);
+}
+
+#[test]
+fn stops_calling_after_a_refused_token() {
+    let (mock, rest) = rest(|_, _| (401, "", "{\"message\":\"401: Unauthorized\",\"code\":0}"));
+    assert!(matches!(rest.me(), Err(Error::Unauthorized)) && matches!(rest.me(), Err(Error::Unauthorized)));
+    assert!(mock.calls_to("GET").len() == 1);
+}
+
+#[test]
+fn passes_discords_reason_on() {
+    let (_, rest) = rest(|_, _| (403, "", "{\"message\":\"Missing Permissions\",\"code\":50013}"));
+    let Err(Error::Discord { status, code, message }) = rest.kick(1, 2) else { panic!() };
+    assert!(status == 403 && code == 50013 && message.as_str() == "Missing Permissions");
+}
+
+#[test]
+fn uploads_files_and_registers_commands() {
+    let (mock, rest) = rest(usual);
+    let message = NewMessage::text("see").file("a\".txt", b"hello".to_vec());
+    assert!(rest.send_message(80, &message).is_ok());
+    let calls = mock.calls_to("POST");
+    let form = calls.first().unwrap().body.as_text().unwrap();
+    assert!(form.contains("name=\"payload_json\"") && form.contains("name=\"files[0]\"; filename=\"a_.txt\""));
+    assert!(form.contains("\r\n\r\nhello\r\n--discord-rt-"));
+
+    assert!(rest.set_commands(9, Some(3), &[Command::slash("roll", "Rolls a die")]).is_ok());
+    let calls = mock.calls_to("PUT /api/v10/applications/9/guilds/3/commands ");
+    let body = calls.first().unwrap().body.to_json();
+    assert!(body.as_str() == "[{\"type\":1,\"name\":\"roll\",\"description\":\"Rolls a die\",\"options\":[]}]");
+}
+
+#[test]
+fn says_when_the_tunnel_is_missing() {
+    let rest = Rest::new(Token::new("mock-token").unwrap(), crate::Tunnel::on_ports(1, 1)).unwrap();
+    assert!(matches!(rest.send_message(80, &NewMessage::text("x")), Err(Error::Connection(_))));
+}

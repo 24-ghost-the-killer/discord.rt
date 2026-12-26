@@ -1,0 +1,206 @@
+//! Messages to send.
+
+use crate::interact::Component;
+use json::Value;
+
+/// A message to send, or what an edit changes.
+///
+/// It notifies nobody, whatever its text says, unless you name whom it may. So text from a user can't ping everyone.
+///
+/// ```rattle
+/// let message = NewMessage::text("Hello <@42>!").allow_user(42).embed(Embed::new().title("News"));
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct NewMessage {
+    content: Option<String>,
+    embeds: Vec<Value>,
+    rows: Option<Vec<Value>>,
+    files: Vec<(String, Vec<u8>)>,
+    users: Vec<Value>,
+    roles: Vec<Value>,
+    allows_everyone: bool,
+    reply_to: Option<u64>,
+    is_hidden: bool,
+}
+
+impl NewMessage {
+    pub fn new() -> NewMessage {
+        NewMessage {
+            content: None,
+            embeds: Vec::new(),
+            rows: None,
+            files: Vec::new(),
+            users: Vec::new(),
+            roles: Vec::new(),
+            allows_everyone: false,
+            reply_to: None,
+            is_hidden: false,
+        }
+    }
+
+    pub fn text(content: &str) -> NewMessage {
+        let mut message = NewMessage::new();
+        message.content = Some(content.to_string());
+        message
+    }
+
+    pub fn embed(mut self, embed: Embed) -> NewMessage {
+        self.embeds.push(embed.into_value());
+        self
+    }
+
+    /// Adds a row with up to five buttons, or one menu. Discord takes five rows.
+    pub fn row(mut self, components: Vec<Component>) -> NewMessage {
+        let mut rows = self.rows.take().unwrap_or(Vec::new());
+        rows.push(Component::row(components));
+        self.rows = Some(rows);
+        self
+    }
+
+    /// Removes all buttons and menus, in an edit.
+    pub fn no_rows(mut self) -> NewMessage {
+        self.rows = Some(Vec::new());
+        self
+    }
+
+    /// Adds a file. An embed can show it as `attachment://NAME`.
+    pub fn file(mut self, name: &str, bytes: Vec<u8>) -> NewMessage {
+        self.files.push((name.to_string(), bytes));
+        self
+    }
+
+    /// Lets the message notify this user.
+    pub fn allow_user(mut self, id: u64) -> NewMessage {
+        self.users.push(Value::from_id(id));
+        self
+    }
+
+    /// Lets the message notify this role.
+    pub fn allow_role(mut self, id: u64) -> NewMessage {
+        self.roles.push(Value::from_id(id));
+        self
+    }
+
+    /// Lets `@everyone` and `@here` work.
+    pub fn allow_everyone(mut self) -> NewMessage {
+        self.allows_everyone = true;
+        self
+    }
+
+    /// Makes it a reply to this message, which has to be in the same channel.
+    pub fn reply_to(mut self, message_id: u64) -> NewMessage {
+        self.reply_to = Some(message_id);
+        self
+    }
+
+    /// Shows it only to the user that it answers. This works only for answers to interactions.
+    pub fn hidden(mut self) -> NewMessage {
+        self.is_hidden = true;
+        self
+    }
+
+    pub(crate) fn files(&self) -> &[(String, Vec<u8>)] {
+        self.files.as_slice()
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        let parse = if self.allows_everyone { vec![Value::from_text("everyone")] } else { Vec::new() };
+        let allowed = Value::object()
+            .with("parse", Value::Array(parse))
+            .with("users", Value::Array(self.users.clone()))
+            .with("roles", Value::Array(self.roles.clone()))
+            .with("replied_user", Value::Bool(false));
+        let content = match &self.content {
+            Some(content) => Some(Value::from_text(content.as_str())),
+            None => None,
+        };
+        let embeds = if self.embeds.is_empty() { None } else { Some(Value::Array(self.embeds.clone())) };
+        let rows = match &self.rows {
+            Some(rows) => Some(Value::Array(rows.clone())),
+            None => None,
+        };
+        let reference = match self.reply_to {
+            Some(id) => Some(Value::object().with("message_id", Value::from_id(id))),
+            None => None,
+        };
+        let flags = if self.is_hidden { Some(Value::from_u64(64)) } else { None };
+        Value::object()
+            .with_some("content", content)
+            .with_some("embeds", embeds)
+            .with_some("components", rows)
+            .with_some("message_reference", reference)
+            .with_some("flags", flags)
+            .with("allowed_mentions", allowed)
+    }
+}
+
+/// A box with a title, text and pictures.
+///
+/// ```rattle
+/// let embed = Embed::new().title("Score").color(0x57f287).field("Red", "3", true).field("Blue", "2", true);
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct Embed {
+    value: Value,
+    fields: Vec<Value>,
+}
+
+impl Embed {
+    pub fn new() -> Embed {
+        Embed { value: Value::object(), fields: Vec::new() }
+    }
+
+    fn set(self, name: &str, value: Value) -> Embed {
+        let Embed { value: old, fields } = self;
+        Embed { value: old.with(name, value), fields }
+    }
+
+    pub fn title(self, title: &str) -> Embed {
+        self.set("title", Value::from_text(title))
+    }
+
+    pub fn description(self, text: &str) -> Embed {
+        self.set("description", Value::from_text(text))
+    }
+
+    /// Where the title leads.
+    pub fn url(self, url: &str) -> Embed {
+        self.set("url", Value::from_text(url))
+    }
+
+    /// The color of its edge, such as `0x5865f2`.
+    pub fn color(self, color: u32) -> Embed {
+        self.set("color", Value::from_u64(color as u64))
+    }
+
+    pub fn image(self, url: &str) -> Embed {
+        self.set("image", Value::object().with("url", Value::from_text(url)))
+    }
+
+    pub fn thumbnail(self, url: &str) -> Embed {
+        self.set("thumbnail", Value::object().with("url", Value::from_text(url)))
+    }
+
+    pub fn author(self, name: &str) -> Embed {
+        self.set("author", Value::object().with("name", Value::from_text(name)))
+    }
+
+    pub fn footer(self, text: &str) -> Embed {
+        self.set("footer", Value::object().with("text", Value::from_text(text)))
+    }
+
+    /// Adds a field. Up to three that are inline stand side by side.
+    pub fn field(mut self, name: &str, text: &str, is_inline: bool) -> Embed {
+        let field = Value::object()
+            .with("name", Value::from_text(name))
+            .with("value", Value::from_text(text))
+            .with("inline", Value::Bool(is_inline));
+        self.fields.push(field);
+        self
+    }
+
+    pub(crate) fn into_value(self) -> Value {
+        let Embed { value, fields } = self;
+        if fields.is_empty() { value } else { value.with("fields", Value::Array(fields)) }
+    }
+}

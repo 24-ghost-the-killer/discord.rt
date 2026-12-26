@@ -1,0 +1,28 @@
+use json::Value;
+
+/// A form with the message and its files, as Discord wants uploads. The boundary has to be random.
+pub(crate) fn form(boundary: &str, payload: &Value, files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut add = |text: &str| out.extend_from_slice(text.as_bytes());
+    add("--");
+    add(boundary);
+    add("\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n");
+    add(payload.to_json().as_str());
+    let mut number = 0u32;
+    for file in files.iter() {
+        let head = format!(
+            "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"files[{number}]\"; filename=\"{}\"\r\nContent-Type: application/octet-stream\r\n\r\n",
+            safe_name(file.0.as_str())
+        );
+        out.extend_from_slice(head.as_bytes());
+        out.extend_from_slice(file.1.as_slice());
+        number = number.saturating_add(1);
+    }
+    out.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    out
+}
+
+/// A name that can't end its quotes or its line.
+fn safe_name(name: &str) -> String {
+    name.chars().map(|c| if c == '"' || c == '\\' || c == '/' || c.is_control() { '_' } else { c }).collect::<String>()
+}

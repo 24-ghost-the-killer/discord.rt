@@ -1,0 +1,50 @@
+use std::fmt::{self, Display, Formatter};
+
+/// Why something didn't work.
+#[derive(Clone, Debug, Drop)]
+pub enum Error {
+    /// `DISCORD_TOKEN` isn't set, or is no token.
+    NoToken,
+    /// The tunnel's address isn't on this machine, so the token would cross a network in the clear.
+    TunnelNotLocal,
+    /// Discord can't be reached, or the connection broke.
+    Connection(String),
+    /// Discord's answer makes no sense.
+    BadAnswer(String),
+    /// Discord refuses the token, so no more requests go out.
+    Unauthorized,
+    /// Discord said no, with its HTTP status, its own error code and its reason.
+    Discord { status: u16, code: u64, message: String },
+    /// Discord's rate limit would take too long to wait for. The number is in milliseconds.
+    RateLimited(u64),
+    /// Discord ended the connection for good, for this reason.
+    Refused(String),
+    /// What was asked for can't be sent, for this reason.
+    Invalid(&'static str),
+}
+
+impl Display for Error {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::NoToken => f.write_str("DISCORD_TOKEN isn't set, or is no token"),
+            Error::TunnelNotLocal => f.write_str("the tunnel has to be on this machine, since it gets the token"),
+            Error::Connection(why) => write!(f, "can't reach Discord: {why}"),
+            Error::BadAnswer(why) => write!(f, "Discord's answer makes no sense: {why}"),
+            Error::Unauthorized => f.write_str("Discord doesn't accept the token"),
+            Error::Discord { status, code, message } => write!(f, "Discord says no ({status}, {code}): {message}"),
+            Error::RateLimited(wait) => write!(f, "Discord's rate limit lasts another {wait} ms"),
+            Error::Refused(why) => write!(f, "Discord ended the connection for good: {why}"),
+            Error::Invalid(why) => write!(f, "this can't be sent: {why}"),
+        }
+    }
+}
+
+impl From<http::Error> for Error {
+    fn from(error: http::Error) -> Error {
+        match error {
+            http::Error::Io(error) => Error::Connection(error.to_string()),
+            http::Error::BadRequest(why) => Error::Invalid(why),
+            http::Error::BadResponse(why) => Error::BadAnswer(why.to_string()),
+        }
+    }
+}

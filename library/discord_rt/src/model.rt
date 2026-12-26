@@ -1,0 +1,272 @@
+//! What Discord sends. A model has the fields that bots use most, and `raw` has all of them.
+
+use json::Value;
+
+fn text(value: &Value, name: &str) -> String {
+    value.get(name).as_text().unwrap_or("").to_string()
+}
+
+fn maybe_text(value: &Value, name: &str) -> Option<String> {
+    match value.get(name).as_text() {
+        Some(text) => Some(text.to_string()),
+        None => None,
+    }
+}
+
+fn flag(value: &Value, name: &str) -> bool {
+    value.get(name).as_bool() == Some(true)
+}
+
+fn list<T: Drop>(value: &Value, name: &str, read: fn(&Value) -> Option<T>) -> Vec<T> {
+    let mut all = Vec::new();
+    for item in value.get(name).items().iter() {
+        if let Some(item) = read(item) {
+            all.push(item);
+        }
+    }
+    all
+}
+
+fn ids(value: &Value, name: &str) -> Vec<u64> {
+    list(value, name, Value::as_id)
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct User {
+    pub id: u64,
+    pub username: String,
+    /// The name that Discord shows, if the user chose one.
+    pub global_name: Option<String>,
+    pub is_bot: bool,
+    pub raw: Value,
+}
+
+impl User {
+    pub fn from_json(value: &Value) -> Option<User> {
+        Some(User {
+            id: value.get("id").as_id()?,
+            username: text(value, "username"),
+            global_name: maybe_text(value, "global_name"),
+            is_bot: flag(value, "bot"),
+            raw: value.clone(),
+        })
+    }
+
+    /// Text that shows as the user's name. It only notifies them if the message allows it.
+    pub fn mention(&self) -> String {
+        format!("<@{}>", self.id)
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct Member {
+    /// Some events leave it out, since they have it elsewhere.
+    pub user: Option<User>,
+    pub nick: Option<String>,
+    pub roles: Vec<u64>,
+    /// Only interactions have it: what the member may do in that channel.
+    pub permissions: Option<u64>,
+    pub raw: Value,
+}
+
+impl Member {
+    pub fn from_json(value: &Value) -> Option<Member> {
+        if value.is_null() {
+            return None;
+        }
+        Some(Member {
+            user: User::from_json(value.get("user")),
+            nick: maybe_text(value, "nick"),
+            roles: ids(value, "roles"),
+            permissions: value.get("permissions").as_id(),
+            raw: value.clone(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct Role {
+    pub id: u64,
+    pub name: String,
+    pub position: i64,
+    pub permissions: u64,
+    pub raw: Value,
+}
+
+impl Role {
+    pub fn from_json(value: &Value) -> Option<Role> {
+        Some(Role {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            position: value.get("position").as_i64().unwrap_or(0),
+            permissions: value.get("permissions").as_id().unwrap_or(0),
+            raw: value.clone(),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct Channel {
+    pub id: u64,
+    /// Discord's number for the kind of channel, such as 0 for text and 2 for voice.
+    pub kind: u64,
+    pub guild_id: Option<u64>,
+    pub name: Option<String>,
+    pub topic: Option<String>,
+    pub parent_id: Option<u64>,
+    pub raw: Value,
+}
+
+impl Channel {
+    pub fn from_json(value: &Value) -> Option<Channel> {
+        Some(Channel {
+            id: value.get("id").as_id()?,
+            kind: value.get("type").as_u64()?,
+            guild_id: value.get("guild_id").as_id(),
+            name: maybe_text(value, "name"),
+            topic: maybe_text(value, "topic"),
+            parent_id: value.get("parent_id").as_id(),
+            raw: value.clone(),
+        })
+    }
+}
+
+/// A server.
+#[derive(Clone, Debug, Drop)]
+pub struct Guild {
+    pub id: u64,
+    pub name: String,
+    pub owner_id: Option<u64>,
+    pub roles: Vec<Role>,
+    /// Only the event for a new server has them.
+    pub channels: Vec<Channel>,
+    pub raw: Value,
+}
+
+impl Guild {
+    pub fn from_json(value: &Value) -> Option<Guild> {
+        Some(Guild {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            owner_id: value.get("owner_id").as_id(),
+            roles: list(value, "roles", Role::from_json),
+            channels: list(value, "channels", Channel::from_json),
+            raw: value.clone(),
+        })
+    }
+}
+
+/// An emoji. One of Discord's own has no id, and its name is the character itself.
+#[derive(Clone, Debug, Drop)]
+pub struct Emoji {
+    pub id: Option<u64>,
+    pub name: String,
+}
+
+impl Emoji {
+    /// One of the usual emojis, such as `Emoji::unicode("\u{1f44d}")`.
+    pub fn unicode(character: &str) -> Emoji {
+        Emoji { id: None, name: character.to_string() }
+    }
+
+    /// A server's own emoji.
+    pub fn custom(name: &str, id: u64) -> Emoji {
+        Emoji { id: Some(id), name: name.to_string() }
+    }
+
+    pub fn from_json(value: &Value) -> Option<Emoji> {
+        if value.is_null() {
+            return None;
+        }
+        Some(Emoji { id: value.get("id").as_id(), name: text(value, "name") })
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        let id = match self.id {
+            Some(id) => Some(Value::from_id(id)),
+            None => None,
+        };
+        Value::object().with("name", Value::from_text(self.name.as_str())).with_some("id", id)
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct Attachment {
+    pub id: u64,
+    pub filename: String,
+    pub size: u64,
+    pub url: String,
+}
+
+impl Attachment {
+    pub fn from_json(value: &Value) -> Option<Attachment> {
+        Some(Attachment {
+            id: value.get("id").as_id()?,
+            filename: text(value, "filename"),
+            size: value.get("size").as_u64().unwrap_or(0),
+            url: text(value, "url"),
+        })
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct Message {
+    pub id: u64,
+    pub channel_id: u64,
+    pub guild_id: Option<u64>,
+    /// An edit's event may leave it out.
+    pub author: Option<User>,
+    /// It is empty without the intent `MESSAGE_CONTENT`, except in direct messages and mentions of the bot.
+    pub content: String,
+    pub attachments: Vec<Attachment>,
+    pub mentions: Vec<User>,
+    /// A webhook wrote it, and not a user.
+    pub webhook_id: Option<u64>,
+    pub raw: Value,
+}
+
+impl Message {
+    pub fn from_json(value: &Value) -> Option<Message> {
+        Some(Message {
+            id: value.get("id").as_id()?,
+            channel_id: value.get("channel_id").as_id()?,
+            guild_id: value.get("guild_id").as_id(),
+            author: User::from_json(value.get("author")),
+            content: text(value, "content"),
+            attachments: list(value, "attachments", Attachment::from_json),
+            mentions: list(value, "mentions", User::from_json),
+            webhook_id: value.get("webhook_id").as_id(),
+            raw: value.clone(),
+        })
+    }
+
+    /// Whether a bot or a webhook wrote it. Most bots ignore those, so that two bots can't answer each other forever.
+    pub fn is_from_bot(&self) -> bool {
+        let is_bot = match &self.author {
+            Some(author) => author.is_bot,
+            None => false,
+        };
+        is_bot || self.webhook_id.is_some()
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct Reaction {
+    pub user_id: u64,
+    pub channel_id: u64,
+    pub message_id: u64,
+    pub guild_id: Option<u64>,
+    pub emoji: Emoji,
+}
+
+impl Reaction {
+    pub fn from_json(value: &Value) -> Option<Reaction> {
+        Some(Reaction {
+            user_id: value.get("user_id").as_id()?,
+            channel_id: value.get("channel_id").as_id()?,
+            message_id: value.get("message_id").as_id()?,
+            guild_id: value.get("guild_id").as_id(),
+            emoji: Emoji::from_json(value.get("emoji"))?,
+        })
+    }
+}

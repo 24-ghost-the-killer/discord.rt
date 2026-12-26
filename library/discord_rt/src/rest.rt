@@ -1,0 +1,257 @@
+use crate::multipart::form;
+use crate::random::{random, random_thousandths};
+use crate::route::route_of;
+use crate::tunnel::connect;
+use crate::{Error, Token, Tunnel};
+use http::{Request, Response, read_response};
+use json::Value;
+use rate_limit::{Limiter, Report};
+use std::io::Write;
+use std::net::TcpStream;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub(crate) const HOST: &str = "discord.com";
+pub(crate) const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 0.1.0)";
+/// How often one request is tried.
+const TRIES: u32 = 4;
+/// A server may close a connection that rests for longer, just as a request goes out on it.
+const REST: Duration = Duration::from_secs(5);
+/// The longest wait for a rate limit, in milliseconds. After that, the caller gets an error.
+const PATIENCE: u64 = 60000;
+/// How many connections stay open for the next requests.
+const SPARE: usize = 4;
+
+/// Discord's HTTP API. It keeps to the rate limits by itself, so a call may take a while.
+///
+/// Clones share their limits and connections, so any thread can have one.
+#[derive(Clone, Drop)]
+pub struct Rest {
+    shared: Arc<Shared>,
+}
+
+#[derive(Drop)]
+struct Shared {
+    token: Token,
+    tunnel: Tunnel,
+    started: Instant,
+    state: Mutex<State>,
+}
+
+#[derive(Drop)]
+struct State {
+    limiter: Limiter,
+    spare: Vec<(TcpStream, Instant)>,
+    /// Discord refused the token. Going on would get the bot's address banned.
+    is_unauthorized: bool,
+}
+
+impl Rest {
+    /// The API for this bot. A `Client` makes one by itself.
+    pub fn new(token: Token, tunnel: Tunnel) -> Result<Rest, Error> {
+        tunnel.check()?;
+        let state = State { limiter: Limiter::new(), spare: Vec::new(), is_unauthorized: false };
+        let shared = Shared { token, tunnel, started: Instant::now(), state: Mutex::new(state) };
+        Ok(Rest { shared: Arc::new(shared) })
+    }
+
+    /// Calls any endpoint, for those that have no function here. The path starts after `/api/v10`.
+    ///
+    /// ```rattle
+    /// let invites = rest.call("GET", "/channels/42/invites", None)?;
+    /// ```
+    pub fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, Error> {
+        self.call_with_files(method, path, body, &[])
+    }
+
+    pub(crate) fn call_with_files(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<Value, Error> {
+        let mut full = "/api/v10".to_string();
+        full.push_str(path);
+        let mut authorization = "Bot ".to_string();
+        authorization.push_str(self.shared.token.secret());
+        let mut request = Request::new(method, full.as_str(), HOST)
+            .header("User-Agent", AGENT)
+            .header("Authorization", authorization.as_str());
+        if let Some(body) = &body {
+            if files.is_empty() {
+                request = request.body("application/json", body.to_json().into_bytes());
+            } else {
+                let boundary = boundary()?;
+                let kind = format!("multipart/form-data; boundary={boundary}");
+                request = request.body(kind.as_str(), form(boundary.as_str(), body, files));
+            }
+        }
+        let bytes = request.to_bytes()?;
+        self.send(method, route_of(method, path).as_str(), bytes.as_slice())
+    }
+
+    fn send(&self, method: &str, route: &str, bytes: &[u8]) -> Result<Value, Error> {
+        // A message that is sent twice shows twice, so that isn't tried again unless Discord surely didn't take it.
+        let is_repeatable = method != "POST";
+        let mut tries = 0u32;
+        loop {
+            tries = tries.saturating_add(1);
+            let is_last = tries >= TRIES;
+            self.wait_for_turn(route)?;
+            let response = match self.exchange(bytes) {
+                Ok(response) => response,
+                Err(error) => {
+                    if is_last || !is_repeatable {
+                        return Err(error);
+                    }
+                    pause(tries);
+                    continue;
+                }
+            };
+            let body = read_body(&response);
+            self.learn(route, &response, &body);
+            match response.status {
+                200..=299 => return Ok(body),
+                401 => {
+                    self.shared.state.lock().is_unauthorized = true;
+                    return Err(Error::Unauthorized);
+                }
+                // The limiter knows now how long to wait.
+                429 if !is_last => {}
+                500 | 502 | 503 | 504 if !is_last && is_repeatable => pause(tries),
+                status => {
+                    let message = body.get("message").as_text().unwrap_or("it gave no reason").to_string();
+                    return Err(Error::Discord { status, code: body.get("code").as_u64().unwrap_or(0), message });
+                }
+            }
+        }
+    }
+
+    fn now(&self) -> u64 {
+        self.shared.started.elapsed().as_millis() as u64
+    }
+
+    fn wait_for_turn(&self, route: &str) -> Result<(), Error> {
+        let start = self.now();
+        loop {
+            let now = self.now();
+            let turn = {
+                let mut state = self.shared.state.lock();
+                if state.is_unauthorized {
+                    return Err(Error::Unauthorized);
+                }
+                state.limiter.take(route, now)
+            };
+            let Err(wait) = turn else { return Ok(()) };
+            if now.saturating_sub(start).saturating_add(wait) > PATIENCE {
+                return Err(Error::RateLimited(wait));
+            }
+            thread::sleep(Duration::from_millis(wait));
+        }
+    }
+
+    fn exchange(&self, bytes: &[u8]) -> Result<Response, Error> {
+        let mut stream = match self.spare() {
+            Some(stream) => stream,
+            None => connect(self.shared.tunnel.rest, Duration::from_secs(30))?,
+        };
+        if let Err(error) = stream.write_all(bytes) {
+            return Err(Error::Connection(error.to_string()));
+        }
+        let response = read_response(&mut stream)?;
+        if response.keeps_open {
+            let mut state = self.shared.state.lock();
+            if state.spare.len() < SPARE {
+                state.spare.push((stream, Instant::now()));
+            }
+        }
+        Ok(response)
+    }
+
+    fn spare(&self) -> Option<TcpStream> {
+        let mut state = self.shared.state.lock();
+        while let Some((stream, since)) = state.spare.pop() {
+            if since.elapsed() < REST {
+                return Some(stream);
+            }
+        }
+        None
+    }
+
+    fn learn(&self, route: &str, response: &Response, body: &Value) {
+        let is_refused = response.status == 429;
+        let mut reset_after = match response.header("X-RateLimit-Reset-After") {
+            Some(text) => millis(text),
+            None => None,
+        };
+        if is_refused {
+            let told = match body.get("retry_after") {
+                Value::Number(text) => millis(text.as_str()),
+                _ => None,
+            };
+            let header = match response.header("Retry-After") {
+                Some(text) => millis(text),
+                None => None,
+            };
+            reset_after = told.or(header).or(reset_after);
+        }
+        let remaining = match response.header("X-RateLimit-Remaining") {
+            Some(text) => text.parse::<u32>().ok(),
+            None => None,
+        };
+        let bucket = match response.header("X-RateLimit-Bucket") {
+            Some(text) => Some(text.to_string()),
+            None => None,
+        };
+        let is_global = response.header("X-RateLimit-Global").is_some() || body.get("global").as_bool() == Some(true);
+        let report = Report { bucket, remaining, reset_after, is_refused, is_global };
+        let now = self.now();
+        self.shared.state.lock().limiter.update(route, report, now);
+    }
+}
+
+/// Reads seconds such as `0.35`, and rounds up to milliseconds. It uses no floats, so no text can make trouble.
+pub(crate) fn millis(text: &str) -> Option<u64> {
+    let (whole, part) = match text.split_once('.') {
+        Some((whole, part)) => (whole, part),
+        None => (text, ""),
+    };
+    let seconds = whole.parse::<u64>().ok()?;
+    let mut thousandths = 0u64;
+    let mut place = 100u64;
+    for digit in part.chars() {
+        let digit = digit.to_digit(10)? as u64;
+        thousandths = thousandths.saturating_add(digit.saturating_mul(place));
+        place = place / 10;
+    }
+    let extra = if part.len() > 3 { 1 } else { 0 };
+    Some(seconds.saturating_mul(1000).saturating_add(thousandths).saturating_add(extra))
+}
+
+fn read_body(response: &Response) -> Value {
+    match std::str::from_utf8(response.body.as_slice()) {
+        Ok(text) => json::parse(text).unwrap_or(Value::Null),
+        Err(_) => Value::Null,
+    }
+}
+
+/// Waits about half a second, then one, then two.
+fn pause(tries: u32) {
+    let base = match tries {
+        1 => 500,
+        2 => 1000,
+        _ => 2000,
+    };
+    thread::sleep(Duration::from_millis(random_thousandths().saturating_add(base)));
+}
+
+fn boundary() -> Result<String, Error> {
+    let bytes = random::<16>()?;
+    let mut out = "discord-rt-".to_string();
+    for byte in bytes.iter() {
+        out.push_str(byte.to_string().as_str());
+    }
+    Ok(out)
+}

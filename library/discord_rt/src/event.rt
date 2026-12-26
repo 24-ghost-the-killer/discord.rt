@@ -1,0 +1,68 @@
+use crate::interact::Interaction;
+use crate::model::{Channel, Guild, Member, Message, Reaction, User};
+use json::Value;
+
+/// Something that happened on Discord.
+#[derive(Clone, Debug, Drop)]
+pub enum Event {
+    /// The bot is online, as this user. It comes again with each new session.
+    Ready(User),
+    Message(Message),
+    MessageEdited(Message),
+    MessageDeleted { id: u64, channel_id: u64, guild_id: Option<u64> },
+    ReactionAdded(Reaction),
+    ReactionRemoved(Reaction),
+    /// A command, a button, a menu or a form. It has to be answered within 3 seconds.
+    Interaction(Interaction),
+    /// The bot is in this server. These come after `Ready`, and when the bot joins one.
+    Guild(Guild),
+    GuildChanged(Guild),
+    /// The bot left the server, or the server is down for now.
+    GuildGone { id: u64, is_outage: bool },
+    ChannelCreated(Channel),
+    ChannelChanged(Channel),
+    ChannelDeleted(Channel),
+    MemberJoined { guild_id: u64, member: Member },
+    MemberLeft { guild_id: u64, user: User },
+    /// Any other event, or one with a field missing, with Discord's own name and data.
+    Other { name: String, data: Value },
+}
+
+impl Event {
+    pub(crate) fn from_json(name: &str, data: &Value) -> Event {
+        match known(name, data) {
+            Some(event) => event,
+            None => Event::Other { name: name.to_string(), data: data.clone() },
+        }
+    }
+}
+
+fn known(name: &str, data: &Value) -> Option<Event> {
+    let guild_id = data.get("guild_id").as_id();
+    let event = match name {
+        "READY" => Event::Ready(User::from_json(data.get("user"))?),
+        "MESSAGE_CREATE" => Event::Message(Message::from_json(data)?),
+        "MESSAGE_UPDATE" => Event::MessageEdited(Message::from_json(data)?),
+        "MESSAGE_DELETE" => Event::MessageDeleted {
+            id: data.get("id").as_id()?,
+            channel_id: data.get("channel_id").as_id()?,
+            guild_id,
+        },
+        "MESSAGE_REACTION_ADD" => Event::ReactionAdded(Reaction::from_json(data)?),
+        "MESSAGE_REACTION_REMOVE" => Event::ReactionRemoved(Reaction::from_json(data)?),
+        "INTERACTION_CREATE" => Event::Interaction(Interaction::from_json(data)?),
+        "GUILD_CREATE" => Event::Guild(Guild::from_json(data)?),
+        "GUILD_UPDATE" => Event::GuildChanged(Guild::from_json(data)?),
+        "GUILD_DELETE" => Event::GuildGone {
+            id: data.get("id").as_id()?,
+            is_outage: data.get("unavailable").as_bool() == Some(true),
+        },
+        "CHANNEL_CREATE" => Event::ChannelCreated(Channel::from_json(data)?),
+        "CHANNEL_UPDATE" => Event::ChannelChanged(Channel::from_json(data)?),
+        "CHANNEL_DELETE" => Event::ChannelDeleted(Channel::from_json(data)?),
+        "GUILD_MEMBER_ADD" => Event::MemberJoined { guild_id: guild_id?, member: Member::from_json(data)? },
+        "GUILD_MEMBER_REMOVE" => Event::MemberLeft { guild_id: guild_id?, user: User::from_json(data.get("user"))? },
+        _ => return None,
+    };
+    Some(event)
+}

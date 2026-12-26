@@ -1,0 +1,354 @@
+//! The connection to the gateway over time: it greets, sends heartbeats, and comes back when it is lost.
+//!
+//! The crate `gateway` decides which step may follow which. This does what the step asks for.
+
+use crate::random::random_thousandths;
+use crate::socket::{Incoming, Socket};
+use crate::{Error, Rest, Token, Tunnel};
+use gateway::{AfterClose, Event as Step, Phase, after_close, step, wait_before_retry};
+use json::Value;
+use std::time::{Duration, Instant};
+
+/// Discord allows one Identify in 5 seconds.
+const IDENTIFY_EVERY: Duration = Duration::from_secs(5);
+/// How long Discord may take to say Hello, and then to accept the bot.
+const GREETING: Duration = Duration::from_secs(30);
+/// How many times in a row a session may fail to resume before it is given up.
+const MAX_RESUMES: u32 = 3;
+
+#[derive(Drop)]
+pub(crate) struct Session {
+    token: Token,
+    tunnel: Tunnel,
+    rest: Rest,
+    intents: u64,
+
+    phase: Phase,
+    socket: Option<Socket>,
+    /// The session's id, once Discord gave one, and the number of the last event.
+    id: Option<String>,
+    sequence: Option<u64>,
+
+    heartbeat: Duration,
+    next_heartbeat: Option<Instant>,
+    is_acknowledged: bool,
+    /// When Hello, or then READY or RESUMED, has to be here.
+    greet_by: Option<Instant>,
+    dial_at: Instant,
+    last_identify: Option<Instant>,
+    /// How many connections in a row didn't get online.
+    failures: u32,
+}
+
+impl Session {
+    pub(crate) fn new(token: Token, tunnel: Tunnel, rest: Rest, intents: u64) -> Session {
+        Session {
+            token,
+            tunnel,
+            rest,
+            intents,
+            phase: Phase::Offline,
+            socket: None,
+            id: None,
+            sequence: None,
+            heartbeat: Duration::from_secs(40),
+            next_heartbeat: None,
+            is_acknowledged: true,
+            greet_by: None,
+            dial_at: Instant::now(),
+            last_identify: None,
+            failures: 0,
+        }
+    }
+
+    /// Waits up to a second for the next event, and gives its name and data. An error is final.
+    pub(crate) fn next(&mut self) -> Result<Option<(String, Value)>, Error> {
+        let now = Instant::now();
+        self.keep_time(now)?;
+        let wait = self.time_to_wait(Instant::now());
+        let incoming = match &mut self.socket {
+            Some(socket) => socket.receive(wait),
+            None => {
+                std::thread::sleep(wait);
+                return Ok(None);
+            }
+        };
+        match incoming {
+            Incoming::Nothing => Ok(None),
+            Incoming::Payload(payload) => Ok(self.take_payload(&payload)),
+            Incoming::Closed(code) => {
+                self.take_close(code)?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Says goodbye, so that the bot shows as offline at once.
+    pub(crate) fn stop(&mut self) {
+        self.advance(Step::Fatal);
+        if let Some(socket) = &mut self.socket {
+            socket.close(1000);
+        }
+        self.socket = None;
+    }
+
+    /// Goes on to the next phase, or gives `false` if this can't happen now.
+    fn advance(&mut self, event: Step) -> bool {
+        match step(self.phase, event) {
+            Some(next) => {
+                self.phase = next;
+                true
+            }
+            None => false,
+        }
+    }
+
+    // ---- Connecting
+
+    fn dial(&mut self, now: Instant) -> Result<(), Error> {
+        if self.id.is_none() {
+            if let Some(last) = self.last_identify {
+                let next = last + IDENTIFY_EVERY;
+                if next > now {
+                    self.dial_at = next;
+                    return Ok(());
+                }
+            }
+            if !self.may_start()? {
+                return Ok(());
+            }
+        }
+        if !self.advance(Step::Dial) {
+            return Ok(());
+        }
+        match Socket::open(&self.tunnel) {
+            Ok(socket) => {
+                self.socket = Some(socket);
+                self.advance(Step::Opened);
+                self.greet_by = Some(Instant::now() + GREETING);
+            }
+            Err(error) => {
+                eprintln!("discord.rt: {error}");
+                self.lose();
+            }
+        }
+        Ok(())
+    }
+
+    /// Asks Discord whether the bot may start another session today. Too many get its token reset.
+    fn may_start(&mut self) -> Result<bool, Error> {
+        match self.rest.call("GET", "/gateway/bot", None) {
+            Ok(answer) => {
+                let limit = answer.get("session_start_limit");
+                if limit.get("remaining").as_u64() != Some(0) {
+                    return Ok(true);
+                }
+                let wait = limit.get("reset_after").as_u64().unwrap_or(3600000).min(86400000);
+                eprintln!("discord.rt: the bot started too often, and may start again in {} s", wait / 1000);
+                self.dial_at = Instant::now() + Duration::from_millis(wait);
+                Ok(false)
+            }
+            Err(Error::Unauthorized) => Err(Error::Unauthorized),
+            Err(error) => {
+                eprintln!("discord.rt: {error}");
+                self.dial_later();
+                Ok(false)
+            }
+        }
+    }
+
+    fn dial_later(&mut self) {
+        let wait = wait_before_retry(self.failures).saturating_add(random_thousandths());
+        self.failures = self.failures.saturating_add(1);
+        self.dial_at = Instant::now() + Duration::from_millis(wait);
+    }
+
+    // ---- What Discord sends
+
+    fn take_payload(&mut self, payload: &Value) -> Option<(String, Value)> {
+        let data = payload.get("d");
+        match payload.get("op").as_u64() {
+            Some(0) => {
+                if let Some(sequence) = payload.get("s").as_u64() {
+                    self.sequence = Some(sequence);
+                }
+                let name = payload.get("t").as_text()?;
+                self.take_event(name, data);
+                return Some((name.to_string(), data.clone()));
+            }
+            Some(1) => self.send_heartbeat(),
+            Some(7) => self.abandon("Discord asked for a new connection"),
+            Some(9) => {
+                if data.as_bool() != Some(true) {
+                    self.forget();
+                }
+                self.abandon("Discord ended the session");
+            }
+            Some(10) => self.take_hello(data),
+            Some(11) => self.is_acknowledged = true,
+            _ => {}
+        }
+        None
+    }
+
+    fn take_event(&mut self, name: &str, data: &Value) {
+        if name == "READY" {
+            self.id = match data.get("session_id").as_text() {
+                Some(id) => Some(id.to_string()),
+                None => None,
+            };
+        } else if name != "RESUMED" {
+            return;
+        }
+        if self.advance(Step::Accepted) {
+            self.failures = 0;
+            self.greet_by = None;
+        }
+    }
+
+    fn take_hello(&mut self, data: &Value) {
+        let known = match (&self.id, self.sequence) {
+            (Some(id), Some(sequence)) => Some((id.clone(), sequence)),
+            _ => None,
+        };
+        if !self.advance(if known.is_some() { Step::HelloAgain } else { Step::HelloFresh }) {
+            return;
+        }
+        let now = Instant::now();
+        self.greet_by = Some(now + GREETING);
+        // A wrong number can cause neither a busy loop nor an endless wait.
+        let interval = data.get("heartbeat_interval").as_u64().unwrap_or(40000).clamp(100, 600000);
+        self.heartbeat = Duration::from_millis(interval);
+        self.is_acknowledged = true;
+        // Discord wants the first one after a random part of the interval.
+        self.next_heartbeat = Some(now + Duration::from_millis(interval.saturating_mul(random_thousandths()) / 1000));
+
+        let token = Value::from_text(self.token.secret());
+        let payload = match known {
+            Some((id, sequence)) => Value::object().with("op", Value::from_u64(6)).with(
+                "d",
+                Value::object()
+                    .with("token", token)
+                    .with("session_id", Value::Text(id))
+                    .with("seq", Value::from_u64(sequence)),
+            ),
+            None => {
+                self.last_identify = Some(now);
+                let properties = Value::object()
+                    .with("os", Value::from_text("linux"))
+                    .with("browser", Value::from_text("discord.rt"))
+                    .with("device", Value::from_text("discord.rt"));
+                Value::object().with("op", Value::from_u64(2)).with(
+                    "d",
+                    Value::object()
+                        .with("token", token)
+                        .with("intents", Value::from_u64(self.intents))
+                        .with("properties", properties),
+                )
+            }
+        };
+        self.send(&payload);
+    }
+
+    fn send(&mut self, payload: &Value) {
+        let result = match &mut self.socket {
+            Some(socket) => socket.send(payload),
+            None => return,
+        };
+        if let Err(error) = result {
+            eprintln!("discord.rt: {error}");
+            self.lose();
+        }
+    }
+
+    fn send_heartbeat(&mut self) {
+        let sequence = match self.sequence {
+            Some(sequence) => Value::from_u64(sequence),
+            None => Value::Null,
+        };
+        self.send(&Value::object().with("op", Value::from_u64(1)).with("d", sequence));
+    }
+
+    // ---- Losing the connection
+
+    fn forget(&mut self) {
+        self.id = None;
+        self.sequence = None;
+    }
+
+    /// Leaves this connection for a new one. This code keeps the session alive.
+    fn abandon(&mut self, reason: &str) {
+        if self.advance(Step::Abandon) {
+            eprintln!("discord.rt: {reason}");
+            if let Some(socket) = &mut self.socket {
+                socket.close(4000);
+            }
+            self.lose();
+        }
+    }
+
+    fn take_close(&mut self, code: Option<u16>) -> Result<(), Error> {
+        match after_close(code) {
+            AfterClose::Resume => {}
+            AfterClose::StartOver => self.forget(),
+            AfterClose::Stop(reason) => {
+                self.stop();
+                return Err(if code == Some(4004) { Error::Unauthorized } else { Error::Refused(reason.to_string()) });
+            }
+        }
+        self.lose();
+        Ok(())
+    }
+
+    fn lose(&mut self) {
+        if self.advance(Step::Lost) {
+            self.socket = None;
+            self.next_heartbeat = None;
+            self.greet_by = None;
+            self.dial_later();
+            if self.failures > MAX_RESUMES {
+                self.forget();
+            }
+        }
+    }
+
+    // ---- Time
+
+    fn keep_time(&mut self, now: Instant) -> Result<(), Error> {
+        if self.phase == Phase::Offline && self.dial_at <= now {
+            return self.dial(now);
+        }
+        if is_due(self.greet_by, now) {
+            self.abandon("Discord took too long to greet the bot");
+        }
+        if is_due(self.next_heartbeat, now) {
+            if self.is_acknowledged {
+                self.is_acknowledged = false;
+                self.next_heartbeat = Some(now + self.heartbeat);
+                self.send_heartbeat();
+            } else {
+                self.abandon("Discord stopped answering");
+            }
+        }
+        Ok(())
+    }
+
+    /// Up to a second, so that a `Stopper` works soon.
+    fn time_to_wait(&self, now: Instant) -> Duration {
+        let mut wait = Duration::from_secs(1);
+        let dial_at = if self.phase == Phase::Offline { Some(self.dial_at) } else { None };
+        for timer in [dial_at, self.greet_by, self.next_heartbeat] {
+            if let Some(at) = timer {
+                wait = wait.min(at.saturating_duration_since(now));
+            }
+        }
+        wait
+    }
+}
+
+fn is_due(timer: Option<Instant>, now: Instant) -> bool {
+    match timer {
+        Some(at) => at <= now,
+        None => false,
+    }
+}

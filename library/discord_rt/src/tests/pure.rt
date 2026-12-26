@@ -1,0 +1,91 @@
+//! What needs no connection.
+
+use crate::interact::{Interaction, InteractionKind};
+use crate::rest::millis;
+use crate::route::{encode, route_of};
+use crate::{
+    Button, ButtonStyle, Component, Embed, Error, Event, Modal, NewMessage, Reply, Rest, Select, TextInput, Token, Tunnel,
+};
+use std::net::{IpAddr, SocketAddr};
+
+#[test]
+fn hides_the_token() {
+    let token = Token::new(" secret-text\n").unwrap();
+    assert!(token.secret() == "secret-text" && format!("{token:?}").as_str() == "Token(hidden)");
+    assert!(Token::new("").is_err() && Token::new("a b").is_err() && Token::new("a\r\nX: y").is_err());
+}
+
+#[test]
+fn refuses_a_tunnel_elsewhere() {
+    let mut tunnel = Tunnel::new();
+    tunnel.rest = SocketAddr::new(IpAddr::from([10u8, 0, 0, 1]), 4430);
+    assert!(matches!(Rest::new(Token::new("x").unwrap(), tunnel), Err(Error::TunnelNotLocal)));
+}
+
+#[test]
+fn names_routes() {
+    assert!(route_of("GET", "/channels/12/messages/34").as_str() == "GET /major/messages/id 12");
+    assert!(route_of("GET", "/channels/12/messages?limit=5").as_str() == "GET /major/messages 12");
+    assert!(route_of("PUT", "/channels/1/messages/2/reactions/%F0/@me").as_str() == "PUT /major/messages/id/reactions 1");
+    assert!(route_of("POST", "/webhooks/1/tok").as_str() == "POST /major/token 1/tok");
+    // Tokens of interactions are all different, so they can't be a part of the name.
+    assert!(route_of("POST", "/interactions/1/tok/callback") == route_of("POST", "/interactions/2/other/callback"));
+    assert!(encode("a:1/\u{e9}").as_str() == "a%3A1%2F%C3%A9");
+}
+
+#[test]
+fn reads_waits() {
+    assert!(millis("1") == Some(1000) && millis("0.35") == Some(350) && millis("2.0001") == Some(2001));
+    assert!(millis("") == None && millis("-1") == None && millis("1.x") == None && millis("1e9") == None);
+}
+
+#[test]
+fn builds_messages() {
+    let embed = Embed::new().title("T").field("a", "1", true).field("b", "2", false);
+    let row = vec![Component::Button(Button::new(ButtonStyle::Danger, "go", "Go"))];
+    let menu = vec![Component::Select(Select::texts("pick").option("x", "X"))];
+    let value = NewMessage::text("hi").embed(embed).row(row).row(menu).allow_user(4).hidden().to_value();
+    assert!(value.get("embeds").items().first().unwrap().get("fields").items().len() == 2);
+    let rows = value.get("components").items();
+    let button = rows.get(0).unwrap().get("components").items().first().unwrap();
+    assert!(button.get("custom_id").as_text() == Some("go") && button.get("style").as_u64() == Some(4));
+    let menu = rows.get(1).unwrap().get("components").items().first().unwrap();
+    assert!(menu.get("options").items().len() == 1 && value.get("flags").as_u64() == Some(64));
+    assert!(value.get("allowed_mentions").get("users").items().first().unwrap().as_id() == Some(4));
+    assert!(value.get("allowed_mentions").get("parse").items().is_empty());
+
+    let form = Reply::Modal(Modal::new("f", "Form").input(TextInput::line("name", "Name"))).to_value();
+    assert!(form.get("type").as_u64() == Some(9) && form.get("data").get("custom_id").as_text() == Some("f"));
+}
+
+fn interaction(text: &str) -> Interaction {
+    let value = json::parse(text).unwrap();
+    match Event::from_json("INTERACTION_CREATE", &value) {
+        Event::Interaction(it) => it,
+        _ => panic!(),
+    }
+}
+
+#[test]
+fn reads_interactions() {
+    let it = interaction(
+        "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"t\",\"guild_id\":\"3\",\"member\":{\"user\":{\"id\":\"4\",\"username\":\"u\"},\"roles\":[\"8\"],\"permissions\":\"32\"},\"data\":{\"name\":\"set\",\"options\":[{\"type\":1,\"name\":\"size\",\"options\":[{\"type\":4,\"name\":\"n\",\"value\":7}]}]}}",
+    );
+    assert!(it.kind == InteractionKind::Command && it.name.as_str() == "set" && it.user.id == 4);
+    assert!(it.subcommand().as_deref() == Some("size") && it.option("n").as_u64() == Some(7) && it.option("m").is_null());
+    assert!(it.member.unwrap().permissions == Some(32));
+
+    let it = interaction(
+        "{\"id\":\"1\",\"application_id\":\"2\",\"type\":5,\"token\":\"t\",\"user\":{\"id\":\"4\"},\"data\":{\"custom_id\":\"f\",\"components\":[{\"type\":1,\"components\":[{\"custom_id\":\"name\",\"value\":\"Ann\"}]}]}}",
+    );
+    assert!(it.kind == InteractionKind::Modal && it.input("name") == Some("Ann") && it.input("x").is_none());
+}
+
+#[test]
+fn passes_unknown_events_on() {
+    let data = json::parse("{\"a\":1}").unwrap();
+    let Event::Other { name, data } = Event::from_json("NEW_THING", &data) else { panic!() };
+    assert!(name.as_str() == "NEW_THING" && data.get("a").as_u64() == Some(1));
+    // One that lacks a field is no reason to stop either.
+    assert!(matches!(Event::from_json("MESSAGE_CREATE", &data), Event::Other { .. }));
+}

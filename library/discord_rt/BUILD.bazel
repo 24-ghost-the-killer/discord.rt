@@ -1,11 +1,23 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "discord_rt",
+    # Only its small parts have contracts so far, so nothing here is proved yet.
+    proved = False,
     visibility = ["//visibility:public"],
     deps = [
         "//library/gateway",
+        "//library/http",
         "//library/json",
+        "//library/rate_limit",
+        "//library/websocket",
         "@rattle//library/std",
     ],
+)
+
+rattle_test(
+    name = "discord_rt_test",
+    size = "small",
+    crate = ":discord_rt",
+    proved = False,
 )

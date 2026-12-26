@@ -1,0 +1,34 @@
+use crate::Error;
+use std::fmt::{self, Debug, Formatter};
+
+/// The bot's token. It can't be printed: `{:?}` hides it, and there is no other way to get at its text.
+#[derive(Clone, Drop)]
+pub struct Token(String);
+
+impl Token {
+    /// Reads `DISCORD_TOKEN`.
+    pub fn from_env() -> Result<Token, Error> {
+        match std::env::var("DISCORD_TOKEN") {
+            Ok(text) => Token::new(text.as_str()),
+            Err(_) => Err(Error::NoToken),
+        }
+    }
+
+    /// Takes a token from elsewhere, such as a file of secrets. Never write one in code.
+    pub fn new(text: &str) -> Result<Token, Error> {
+        let text = text.trim();
+        let is_token = !text.is_empty() && text.as_bytes().iter().all(|it| *it > b' ' && *it < 0x7f);
+        if is_token { Ok(Token(text.to_string())) } else { Err(Error::NoToken) }
+    }
+
+    /// The text itself, for the two places that send it to Discord.
+    pub(crate) fn secret(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Debug for Token {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("Token(hidden)")
+    }
+}

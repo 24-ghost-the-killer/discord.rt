@@ -1,0 +1,211 @@
+//! One function for each endpoint that bots use most. `Rest::call` reaches the others.
+
+use crate::build::NewMessage;
+use crate::interact::{Command, Interaction, Reply};
+use crate::model::{Channel, Emoji, Guild, Member, Message, Role, User};
+use crate::route::encode;
+use crate::{Error, Rest};
+use json::Value;
+
+fn read<T>(value: Value, model: fn(&Value) -> Option<T>) -> Result<T, Error> {
+    match model(&value) {
+        Some(it) => Ok(it),
+        None => Err(Error::BadAnswer("a field is missing".to_string())),
+    }
+}
+
+fn read_all<T: Drop>(value: Value, model: fn(&Value) -> Option<T>) -> Vec<T> {
+    let mut all = Vec::new();
+    for item in value.items().iter() {
+        if let Some(item) = model(item) {
+            all.push(item);
+        }
+    }
+    all
+}
+
+fn done(result: Result<Value, Error>) -> Result<(), Error> {
+    match result {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// An emoji as a part of a path.
+fn emoji_part(emoji: &Emoji) -> String {
+    match emoji.id {
+        Some(id) => encode(format!("{}:{id}", emoji.name.as_str()).as_str()),
+        None => encode(emoji.name.as_str()),
+    }
+}
+
+impl Rest {
+    // ---- Messages
+
+    pub fn send_message(&self, channel_id: u64, message: &NewMessage) -> Result<Message, Error> {
+        let path = format!("/channels/{channel_id}/messages");
+        read(self.call_with_files("POST", path.as_str(), Some(message.to_value()), message.files())?, Message::from_json)
+    }
+
+    /// Answers a message, in its channel.
+    pub fn reply(&self, to: &Message, message: &NewMessage) -> Result<Message, Error> {
+        self.send_message(to.channel_id, &message.clone().reply_to(to.id))
+    }
+
+    pub fn message(&self, channel_id: u64, id: u64) -> Result<Message, Error> {
+        read(self.call("GET", format!("/channels/{channel_id}/messages/{id}").as_str(), None)?, Message::from_json)
+    }
+
+    /// The newest messages, the newest first. Discord gives up to 100 at once.
+    pub fn messages(&self, channel_id: u64, count: u32) -> Result<Vec<Message>, Error> {
+        let path = format!("/channels/{channel_id}/messages?limit={}", count.clamp(1, 100));
+        Ok(read_all(self.call("GET", path.as_str(), None)?, Message::from_json))
+    }
+
+    /// Changes a message of the bot. What the new one leaves out stays as it is.
+    pub fn edit_message(&self, channel_id: u64, id: u64, message: &NewMessage) -> Result<Message, Error> {
+        let path = format!("/channels/{channel_id}/messages/{id}");
+        read(self.call_with_files("PATCH", path.as_str(), Some(message.to_value()), message.files())?, Message::from_json)
+    }
+
+    pub fn delete_message(&self, channel_id: u64, id: u64) -> Result<(), Error> {
+        done(self.call("DELETE", format!("/channels/{channel_id}/messages/{id}").as_str(), None))
+    }
+
+    /// Deletes 2 to 100 messages at once. None may be older than two weeks.
+    pub fn delete_messages(&self, channel_id: u64, ids: &[u64]) -> Result<(), Error> {
+        if ids.len() < 2 || ids.len() > 100 {
+            return Err(Error::Invalid("only 2 to 100 messages can be deleted at once"));
+        }
+        let mut all = Vec::new();
+        for id in ids.iter() {
+            all.push(Value::from_id(*id));
+        }
+        let body = Value::object().with("messages", Value::Array(all));
+        done(self.call("POST", format!("/channels/{channel_id}/messages/bulk-delete").as_str(), Some(body)))
+    }
+
+    /// Shows that the bot is typing, for 10 seconds or until its next message.
+    pub fn show_typing(&self, channel_id: u64) -> Result<(), Error> {
+        done(self.call("POST", format!("/channels/{channel_id}/typing").as_str(), None))
+    }
+
+    // ---- Reactions
+
+    pub fn react(&self, channel_id: u64, message_id: u64, emoji: &Emoji) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}/@me", emoji_part(emoji));
+        done(self.call("PUT", path.as_str(), None))
+    }
+
+    /// Takes the bot's own reaction back.
+    pub fn unreact(&self, channel_id: u64, message_id: u64, emoji: &Emoji) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}/@me", emoji_part(emoji));
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    pub fn clear_reactions(&self, channel_id: u64, message_id: u64) -> Result<(), Error> {
+        done(self.call("DELETE", format!("/channels/{channel_id}/messages/{message_id}/reactions").as_str(), None))
+    }
+
+    // ---- Channels, servers and users
+
+    pub fn channel(&self, id: u64) -> Result<Channel, Error> {
+        read(self.call("GET", format!("/channels/{id}").as_str(), None)?, Channel::from_json)
+    }
+
+    pub fn guild(&self, id: u64) -> Result<Guild, Error> {
+        read(self.call("GET", format!("/guilds/{id}").as_str(), None)?, Guild::from_json)
+    }
+
+    pub fn guild_channels(&self, guild_id: u64) -> Result<Vec<Channel>, Error> {
+        Ok(read_all(self.call("GET", format!("/guilds/{guild_id}/channels").as_str(), None)?, Channel::from_json))
+    }
+
+    pub fn guild_roles(&self, guild_id: u64) -> Result<Vec<Role>, Error> {
+        Ok(read_all(self.call("GET", format!("/guilds/{guild_id}/roles").as_str(), None)?, Role::from_json))
+    }
+
+    pub fn member(&self, guild_id: u64, user_id: u64) -> Result<Member, Error> {
+        read(self.call("GET", format!("/guilds/{guild_id}/members/{user_id}").as_str(), None)?, Member::from_json)
+    }
+
+    pub fn add_role(&self, guild_id: u64, user_id: u64, role_id: u64) -> Result<(), Error> {
+        done(self.call("PUT", format!("/guilds/{guild_id}/members/{user_id}/roles/{role_id}").as_str(), None))
+    }
+
+    pub fn remove_role(&self, guild_id: u64, user_id: u64, role_id: u64) -> Result<(), Error> {
+        done(self.call("DELETE", format!("/guilds/{guild_id}/members/{user_id}/roles/{role_id}").as_str(), None))
+    }
+
+    /// Removes a member, who can join again.
+    pub fn kick(&self, guild_id: u64, user_id: u64) -> Result<(), Error> {
+        done(self.call("DELETE", format!("/guilds/{guild_id}/members/{user_id}").as_str(), None))
+    }
+
+    /// Bans a user, and deletes their messages of the last `delete_seconds`, up to a week.
+    pub fn ban(&self, guild_id: u64, user_id: u64, delete_seconds: u32) -> Result<(), Error> {
+        let body = Value::object().with("delete_message_seconds", Value::from_u64(delete_seconds.min(604800) as u64));
+        done(self.call("PUT", format!("/guilds/{guild_id}/bans/{user_id}").as_str(), Some(body)))
+    }
+
+    pub fn unban(&self, guild_id: u64, user_id: u64) -> Result<(), Error> {
+        done(self.call("DELETE", format!("/guilds/{guild_id}/bans/{user_id}").as_str(), None))
+    }
+
+    /// The bot's own user.
+    pub fn me(&self) -> Result<User, Error> {
+        read(self.call("GET", "/users/@me", None)?, User::from_json)
+    }
+
+    pub fn user(&self, id: u64) -> Result<User, Error> {
+        read(self.call("GET", format!("/users/{id}").as_str(), None)?, User::from_json)
+    }
+
+    /// Opens the channel for direct messages with a user, or finds it.
+    pub fn direct_channel(&self, user_id: u64) -> Result<Channel, Error> {
+        let body = Value::object().with("recipient_id", Value::from_id(user_id));
+        read(self.call("POST", "/users/@me/channels", Some(body))?, Channel::from_json)
+    }
+
+    // ---- Commands and interactions
+
+    /// Replaces all of the bot's commands, in one server or everywhere. In a server they change at once, which is
+    /// good for trying them out. The application's id is the bot's user id, except for very old bots.
+    pub fn set_commands(&self, application_id: u64, guild_id: Option<u64>, commands: &[Command]) -> Result<(), Error> {
+        let mut all = Vec::new();
+        for command in commands.iter() {
+            all.push(command.to_value());
+        }
+        let path = match guild_id {
+            Some(guild_id) => format!("/applications/{application_id}/guilds/{guild_id}/commands"),
+            None => format!("/applications/{application_id}/commands"),
+        };
+        done(self.call("PUT", path.as_str(), Some(Value::Array(all))))
+    }
+
+    /// Answers an interaction. That works once, within 3 seconds.
+    ///
+    /// ```rattle
+    /// context.rest.answer(interaction, &Reply::text("Done."))?;
+    /// ```
+    pub fn answer(&self, interaction: &Interaction, reply: &Reply) -> Result<(), Error> {
+        let path = format!("/interactions/{}/{}/callback", interaction.id, encode(interaction.token()));
+        done(self.call_with_files("POST", path.as_str(), Some(reply.to_value()), reply.files()))
+    }
+
+    /// Changes the answer, or gives the one that `Reply::Later` promised. That works for 15 minutes.
+    pub fn edit_answer(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
+        let path = format!(
+            "/webhooks/{}/{}/messages/@original",
+            interaction.application_id,
+            encode(interaction.token())
+        );
+        read(self.call_with_files("PATCH", path.as_str(), Some(message.to_value()), message.files())?, Message::from_json)
+    }
+
+    /// Sends another message after the answer, for 15 minutes.
+    pub fn follow_up(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
+        let path = format!("/webhooks/{}/{}", interaction.application_id, encode(interaction.token()));
+        read(self.call_with_files("POST", path.as_str(), Some(message.to_value()), message.files())?, Message::from_json)
+    }
+}

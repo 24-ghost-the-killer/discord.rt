@@ -1,0 +1,119 @@
+use crate::event::Event;
+use crate::session::Session;
+use crate::{Error, Rest, Token, Tunnel};
+use std::lang::rust::sync::mpsc::{Receiver, channel};
+use std::marker::Unconditional;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+/// How many events can be handled at once.
+const WORKERS: usize = 4;
+
+/// What a handler gets with each event.
+#[derive(Clone, Drop)]
+pub struct Context {
+    /// Discord's HTTP API, to answer with.
+    pub rest: Rest,
+    /// Ends the bot.
+    pub stopper: Stopper,
+}
+
+/// Ends the bot from any thread.
+#[derive(Clone, Drop)]
+pub struct Stopper(Arc<AtomicBool>);
+
+impl Stopper {
+    /// Makes `Client::run` return, within about a second.
+    pub fn stop(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+/// A bot.
+#[derive(Drop)]
+pub struct Client {
+    token: Token,
+    tunnel: Tunnel,
+    intents: u64,
+    stopper: Stopper,
+}
+
+impl Client {
+    /// A bot that gets the events of these `intents`.
+    pub fn new(token: Token, intents: u64) -> Client {
+        Client { token, tunnel: Tunnel::new(), intents, stopper: Stopper(Arc::new(AtomicBool::new(false))) }
+    }
+
+    /// Uses another tunnel than the usual one.
+    pub fn tunnel(mut self, tunnel: Tunnel) -> Client {
+        self.tunnel = tunnel;
+        self
+    }
+
+    /// Something to end the bot with, for a signal handler or another thread.
+    pub fn stopper(&self) -> Stopper {
+        self.stopper.clone()
+    }
+
+    /// Connects, and calls the handler for each event until the bot is stopped. It only returns an error that trying
+    /// again can't help. A lost connection comes back by itself.
+    ///
+    /// Handlers run on four threads, so a slow one doesn't hold up the others, and two events may be handled in
+    /// another order than they came.
+    pub fn run<H>(self, handler: H) -> Result<(), Error>
+    where
+        H: Fn(&Context, &Event) + Send + Sync + Unconditional + Drop + 'static,
+    {
+        let rest = Rest::new(self.token.clone(), self.tunnel)?;
+        let context = Context { rest: rest.clone(), stopper: self.stopper.clone() };
+        let (events, waiting) = channel::<Event>();
+        let handler = Arc::new(handler);
+        let waiting = Arc::new(Mutex::new(waiting));
+        let mut workers = Vec::new();
+        for _ in 0..WORKERS {
+            let (context, handler, waiting) = (context.clone(), handler.clone(), waiting.clone());
+            workers.push(thread::spawn(move || work(&context, &*handler, &*waiting)));
+        }
+
+        let mut session = Session::new(self.token.clone(), self.tunnel, rest, self.intents);
+        let mut result = Ok(());
+        while !self.stopper.is_stopped() {
+            match session.next() {
+                Ok(Some((name, data))) => {
+                    // This fails only if every worker is gone.
+                    let _ = events.send(Event::from_json(name.as_str(), &data));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    result = Err(error);
+                    break;
+                }
+            }
+        }
+        session.stop();
+        // The workers finish what is left, and then end.
+        drop(events);
+        for worker in workers {
+            worker.join();
+        }
+        result
+    }
+}
+
+fn work<H>(context: &Context, handler: &H, waiting: &Mutex<Receiver<Event>>)
+where
+    H: Fn(&Context, &Event) + Unconditional,
+{
+    loop {
+        let next = waiting.lock().recv();
+        match next {
+            Ok(event) => handler(context, &event),
+            Err(_) => return,
+        }
+    }
+}
