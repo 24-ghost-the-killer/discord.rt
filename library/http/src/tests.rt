@@ -1,0 +1,66 @@
+use crate::{Error, Request, Response, read_response};
+
+fn read(text: &str) -> Result<Response, Error> {
+    let mut bytes = text.as_bytes();
+    read_response(&mut bytes)
+}
+
+fn body_of(text: &str) -> Option<String> {
+    match read(text) {
+        Ok(response) => String::from_utf8(response.body.clone()).ok(),
+        Err(_) => None,
+    }
+}
+
+#[test]
+fn writes_requests() {
+    let request = Request::new("POST", "/a?b=1", "discord.com").body("application/json", b"{}".to_vec());
+    let Ok(bytes) = request.to_bytes() else { panic!() };
+    let expected = "POST /a?b=1 HTTP/1.1\r\nHost: discord.com\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}";
+    assert!(bytes.as_slice() == expected.as_bytes());
+}
+
+#[test]
+fn refuses_smuggled_lines() {
+    assert!(Request::new("GET", "/a b", "h").to_bytes().is_err());
+    assert!(Request::new("GET", "/a\r\nX: y", "h").to_bytes().is_err());
+    assert!(Request::new("GET", "a", "h").to_bytes().is_err());
+    assert!(Request::new("GET", "/", "h").header("X", "y\r\nZ: z").to_bytes().is_err());
+    assert!(Request::new("GET", "/", "h").header("X:", "y").to_bytes().is_err());
+    assert!(Request::new("G T", "/", "h").to_bytes().is_err());
+}
+
+#[test]
+fn reads_a_body_with_a_length() {
+    let Ok(response) = read("HTTP/1.1 200 OK\r\ncontent-LENGTH: 2\r\nX: y \r\n\r\nhi there") else { panic!() };
+    assert!(response.status == 200 && response.body.as_slice() == b"hi" && response.keeps_open);
+    assert!(response.header("x") == Some("y") && response.header("z").is_none());
+}
+
+#[test]
+fn reads_chunks() {
+    let text = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\nA;x=y\r\n0123456789\r\n0\r\nT: u\r\n\r\n";
+    assert!(body_of(text).as_deref() == Some("abc0123456789"));
+}
+
+#[test]
+fn reads_to_the_end() {
+    let Ok(response) = read("HTTP/1.1 200 OK\r\n\r\nall of it") else { panic!() };
+    assert!(response.body.as_slice() == b"all of it" && !response.keeps_open);
+    let Ok(response) = read("HTTP/1.1 204 No Content\r\n\r\n") else { panic!() };
+    assert!(response.body.is_empty() && response.keeps_open);
+}
+
+#[test]
+fn refuses_broken_responses() {
+    for text in [
+        "", "hello", "HTTP/1.1\r\n\r\n", "HTTP/1.1 abc\r\n\r\n", "HTTP/1.1 999 X\r\n\r\n", "HTTP/1.1 200 OK\r\nX\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhi", "HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n", "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nxyz\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nabc\r\n0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffff\r\n",
+    ] {
+        assert!(read(text).is_err());
+    }
+}

@@ -1,0 +1,34 @@
+//! HTTP/1.1 for a client: it writes requests and reads responses, over any stream.
+
+#![targets("x86_64-linux")]
+
+mod request;
+mod response;
+
+pub use request::Request;
+pub use response::{Response, read_head, read_response};
+
+use std::io;
+
+/// How long a response's status line and headers may be, in bytes.
+pub const MAX_HEAD: usize = 65536;
+/// How long a response's body may be, in bytes.
+pub const MAX_BODY: usize = 16777216;
+
+#[derive(Debug, Drop)]
+pub enum Error {
+    Io(io::Error),
+    /// A part of the request would break its format, such as a header with a line break.
+    BadRequest(&'static str),
+    /// The answer isn't HTTP, or is over a limit.
+    BadResponse(&'static str),
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Error {
+        Error::Io(error)
+    }
+}
+
+#[cfg(test)]
+mod tests;

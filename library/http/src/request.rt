@@ -1,0 +1,92 @@
+//! From requests to bytes.
+
+use crate::Error;
+
+/// A request, to be sent on a connection of its own or on one that is kept open.
+///
+/// ```rattle
+/// let bytes = Request::new("GET", "/api/v10/gateway", "discord.com").header("Accept", "*/*").to_bytes()?;
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct Request {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Option<Vec<u8>>,
+}
+
+impl Request {
+    /// A request with no body. The path includes the query.
+    pub fn new(method: &str, path: &str, host: &str) -> Request {
+        Request {
+            method: method.to_string(),
+            path: path.to_string(),
+            headers: vec![("Host".to_string(), host.to_string())],
+            body: None,
+        }
+    }
+
+    pub fn header(mut self, name: &str, value: &str) -> Request {
+        self.headers.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    /// Sets the body and its type. `Content-Length` comes by itself.
+    pub fn body(self, kind: &str, body: Vec<u8>) -> Request {
+        let mut request = self.header("Content-Type", kind);
+        request.body = Some(body);
+        request
+    }
+
+    /// The bytes to send. It refuses text that could smuggle in another header or request.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
+        if !is_token(self.method.as_str()) {
+            return Err(Error::BadRequest("the method isn't a word"));
+        }
+        if !is_path(self.path.as_str()) {
+            return Err(Error::BadRequest("the path has a space, a control character or no `/` at its start"));
+        }
+        let mut out = String::new();
+        out.push_str(self.method.as_str());
+        out.push(' ');
+        out.push_str(self.path.as_str());
+        out.push_str(" HTTP/1.1\r\n");
+        for header in self.headers.iter() {
+            if !is_token(header.0.as_str()) || !is_header_value(header.1.as_str()) {
+                return Err(Error::BadRequest("a header has a character that it can't have"));
+            }
+            out.push_str(header.0.as_str());
+            out.push_str(": ");
+            out.push_str(header.1.as_str());
+            out.push_str("\r\n");
+        }
+        let has_length = self.body.is_some() || self.method.as_str() != "GET";
+        if has_length {
+            let length = match &self.body {
+                Some(body) => body.len(),
+                None => 0,
+            };
+            out.push_str("Content-Length: ");
+            out.push_str(length.to_string().as_str());
+            out.push_str("\r\n");
+        }
+        out.push_str("\r\n");
+        let mut bytes = out.into_bytes();
+        if let Some(body) = &self.body {
+            bytes.extend_from_slice(body.as_slice());
+        }
+        Ok(bytes)
+    }
+}
+
+fn is_token(text: &str) -> bool {
+    !text.is_empty() && text.as_bytes().iter().all(|it| it.is_ascii_alphanumeric() || *it == b'-' || *it == b'_')
+}
+
+fn is_path(text: &str) -> bool {
+    text.as_bytes().first() == Some(&b'/') && text.as_bytes().iter().all(|it| *it > b' ' && *it < 0x7f)
+}
+
+fn is_header_value(text: &str) -> bool {
+    text.as_bytes().iter().all(|it| *it >= b' ' && *it < 0x7f)
+}

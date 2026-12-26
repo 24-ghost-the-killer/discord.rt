@@ -1,0 +1,187 @@
+//! From bytes to responses.
+
+use crate::{Error, MAX_BODY, MAX_HEAD};
+use std::io::Read;
+
+#[derive(Clone, Debug, Drop)]
+pub struct Response {
+    pub status: u16,
+    headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    /// Whether the server lets the connection be used again.
+    pub keeps_open: bool,
+}
+
+impl Response {
+    /// A header's value. Upper and lower case in its name are the same.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        for header in self.headers.iter() {
+            if header.0.eq_ignore_ascii_case(name) {
+                return Some(header.1.as_str());
+            }
+        }
+        None
+    }
+}
+
+/// Reads a whole response, body included.
+pub fn read_response<R: Read>(stream: &mut R) -> Result<Response, Error> {
+    let mut response = read_head(stream)?;
+    // These two never have a body.
+    if response.status == 204 || response.status == 304 {
+        return Ok(response);
+    }
+    let is_chunked = match response.header("Transfer-Encoding") {
+        Some(coding) if coding.eq_ignore_ascii_case("chunked") => true,
+        Some(_) => return Err(Error::BadResponse("its transfer encoding is unknown")),
+        None => false,
+    };
+    let length = match response.header("Content-Length") {
+        Some(text) => match text.parse::<usize>() {
+            Ok(length) => Some(length),
+            Err(_) => return Err(Error::BadResponse("its length isn't a number")),
+        },
+        None => None,
+    };
+    if is_chunked {
+        response.body = read_chunks(stream)?;
+    } else if let Some(length) = length {
+        read_exactly(stream, length, &mut response.body)?;
+    } else {
+        response.keeps_open = false;
+        read_to_end(stream, &mut response.body)?;
+    }
+    Ok(response)
+}
+
+/// Reads the status line and the headers, and not a byte more. What follows is still in the stream.
+pub fn read_head<R: Read>(stream: &mut R) -> Result<Response, Error> {
+    let first = read_line(stream, MAX_HEAD)?;
+    let (is_newest, status) = status_of(first.as_str())?;
+    let mut headers: Vec<(String, String)> = Vec::new();
+    let mut room = MAX_HEAD.saturating_sub(first.len());
+    loop {
+        let line = read_line(stream, room)?;
+        if line.is_empty() {
+            break;
+        }
+        room = room.saturating_sub(line.len()).saturating_sub(2);
+        match line.split_once(':') {
+            Some((name, value)) => headers.push((name.to_string(), value.trim().to_string())),
+            None => return Err(Error::BadResponse("a header has no `:`")),
+        }
+    }
+    let mut response = Response { status, headers, body: Vec::new(), keeps_open: is_newest };
+    let closes = match response.header("Connection") {
+        Some(it) => it.eq_ignore_ascii_case("close"),
+        None => false,
+    };
+    if closes {
+        response.keeps_open = false;
+    }
+    Ok(response)
+}
+
+fn status_of(line: &str) -> Result<(bool, u16), Error> {
+    let mut words = line.split(' ');
+    let is_newest = match words.next() {
+        Some("HTTP/1.1") => true,
+        Some("HTTP/1.0") => false,
+        _ => return Err(Error::BadResponse("it doesn't start with an HTTP version")),
+    };
+    let status = match words.next() {
+        Some(word) => word.parse::<u16>().ok(),
+        None => None,
+    };
+    match status {
+        Some(status) if status >= 100 && status < 600 => Ok((is_newest, status)),
+        _ => Err(Error::BadResponse("its status isn't a number from 100 to 599")),
+    }
+}
+
+/// Reads up to a line break, which it leaves out.
+fn read_line<R: Read>(stream: &mut R, limit: usize) -> Result<String, Error> {
+    let mut line: Vec<u8> = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        stream.read_exact(&mut byte)?;
+        let [it] = byte;
+        if it == b'\n' {
+            break;
+        }
+        if line.len() >= limit {
+            return Err(Error::BadResponse("its headers are too long"));
+        }
+        line.push(it);
+    }
+    if line.last() == Some(&b'\r') {
+        line.pop();
+    }
+    match String::from_utf8(line) {
+        Ok(line) => Ok(line),
+        Err(_) => Err(Error::BadResponse("its headers aren't UTF-8")),
+    }
+}
+
+fn read_chunks<R: Read>(stream: &mut R) -> Result<Vec<u8>, Error> {
+    let mut body = Vec::new();
+    loop {
+        let line = read_line(stream, 1024)?;
+        // A chunk's size may have extensions after a `;`.
+        let digits = match line.split_once(';') {
+            Some((digits, _)) => digits,
+            None => line.as_str(),
+        };
+        let Ok(size) = usize::from_str_radix(digits.trim(), 16) else {
+            return Err(Error::BadResponse("a chunk's size isn't a number"));
+        };
+        if size == 0 {
+            break;
+        }
+        read_exactly(stream, size, &mut body)?;
+        if !read_line(stream, 2)?.is_empty() {
+            return Err(Error::BadResponse("a chunk is longer than it says"));
+        }
+    }
+    // Trailers may follow, up to an empty line.
+    let mut room = MAX_HEAD;
+    loop {
+        let line = read_line(stream, room)?;
+        if line.is_empty() {
+            return Ok(body);
+        }
+        room = room.saturating_sub(line.len()).saturating_sub(2);
+    }
+}
+
+/// Appends this many bytes. It takes memory only as they come, since a server can claim any length.
+fn read_exactly<R: Read>(stream: &mut R, length: usize, body: &mut Vec<u8>) -> Result<(), Error> {
+    if length > MAX_BODY.saturating_sub(body.len()) {
+        return Err(Error::BadResponse("its body is too long"));
+    }
+    let mut buffer = [0u8; 4096];
+    let mut left = length;
+    while left > 0 {
+        let Some(part) = buffer.get_mut(..left.min(4096)) else { break };
+        stream.read_exact(&mut *part)?;
+        body.extend_from_slice(part);
+        left = left.saturating_sub(4096);
+    }
+    Ok(())
+}
+
+fn read_to_end<R: Read>(stream: &mut R, body: &mut Vec<u8>) -> Result<(), Error> {
+    let mut buffer = [0u8; 4096];
+    loop {
+        let count = stream.read(&mut buffer)?;
+        if count == 0 {
+            return Ok(());
+        }
+        if body.len() >= MAX_BODY {
+            return Err(Error::BadResponse("its body is too long"));
+        }
+        if let Some(part) = buffer.get(..count) {
+            body.extend_from_slice(part);
+        }
+    }
+}

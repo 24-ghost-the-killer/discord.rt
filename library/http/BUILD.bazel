@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "http",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "http_test",
+    size = "small",
+    crate = ":http",
+    # The library itself is proved. This only skips the proof of the program that runs its tests.
+    proved = False,
+)
