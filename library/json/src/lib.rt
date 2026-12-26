@@ -1,0 +1,143 @@
+//! JSON, as Discord sends it.
+//!
+//! ```rattle
+//! let value = json::parse("{\"op\": 10}")?;
+//! assert!(value.get("op").as_u64() == Some(10));
+//! ```
+
+#![targets("x86_64-linux")]
+
+mod parser;
+mod printer;
+
+pub use parser::{MAX_DEPTH, ParseError, parse};
+
+#[derive(Clone, Debug, Drop)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    /// The number's own text, so that no digit is lost.
+    Number(String),
+    Text(String),
+    Array(Vec<Value>),
+    /// The fields in the order of the text.
+    Object(Vec<(String, Value)>),
+}
+
+static NULL: Value = Value::Null;
+
+impl Value {
+    /// An object with no fields. `with` adds them.
+    ///
+    /// ```rattle
+    /// let payload = Value::object().with("op", Value::from_u64(1)).with("d", Value::Null);
+    /// ```
+    pub fn object() -> Value {
+        Value::Object(Vec::new())
+    }
+
+    /// Adds a field to an object. Anything else stays as it is.
+    pub fn with(mut self, name: &str, value: Value) -> Value {
+        if let Value::Object(fields) = &mut self {
+            fields.push((name.to_string(), value));
+        }
+        self
+    }
+
+    /// Adds a field if there is a value for it.
+    pub fn with_some(self, name: &str, value: Option<Value>) -> Value {
+        match value {
+            Some(value) => self.with(name, value),
+            None => self,
+        }
+    }
+
+    pub fn from_u64(number: u64) -> Value {
+        Value::Number(number.to_string())
+    }
+
+    pub fn from_i64(number: i64) -> Value {
+        Value::Number(number.to_string())
+    }
+
+    pub fn from_text(text: &str) -> Value {
+        Value::Text(text.to_string())
+    }
+
+    /// One of Discord's ids, which it writes as numbers in quotes.
+    pub fn from_id(id: u64) -> Value {
+        Value::Text(id.to_string())
+    }
+
+    /// An object's field. It is `Null` if there is none, or if this is no object.
+    pub fn get(&self, name: &str) -> &Value {
+        if let Value::Object(fields) = self {
+            // As in most parsers, the last of two equal names wins.
+            for field in fields.iter().rev() {
+                if field.0.as_str() == name {
+                    return &field.1;
+                }
+            }
+        }
+        &NULL
+    }
+
+    pub fn is_null(&self) -> bool {
+        matches!(self, Value::Null)
+    }
+
+    /// An array's items. There are none if this is no array.
+    pub fn items(&self) -> &[Value] {
+        match self {
+            Value::Array(items) => items.as_slice(),
+            _ => &[],
+        }
+    }
+
+    /// An object's fields. There are none if this is no object.
+    pub fn fields(&self) -> &[(String, Value)] {
+        match self {
+            Value::Object(fields) => fields.as_slice(),
+            _ => &[],
+        }
+    }
+
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Value::Text(text) => Some(text.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Value::Bool(it) => Some(*it),
+            _ => None,
+        }
+    }
+
+    pub fn as_u64(&self) -> Option<u64> {
+        match self {
+            Value::Number(text) => text.parse::<u64>().ok(),
+            _ => None,
+        }
+    }
+
+    pub fn as_i64(&self) -> Option<i64> {
+        match self {
+            Value::Number(text) => text.parse::<i64>().ok(),
+            _ => None,
+        }
+    }
+
+    /// One of Discord's ids, which it writes as numbers in quotes.
+    pub fn as_id(&self) -> Option<u64> {
+        match self {
+            Value::Text(text) => text.parse::<u64>().ok(),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

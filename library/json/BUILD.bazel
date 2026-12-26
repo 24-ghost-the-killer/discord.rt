@@ -1,4 +1,4 @@
-load("@rattle//bazel:rules.bzl", "rattle_library")
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "json",
@@ -6,4 +6,12 @@ rattle_library(
     deps = [
         "@rattle//library/std",
     ],
+)
+
+rattle_test(
+    name = "json_test",
+    size = "small",
+    crate = ":json",
+    # The library itself is proved. This only skips the proof of the program that runs its tests.
+    proved = False,
 )

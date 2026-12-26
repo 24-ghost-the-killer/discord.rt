@@ -1,0 +1,258 @@
+//! From text to values.
+
+use crate::Value;
+
+/// How deep arrays and objects may nest. It bounds the stack that parsing, printing and dropping a value take.
+pub const MAX_DEPTH: usize = 128;
+
+#[derive(Clone, Copy, Debug)]
+pub struct ParseError {
+    /// The byte where parsing stopped.
+    pub at: usize,
+    pub message: &'static str,
+}
+
+/// Reads one JSON value, with nothing but space around it.
+pub fn parse(text: &str) -> Result<Value, ParseError> {
+    let mut parser = Parser { bytes: text.as_bytes(), at: 0 };
+    parser.skip_space();
+    let value = parser.value(0)?;
+    parser.skip_space();
+    if parser.peek().is_some() {
+        return Err(parser.error("there is more after the value"));
+    }
+    Ok(value)
+}
+
+#[derive(Drop)]
+struct Parser<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Parser<'_> {
+    fn error(&self, message: &'static str) -> ParseError {
+        ParseError { at: self.at, message }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.at).copied()
+    }
+
+    fn advance(&mut self) {
+        self.at = self.at.saturating_add(1);
+    }
+
+    /// Moves past this byte, if it comes next.
+    fn takes(&mut self, byte: u8) -> bool {
+        let is_next = self.peek() == Some(byte);
+        if is_next {
+            self.advance();
+        }
+        is_next
+    }
+
+    fn skip_space(&mut self) {
+        while let Some(b' ' | b'\n' | b'\r' | b'\t') = self.peek() {
+            self.advance();
+        }
+    }
+
+    fn value(&mut self, depth: usize) -> Result<Value, ParseError> {
+        match self.peek() {
+            Some(b'n') => self.word("null", Value::Null),
+            Some(b't') => self.word("true", Value::Bool(true)),
+            Some(b'f') => self.word("false", Value::Bool(false)),
+            Some(b'"') => Ok(Value::Text(self.text()?)),
+            Some(b'-' | b'0'..=b'9') => self.number(),
+            Some(b'[' | b'{') if depth >= MAX_DEPTH => Err(self.error("it nests too deeply")),
+            Some(b'[') => self.array(depth.saturating_add(1)),
+            Some(b'{') => self.object(depth.saturating_add(1)),
+            Some(_) => Err(self.error("no value starts like this")),
+            None => Err(self.error("a value is missing at the end")),
+        }
+    }
+
+    fn word(&mut self, word: &str, value: Value) -> Result<Value, ParseError> {
+        for byte in word.as_bytes().iter() {
+            if !self.takes(*byte) {
+                return Err(self.error("no value starts like this"));
+            }
+        }
+        Ok(value)
+    }
+
+    fn array(&mut self, depth: usize) -> Result<Value, ParseError> {
+        let mut items = Vec::new();
+        self.advance();
+        self.skip_space();
+        if self.takes(b']') {
+            return Ok(Value::Array(items));
+        }
+        loop {
+            self.skip_space();
+            items.push(self.value(depth)?);
+            self.skip_space();
+            if self.takes(b']') {
+                return Ok(Value::Array(items));
+            }
+            if !self.takes(b',') {
+                return Err(self.error("an array needs `,` or `]` here"));
+            }
+        }
+    }
+
+    fn object(&mut self, depth: usize) -> Result<Value, ParseError> {
+        let mut fields = Vec::new();
+        self.advance();
+        self.skip_space();
+        if self.takes(b'}') {
+            return Ok(Value::Object(fields));
+        }
+        loop {
+            self.skip_space();
+            if self.peek() != Some(b'"') {
+                return Err(self.error("a field needs a name in quotes"));
+            }
+            let name = self.text()?;
+            self.skip_space();
+            if !self.takes(b':') {
+                return Err(self.error("a field needs `:` after its name"));
+            }
+            self.skip_space();
+            let value = self.value(depth)?;
+            fields.push((name, value));
+            self.skip_space();
+            if self.takes(b'}') {
+                return Ok(Value::Object(fields));
+            }
+            if !self.takes(b',') {
+                return Err(self.error("an object needs `,` or `}` here"));
+            }
+        }
+    }
+
+    fn digits(&mut self, out: &mut String) -> Result<(), ParseError> {
+        let mut is_empty = true;
+        while let Some(byte @ b'0'..=b'9') = self.peek() {
+            out.push(byte as char);
+            self.advance();
+            is_empty = false;
+        }
+        if is_empty { Err(self.error("a digit is missing")) } else { Ok(()) }
+    }
+
+    fn number(&mut self) -> Result<Value, ParseError> {
+        let mut out = String::new();
+        if self.takes(b'-') {
+            out.push('-');
+        }
+        if self.takes(b'0') {
+            out.push('0');
+        } else {
+            self.digits(&mut out)?;
+        }
+        if self.takes(b'.') {
+            out.push('.');
+            self.digits(&mut out)?;
+        }
+        if self.takes(b'e') || self.takes(b'E') {
+            out.push('e');
+            if self.takes(b'-') {
+                out.push('-');
+            } else if self.takes(b'+') {
+                out.push('+');
+            }
+            self.digits(&mut out)?;
+        }
+        Ok(Value::Number(out))
+    }
+
+    fn text(&mut self) -> Result<String, ParseError> {
+        let mut out: Vec<u8> = Vec::new();
+        self.advance();
+        loop {
+            match self.peek() {
+                None => return Err(self.error("a text has no end")),
+                Some(b'"') => {
+                    self.advance();
+                    // The input is UTF-8 and is only cut at ASCII, so this doesn't fail.
+                    return match String::from_utf8(out) {
+                        Ok(text) => Ok(text),
+                        Err(_) => Err(self.error("a text isn't UTF-8")),
+                    };
+                }
+                Some(b'\\') => {
+                    self.advance();
+                    let c = self.escape()?;
+                    let mut buffer = [0u8; 4];
+                    out.extend_from_slice(c.encode_utf8(&mut buffer).as_bytes());
+                }
+                Some(byte) if byte < 0x20 => return Err(self.error("a text has a raw control character")),
+                Some(byte) => {
+                    out.push(byte);
+                    self.advance();
+                }
+            }
+        }
+    }
+
+    fn escape(&mut self) -> Result<char, ParseError> {
+        let c = match self.peek() {
+            Some(b'"') => '"',
+            Some(b'\\') => '\\',
+            Some(b'/') => '/',
+            Some(b'b') => '\u{8}',
+            Some(b'f') => '\u{c}',
+            Some(b'n') => '\n',
+            Some(b'r') => '\r',
+            Some(b't') => '\t',
+            Some(b'u') => {
+                self.advance();
+                return self.unicode();
+            }
+            _ => return Err(self.error("there is no such escape")),
+        };
+        self.advance();
+        Ok(c)
+    }
+
+    /// The part after `\u`. Half of a pair without the other becomes U+FFFD.
+    fn unicode(&mut self) -> Result<char, ParseError> {
+        let first = self.four_digits()?;
+        if first & 0xfc00 == 0xd800 {
+            let start = self.at;
+            if self.takes(b'\\') && self.takes(b'u') {
+                let second = self.four_digits()?;
+                if second & 0xfc00 == 0xdc00 {
+                    let code = ((first & 0x3ff) << 10 | (second & 0x3ff)).wrapping_add(0x10000);
+                    return Ok(to_char(code));
+                }
+            }
+            // What follows stands for itself.
+            self.at = start;
+        }
+        Ok(to_char(first))
+    }
+
+    fn four_digits(&mut self) -> Result<u32, ParseError> {
+        let mut code = 0u32;
+        for _ in 0..4 {
+            let digit = match self.peek() {
+                Some(byte) => (byte as char).to_digit(16),
+                None => None,
+            };
+            let Some(digit) = digit else { return Err(self.error("an escape needs four hex digits")) };
+            code = code << 4 | digit;
+            self.advance();
+        }
+        Ok(code)
+    }
+}
+
+fn to_char(code: u32) -> char {
+    match char::from_u32(code) {
+        Some(c) => c,
+        None => '\u{fffd}',
+    }
+}

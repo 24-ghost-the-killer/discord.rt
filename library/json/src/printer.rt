@@ -1,0 +1,78 @@
+//! From values to text.
+
+use crate::Value;
+
+impl Value {
+    /// The value as JSON, on one line.
+    pub fn to_json(&self) -> String {
+        let mut out = String::new();
+        write(self, &mut out);
+        out
+    }
+}
+
+fn write(value: &Value, out: &mut String) {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(true) => out.push_str("true"),
+        Value::Bool(false) => out.push_str("false"),
+        Value::Number(text) => out.push_str(text.as_str()),
+        Value::Text(text) => write_text(text.as_str(), out),
+        Value::Array(items) => {
+            out.push('[');
+            let mut is_first = true;
+            for item in items.iter() {
+                if !is_first {
+                    out.push(',');
+                }
+                is_first = false;
+                write(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(fields) => {
+            out.push('{');
+            let mut is_first = true;
+            for field in fields.iter() {
+                if !is_first {
+                    out.push(',');
+                }
+                is_first = false;
+                write_text(field.0.as_str(), out);
+                out.push(':');
+                write(&field.1, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
+fn write_text(text: &str, out: &mut String) {
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => {
+                let code = c as u32;
+                if code < 0x20 {
+                    out.push_str(if code < 0x10 { "\\u000" } else { "\\u001" });
+                    out.push(hex_digit(code & 15));
+                } else {
+                    out.push(c);
+                }
+            }
+        }
+    }
+    out.push('"');
+}
+
+fn hex_digit(digit: u32) -> char {
+    match char::from_digit(digit, 16) {
+        Some(c) => c,
+        None => '0',
+    }
+}
