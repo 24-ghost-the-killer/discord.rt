@@ -1,7 +1,7 @@
 use crate::Error;
 use std::fmt::{self, Debug, Formatter};
 
-/// The bot's token. It can't be printed: `{:?}` hides it, and there is no other way to get at its text.
+/// The bot's token. `{:?}` hides it, and there is no way to get at its text.
 #[derive(Clone, Drop)]
 pub struct Token(String);
 

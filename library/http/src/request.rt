@@ -7,7 +7,8 @@ use crate::Error;
 /// ```rattle
 /// let bytes = Request::new("GET", "/api/v10/gateway", "discord.com").header("Accept", "*/*").to_bytes()?;
 /// ```
-#[derive(Clone, Debug, Drop)]
+/// It has no `Debug`, since its headers may hold a secret.
+#[derive(Clone, Drop)]
 pub struct Request {
     method: String,
     path: String,

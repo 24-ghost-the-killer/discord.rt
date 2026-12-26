@@ -1,5 +1,6 @@
 //! Commands, buttons, menus and forms: what Discord offers a user, and what comes back.
 
+use crate::Token;
 use crate::build::NewMessage;
 use crate::model::{Emoji, Member, Message, User};
 use json::Value;
@@ -405,8 +406,8 @@ pub struct Interaction {
     /// The user or message that a command from a menu is about.
     pub target_id: Option<u64>,
     pub data: Value,
-    /// Lets anyone answer in the bot's name for 15 minutes, so it isn't public.
-    token: String,
+    /// Lets anyone answer in the bot's name for 15 minutes, so `{:?}` hides it.
+    token: Token,
 }
 
 impl Interaction {
@@ -447,12 +448,12 @@ impl Interaction {
             values,
             target_id: data.get("target_id").as_id(),
             data: data.clone(),
-            token: value.get("token").as_text()?.to_string(),
+            token: Token::new(value.get("token").as_text()?).ok()?,
         })
     }
 
     pub(crate) fn token(&self) -> &str {
-        self.token.as_str()
+        self.token.secret()
     }
 
     /// The subcommand that was used, after its group if it has one, as in `"group sub"`.

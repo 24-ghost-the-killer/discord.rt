@@ -69,9 +69,10 @@ fn interaction(text: &str) -> Interaction {
 #[test]
 fn reads_interactions() {
     let it = interaction(
-        "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"t\",\"guild_id\":\"3\",\"member\":{\"user\":{\"id\":\"4\",\"username\":\"u\"},\"roles\":[\"8\"],\"permissions\":\"32\"},\"data\":{\"name\":\"set\",\"options\":[{\"type\":1,\"name\":\"size\",\"options\":[{\"type\":4,\"name\":\"n\",\"value\":7}]}]}}",
+        "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"very-secret\",\"guild_id\":\"3\",\"member\":{\"user\":{\"id\":\"4\",\"username\":\"u\"},\"roles\":[\"8\"],\"permissions\":\"32\"},\"data\":{\"name\":\"set\",\"options\":[{\"type\":1,\"name\":\"size\",\"options\":[{\"type\":4,\"name\":\"n\",\"value\":7}]}]}}",
     );
     assert!(it.kind == InteractionKind::Command && it.name.as_str() == "set" && it.user.id == 4);
+    assert!(!format!("{it:?}").as_str().contains("very-secret"));
     assert!(it.subcommand().as_deref() == Some("size") && it.option("n").as_u64() == Some(7) && it.option("m").is_null());
     assert!(it.member.unwrap().permissions == Some(32));
 
