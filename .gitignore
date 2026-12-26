@@ -3,3 +3,4 @@
 /user.bazelrc
 .env
 .DS_Store
+/target/
