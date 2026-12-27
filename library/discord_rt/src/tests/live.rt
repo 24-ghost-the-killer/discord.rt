@@ -616,3 +616,96 @@ fn asks_discord_for_what_the_cache_lacks() {
     });
     assert!(result.is_ok());
 }
+
+const CLICK: &str = "{\"op\":0,\"s\":9,\"t\":\"INTERACTION_CREATE\",\"d\":{\"id\":\"7\",\"application_id\":\"9\",\"token\":\"tok\",\"type\":3,\"channel_id\":\"80\",\"user\":{\"id\":\"5\",\"username\":\"ann\"},\"data\":{\"custom_id\":\"yes\",\"component_type\":2}}}";
+
+#[test]
+fn answers_a_click_while_every_other_worker_waits() {
+    let mock = start(
+        |number, line| {
+            // The first messages hit a rate limit, so their handlers wait for 5 seconds.
+            if line.contains("/messages ") && number < 6 {
+                (429, "Retry-After: 5\r\n", "{\"message\":\"slow\",\"retry_after\":5.0,\"global\":false}")
+            } else {
+                usual(number, line)
+            }
+        },
+        |_, peer| {
+            identify(peer);
+            for sequence in 2..6 {
+                peer.message(sequence, "ping");
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            peer.send(CLICK);
+            peer.stay();
+        },
+    );
+    let start = Instant::now();
+    let answered = Arc::new(Mutex::new(None));
+    let when = answered.clone();
+    let result = mock.client().run(move |context, event| match event {
+        Event::Message(message) => {
+            let _ = context.rest.reply(message, &NewMessage::text("pong"));
+        }
+        Event::Interaction(interaction) => {
+            context.rest.answer(interaction, &crate::Reply::text("Yes")).unwrap();
+            *when.lock() = Some(start.elapsed());
+            context.stopper.stop();
+        }
+        _ => {}
+    });
+    assert!(result.is_ok() && mock.calls_to("POST /api/v10/interactions/7/tok/callback").len() == 1);
+    // Discord wants an answer within 3 seconds.
+    let answered = *answered.lock();
+    assert!(answered.unwrap() < Duration::from_secs(3));
+    // The messages were only late, and not lost.
+    let sent = mock.calls_to("POST /api/v10/channels/80/messages ");
+    assert!(sent.len() >= 5);
+}
+
+#[test]
+fn tells_the_handler_what_it_missed() {
+    let mock = start(usual, |_, peer| {
+        identify(peer);
+        for sequence in 2..12 {
+            peer.message(sequence, "slow");
+        }
+        // An interaction finds room all the same.
+        peer.send(CLICK);
+        peer.stay();
+    });
+    let seen = Arc::new(Mutex::new((0u64, 0u64, false)));
+    let all = seen.clone();
+    let client = mock.client().workers(1).interaction_workers(1).queued_events(3);
+    let result = client.run(move |context, event| {
+        match event {
+            Event::Message(_) => {
+                std::thread::sleep(Duration::from_millis(700));
+                all.lock().0 += 1;
+            }
+            Event::Lost { count } => all.lock().1 += *count,
+            Event::Interaction(_) => all.lock().2 = true,
+            _ => {}
+        }
+        let (messages, lost, has_click) = *all.lock();
+        if messages + lost == 10 && has_click {
+            context.stopper.stop();
+        }
+    });
+    let (messages, lost, _) = *seen.lock();
+    assert!(result.is_ok() && messages + lost == 10 && lost >= 6);
+}
+
+#[test]
+fn refuses_to_run_without_workers() {
+    let mock = start(usual, nobody);
+    for client in [
+        mock.client().workers(0),
+        mock.client().interaction_workers(0),
+        mock.client().workers(1001),
+        mock.client().queued_events(0),
+    ] {
+        assert!(matches!(answer_pings(client), Err(Error::Invalid(_))));
+    }
+    assert!(mock.calls_to("GET").is_empty());
+}

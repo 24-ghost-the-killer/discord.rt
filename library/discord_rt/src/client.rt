@@ -3,19 +3,23 @@ use crate::event::Event;
 use crate::link::Way;
 use crate::model::Channel;
 use crate::presence::Presence;
+use crate::queue::Queue;
 use crate::session::Session;
 use crate::shards::{Shards, Start};
 use crate::{Error, Rest, Token, Tunnel, intents, permissions};
-use std::lang::rust::sync::mpsc::{Receiver, Sender, channel};
 use std::marker::Unconditional;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How many events can be handled at once.
-const WORKERS: usize = 4;
+/// More threads than this are surely a mistake.
+const MAX_WORKERS: usize = 1000;
+/// How many interactions of a shard may wait. They have to be answered within 3 seconds, so more would come too late.
+const MAX_INTERACTIONS: usize = 1000;
+/// An interaction that waited this long for a worker has little time left.
+const LATE: Duration = Duration::from_secs(2);
 
 /// What a handler gets with each event.
 #[derive(Clone, Drop)]
@@ -142,6 +146,10 @@ pub struct Client {
     presence: Option<Presence>,
     max_members: usize,
     max_messages: usize,
+    workers: usize,
+    interaction_workers: usize,
+    /// How many events of a shard may wait for a worker.
+    max_waiting: usize,
     /// How many milliseconds to wait at most before a new connection. Only tests change it.
     longest_wait: u64,
 }
@@ -163,6 +171,9 @@ impl Client {
             presence: None,
             max_members: 100000,
             max_messages: 0,
+            workers: 4,
+            interaction_workers: 16,
+            max_waiting: 10000,
             longest_wait: u64::MAX,
         }
     }
@@ -219,6 +230,40 @@ impl Client {
         self
     }
 
+    /// How many events can be handled at once, besides interactions. It is 4 at first, and may be 1 to 1000. A handler
+    /// that waits for a rate limit keeps its worker for up to a minute.
+    ///
+    /// ```rattle
+    /// let client = client.workers(8);
+    /// ```
+    pub fn workers(mut self, count: usize) -> Client {
+        self.workers = count;
+        self
+    }
+
+    /// How many interactions can be handled at once. It is 16 at first, and may be 1 to 1000. They have workers of their
+    /// own, since Discord wants an answer within 3 seconds.
+    ///
+    /// ```rattle
+    /// let client = client.interaction_workers(32);
+    /// ```
+    pub fn interaction_workers(mut self, count: usize) -> Client {
+        self.interaction_workers = count;
+        self
+    }
+
+    /// How many events of each shard may wait for a worker. It is 10000 at first, which can take some 100 MB. If more
+    /// come, the newest are lost: the terminal says so, and the handler gets an `Event::Lost`. Interactions don't count
+    /// here, and 1000 of those may wait.
+    ///
+    /// ```rattle
+    /// let client = client.queued_events(2000);
+    /// ```
+    pub fn queued_events(mut self, most: usize) -> Client {
+        self.max_waiting = most;
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn impatient(mut self) -> Client {
         self.longest_wait = 200;
@@ -241,8 +286,11 @@ impl Client {
     /// Connects, and calls the handler for each event until the bot is stopped. It only returns an error that trying
     /// again can't help. A lost connection comes back by itself.
     ///
-    /// Handlers run on four threads, so a slow one doesn't hold up the others, and two events may be handled in
-    /// another order than they came.
+    /// Handlers run on several threads, so a slow one doesn't hold up the others, and two events may be handled in
+    /// another order than they came. Interactions have 16 threads of their own, and all other events share 4.
+    ///
+    /// A panic in a handler ends the whole program, since Rattle can't catch one. So handle errors with `match` or `?`,
+    /// and not with `unwrap`.
     ///
     /// ```rattle
     /// client.run(|context, event| {
@@ -259,6 +307,14 @@ impl Client {
             if which.start >= which.end || which.end > *total || *total > 10000 {
                 return Err(Error::Invalid("there are no such shards"));
             }
+        }
+        for count in [self.workers, self.interaction_workers] {
+            if count == 0 || count > MAX_WORKERS {
+                return Err(Error::Invalid("a bot needs 1 to 1000 workers of each kind"));
+            }
+        }
+        if self.max_waiting == 0 {
+            return Err(Error::Invalid("at least one event has to be able to wait"));
         }
         let way = Way::new(self.tunnel)?;
         let rest = Rest::over(self.token.clone(), way.clone());
@@ -277,30 +333,32 @@ impl Client {
             shards: shards.clone(),
         };
 
-        let (events, waiting) = channel::<Event>();
+        let queues = Arc::new(Queues {
+            events: Queue::new(self.max_waiting.saturating_mul(count as usize)),
+            interactions: Queue::new(MAX_INTERACTIONS.saturating_mul(count as usize)),
+        });
         let handler = Arc::new(handler);
-        let waiting = Arc::new(Mutex::new(waiting));
         let mut workers = Vec::new();
-        for _ in 0..WORKERS {
-            let (context, handler, waiting) = (context.clone(), handler.clone(), waiting.clone());
-            workers.push(thread::spawn(move || work(&context, &*handler, &*waiting)));
+        for number in 0..self.workers + self.interaction_workers {
+            let (context, handler, queues) = (context.clone(), handler.clone(), queues.clone());
+            let is_for_interactions = number >= self.workers;
+            workers.push(thread::spawn(move || work(&context, &*handler, &*queues, is_for_interactions)));
         }
 
         let mut connections = Vec::new();
         for shard in first..first + count {
             let (token, way, rest) = (self.token.clone(), way.clone(), rest.clone());
-            let (context, events) = (context.clone(), events.clone());
+            let (context, queues) = (context.clone(), queues.clone());
             let longest_wait = self.longest_wait;
             connections.push(thread::spawn(move || {
                 let shards = context.shards.clone();
                 let session = Session::new(token, way, rest, context.intents, shard, shards, longest_wait);
-                let result = connect(session, shard, &context, &events);
+                let result = connect(session, shard, &context, &*queues);
                 // If one shard can't go on, none can.
                 context.stopper.stop();
                 result
             }));
         }
-        drop(events);
         let mut result = Ok(());
         for connection in connections {
             let one = connection.join();
@@ -309,6 +367,8 @@ impl Client {
             }
         }
         // The workers finish what is left, and then end.
+        queues.events.close();
+        queues.interactions.close();
         for worker in workers {
             worker.join();
         }
@@ -347,8 +407,15 @@ impl Client {
     }
 }
 
+/// Interactions have a queue and workers of their own. Else handlers that wait for a rate limit could hold them up.
+#[derive(Drop)]
+struct Queues {
+    events: Queue,
+    interactions: Queue,
+}
+
 /// Runs one shard until the bot is stopped.
-fn connect(mut session: Session, shard: u64, context: &Context, events: &Sender<Event>) -> Result<(), Error> {
+fn connect(mut session: Session, shard: u64, context: &Context, queues: &Queues) -> Result<(), Error> {
     let mut result = Ok(());
     while !context.stopper.is_stopped() {
         match session.next() {
@@ -356,8 +423,10 @@ fn connect(mut session: Session, shard: u64, context: &Context, events: &Sender<
                 let event = Event::from_json(name.as_str(), &data);
                 // The cache comes first, so that a handler finds at least what its event says.
                 context.cache.learn(&event, &data, |guild_id| context.shards.of_guild(guild_id) == shard);
-                // This fails only if every worker is gone.
-                let _ = events.send(event);
+                let queue = if matches!(event, Event::Interaction(_)) { &queues.interactions } else { &queues.events };
+                if let Some(lost) = queue.push(event, Instant::now()) {
+                    eprintln!("discord.rt: the handlers are too slow, so {lost} events are lost by now");
+                }
             }
             Ok(None) => {}
             Err(error) => {
@@ -370,15 +439,17 @@ fn connect(mut session: Session, shard: u64, context: &Context, events: &Sender<
     result
 }
 
-fn work<H>(context: &Context, handler: &H, waiting: &Mutex<Receiver<Event>>)
+fn work<H>(context: &Context, handler: &H, queues: &Queues, is_for_interactions: bool)
 where
     H: Fn(&Context, &Event) + Unconditional,
 {
-    loop {
-        let next = waiting.lock().recv();
-        match next {
-            Ok(event) => handler(context, &event),
-            Err(_) => return,
+    let queue = if is_for_interactions { &queues.interactions } else { &queues.events };
+    while let Some((event, since)) = queue.next() {
+        let waited = since.elapsed();
+        if is_for_interactions && waited >= LATE && queue.may_warn(Instant::now()) {
+            let seconds = waited.as_secs();
+            eprintln!("discord.rt: an interaction waited {seconds} s for a worker. Client::interaction_workers sets how many there are");
         }
+        handler(context, &event);
     }
 }

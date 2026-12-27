@@ -38,6 +38,7 @@ mod multipart;
 pub mod permissions;
 mod poll;
 mod presence;
+mod queue;
 mod random;
 mod rest;
 mod route;

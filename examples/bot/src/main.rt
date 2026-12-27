@@ -108,6 +108,7 @@ fn handle(context: &Context, state: &State, event: &Event) -> Result<(), Error> 
             }
         }
         Event::MemberLeft { guild_id, user } => println!("{} left the server {guild_id}.", user.username),
+        Event::Lost { count } => println!("The bot was too slow, and missed {count} events."),
         Event::Other { name, .. } => println!("Discord sent {name}, which has no type of its own."),
         other => println!("{} came.", state::name_of(other)),
     }

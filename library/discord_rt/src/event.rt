@@ -66,6 +66,9 @@ pub enum Event {
     EntitlementCreated(Entitlement),
     EntitlementChanged(Entitlement),
     EntitlementDeleted(Entitlement),
+    /// The handlers were too slow, so this many events never got to them. The cache still has what they changed.
+    /// `Client::queued_events` sets how many may wait.
+    Lost { count: u64 },
     /// Any other event, or one with a field missing, with Discord's own name and data.
     Other { name: String, data: Value },
 }

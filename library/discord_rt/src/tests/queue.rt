@@ -1,0 +1,88 @@
+//! The queue between the shards and the workers.
+
+use crate::Event;
+use crate::queue::Queue;
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn event(id: u64) -> Event {
+    Event::GuildGone { id, is_outage: false }
+}
+
+/// The id of the next event, or how many were lost as a negative number.
+fn next(queue: &Queue) -> Option<i64> {
+    match queue.next()?.0 {
+        Event::GuildGone { id, .. } => Some(id as i64),
+        Event::Lost { count } => Some(-(count as i64)),
+        _ => None,
+    }
+}
+
+#[test]
+fn keeps_to_its_limit_and_tells_of_each_loss() {
+    let (queue, now) = (Queue::new(4), Instant::now());
+    for id in 0..4 {
+        assert!(queue.push(event(id), now).is_none());
+    }
+    // The first loss gives a warning at once, and the next ones only after a while.
+    assert!(queue.push(event(4), now) == Some(1));
+    assert!(queue.push(event(5), now + Duration::from_secs(9)).is_none());
+    assert!(queue.push(event(6), now + Duration::from_secs(10)) == Some(3));
+    // The oldest come first. The loss is told once half of the queue is free, and only once.
+    assert!(next(&queue) == Some(0) && next(&queue) == Some(1));
+    assert!(next(&queue) == Some(-3));
+    assert!(queue.push(event(7), now).is_none());
+    assert!(next(&queue) == Some(2) && next(&queue) == Some(3) && next(&queue) == Some(7));
+    // What was there before the end still comes, and a loss too.
+    assert!(queue.push(event(8), now).is_none());
+    queue.close();
+    assert!(next(&queue) == Some(8) && next(&queue).is_none() && next(&queue).is_none());
+}
+
+#[test]
+fn tells_of_a_loss_with_the_smallest_limit() {
+    let (queue, now) = (Queue::new(1), Instant::now());
+    assert!(queue.push(event(1), now).is_none() && queue.push(event(2), now) == Some(1));
+    queue.close();
+    assert!(next(&queue) == Some(1) && next(&queue) == Some(-1) && next(&queue).is_none());
+}
+
+#[test]
+fn gives_each_event_to_one_worker() {
+    let queue = Arc::new(Queue::new(100000));
+    let mut workers = Vec::new();
+    for _ in 0..4 {
+        let queue = queue.clone();
+        workers.push(thread::spawn(move || {
+            let (mut count, mut sum) = (0u64, 0u64);
+            while let Some((event, _)) = queue.next() {
+                if let Event::GuildGone { id, .. } = event {
+                    count += 1;
+                    sum += id;
+                }
+            }
+            (count, sum)
+        }));
+    }
+    let mut senders = Vec::new();
+    for part in 0..4u64 {
+        let queue = queue.clone();
+        senders.push(thread::spawn(move || {
+            for id in part * 5000..(part + 1) * 5000 {
+                assert!(queue.push(event(id), Instant::now()).is_none());
+            }
+        }));
+    }
+    for sender in senders {
+        sender.join();
+    }
+    queue.close();
+    let (mut count, mut sum) = (0, 0);
+    for worker in workers {
+        let (one, part) = worker.join();
+        count += one;
+        sum += part;
+    }
+    assert!(count == 20000 && sum == 19999 * 20000 / 2);
+}
