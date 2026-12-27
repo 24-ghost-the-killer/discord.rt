@@ -1,0 +1,12 @@
+{
+  "name": "discord-rt",
+  "description": "Make Discord bots in Rattle with discord.rt",
+  "owner": { "name": "24-ghost-the-killer" },
+  "plugins": [
+    {
+      "name": "discord-bot",
+      "source": "./plugins/discord-bot",
+      "description": "Asks about everything that your Discord bot should do, writes a plan, and builds and tests it in Rattle once you approve"
+    }
+  ]
+}

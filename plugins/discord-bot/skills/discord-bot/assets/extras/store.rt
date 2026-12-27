@@ -1,0 +1,52 @@
+//! Data that is still there after a restart, in one JSON file.
+//!
+//! It writes the whole file at each change. That is fine for settings, points and warnings of some servers, and not for
+//! thousands of changes a minute.
+
+use discord_rt::{Error, Value};
+use std::fs;
+use std::io::ErrorKind;
+use std::sync::Mutex;
+
+#[derive(Drop)]
+pub struct Store {
+    path: String,
+    data: Mutex<Value>,
+}
+
+impl Store {
+    /// Reads the file, or starts empty if there is none. A broken file is an error, so that nothing overwrites it.
+    pub fn open(path: &str) -> Result<Store, Error> {
+        let data = match fs::read_to_string(path) {
+            Ok(text) => json::parse(text.as_str()).map_err(|_| Error::Invalid("the file with the data is broken"))?,
+            Err(error) if error.kind() == ErrorKind::NotFound => Value::object(),
+            Err(_) => return Err(Error::Invalid("can't read the file with the data")),
+        };
+        Ok(Store { path: path.to_string(), data: Mutex::new(data) })
+    }
+
+    /// What is kept under this name, or `Value::Null`.
+    pub fn get(&self, key: &str) -> Value {
+        self.data.lock().get(key).clone()
+    }
+
+    /// Changes what is kept under this name, and writes the file. Two changes at once wait for each other, so none is
+    /// lost. If the file can't be written, the old value stays.
+    pub fn change<F>(&self, key: &str, change: F) -> Result<Value, Error>
+    where
+        F: FnOnce(Value) -> Value + Drop,
+    {
+        let mut data = self.data.lock();
+        let new = change(data.get(key).clone());
+        let all = data.clone().with(key, new.clone());
+        // A crash while writing must not leave half a file.
+        let part = format!("{}.part", self.path);
+        let written = fs::write(part.as_str(), all.to_json().as_str())
+            .and_then(|()| fs::rename(part.as_str(), self.path.as_str()));
+        if written.is_err() {
+            return Err(Error::Invalid("can't write the file with the data"));
+        }
+        *data = all;
+        Ok(new)
+    }
+}

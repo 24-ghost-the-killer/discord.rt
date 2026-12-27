@@ -116,9 +116,16 @@ use discord_voice::{TrackEnd, Voice, VoiceEvent};
 
 fn new_voice() -> Voice {
     Voice::new().on_event(|call, event| match event {
-        VoiceEvent::Ended { track, why: TrackEnd::Failed(error) } => println!("Track {track} is broken: {error}"),
-        // Nothing more to play, so the bot goes.
-        VoiceEvent::Ended { .. } if call.waiting() == 0 => call.leave(),
+        VoiceEvent::Ended { track, why } => {
+            if let TrackEnd::Failed(error) = why {
+                println!("Track {track} is broken: {error}");
+            }
+            // Nothing more to play, so the bot goes. The next track may have started already, and then it doesn't wait any
+            // more. So look at both, in this order.
+            if call.waiting() == 0 && call.playing().is_none() {
+                call.leave();
+            }
+        }
         VoiceEvent::Over { why } => println!("The call in server {} is over: {why}", call.guild_id()),
         _ => {}
     })

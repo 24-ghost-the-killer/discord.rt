@@ -1,0 +1,18 @@
+//! The bot on a pretend Discord, without a token and without the internet.
+
+use crate::{INTENTS, run};
+use discord_mock::Discord;
+use std::thread;
+
+#[test]
+fn says_pong() {
+    let discord = Discord::start();
+    let guild_id = discord.add_guild("Home");
+    let channel_id = discord.add_channel(guild_id, "general");
+    let ann = discord.add_user("ann");
+    discord.join(guild_id, ann);
+    let client = discord.client(INTENTS);
+    thread::spawn(move || run(client));
+
+    assert!(discord.use_command(channel_id, ann, "ping", &[]).text() == "Pong!");
+}

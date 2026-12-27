@@ -4,7 +4,7 @@ A Discord bot library for [Rattle](https://github.com/anthropics/rattle), writte
 
 This is an unofficial project. It has nothing to do with Discord Inc. or Anthropic.
 
-**New here? [Set up your first bot](docs/SETUP.md)**, step by step.
+**New here? [Set up your first bot](docs/SETUP.md)**, step by step. Or let Claude Code make it: [this skill](plugins/discord-bot/README.md) asks what your bot should do, and builds it.
 
 ```rattle
 use discord_rt::{Client, Error, Event, NewMessage, Token, intents};
