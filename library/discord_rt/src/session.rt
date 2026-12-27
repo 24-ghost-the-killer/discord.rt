@@ -4,14 +4,16 @@
 
 use crate::link::{GATEWAY, Way, gateway_host};
 use crate::random::random_thousandths;
+use crate::shards::{Shards, Start};
 use crate::socket::{Incoming, Socket};
 use crate::{Error, Rest, Token};
 use gateway::{AfterClose, Event as Step, Phase, after_close, step, wait_before_retry};
 use json::Value;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Discord allows one Identify in 5 seconds.
-const IDENTIFY_EVERY: Duration = Duration::from_secs(5);
+/// Discord allows 120 payloads a minute. This leaves room for heartbeats.
+const SEND_EVERY: Duration = Duration::from_secs(1);
 /// How long Discord may take to say Hello, and then to accept the bot.
 const GREETING: Duration = Duration::from_secs(30);
 /// After this many failed connections in a row, the bot tries Discord's main address instead of the session's own.
@@ -25,6 +27,8 @@ pub(crate) struct Session {
     way: Way,
     rest: Rest,
     intents: u64,
+    shard: u64,
+    shards: Arc<Shards>,
 
     phase: Phase,
     socket: Option<Socket>,
@@ -42,7 +46,13 @@ pub(crate) struct Session {
     dial_at: Instant,
     /// Tests come back sooner than a bot does.
     longest_wait: u64,
-    last_identify: Option<Instant>,
+    /// The client asked Discord just now whether the bot may start, so the first session needn't.
+    may_skip_question: bool,
+    /// When it is this shard's turn to identify, after Hello.
+    identify_at: Option<Instant>,
+    next_send: Instant,
+    /// Which presence Discord has from this session.
+    presence: u64,
     /// How many connections in a row didn't get online.
     failures: u32,
     /// Whether Resume was sent and has no answer yet, and how many in a row had none.
@@ -51,12 +61,23 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(crate) fn new(token: Token, way: Way, rest: Rest, intents: u64, longest_wait: u64) -> Session {
+    pub(crate) fn new(
+        token: Token,
+        way: Way,
+        rest: Rest,
+        intents: u64,
+        shard: u64,
+        shards: Arc<Shards>,
+        longest_wait: u64,
+    ) -> Session {
+        let dial_at = Instant::now() + shards.head_start(shard);
         Session {
             token,
             way,
             rest,
             intents,
+            shard,
+            shards,
             phase: Phase::Offline,
             socket: None,
             id: None,
@@ -66,9 +87,12 @@ impl Session {
             next_heartbeat: None,
             is_acknowledged: true,
             greet_by: None,
-            dial_at: Instant::now(),
+            dial_at,
             longest_wait,
-            last_identify: None,
+            may_skip_question: true,
+            identify_at: None,
+            next_send: Instant::now(),
+            presence: 0,
             failures: 0,
             is_resuming: false,
             failed_resumes: 0,
@@ -121,16 +145,16 @@ impl Session {
 
     fn dial(&mut self, now: Instant) -> Result<(), Error> {
         if self.id.is_none() {
-            if let Some(last) = self.last_identify {
-                let next = last + IDENTIFY_EVERY;
+            if let Some(next) = self.shards.free_at(self.shard) {
                 if next > now {
                     self.dial_at = next;
                     return Ok(());
                 }
             }
-            if !self.may_start()? {
+            if !self.may_skip_question && !self.may_start()? {
                 return Ok(());
             }
+            self.may_skip_question = false;
         }
         if !self.advance(Step::Dial) {
             return Ok(());
@@ -155,15 +179,14 @@ impl Session {
 
     /// Asks Discord whether the bot may start another session today. Too many get its token reset.
     fn may_start(&mut self) -> Result<bool, Error> {
-        match self.rest.call_once("GET", "/gateway/bot") {
-            Ok(answer) => {
-                let limit = answer.get("session_start_limit");
-                if limit.get("remaining").as_u64() != Some(0) {
+        match Start::ask(&self.rest) {
+            Ok(start) => {
+                // Other shards may ask at the same moment, and get the same answer.
+                if start.remaining >= self.shards.at_once() {
                     return Ok(true);
                 }
-                let wait = limit.get("reset_after").as_u64().unwrap_or(3600000).min(86400000);
-                eprintln!("discord.rt: the bot started too often, and may start again in {} s", wait / 1000);
-                self.dial_at = Instant::now() + Duration::from_millis(wait);
+                eprintln!("discord.rt: the bot started too often, and may start again in {} s", start.reset_after / 1000);
+                self.dial_at = Instant::now() + Duration::from_millis(start.reset_after);
                 Ok(false)
             }
             Err(Error::Unauthorized) => Err(Error::Unauthorized),
@@ -191,6 +214,9 @@ impl Session {
                     self.sequence = Some(sequence);
                 }
                 let name = payload.get("t").as_text()?;
+                if name == "RATE_LIMITED" {
+                    self.ask_again(data);
+                }
                 self.take_event(name, data);
                 return Some((name.to_string(), data.clone()));
             }
@@ -239,7 +265,8 @@ impl Session {
             return;
         }
         let now = Instant::now();
-        self.greet_by = Some(now + GREETING);
+        let turn = if known.is_some() { now } else { self.shards.take_turn(self.shard, now) };
+        self.greet_by = Some(turn + GREETING);
         // A wrong number can cause neither a busy loop nor an endless wait.
         let interval = data.get("heartbeat_interval").as_u64().unwrap_or(40000).clamp(100, 600000);
         self.heartbeat = Duration::from_millis(interval);
@@ -248,31 +275,64 @@ impl Session {
         // Discord wants the first one after a random part of the interval.
         self.next_heartbeat = Some(now + Duration::from_millis(interval.saturating_mul(random_thousandths()) / 1000));
 
-        let token = Value::from_text(self.token.secret());
-        let payload = match known {
-            Some((id, sequence)) => Value::object().with("op", Value::from_u64(6)).with(
-                "d",
-                Value::object()
-                    .with("token", token)
+        match known {
+            Some((id, sequence)) => {
+                let data = Value::object()
+                    .with("token", Value::from_text(self.token.secret()))
                     .with("session_id", Value::Text(id))
-                    .with("seq", Value::from_u64(sequence)),
-            ),
-            None => {
-                self.last_identify = Some(now);
-                let properties = Value::object()
-                    .with("os", Value::from_text("linux"))
-                    .with("browser", Value::from_text("discord.rt"))
-                    .with("device", Value::from_text("discord.rt"));
-                Value::object().with("op", Value::from_u64(2)).with(
-                    "d",
-                    Value::object()
-                        .with("token", token)
-                        .with("intents", Value::from_u64(self.intents))
-                        .with("properties", properties),
-                )
+                    .with("seq", Value::from_u64(sequence));
+                self.send(&Value::object().with("op", Value::from_u64(6)).with("d", data));
             }
+            None if turn <= now => self.identify(),
+            None => self.identify_at = Some(turn),
+        }
+    }
+
+    fn identify(&mut self) {
+        self.identify_at = None;
+        let properties = Value::object()
+            .with("os", Value::from_text("linux"))
+            .with("browser", Value::from_text("discord.rt"))
+            .with("device", Value::from_text("discord.rt"));
+        let shard = vec![Value::from_u64(self.shard), Value::from_u64(self.shards.total)];
+        let (version, presence) = self.shards.presence();
+        self.presence = version;
+        let data = Value::object()
+            .with("token", Value::from_text(self.token.secret()))
+            .with("intents", Value::from_u64(self.intents))
+            .with("properties", properties)
+            .with("shard", Value::Array(shard))
+            .with_some("presence", presence);
+        self.send(&Value::object().with("op", Value::from_u64(2)).with("d", data));
+    }
+
+    /// Sends a new presence, or else something that waits. It is one payload at a time, so of several new presences only
+    /// the last goes out.
+    fn send_what_waits(&mut self, now: Instant) {
+        let (version, presence) = self.shards.presence();
+        let payload = match presence {
+            Some(presence) if version != self.presence => {
+                self.presence = version;
+                Value::object().with("op", Value::from_u64(3)).with("d", presence)
+            }
+            _ => match self.shards.next_payload(self.shard, now) {
+                Some(payload) => payload,
+                None => return,
+            },
         };
+        self.next_send = now + SEND_EVERY;
         self.send(&payload);
+    }
+
+    /// Discord didn't answer a question for all members, and says when to ask again.
+    fn ask_again(&mut self, data: &Value) {
+        if let (Some(8), Some(guild_id)) = (data.get("opcode").as_u64(), data.get("meta").get("guild_id").as_id()) {
+            let seconds = match data.get("retry_after") {
+                Value::Number(text) => text.as_str().parse::<f64>().unwrap_or(30.0).clamp(1.0, 3600.0),
+                _ => 30.0,
+            };
+            let _ = self.shards.ask_for_members(guild_id, Instant::now() + Duration::from_secs(seconds as u64 + 1));
+        }
     }
 
     fn send(&mut self, payload: &Value) {
@@ -332,6 +392,7 @@ impl Session {
             self.socket = None;
             self.next_heartbeat = None;
             self.greet_by = None;
+            self.identify_at = None;
             self.dial_later();
             // An outage says nothing about the session. Discord keeps it for some minutes, and says when it is gone.
             if self.failures > MAX_RESUME_HOST_FAILURES {
@@ -356,6 +417,12 @@ impl Session {
         if is_due(self.greet_by, now) {
             self.abandon("Discord took too long to greet the bot");
         }
+        if is_due(self.identify_at, now) {
+            self.identify();
+        }
+        if self.phase == Phase::Online && self.next_send <= now {
+            self.send_what_waits(now);
+        }
         if is_due(self.next_heartbeat, now) {
             if self.is_acknowledged {
                 self.is_acknowledged = false;
@@ -372,7 +439,7 @@ impl Session {
     fn time_to_wait(&self, now: Instant) -> Duration {
         let mut wait = Duration::from_secs(1);
         let dial_at = if self.phase == Phase::Offline { Some(self.dial_at) } else { None };
-        for timer in [dial_at, self.greet_by, self.next_heartbeat] {
+        for timer in [dial_at, self.greet_by, self.identify_at, self.next_heartbeat] {
             if let Some(at) = timer {
                 wait = wait.min(at.saturating_duration_since(now));
             }

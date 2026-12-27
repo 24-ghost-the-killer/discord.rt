@@ -1,0 +1,120 @@
+//! What members may do. The numbers are the same as Discord's, and `allows` compares them.
+//!
+//! ```rattle
+//! let have = context.permissions(message.channel_id, author.id)?;
+//! if permissions::allows(have, permissions::MANAGE_MESSAGES) { .. }
+//! ```
+//!
+//! The arithmetic is a crate of its own, which is proved.
+
+pub use ::permissions::*;
+
+use crate::model::{Channel, Member};
+use crate::time::is_ahead;
+use json::Value;
+
+/// Discord hides the name and the permissions of a channel that the bot can't see, and sets this flag.
+const HIDDEN: u64 = 1 << 17;
+
+pub(crate) fn is_hidden(channel: &Channel) -> bool {
+    channel.raw.get("flags").as_u64().unwrap_or(0) & HIDDEN != 0
+}
+
+pub(crate) fn is_thread(channel: &Channel) -> bool {
+    matches!(channel.kind, 10 | 11 | 12)
+}
+
+/// What a member may do in a channel. For a thread, `channel` is the one that it is in.
+pub(crate) fn work_out(server: u64, channel: &Channel, guild_id: u64, user_id: u64, member: &Member, in_a_thread: bool) -> u64 {
+    let mut special = Vec::new();
+    for it in channel.raw.get("permission_overwrites").items().iter() {
+        if let Some(it) = overwrite(it) {
+            special.push(it);
+        }
+    }
+    let have = in_channel(server, special.as_slice(), guild_id, user_id, member.roles.as_slice());
+    let is_out = match member.raw.get("communication_disabled_until").as_text() {
+        Some(until) => is_ahead(until),
+        None => false,
+    };
+    usable(if is_out { in_timeout(have) } else { have }, in_a_thread)
+}
+
+fn overwrite(value: &Value) -> Option<Overwrite> {
+    Some(Overwrite {
+        id: value.get("id").as_id()?,
+        is_member: value.get("type").as_u64()? == 1,
+        allow: value.get("allow").as_id()?,
+        deny: value.get("deny").as_id()?,
+    })
+}
+
+/// The names of the permissions in a number, as Discord's documentation has them.
+///
+/// ```rattle
+/// let text = permissions::names(needed).join(", "); // "KICK_MEMBERS, BAN_MEMBERS"
+/// ```
+pub fn names(have: u64) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    for (name, permission) in NAMES {
+        if have & permission != 0 {
+            names.push(name);
+        }
+    }
+    names
+}
+
+const NAMES: [(&str, u64); 52] = [
+    ("CREATE_INSTANT_INVITE", CREATE_INSTANT_INVITE),
+    ("KICK_MEMBERS", KICK_MEMBERS),
+    ("BAN_MEMBERS", BAN_MEMBERS),
+    ("ADMINISTRATOR", ADMINISTRATOR),
+    ("MANAGE_CHANNELS", MANAGE_CHANNELS),
+    ("MANAGE_GUILD", MANAGE_GUILD),
+    ("ADD_REACTIONS", ADD_REACTIONS),
+    ("VIEW_AUDIT_LOG", VIEW_AUDIT_LOG),
+    ("PRIORITY_SPEAKER", PRIORITY_SPEAKER),
+    ("STREAM", STREAM),
+    ("VIEW_CHANNEL", VIEW_CHANNEL),
+    ("SEND_MESSAGES", SEND_MESSAGES),
+    ("SEND_TTS_MESSAGES", SEND_TTS_MESSAGES),
+    ("MANAGE_MESSAGES", MANAGE_MESSAGES),
+    ("EMBED_LINKS", EMBED_LINKS),
+    ("ATTACH_FILES", ATTACH_FILES),
+    ("READ_MESSAGE_HISTORY", READ_MESSAGE_HISTORY),
+    ("MENTION_EVERYONE", MENTION_EVERYONE),
+    ("USE_EXTERNAL_EMOJIS", USE_EXTERNAL_EMOJIS),
+    ("VIEW_GUILD_INSIGHTS", VIEW_GUILD_INSIGHTS),
+    ("CONNECT", CONNECT),
+    ("SPEAK", SPEAK),
+    ("MUTE_MEMBERS", MUTE_MEMBERS),
+    ("DEAFEN_MEMBERS", DEAFEN_MEMBERS),
+    ("MOVE_MEMBERS", MOVE_MEMBERS),
+    ("USE_VAD", USE_VAD),
+    ("CHANGE_NICKNAME", CHANGE_NICKNAME),
+    ("MANAGE_NICKNAMES", MANAGE_NICKNAMES),
+    ("MANAGE_ROLES", MANAGE_ROLES),
+    ("MANAGE_WEBHOOKS", MANAGE_WEBHOOKS),
+    ("MANAGE_GUILD_EXPRESSIONS", MANAGE_GUILD_EXPRESSIONS),
+    ("USE_APPLICATION_COMMANDS", USE_APPLICATION_COMMANDS),
+    ("REQUEST_TO_SPEAK", REQUEST_TO_SPEAK),
+    ("MANAGE_EVENTS", MANAGE_EVENTS),
+    ("MANAGE_THREADS", MANAGE_THREADS),
+    ("CREATE_PUBLIC_THREADS", CREATE_PUBLIC_THREADS),
+    ("CREATE_PRIVATE_THREADS", CREATE_PRIVATE_THREADS),
+    ("USE_EXTERNAL_STICKERS", USE_EXTERNAL_STICKERS),
+    ("SEND_MESSAGES_IN_THREADS", SEND_MESSAGES_IN_THREADS),
+    ("USE_EMBEDDED_ACTIVITIES", USE_EMBEDDED_ACTIVITIES),
+    ("MODERATE_MEMBERS", MODERATE_MEMBERS),
+    ("VIEW_CREATOR_MONETIZATION_ANALYTICS", VIEW_CREATOR_MONETIZATION_ANALYTICS),
+    ("USE_SOUNDBOARD", USE_SOUNDBOARD),
+    ("CREATE_GUILD_EXPRESSIONS", CREATE_GUILD_EXPRESSIONS),
+    ("CREATE_EVENTS", CREATE_EVENTS),
+    ("USE_EXTERNAL_SOUNDS", USE_EXTERNAL_SOUNDS),
+    ("SEND_VOICE_MESSAGES", SEND_VOICE_MESSAGES),
+    ("SET_VOICE_CHANNEL_STATUS", SET_VOICE_CHANNEL_STATUS),
+    ("SEND_POLLS", SEND_POLLS),
+    ("USE_EXTERNAL_APPS", USE_EXTERNAL_APPS),
+    ("PIN_MESSAGES", PIN_MESSAGES),
+    ("BYPASS_SLOWMODE", BYPASS_SLOWMODE),
+];

@@ -18,6 +18,7 @@
 
 mod api;
 mod build;
+mod cache;
 mod client;
 mod error;
 mod event;
@@ -31,11 +32,14 @@ mod layout;
 mod link;
 mod model;
 mod multipart;
+pub mod permissions;
 mod poll;
+mod presence;
 mod random;
 mod rest;
 mod route;
 mod session;
+mod shards;
 mod socket;
 mod time;
 mod token;
@@ -43,6 +47,7 @@ mod tunnel;
 pub mod types;
 
 pub use build::{Embed, NewMessage};
+pub use cache::Cache;
 pub use client::{Client, Context, Stopper};
 pub use error::Error;
 pub use event::{AutoModHit, Event, PollVote};
@@ -57,6 +62,7 @@ pub use layout::{
 };
 pub use model::{Attachment, Channel, Emoji, Guild, Member, Message, Reaction, RegisteredCommand, Role, User};
 pub use poll::NewPoll;
+pub use presence::Presence;
 pub use rest::Rest;
 pub use time::time_after;
 pub use token::{Secret, Token};

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub(crate) const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 0.4.0)";
+pub(crate) const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 0.5.0)";
 /// How often one request is tried.
 const TRIES: u32 = 4;
 /// A server may close a connection that rests for longer, just as a request goes out on it.

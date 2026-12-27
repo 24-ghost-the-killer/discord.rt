@@ -1,0 +1,194 @@
+//! What the cache makes of events, and how shards share their limits.
+
+use crate::cache::Cache;
+use crate::permissions::*;
+use crate::shards::Shards;
+use crate::{Event, Member, Presence};
+use std::time::{Duration, Instant};
+
+const GUILD: &str = r#"{"id":"1","name":"Home","owner_id":"5","member_count":3,"emojis":[],
+    "roles":[{"id":"1","name":"@everyone","position":0,"permissions":"3072"},
+        {"id":"20","name":"mod","position":2,"permissions":"8192"},{"id":"21","name":"mute","position":1,"permissions":"0"},
+        {"id":"22","name":"boss","position":3,"permissions":"8"}],
+    "channels":[{"id":"80","type":0,"name":"general","permission_overwrites":[{"id":"21","type":0,"allow":"0","deny":"2048"},
+            {"id":"6","type":1,"allow":"32768","deny":"0"}]},
+        {"id":"81","type":0,"name":"___hidden___","flags":131072,"permission_overwrites":[{"id":"1","type":0,"allow":"0","deny":"1024"}]}],
+    "threads":[{"id":"90","type":11,"name":"talk","parent_id":"80"}],
+    "voice_states":[{"user_id":"6","channel_id":"85","session_id":"s"}],
+    "members":[{"user":{"id":"9","username":"bot"},"roles":["20"]},{"user":{"id":"6","username":"bob"},"roles":["21"]}]}"#;
+
+fn hear(cache: &Cache, name: &str, text: &str) {
+    let data = json::parse(text).unwrap();
+    cache.learn(&Event::from_json(name, &data), &data, |_| true);
+}
+
+fn member(roles: &str) -> Member {
+    Member::from_json(&json::parse(format!("{{\"roles\":[{roles}]}}").as_str()).unwrap()).unwrap()
+}
+
+fn filled(hears_of_members: bool, most: usize) -> Cache {
+    let cache = Cache::new(hears_of_members, most, 2);
+    hear(&cache, "READY", r#"{"user":{"id":"9","username":"bot"},"guilds":[{"id":"1","unavailable":true}]}"#);
+    hear(&cache, "GUILD_CREATE", GUILD);
+    cache
+}
+
+#[test]
+fn keeps_servers_and_channels() {
+    let cache = filled(true, 10);
+    assert!(cache.me().unwrap().id == 9 && cache.guild_ids().len() == 1);
+    let guild = cache.guild(1).unwrap();
+    assert!(guild.name.as_str() == "Home" && guild.roles.len() == 4 && guild.channels.len() == 2);
+    assert!(guild.raw.get("channels").is_null() && guild.raw.get("name").as_text() == Some("Home"));
+    assert!(cache.channel(80).unwrap().guild_id == Some(1) && cache.threads(80).len() == 1 && cache.threads(81).is_empty());
+    assert!(cache.voice(1, 6).unwrap().channel_id == Some(85));
+
+    hear(&cache, "GUILD_UPDATE", r#"{"id":"1","name":"New","owner_id":"5","roles":[{"id":"1","permissions":"1024"}]}"#);
+    let guild = cache.guild(1).unwrap();
+    assert!(guild.name.as_str() == "New" && guild.roles.len() == 1 && guild.channels.len() == 2);
+    hear(&cache, "GUILD_ROLE_CREATE", r#"{"guild_id":"1","role":{"id":"30","name":"a","permissions":"4"}}"#);
+    assert!(cache.role(1, 30).unwrap().permissions == 4);
+    hear(&cache, "GUILD_ROLE_DELETE", r#"{"guild_id":"1","role_id":"30"}"#);
+    assert!(cache.role(1, 30).is_none());
+    hear(&cache, "GUILD_EMOJIS_UPDATE", r#"{"guild_id":"1","emojis":[{"id":"3","name":"x"}]}"#);
+    assert!(cache.guild(1).unwrap().raw.get("emojis").items().len() == 1);
+
+    hear(&cache, "CHANNEL_CREATE", r#"{"id":"82","type":0,"guild_id":"1","name":"new"}"#);
+    hear(&cache, "CHANNEL_UPDATE", r#"{"id":"82","type":0,"guild_id":"1","name":"newer"}"#);
+    assert!(cache.channel(82).unwrap().name.as_deref() == Some("newer"));
+    // An archived thread goes, and a channel takes its threads with it.
+    hear(&cache, "THREAD_CREATE", r#"{"id":"91","type":11,"guild_id":"1","parent_id":"80"}"#);
+    hear(&cache, "THREAD_UPDATE", r#"{"id":"91","type":11,"guild_id":"1","parent_id":"80","thread_metadata":{"archived":true}}"#);
+    assert!(cache.channel(91).is_none() && cache.channel(90).is_some());
+    hear(&cache, "THREAD_LIST_SYNC", r#"{"guild_id":"1","channel_ids":["80"],"threads":[{"id":"92","type":11,"parent_id":"80"}]}"#);
+    assert!(cache.channel(90).is_none() && cache.channel(92).is_some());
+    hear(&cache, "CHANNEL_DELETE", r#"{"id":"80","type":0,"guild_id":"1"}"#);
+    assert!(cache.channel(80).is_none() && cache.channel(92).is_none() && cache.channel(81).is_some());
+
+    hear(&cache, "VOICE_STATE_UPDATE", r#"{"guild_id":"1","user_id":"6","channel_id":null}"#);
+    assert!(cache.voice(1, 6).is_none());
+    // An outage forgets nothing. Leaving does.
+    hear(&cache, "GUILD_DELETE", r#"{"id":"1","unavailable":true}"#);
+    assert!(cache.guild(1).is_some());
+    hear(&cache, "GUILD_DELETE", r#"{"id":"1"}"#);
+    assert!(cache.guild(1).is_none() && cache.channel(81).is_none() && cache.members(1).is_empty());
+}
+
+#[test]
+fn keeps_members_that_it_hears_of() {
+    let cache = filled(true, 3);
+    assert!(cache.members(1).len() == 2 && cache.member(1, 6).unwrap().user.unwrap().username.as_str() == "bob");
+    hear(&cache, "GUILD_MEMBER_UPDATE", r#"{"guild_id":"1","user":{"id":"6"},"roles":["22"],"nick":"B"}"#);
+    assert!(cache.member(1, 6).unwrap().nick.as_deref() == Some("B"));
+    // The third fits, and the fourth doesn't until somebody leaves.
+    hear(&cache, "GUILD_MEMBERS_CHUNK", r#"{"guild_id":"1","chunk_index":0,"chunk_count":1,"members":[{"user":{"id":"7"}},{"user":{"id":"8"}}]}"#);
+    assert!(cache.member(1, 7).is_some() && cache.member(1, 8).is_none());
+    hear(&cache, "GUILD_MEMBER_REMOVE", r#"{"guild_id":"1","user":{"id":"7"}}"#);
+    hear(&cache, "GUILD_MEMBER_ADD", r#"{"guild_id":"1","user":{"id":"8"},"roles":[]}"#);
+    assert!(cache.member(1, 7).is_none() && cache.member(1, 8).is_some());
+
+    // A new session may have missed changes, and here the bot left the server.
+    hear(&cache, "READY", r#"{"user":{"id":"9"},"guilds":[{"id":"1"}]}"#);
+    assert!(cache.guild(1).is_some() && cache.members(1).is_empty());
+    hear(&cache, "GUILD_CREATE", GUILD);
+    hear(&cache, "GUILD_MEMBER_ADD", r#"{"guild_id":"1","user":{"id":"8"},"roles":[]}"#);
+    assert!(cache.members(1).len() == 3);
+    let ready = json::parse(r#"{"user":{"id":"9"},"guilds":[]}"#).unwrap();
+    cache.learn(&Event::from_json("READY", &ready), &ready, |_| false);
+    assert!(cache.guild(1).is_some());
+    hear(&cache, "READY", r#"{"user":{"id":"9"},"guilds":[]}"#);
+    assert!(cache.guild(1).is_none() && cache.channel(80).is_none());
+
+    // Without the intent, only the bot itself is sure to be right.
+    let cache = filled(false, 10);
+    assert!(cache.members(1).len() == 1 && cache.member(1, 9).is_some());
+}
+
+#[test]
+fn keeps_the_newest_messages() {
+    let cache = filled(false, 0);
+    for id in [101, 102, 103] {
+        hear(&cache, "MESSAGE_CREATE", format!(r#"{{"id":"{id}","channel_id":"80","content":"m{id}"}}"#).as_str());
+    }
+    hear(&cache, "MESSAGE_UPDATE", r#"{"id":"103","channel_id":"80","content":"edited"}"#);
+    hear(&cache, "MESSAGE_DELETE", r#"{"id":"102","channel_id":"80"}"#);
+    assert!(cache.message(101).is_none() && cache.message(102).is_some());
+    assert!(cache.message(103).unwrap().content.as_str() == "edited");
+}
+
+#[test]
+fn works_out_permissions() {
+    let cache = filled(true, 10);
+    let basic = VIEW_CHANNEL | SEND_MESSAGES;
+    assert!(cache.permissions(80, 9) == Some(basic | MANAGE_MESSAGES));
+    // Bob's role takes sending away, and with it the files that he alone may attach.
+    assert!(cache.permissions(80, 6) == Some(VIEW_CHANNEL));
+    assert!(cache.permissions(80, 77).is_none() && cache.permissions(999, 9).is_none());
+    assert!(cache.permissions_of(80, 5, &member("")) == Some(ALL) && cache.permissions_of(80, 77, &member("\"22\"")) == Some(ALL));
+    assert!(cache.permissions_of(80, 77, &member("\"555\"")) == Some(basic));
+    // A thread goes by its channel.
+    assert!(cache.permissions(90, 9) == Some(basic | MANAGE_MESSAGES) && cache.permissions(90, 6) == Some(VIEW_CHANNEL));
+    // What Discord says about a hidden channel is made up, so nobody else's permissions are known there.
+    assert!(cache.permissions(81, 9) == Some(0) && cache.permissions(81, 6).is_none());
+    assert!(cache.permissions_of(81, 5, &member("")) == Some(ALL));
+
+    for (until, left) in [("2099-01-01T00:00:00.5+00:00", VIEW_CHANNEL), ("2020-01-01T00:00:00+00:00", basic | MANAGE_MESSAGES)] {
+        let text = format!(r#"{{"guild_id":"1","user":{{"id":"9"}},"roles":["20"],"communication_disabled_until":"{until}"}}"#);
+        hear(&cache, "GUILD_MEMBER_UPDATE", text.as_str());
+        assert!(cache.permissions(80, 9) == Some(left));
+    }
+}
+
+#[test]
+fn compares_the_highest_roles() {
+    let cache = filled(true, 10);
+    hear(&cache, "GUILD_MEMBER_ADD", r#"{"guild_id":"1","user":{"id":"5"},"roles":[]}"#);
+    hear(&cache, "GUILD_MEMBER_ADD", r#"{"guild_id":"1","user":{"id":"7"},"roles":["21","20"]}"#);
+    assert!(cache.is_above(1, 9, 6) == Some(true) && cache.is_above(1, 6, 9) == Some(false));
+    assert!(cache.is_above(1, 9, 7) == Some(false) && cache.is_above(1, 7, 9) == Some(false));
+    assert!(cache.is_above(1, 5, 9) == Some(true) && cache.is_above(1, 9, 5) == Some(false));
+    assert!(cache.is_above(1, 9, 9) == Some(false) && cache.is_above(1, 9, 555).is_none());
+}
+
+#[test]
+fn shares_the_limit_between_shards() {
+    // Six shards, in groups of 0 and 2 and 4, and of 1 and 3 and 5.
+    let shards = Shards::new(0, 6, 6, 2, None);
+    let now = Instant::now();
+    let after = |seconds| now + Duration::from_secs(seconds);
+    assert!(shards.take_turn(0, now) == now && shards.take_turn(1, now) == now);
+    assert!(shards.take_turn(2, now) == after(5) && shards.take_turn(4, after(1)) == after(10));
+    assert!(shards.free_at(0) == Some(after(15)) && shards.free_at(3) == Some(after(5)));
+    assert!(shards.take_turn(3, after(60)) == after(60) && shards.at_once() == 2);
+    let starts = [0, 1, 2, 3, 4, 5].map(|shard| shards.head_start(shard).as_secs());
+    assert!(starts == [0, 0, 5, 5, 10, 10]);
+    // The first shards of a second process don't wait for those of the first.
+    let shards = Shards::new(4, 2, 6, 1, None);
+    assert!(shards.head_start(4).as_secs() == 0 && shards.head_start(5).as_secs() == 5);
+
+    assert!(shards.of_guild(41771983423143937) == (41771983423143937 >> 22) % 6);
+    // Only this process's shards can ask, and not before their time.
+    assert!(!shards.ask_for_members(3 << 22, now) && shards.ask_for_members(5 << 22, after(2)));
+    assert!(shards.next_payload(5, now).is_none() && shards.next_payload(4, after(2)).is_none());
+    let payload = shards.next_payload(5, after(2)).unwrap();
+    assert!(payload.to_json().as_str() == r#"{"op":8,"d":{"guild_id":"20971520","query":"","limit":0}}"#);
+    assert!(shards.next_payload(5, after(2)).is_none());
+}
+
+#[test]
+fn writes_a_presence() {
+    let text = Presence::do_not_disturb().playing("x").saying("Hi").to_value().to_json();
+    assert!(text.as_str() == r#"{"since":null,"activities":[{"name":"Custom Status","type":4,"state":"Hi"}],"status":"dnd","afk":false}"#);
+    assert!(Presence::idle().to_value().get("since").as_u64().unwrap() > 1700000000000);
+    let kinds = [
+        Presence::online().playing("a"),
+        Presence::online().streaming("a", "https://twitch.tv/a"),
+        Presence::online().listening_to("a"),
+        Presence::online().watching("a"),
+        Presence::invisible().competing_in("a"),
+    ];
+    for (presence, kind) in kinds.iter().zip([0, 1, 2, 3, 5]) {
+        let activity = presence.to_value().get("activities").items().first().unwrap().clone();
+        assert!(activity.get("type").as_u64() == Some(kind) && activity.get("name").as_text() == Some("a"));
+    }
+}

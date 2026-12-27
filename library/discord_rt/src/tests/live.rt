@@ -1,7 +1,8 @@
 //! The whole library against the mock. Each script asserts what the bot sends, and a failure ends the test.
 
 use super::mock::{Peer, start};
-use crate::{Command, Error, Event, NewMessage, Rest, Token};
+use crate::{Client, Command, Error, Event, NewMessage, Presence, Rest, Token, intents};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const SENT: &str = "{\"id\":\"1\",\"channel_id\":\"80\",\"content\":\"\"}";
@@ -480,4 +481,138 @@ fn refuses_answers_of_the_wrong_kind() {
     let (_, rest) = rest(|_, _| (200, "", "{\"message\":\"no list\"}"));
     assert!(matches!(rest.guild_emojis(3), Err(Error::BadAnswer(_))));
     assert!(matches!(rest.role(3, 4), Err(Error::BadAnswer(_))));
+}
+
+const THREE_AT_ONCE: &str = "{\"shards\":3,\"session_start_limit\":{\"remaining\":9,\"max_concurrency\":3}}";
+const HOME: &str = "{\"op\":0,\"s\":2,\"t\":\"GUILD_CREATE\",\"d\":{\"id\":\"1\",\"name\":\"Home\",\"owner_id\":\"5\",\"channels\":[],\"roles\":[],\"members\":[]}}";
+
+#[test]
+fn runs_all_shards_that_discord_wants() {
+    let mock = start(|_, _| (200, "", THREE_AT_ONCE), |_, peer| {
+        peer.hello(40000);
+        let shard = peer.expect(2).get("shard").clone();
+        assert!(shard.items().len() == 2 && shard.items().get(1).unwrap().as_u64() == Some(3));
+        peer.ready();
+        peer.message(2, format!("{}", shard.items().first().unwrap().as_u64().unwrap()).as_str());
+        // All of them have to leave when the bot stops.
+        assert!(peer.expect_close() == 1000);
+    });
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let all = seen.clone();
+    let result = mock.client().run(move |context, event| {
+        if let Event::Message(message) = event {
+            let mut all = all.lock();
+            all.push(message.content.clone());
+            if all.len() == 3 {
+                context.stopper.stop();
+            }
+        }
+    });
+    let mut seen = seen.lock().clone();
+    seen.sort();
+    assert!(result.is_ok() && seen.join(" ").as_str() == "0 1 2" && mock.calls_to("GET").len() == 1);
+}
+
+#[test]
+fn starts_one_shard_after_the_other() {
+    let mock = start(usual, |number, peer| {
+        peer.hello(40000);
+        let shard = peer.expect(2).get("shard").to_json();
+        assert!(shard.as_str() == if number == 0 { "[2,4]" } else { "[3,4]" });
+        peer.ready();
+        if number == 1 {
+            peer.message(2, "stop");
+        }
+        peer.stay();
+    });
+    let start = Instant::now();
+    assert!(answer_pings(mock.client().shards(2..4, 4)).is_ok());
+    assert!(start.elapsed() >= Duration::from_secs(5));
+    for (which, total) in [(0..0, 1), (0..3, 2), (3..2, 5)] {
+        assert!(matches!(answer_pings(mock.client().shards(which, total)), Err(Error::Invalid(_))));
+    }
+}
+
+#[test]
+fn stops_every_shard_when_one_is_refused() {
+    let mock = start(|_, _| (200, "", THREE_AT_ONCE), |_, peer| {
+        peer.hello(40000);
+        if peer.expect(2).get("shard").items().first().unwrap().as_u64() == Some(1) {
+            peer.close(4013);
+        } else {
+            peer.ready();
+            assert!(peer.expect_close() == 1000);
+        }
+    });
+    assert!(matches!(answer_pings(mock.client()), Err(Error::Refused(_))));
+}
+
+#[test]
+fn shows_a_presence_and_loads_members() {
+    let mock = start(usual, |_, peer| {
+        peer.hello(40000);
+        assert!(peer.expect(2).get("presence").get("status").as_text() == Some("idle"));
+        peer.ready();
+        peer.send(HOME);
+        assert!(peer.expect(3).get("status").as_text() == Some("dnd"));
+        assert!(peer.expect(8).get("guild_id").as_id() == Some(1));
+        // The first time Discord is too busy, and the bot has to ask again.
+        peer.send("{\"op\":0,\"s\":3,\"t\":\"RATE_LIMITED\",\"d\":{\"opcode\":8,\"retry_after\":0.5,\"meta\":{\"guild_id\":\"1\"}}}");
+        peer.expect(8);
+        peer.send("{\"op\":0,\"s\":4,\"t\":\"GUILD_MEMBERS_CHUNK\",\"d\":{\"guild_id\":\"1\",\"chunk_index\":0,\"chunk_count\":2,\"members\":[{\"user\":{\"id\":\"6\"}}]}}");
+        peer.send("{\"op\":0,\"s\":5,\"t\":\"GUILD_MEMBERS_CHUNK\",\"d\":{\"guild_id\":\"1\",\"chunk_index\":1,\"chunk_count\":2,\"members\":[{\"user\":{\"id\":\"7\"}}]}}");
+        peer.stay();
+    });
+    let client = Client::new(Token::new("mock-token").unwrap(), intents::GUILDS | intents::GUILD_MEMBERS);
+    let result = client.tunnel(mock.tunnel).presence(Presence::idle()).run(|context, event| match event {
+        Event::Guild(guild) => {
+            context.set_presence(&Presence::online());
+            context.set_presence(&Presence::do_not_disturb());
+            context.load_members(guild.id).unwrap();
+        }
+        Event::MembersLoaded { guild_id, is_last: true, .. } => {
+            assert!(context.cache.members(*guild_id).len() == 2);
+            context.stopper.stop();
+        }
+        _ => {}
+    });
+    assert!(result.is_ok());
+}
+
+#[test]
+fn asks_discord_for_what_the_cache_lacks() {
+    let mock = start(
+        |_, line| {
+            if line.contains("/gateway/bot") {
+                usual(0, line)
+            } else if line.contains("/channels/90 ") {
+                (200, "", "{\"id\":\"90\",\"type\":11,\"guild_id\":\"1\",\"parent_id\":\"80\"}")
+            } else if line.contains("/channels/80 ") {
+                (200, "", "{\"id\":\"80\",\"type\":0,\"guild_id\":\"1\",\"permission_overwrites\":[{\"id\":\"20\",\"type\":0,\"allow\":\"64\",\"deny\":\"0\"}]}")
+            } else if line.contains("/members/5 ") {
+                (200, "", "{\"user\":{\"id\":\"5\"},\"roles\":[\"20\"]}")
+            } else if line.contains("/guilds/1?") {
+                (200, "", "{\"id\":\"1\",\"name\":\"x\",\"owner_id\":\"3\",\"roles\":[{\"id\":\"1\",\"permissions\":\"1024\"},{\"id\":\"20\",\"permissions\":\"274877906944\"},{\"id\":\"21\",\"permissions\":\"8\"}]}")
+            } else {
+                (404, "", "{\"code\":10003,\"message\":\"Unknown Channel\"}")
+            }
+        },
+        |_, peer| {
+            identify(peer);
+            peer.message(2, "stop");
+            peer.stay();
+        },
+    );
+    let result = mock.client().run(|context, event| {
+        if let Event::Message(message) = event {
+            use crate::permissions::{ADD_REACTIONS, SEND_MESSAGES_IN_THREADS, VIEW_CHANNEL};
+            let have = context.permissions(90, message.author.as_ref().unwrap().id).unwrap();
+            assert!(have == VIEW_CHANNEL | ADD_REACTIONS | SEND_MESSAGES_IN_THREADS);
+            assert!(matches!(context.permissions(91, 5), Err(Error::Discord { status: 404, .. })));
+            // The intent for members is missing, so Discord would end the connection.
+            assert!(matches!(context.load_members(1), Err(Error::Invalid(_))));
+            context.stopper.stop();
+        }
+    });
+    assert!(result.is_ok());
 }

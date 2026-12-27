@@ -44,7 +44,8 @@ pub fn start(answer: fn(usize, &str) -> (u16, &'static str, &'static str), gatew
         loop {
             let (stream, _) = sockets.accept().unwrap();
             let mut peer = Peer::accept(stream);
-            gateway(number, &mut peer);
+            // Each shard has a connection of its own, at the same time.
+            thread::spawn(move || gateway(number, &mut peer));
             number = number.saturating_add(1);
         }
     });

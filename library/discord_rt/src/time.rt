@@ -15,6 +15,15 @@ pub fn time_after(duration: Duration) -> String {
     written(now.saturating_add(duration.as_secs()))
 }
 
+/// Whether a time from Discord has yet to come. Discord gives all of them in UTC, so their texts sort like the times.
+pub(crate) fn is_ahead(time: &str) -> bool {
+    let now = time_after(Duration::ZERO);
+    match (time.get(..19), now.as_str().get(..19)) {
+        (Some(time), Some(now)) => time > now,
+        _ => false,
+    }
+}
+
 /// Seconds since 1970 as a date and a time, such as `2027-01-31T12:00:00+00:00`.
 pub(crate) fn written(seconds: u64) -> String {
     // This counts years from March, so that a leap day is the last day of its year. 400 years have 146097 days.

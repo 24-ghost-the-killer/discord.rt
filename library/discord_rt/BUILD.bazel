@@ -9,6 +9,7 @@ rattle_library(
         "//library/gateway",
         "//library/http",
         "//library/json",
+        "//library/permissions",
         "//library/rate_limit",
         "//library/tls",
         "//library/websocket",

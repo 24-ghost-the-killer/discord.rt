@@ -1,0 +1,496 @@
+//! What the bot knows without asking Discord. Events keep it up to date.
+
+use crate::event::Event;
+use crate::generated::models::VoiceState;
+use crate::model::{Channel, Guild, Member, Message, Role, User};
+use crate::permissions::{self, is_hidden, is_thread, work_out};
+use json::Value;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+/// These are kept on their own, or change without an event that has all of the server.
+const LISTS: [&str; 10] = [
+    "roles",
+    "channels",
+    "threads",
+    "members",
+    "presences",
+    "voice_states",
+    "stage_instances",
+    "guild_scheduled_events",
+    "soundboard_sounds",
+    "member_count",
+];
+
+/// The servers, channels, roles and members that the bot has heard of. It needs no requests, so it is fast and has no
+/// rate limit. What it doesn't know is `None`: then ask `Rest`.
+///
+/// It needs the intent `GUILDS`. It knows all members only with `GUILD_MEMBERS` and after `Context::load_members`.
+/// Without that intent it only has the bot itself, since Discord wouldn't tell of changes to others.
+///
+/// ```rattle
+/// if let Some(guild) = context.cache.guild(guild_id) {
+///     println!("{} has {} channels", guild.name, guild.channels.len());
+/// }
+/// ```
+#[derive(Clone, Drop)]
+pub struct Cache(Arc<Mutex<State>>);
+
+#[derive(Drop)]
+struct State {
+    me: Option<User>,
+    servers: BTreeMap<u64, Server>,
+    /// The server of each channel and thread.
+    places: BTreeMap<u64, u64>,
+    messages: BTreeMap<u64, Message>,
+    members: usize,
+    hears_of_members: bool,
+    max_members: usize,
+    max_messages: usize,
+}
+
+#[derive(Drop)]
+struct Server {
+    /// Without its lists.
+    guild: Guild,
+    roles: BTreeMap<u64, Role>,
+    /// Threads too, unless they are archived.
+    channels: BTreeMap<u64, Channel>,
+    /// As Discord sent them, which takes half the memory of a `Member`.
+    members: BTreeMap<u64, Value>,
+    voices: BTreeMap<u64, VoiceState>,
+}
+
+impl Cache {
+    pub(crate) fn new(hears_of_members: bool, max_members: usize, max_messages: usize) -> Cache {
+        Cache(Arc::new(Mutex::new(State {
+            me: None,
+            servers: BTreeMap::new(),
+            places: BTreeMap::new(),
+            messages: BTreeMap::new(),
+            members: 0,
+            hears_of_members,
+            max_members,
+            max_messages,
+        })))
+    }
+
+    /// The bot itself.
+    pub fn me(&self) -> Option<User> {
+        self.0.lock().me.clone()
+    }
+
+    /// The ids of all servers that the bot is in.
+    pub fn guild_ids(&self) -> Vec<u64> {
+        let mut ids = Vec::new();
+        for id in self.0.lock().servers.keys() {
+            ids.push(*id);
+        }
+        ids
+    }
+
+    /// A server with its roles, and its channels without threads. Its `raw` lacks the lists that change on their own.
+    pub fn guild(&self, id: u64) -> Option<Guild> {
+        let state = self.0.lock();
+        let server = state.servers.get(&id)?;
+        let mut guild = server.guild.clone();
+        for role in server.roles.values() {
+            guild.roles.push(role.clone());
+        }
+        for channel in server.channels.values() {
+            if !is_thread(channel) {
+                guild.channels.push(channel.clone());
+            }
+        }
+        Some(guild)
+    }
+
+    /// A channel, or a thread that isn't archived. Of a channel that the bot can't see, only the id, the kind and the
+    /// parent are right.
+    pub fn channel(&self, id: u64) -> Option<Channel> {
+        self.0.lock().channel(id).cloned()
+    }
+
+    /// The threads in a channel that aren't archived.
+    pub fn threads(&self, channel_id: u64) -> Vec<Channel> {
+        let state = self.0.lock();
+        let mut threads = Vec::new();
+        if let Some(server) = state.server_of(channel_id) {
+            for channel in server.channels.values() {
+                if is_thread(channel) && channel.parent_id == Some(channel_id) {
+                    threads.push(channel.clone());
+                }
+            }
+        }
+        threads
+    }
+
+    /// The role `@everyone` has the server's own id.
+    pub fn role(&self, guild_id: u64, role_id: u64) -> Option<Role> {
+        self.0.lock().servers.get(&guild_id)?.roles.get(&role_id).cloned()
+    }
+
+    pub fn member(&self, guild_id: u64, user_id: u64) -> Option<Member> {
+        Member::from_json(self.0.lock().servers.get(&guild_id)?.members.get(&user_id)?)
+    }
+
+    /// The members that the bot has heard of, which may not be all.
+    pub fn members(&self, guild_id: u64) -> Vec<Member> {
+        let state = self.0.lock();
+        let mut members = Vec::new();
+        if let Some(server) = state.servers.get(&guild_id) {
+            for member in server.members.values() {
+                if let Some(member) = Member::from_json(member) {
+                    members.push(member);
+                }
+            }
+        }
+        members
+    }
+
+    /// Where a member is in voice. It needs the intent `GUILD_VOICE_STATES`.
+    pub fn voice(&self, guild_id: u64, user_id: u64) -> Option<VoiceState> {
+        self.0.lock().servers.get(&guild_id)?.voices.get(&user_id).cloned()
+    }
+
+    /// One of the newest messages, if `Client::cached_messages` turned that on. A deleted message stays until newer
+    /// ones take its place, so that `Event::MessageDeleted` can look it up.
+    pub fn message(&self, id: u64) -> Option<Message> {
+        self.0.lock().messages.get(&id).cloned()
+    }
+
+    /// What a member may do in a channel or a thread, with roles, special permissions and timeouts. It is `None` if
+    /// the cache lacks something, and for others in a channel that the bot can't see. `Context::permissions` asks
+    /// Discord then.
+    ///
+    /// ```rattle
+    /// let may_pin = match cache.permissions(channel_id, user_id) {
+    ///     Some(have) => permissions::allows(have, permissions::PIN_MESSAGES),
+    ///     None => false,
+    /// };
+    /// ```
+    pub fn permissions(&self, channel_id: u64, user_id: u64) -> Option<u64> {
+        let guild_id = self.0.lock().places.get(&channel_id).copied()?;
+        let member = self.member(guild_id, user_id)?;
+        self.permissions_of(channel_id, user_id, &member)
+    }
+
+    /// The same for a member from elsewhere, such as `Message::member`.
+    pub fn permissions_of(&self, channel_id: u64, user_id: u64, member: &Member) -> Option<u64> {
+        let state = self.0.lock();
+        let server = state.server_of(channel_id)?;
+        let channel = server.channels.get(&channel_id)?;
+        let in_a_thread = is_thread(channel);
+        let channel = if in_a_thread { server.channels.get(&channel.parent_id?)? } else { channel };
+        let have = server.permissions(user_id, member)?;
+        let is_me = match &state.me {
+            Some(me) => me.id == user_id,
+            None => false,
+        };
+        if is_hidden(channel) && !is_me && !permissions::allows(have, permissions::ADMINISTRATOR) {
+            return None;
+        }
+        Some(work_out(have, channel, server.guild.id, user_id, member, in_a_thread))
+    }
+
+    /// Whether a member's highest role is above another's. A bot can only kick, ban, time out and rename those below it.
+    /// Nobody is above the owner, or above themselves.
+    pub fn is_above(&self, guild_id: u64, user_id: u64, other_id: u64) -> Option<bool> {
+        let (member, other) = (self.member(guild_id, user_id)?, self.member(guild_id, other_id)?);
+        let state = self.0.lock();
+        let server = state.servers.get(&guild_id)?;
+        let owner = server.guild.owner_id?;
+        if user_id == other_id || other_id == owner {
+            return Some(false);
+        }
+        Some(user_id == owner || server.rank(&member) > server.rank(&other))
+    }
+
+    /// Takes in what an event says. `is_ours` tells which servers belong to the shard that got it.
+    pub(crate) fn learn(&self, event: &Event, data: &Value, is_ours: impl Fn(u64) -> bool + Drop) {
+        let mut state = self.0.lock();
+        match event {
+            Event::Ready(me) => {
+                state.me = Some(me.clone());
+                // The bot may have missed that it left a server.
+                let mut here = Vec::new();
+                for guild in data.get("guilds").items().iter() {
+                    if let Some(id) = guild.get("id").as_id() {
+                        here.push(id);
+                    }
+                }
+                let mut gone = Vec::new();
+                for id in state.servers.keys() {
+                    if is_ours(*id) && !here.contains(id) {
+                        gone.push(*id);
+                    }
+                }
+                for id in gone.iter() {
+                    state.forget(*id);
+                }
+                // Nor does it know what changed about members. The bot itself comes again with each server.
+                let mut lost = 0;
+                for (id, server) in state.servers.iter_mut() {
+                    if is_ours(*id) {
+                        lost += server.members.len();
+                        server.members = BTreeMap::new();
+                    }
+                }
+                state.members = state.members.saturating_sub(lost);
+            }
+            Event::Guild(guild) => state.meet(guild, data),
+            Event::GuildChanged(guild) => {
+                if let Some(server) = state.servers.get_mut(&guild.id) {
+                    server.guild = without_lists(guild);
+                    server.roles = by_id(&guild.roles);
+                }
+            }
+            Event::GuildGone { id, is_outage: false } => state.forget(*id),
+            Event::ChannelCreated(channel) | Event::ChannelChanged(channel) => state.keep_channel(channel, None),
+            Event::ThreadCreated(channel) | Event::ThreadChanged(channel) => state.keep_channel(channel, None),
+            Event::ChannelDeleted(channel) => state.drop_channel(channel.id),
+            Event::ThreadDeleted { id, .. } => state.drop_channel(*id),
+            Event::MemberJoined { guild_id, .. } | Event::MemberChanged { guild_id, .. } => {
+                state.keep_member(*guild_id, data);
+            }
+            Event::MembersLoaded { guild_id, .. } => {
+                for member in data.get("members").items().iter() {
+                    state.keep_member(*guild_id, member);
+                }
+            }
+            Event::MemberLeft { guild_id, user } => {
+                let mut had = false;
+                if let Some(server) = state.servers.get_mut(guild_id) {
+                    had = server.members.remove(&user.id).is_some();
+                    let _ = server.voices.remove(&user.id);
+                }
+                if had {
+                    state.members = state.members.saturating_sub(1);
+                }
+            }
+            Event::RoleCreated { guild_id, role } | Event::RoleChanged { guild_id, role } => {
+                if let Some(server) = state.servers.get_mut(guild_id) {
+                    let _ = server.roles.insert(role.id, role.clone());
+                }
+            }
+            Event::RoleDeleted { guild_id, role_id } => {
+                if let Some(server) = state.servers.get_mut(guild_id) {
+                    let _ = server.roles.remove(role_id);
+                }
+            }
+            Event::VoiceChanged(voice) => {
+                if let Some(server) = state.servers.get_mut(&voice.guild_id.unwrap_or(0)) {
+                    if voice.channel_id.is_some() {
+                        let _ = server.voices.insert(voice.user_id, voice.clone());
+                    } else {
+                        let _ = server.voices.remove(&voice.user_id);
+                    }
+                }
+            }
+            Event::Message(message) | Event::MessageEdited(message) => state.keep_message(message),
+            Event::Other { name, data } => state.learn_more(name.as_str(), data),
+            _ => {}
+        }
+    }
+}
+
+impl State {
+    fn server_of(&self, channel_id: u64) -> Option<&Server> {
+        self.servers.get(self.places.get(&channel_id)?)
+    }
+
+    fn channel(&self, id: u64) -> Option<&Channel> {
+        self.server_of(id)?.channels.get(&id)
+    }
+
+    /// A server is new, or came back with everything that changed meanwhile.
+    fn meet(&mut self, guild: &Guild, data: &Value) {
+        let known = self.servers.remove(&guild.id);
+        let mut members = BTreeMap::new();
+        if let Some(known) = known {
+            for id in known.channels.keys() {
+                let _ = self.places.remove(id);
+            }
+            members = known.members;
+        }
+        let mut voices = BTreeMap::new();
+        for voice in data.get("voice_states").items().iter() {
+            if let Some(mut voice) = VoiceState::from_json(voice) {
+                voice.guild_id = Some(guild.id);
+                let _ = voices.insert(voice.user_id, voice);
+            }
+        }
+        let server =
+            Server { guild: without_lists(guild), roles: by_id(&guild.roles), channels: BTreeMap::new(), members, voices };
+        let _ = self.servers.insert(guild.id, server);
+        for list in ["channels", "threads"] {
+            for channel in data.get(list).items().iter() {
+                if let Some(channel) = Channel::from_json(channel) {
+                    self.keep_channel(&channel, Some(guild.id));
+                }
+            }
+        }
+        for member in data.get("members").items().iter() {
+            self.keep_member(guild.id, member);
+        }
+    }
+
+    fn forget(&mut self, guild_id: u64) {
+        if let Some(server) = self.servers.remove(&guild_id) {
+            for id in server.channels.keys() {
+                let _ = self.places.remove(id);
+            }
+            self.members = self.members.saturating_sub(server.members.len());
+        }
+    }
+
+    fn keep_channel(&mut self, channel: &Channel, guild_id: Option<u64>) {
+        let Some(guild_id) = channel.guild_id.or(guild_id) else { return };
+        // The bot hears nothing more of an archived thread until somebody opens it again.
+        if channel.raw.get("thread_metadata").get("archived").as_bool() == Some(true) {
+            self.drop_channel(channel.id);
+            return;
+        }
+        if let Some(server) = self.servers.get_mut(&guild_id) {
+            let mut channel = channel.clone();
+            channel.guild_id = Some(guild_id);
+            let _ = self.places.insert(channel.id, guild_id);
+            let _ = server.channels.insert(channel.id, channel);
+        }
+    }
+
+    /// Its threads go with it.
+    fn drop_channel(&mut self, id: u64) {
+        let Some(guild_id) = self.places.remove(&id) else { return };
+        let Some(server) = self.servers.get_mut(&guild_id) else { return };
+        let _ = server.channels.remove(&id);
+        let mut threads = Vec::new();
+        for channel in server.channels.values() {
+            if is_thread(channel) && channel.parent_id == Some(id) {
+                threads.push(channel.id);
+            }
+        }
+        for thread in threads.iter() {
+            let _ = server.channels.remove(thread);
+            let _ = self.places.remove(thread);
+        }
+    }
+
+    fn keep_member(&mut self, guild_id: u64, member: &Value) {
+        let Some(user_id) = member.get("user").get("id").as_id() else { return };
+        let is_me = match &self.me {
+            Some(me) => me.id == user_id,
+            None => false,
+        };
+        let Some(server) = self.servers.get_mut(&guild_id) else { return };
+        let is_known = server.members.contains_key(&user_id);
+        if !is_me && !is_known && (!self.hears_of_members || self.members >= self.max_members) {
+            return;
+        }
+        let _ = server.members.insert(user_id, member.clone());
+        if !is_known {
+            self.members = self.members.saturating_add(1);
+        }
+    }
+
+    fn keep_message(&mut self, message: &Message) {
+        if self.max_messages == 0 {
+            return;
+        }
+        let _ = self.messages.insert(message.id, message.clone());
+        // Ids go up with time, so the first is the oldest.
+        if self.messages.len() > self.max_messages {
+            let _ = self.messages.pop_first();
+        }
+    }
+
+    fn learn_more(&mut self, name: &str, data: &Value) {
+        let Some(guild_id) = data.get("guild_id").as_id() else { return };
+        match name {
+            // The bot can see a channel that it couldn't see before. This has all threads of these channels, or of all.
+            "THREAD_LIST_SYNC" => {
+                let mut old = Vec::new();
+                if let Some(server) = self.servers.get(&guild_id) {
+                    let parents = data.get("channel_ids");
+                    for channel in server.channels.values() {
+                        let is_synced = parents.is_null() || parents.items().iter().any(|id| id.as_id() == channel.parent_id);
+                        if is_thread(channel) && is_synced {
+                            old.push(channel.id);
+                        }
+                    }
+                }
+                for id in old.iter() {
+                    self.drop_channel(*id);
+                }
+                for thread in data.get("threads").items().iter() {
+                    if let Some(thread) = Channel::from_json(thread) {
+                        self.keep_channel(&thread, Some(guild_id));
+                    }
+                }
+            }
+            "GUILD_EMOJIS_UPDATE" => self.update_raw(guild_id, "emojis", data),
+            "GUILD_STICKERS_UPDATE" => self.update_raw(guild_id, "stickers", data),
+            _ => {}
+        }
+    }
+
+    fn update_raw(&mut self, guild_id: u64, name: &str, data: &Value) {
+        if let Some(server) = self.servers.get_mut(&guild_id) {
+            server.guild.raw = server.guild.raw.clone().with(name, data.get(name).clone());
+        }
+    }
+}
+
+impl Server {
+    /// What a member may do in the whole server.
+    fn permissions(&self, user_id: u64, member: &Member) -> Option<u64> {
+        let mut roles = Vec::new();
+        for id in member.roles.iter() {
+            // A role that was deleted just now gives nothing.
+            if let Some(role) = self.roles.get(id) {
+                roles.push(role.permissions);
+            }
+        }
+        let everyone = self.roles.get(&self.guild.id)?.permissions;
+        Some(permissions::in_server(self.guild.owner_id == Some(user_id), everyone, roles.as_slice()))
+    }
+
+    /// The place of a member's highest role. Of two roles in the same place, the older one is higher.
+    fn rank(&self, member: &Member) -> (i64, u64) {
+        let mut highest = (0, 0);
+        for id in member.roles.iter() {
+            if let Some(role) = self.roles.get(id) {
+                let rank = (role.position, u64::MAX - role.id);
+                if rank > highest {
+                    highest = rank;
+                }
+            }
+        }
+        highest
+    }
+}
+
+fn by_id(roles: &Vec<Role>) -> BTreeMap<u64, Role> {
+    let mut all = BTreeMap::new();
+    for role in roles.iter() {
+        let _ = all.insert(role.id, role.clone());
+    }
+    all
+}
+
+fn without_lists(guild: &Guild) -> Guild {
+    let mut fields = Vec::new();
+    for (name, value) in guild.raw.fields().iter() {
+        if !LISTS.contains(&name.as_str()) {
+            fields.push((name.clone(), value.clone()));
+        }
+    }
+    Guild {
+        id: guild.id,
+        name: guild.name.clone(),
+        owner_id: guild.owner_id,
+        roles: Vec::new(),
+        channels: Vec::new(),
+        raw: Value::Object(fields),
+    }
+}
