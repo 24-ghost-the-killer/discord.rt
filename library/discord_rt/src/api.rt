@@ -3,7 +3,7 @@
 use crate::build::{Goal, NewMessage};
 use crate::generated::read::{done, read, read_list};
 use crate::interact::{Command, Interaction, Reply};
-use crate::model::{Channel, Emoji, Guild, Member, Message, RegisteredCommand, Role, User};
+use crate::model::{Channel, CommandPermissions, Emoji, Guild, Member, Message, RegisteredCommand, Role, User};
 use crate::route::encode;
 use crate::{Error, Rest};
 use json::Value;
@@ -388,6 +388,39 @@ impl Rest {
         read(self.call("POST", path.as_str(), Some(command.to_value()))?, RegisteredCommand::from_json)
     }
 
+    /// One of the bot's commands.
+    ///
+    /// ```rattle
+    /// let command = rest.command(interaction.application_id, None, command_id)?;
+    /// ```
+    pub fn command(&self, application_id: u64, guild_id: Option<u64>, id: u64) -> Result<RegisteredCommand, Error> {
+        let path = format!("{}/{id}", commands_path(application_id, guild_id));
+        read(self.call("GET", path.as_str(), None)?, RegisteredCommand::from_json)
+    }
+
+    /// Who may use one of the bot's commands in a server. It gives an error 404 if the server set nothing for this
+    /// command, and then what the server set for the whole bot counts. That has the application's id.
+    ///
+    /// ```rattle
+    /// for rule in rest.command_permissions(interaction.application_id, guild_id, command_id)?.rules.iter() {
+    ///     println!("{:?} {}: {}", rule.kind, rule.id, rule.is_allowed);
+    /// }
+    /// ```
+    pub fn command_permissions(&self, application_id: u64, guild_id: u64, id: u64) -> Result<CommandPermissions, Error> {
+        let path = format!("{}/{id}/permissions", commands_path(application_id, Some(guild_id)));
+        read(self.call("GET", path.as_str(), None)?, CommandPermissions::from_json)
+    }
+
+    /// The same for every command that the server set something for, and for the whole bot.
+    ///
+    /// ```rattle
+    /// let all = rest.all_command_permissions(interaction.application_id, guild_id)?;
+    /// ```
+    pub fn all_command_permissions(&self, application_id: u64, guild_id: u64) -> Result<Vec<CommandPermissions>, Error> {
+        let path = format!("{}/permissions", commands_path(application_id, Some(guild_id)));
+        read_list(self.call("GET", path.as_str(), None)?, CommandPermissions::from_json)
+    }
+
     /// Removes one command, by the id that `commands` gives.
     ///
     /// ```rattle
@@ -408,6 +441,18 @@ impl Rest {
         reply.check()?;
         let path = format!("/interactions/{}/{}/callback", interaction.id, encode(interaction.token()));
         done(self.answer_in_time(path.as_str(), reply.to_value(), reply.files(), interaction.arrived()))
+    }
+
+    /// The answer as it is now, such as for its id. That works for 15 minutes.
+    ///
+    /// ```rattle
+    /// rest.answer(interaction, &Reply::text("Vote!"))?;
+    /// let sent = rest.read_answer(interaction)?;
+    /// rest.react(sent.channel_id, sent.id, &Emoji::unicode("\u{1f44d}"))?;
+    /// ```
+    pub fn read_answer(&self, interaction: &Interaction) -> Result<Message, Error> {
+        let path = answer_path(interaction, None);
+        read(self.call_for_interaction("GET", path.as_str(), Value::Null, &[])?, Message::from_json)
     }
 
     /// Changes the answer, or gives the one that `Reply::Later` promised. That works for 15 minutes.

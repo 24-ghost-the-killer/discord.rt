@@ -841,3 +841,28 @@ fn gives_each_handler_the_old_value() {
     });
     assert!(result.is_ok() && *seen.lock() == 11);
 }
+
+#[test]
+fn reads_answers_and_who_may_use_commands() {
+    let (mock, rest) = rest(|_, line| {
+        if line.contains("/commands/7/permissions") {
+            (200, "", "{\"id\":\"7\",\"application_id\":\"2\",\"guild_id\":\"1\",\"permissions\":[{\"id\":\"1\",\"type\":1,\"permission\":false}]}")
+        } else if line.contains("/commands/permissions") {
+            (200, "", "[{\"id\":\"2\",\"application_id\":\"2\",\"guild_id\":\"1\",\"permissions\":[]}]")
+        } else if line.contains("/commands/7") {
+            (200, "", "{\"id\":\"7\",\"name\":\"ping\",\"type\":1}")
+        } else {
+            (200, "", SENT)
+        }
+    });
+    assert!(rest.command(2, None, 7).unwrap().name.as_str() == "ping" && rest.command(2, Some(1), 7).unwrap().id == 7);
+    assert!(rest.command_permissions(2, 1, 7).unwrap().rules[0].id == 1);
+    assert!(rest.all_command_permissions(2, 1).unwrap()[0].id == 2);
+    assert!(rest.read_answer(&interaction()).unwrap().id == 1);
+    for path in [
+        "/applications/2/commands/7 ", "/applications/2/guilds/1/commands/7 ", "/applications/2/guilds/1/commands/7/permissions ",
+        "/applications/2/guilds/1/commands/permissions ", "/webhooks/2/tok/messages/@original ",
+    ] {
+        assert!(mock.calls_to(format!("GET /api/v10{path}").as_str()).len() == 1);
+    }
+}

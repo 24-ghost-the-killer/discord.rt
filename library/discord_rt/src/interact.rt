@@ -4,6 +4,8 @@ use crate::{Error, Token};
 use crate::build::{Goal, NewMessage};
 use crate::form::{Choice, Modal};
 use crate::generated::enums::ChannelKind;
+use crate::generated::models::Entitlement;
+use crate::generated::read::items;
 use crate::layout::OverflowMenu;
 use crate::model::{Attachment, Channel, Emoji, Member, Message, Role, User};
 use json::Value;
@@ -91,6 +93,26 @@ impl Command {
         self.set("contexts", Value::Array(all))
     }
 
+    /// Who can have it: servers that added the bot, users who installed it for themselves, or both. A user has it
+    /// everywhere, also in servers without the bot. Commands of one server ignore this, and at first it is what the
+    /// developer portal says.
+    ///
+    /// ```rattle
+    /// let command = Command::slash("remind", "Reminds you")
+    ///     .installed_on(&[InstalledOn::Server, InstalledOn::User])
+    ///     .only_in(&[Place::Server, Place::DirectMessage, Place::OtherDirectMessage]);
+    /// ```
+    pub fn installed_on(self, owners: &[InstalledOn]) -> Command {
+        let mut all = Vec::new();
+        for owner in owners.iter() {
+            all.push(Value::from_u64(match owner {
+                InstalledOn::Server => 0,
+                InstalledOn::User => 1,
+            }));
+        }
+        self.set("integration_types", Value::Array(all))
+    }
+
     /// Only offers it in channels with an age limit.
     ///
     /// ```rattle
@@ -128,14 +150,22 @@ impl Command {
     }
 }
 
-/// Where a command can be used.
-#[derive(Clone, Copy, Debug)]
+/// Where a command can be used, or where one was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Server,
     /// The direct messages with the bot.
     DirectMessage,
     /// Direct messages and groups of others, for users who installed the bot for themselves.
     OtherDirectMessage,
+}
+
+/// Who can install a bot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstalledOn {
+    Server,
+    /// A user, for themselves.
+    User,
 }
 
 fn object_or_new(value: &Value) -> Value {
@@ -691,6 +721,16 @@ pub enum InteractionKind {
     Modal,
 }
 
+fn without_token(value: &Value) -> Value {
+    let mut fields = Vec::new();
+    for (name, field) in value.fields().iter() {
+        if name.as_str() != "token" {
+            fields.push((name.clone(), field.clone()));
+        }
+    }
+    Value::Object(fields)
+}
+
 /// What a user did with a command, a button, a menu or a form.
 #[derive(Clone, Debug, Drop)]
 pub struct Interaction {
@@ -714,7 +754,23 @@ pub struct Interaction {
     pub bot_permissions: Option<u64>,
     /// The language that the user has Discord in, such as `da` or `en-US`.
     pub language: Option<String>,
+    /// The server's language.
+    pub server_language: Option<String>,
+    /// The channel where it happened, with the parts that Discord sends.
+    pub channel: Option<Channel>,
+    /// Where it happened. It is `None` for a place that this library doesn't know.
+    pub place: Option<Place>,
+    /// The server that added the bot, if it did. In a direct message with the bot, it is 0.
+    pub installed_by_server: Option<u64>,
+    /// The user who installed the bot for themselves, if that is why the command is there.
+    pub installed_by_user: Option<u64>,
+    /// What the user or the server bought from the bot.
+    pub entitlements: Vec<Entitlement>,
+    /// How large the files in an answer may be together, in bytes.
+    pub max_file_size: Option<u64>,
     pub data: Value,
+    /// All that Discord sent, without the token.
+    pub raw: Value,
     /// Lets anyone answer in the bot's name for 15 minutes, so `{:?}` hides it.
     token: Token,
     /// When the bot got it.
@@ -763,7 +819,23 @@ impl Interaction {
                 Some(language) => Some(language.to_string()),
                 None => None,
             },
+            server_language: match value.get("guild_locale").as_text() {
+                Some(language) => Some(language.to_string()),
+                None => None,
+            },
+            channel: Channel::from_json(value.get("channel")),
+            place: match value.get("context").as_u64() {
+                Some(0) => Some(Place::Server),
+                Some(1) => Some(Place::DirectMessage),
+                Some(2) => Some(Place::OtherDirectMessage),
+                _ => None,
+            },
+            installed_by_server: value.get("authorizing_integration_owners").get("0").as_id(),
+            installed_by_user: value.get("authorizing_integration_owners").get("1").as_id(),
+            entitlements: items(value.get("entitlements"), Entitlement::from_json),
+            max_file_size: value.get("attachment_size_limit").as_u64(),
             data: data.clone(),
+            raw: without_token(value),
             token: Token::new(value.get("token").as_text()?).ok()?,
             arrived: Instant::now(),
         })

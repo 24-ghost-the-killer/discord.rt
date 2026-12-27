@@ -1,0 +1,165 @@
+//! What the models read, and the helpers for text.
+
+use crate::types::{EntitlementKind, OverwriteKind, VerificationLevel};
+use crate::*;
+
+fn json(text: &str) -> Value {
+    json::parse(text).unwrap()
+}
+
+#[test]
+fn reads_a_whole_message() {
+    let text = r#"{"id":"100","channel_id":"80","guild_id":"1","type":19,"content":"hi","timestamp":"2026-01-02T03:04:05.678000+00:00",
+        "edited_timestamp":"2026-01-02T03:05:05+00:00","flags":8192,"pinned":true,"mention_everyone":true,"mention_roles":["7","8"],
+        "author":{"id":"5","username":"ann","global_name":"Ann","avatar":"a_x","public_flags":64},"application_id":"9",
+        "embeds":[{"type":"rich","title":"T","description":"D","url":"u","color":255,"author":{"name":"A"},"footer":{"text":"F"},
+            "image":{"url":"i"},"thumbnail":{"url":"t"},"timestamp":"s","fields":[{"name":"n","value":"v","inline":true},{"value":"x"}]},null],
+        "reactions":[{"emoji":{"id":null,"name":"x"},"count":3,"me":true}],
+        "message_reference":{"type":0,"message_id":"99","channel_id":"80","guild_id":"1"},
+        "referenced_message":{"id":"99","channel_id":"80","content":"before"},
+        "sticker_items":[{"id":"4","name":"s","format_type":1}],
+        "thread":{"id":"100","type":11,"owner_id":"5","member_count":2,"message_count":6,"thread_metadata":{"archived":true,"locked":true}},
+        "attachments":[{"id":"1","filename":"a.ogg","size":3,"url":"u","content_type":"audio/ogg","description":"d","duration_secs":1.5,"width":null}]}"#;
+    let it = Message::from_json(&json(text)).unwrap();
+    assert!(it.kind == MessageKind::Reply && it.flags >> 13 & 1 == 1 && it.is_pinned && it.mentions_everyone);
+    assert!(seconds_of(it.sent_at.as_str()) == Some(1767323045) && it.edited_at.is_some());
+    assert!(it.mentioned_roles.as_slice() == [7, 8].as_slice() && it.stickers.as_slice() == [4].as_slice());
+    let embed = it.embeds.first().unwrap();
+    assert!(it.embeds.len() == 1 && embed.title.as_deref() == Some("T") && embed.color == Some(255) && embed.fields.len() == 1);
+    assert!(embed.author.as_deref() == Some("A") && embed.footer.as_deref() == Some("F") && embed.fields[0].is_inline);
+    assert!(embed.image.as_deref() == Some("i") && embed.thumbnail.as_deref() == Some("t"));
+    assert!(it.reactions[0].count == 3 && it.reactions[0].is_mine && it.reactions[0].emoji.name.as_str() == "x");
+    let about = it.reference.unwrap();
+    assert!(about.message_id == Some(99) && !about.is_forward);
+    assert!(it.replied_to.as_ref().unwrap().content.as_str() == "before" && it.application_id == Some(9));
+    let thread = it.thread.as_ref().unwrap();
+    assert!(thread.is_archived && thread.is_locked && thread.member_count == Some(2) && thread.message_count == Some(6));
+    let file = it.attachments.first().unwrap();
+    assert!(file.seconds == Some(1.5) && file.content_type.as_deref() == Some("audio/ogg") && file.width.is_none());
+    assert_eq!(it.link().as_str(), "https://discord.com/channels/1/80/100");
+
+    // The same parts can all be missing.
+    let bare = Message::from_json(&json(r#"{"id":"1","channel_id":"2","referenced_message":null}"#)).unwrap();
+    assert!(bare.kind == MessageKind::Normal && bare.embeds.is_empty() && bare.replied_to.is_none() && bare.reference.is_none());
+    assert_eq!(bare.link().as_str(), "https://discord.com/channels/@me/2/1");
+}
+
+#[test]
+fn reads_a_forward() {
+    let text = r#"{"id":"1","channel_id":"2","message_reference":{"type":1,"message_id":"3","channel_id":"4"},
+        "message_snapshots":[{"message":{"content":"first","timestamp":"t","embeds":[],"attachments":[{"id":"5","filename":"f"}]}}]}"#;
+    let it = Message::from_json(&json(text)).unwrap();
+    let inside = it.forwarded.unwrap();
+    assert!(it.reference.unwrap().is_forward && inside.content.as_str() == "first" && inside.attachments[0].id == 5);
+}
+
+#[test]
+fn reads_members_roles_channels_and_servers() {
+    let member = |until: &str| {
+        let text = format!(
+            "{{\"roles\":[],\"avatar\":\"h\",\"joined_at\":\"j\",\"premium_since\":\"p\",\"mute\":true,\"pending\":true,\"flags\":2,\"communication_disabled_until\":{until}}}"
+        );
+        Member::from_json(&json(text.as_str())).unwrap()
+    };
+    let it = member("\"2100-01-01T00:00:00+00:00\"");
+    assert!(it.is_in_timeout() && it.is_mute && !it.is_deaf && it.is_pending && it.flags == 2 && it.boosts_since.is_some());
+    assert!(!member("\"2020-01-01T00:00:00+00:00\"").is_in_timeout() && !member("null").is_in_timeout());
+    assert_eq!(it.avatar_link(1, 2, 100).unwrap().as_str(), "https://cdn.discordapp.com/guilds/1/users/2/avatars/h.webp?size=128");
+
+    let role = r#"{"id":"1","name":"r","color":7,"colors":{"primary_color":9},"hoist":true,"managed":true,"mentionable":false,"icon":"i","unicode_emoji":null,"tags":{"bot_id":"3","premium_subscriber":null}}"#;
+    let role = Role::from_json(&json(role)).unwrap();
+    assert!(role.color == 9 && role.is_shown_apart && role.is_managed && !role.is_mentionable && role.bot_id == Some(3));
+    assert_eq!(role.icon_link(64).unwrap().as_str(), "https://cdn.discordapp.com/role-icons/1/i.webp?size=64");
+    assert!(Role::from_json(&json(r#"{"id":"1","color":7}"#)).unwrap().color == 7);
+
+    let channel = r#"{"id":"1","type":0,"position":4,"nsfw":true,"rate_limit_per_user":30,"last_message_id":"9","user_limit":5,"applied_tags":["6"],"permission_overwrites":[{"id":"7","type":1,"allow":"1024","deny":"2048"}]}"#;
+    let channel = Channel::from_json(&json(channel)).unwrap();
+    assert!(channel.position == 4 && channel.is_age_restricted && channel.slowmode == 30 && channel.last_message_id == Some(9));
+    assert!(channel.user_limit == 5 && channel.tags.as_slice() == [6].as_slice() && !channel.is_archived);
+    let rule = channel.overwrites();
+    assert!(rule[0].id == 7 && rule[0].kind == OverwriteKind::Member && rule[0].allow == 1024 && rule[0].deny == 2048);
+
+    let guild = r#"{"id":"1","name":"g","icon":"a_i","banner":null,"features":["COMMUNITY"],"approximate_member_count":3,"premium_tier":2,"premium_subscription_count":7,"preferred_locale":"da","verification_level":2,"system_channel_id":"4","rules_channel_id":null}"#;
+    let guild = Guild::from_json(&json(guild)).unwrap();
+    assert!(guild.features[0].as_str() == "COMMUNITY" && guild.member_count == Some(3) && guild.boost_level == 2);
+    assert!(guild.boosts == 7 && guild.language.as_deref() == Some("da") && guild.verification == Some(VerificationLevel::Medium));
+    assert!(guild.system_channel_id == Some(4) && guild.rules_channel_id.is_none() && guild.banner_link(64).is_none());
+    assert_eq!(guild.icon_link(9999).unwrap().as_str(), "https://cdn.discordapp.com/icons/1/a_i.webp?size=4096&animated=true");
+}
+
+#[test]
+fn reads_an_interaction_without_showing_its_token() {
+    let text = r#"{"id":"1","application_id":"2","type":2,"token":"very-secret","guild_id":"3","channel_id":"4","user":{"id":"5","username":"u"},
+        "data":{"name":"x"},"context":2,"guild_locale":"da","attachment_size_limit":10485760,"channel":{"id":"4","type":1},
+        "authorizing_integration_owners":{"0":"3","1":"5"},"new_field":"kept",
+        "entitlements":[{"id":"6","sku_id":"7","application_id":"2","type":8,"deleted":false}]}"#;
+    let Event::Interaction(it) = Event::from_json("INTERACTION_CREATE", &json(text)) else { panic!() };
+    assert!(it.place == Some(Place::OtherDirectMessage) && it.server_language.as_deref() == Some("da"));
+    assert!(it.max_file_size == Some(10485760) && it.channel.as_ref().unwrap().id == 4);
+    assert!(it.installed_by_server == Some(3) && it.installed_by_user == Some(5));
+    assert!(it.entitlements[0].sku_id == 7 && it.entitlements[0].kind == EntitlementKind::from_number(8));
+    // It isn't only hidden in `raw`, but gone.
+    assert!(it.raw.get("token").is_null() && it.raw.get("new_field").as_text() == Some("kept"));
+    assert!(!it.raw.to_json().contains("very-secret") && !format!("{it:?}").contains("very-secret"));
+}
+
+#[test]
+fn offers_commands_to_users() {
+    let command = Command::slash("remind", "Reminds you").installed_on(&[InstalledOn::Server, InstalledOn::User]).to_value();
+    assert_eq!(command.get("integration_types").to_json().as_str(), "[0,1]");
+}
+
+#[test]
+fn finds_pictures_and_ages() {
+    // The example in Discord's documentation, which is from 2016-04-30.
+    assert_eq!(created_at(175928847299117063), 1462015105);
+    assert_eq!(created_at(0), 1420070400);
+    let user = |more: &str| User::from_json(&json(format!("{{\"id\":\"175928847299117063\",\"username\":\"u\"{more}}}").as_str())).unwrap();
+    let animated = user(",\"avatar\":\"a_h\"");
+    assert_eq!(
+        animated.avatar_link(1).as_str(),
+        "https://cdn.discordapp.com/avatars/175928847299117063/a_h.webp?size=16&animated=true"
+    );
+    let index = (175928847299117063u64 >> 22) % 6;
+    assert_eq!(user("").avatar_link(64), format!("https://cdn.discordapp.com/embed/avatars/{index}.png"));
+    assert_eq!(user(",\"discriminator\":\"0\"").avatar_link(64), user("").avatar_link(64));
+    assert!(user(",\"discriminator\":\"0012\"").avatar_link(64).ends_with("avatars/2.png"));
+    assert!(user("").name() == "u" && user(",\"global_name\":\"U\"").name() == "U");
+    assert_eq!(emoji_link(5, true, 48).as_str(), "https://cdn.discordapp.com/emojis/5.webp?size=64&animated=true");
+}
+
+#[test]
+fn reads_times_and_writes_them() {
+    for seconds in [0, 951782400, 951868800, 1798761599, 1798761600, 4107542399, 4107542400, 253402300799] {
+        assert!(seconds_of(crate::time::written(seconds).as_str()) == Some(seconds));
+    }
+    // Every day for some 80 years.
+    for day in 0..30000 {
+        assert!(seconds_of(crate::time::written(day * 86400 + 86399).as_str()) == Some(day * 86400 + 86399));
+    }
+    assert!(seconds_of("2026-01-02T03:04:05Z") == Some(1767323045));
+    for wrong in ["", "2026", "2026-13-01T00:00:00Z", "2026-00-01T00:00:00Z", "2026-01-01T24:00:00Z", "1969-12-31T23:59:59Z",
+        "2026-01-01T00:00:00", "2026-01-01T00:00:00+02:00", "+026-01-01T00:00:00Z", "2026-01-0\u{e9}T00:00:00Z"] {
+        assert!(seconds_of(wrong).is_none());
+    }
+    let styles = [TimeStyle::ShortTime, TimeStyle::Time, TimeStyle::ShortDate, TimeStyle::Date, TimeStyle::DateTime,
+        TimeStyle::FullDateTime, TimeStyle::ShortDateTime, TimeStyle::ShortDateTimeSeconds, TimeStyle::Relative];
+    for (style, letter) in styles.iter().zip("tTdDfFsSR".chars()) {
+        assert_eq!(timestamp(5, *style), format!("<t:5:{letter}>"));
+    }
+}
+
+#[test]
+fn formats_text() {
+    assert!(bold("a").as_str() == "**a**" && spoiler("a").as_str() == "||a||");
+    assert_eq!(code_block("rust", "let a;").as_str(), "```rust\nlet a;\n```");
+    for count in 1..9 {
+        let text = "`".repeat(count);
+        let block = code_block("", text.as_str());
+        let inside = block.strip_prefix("```\n").unwrap().strip_suffix("\n```").unwrap();
+        assert!(!inside.contains("``") && inside.replace("\u{200b}", "") == text);
+    }
+    assert_eq!(escape("*a* _b_ ~c~ `d` |e| \\ [f](g) <@1>").as_str(), "\\*a\\* \\_b\\_ \\~c\\~ \\`d\\` \\|e\\| \\\\ \\[f\\](g) \\<@1>");
+    assert_eq!(escape("# a\n> b\n- c\n 12. d").as_str(), "\\# a\n\\> b\n\\- c\n 12\\. d");
+    assert_eq!(escape("a-b #1 1.5 > 2. \u{e9}").as_str(), "a-b #1 1.5 > 2. \u{e9}");
+}

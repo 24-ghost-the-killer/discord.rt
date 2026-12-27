@@ -28,6 +28,7 @@ mod event;
 mod explain;
 mod extra;
 mod form;
+mod format;
 mod generated;
 pub mod intents;
 mod interact;
@@ -35,6 +36,7 @@ mod layout;
 mod link;
 mod model;
 mod multipart;
+mod parts;
 pub mod permissions;
 mod poll;
 mod presence;
@@ -56,9 +58,10 @@ pub use client::{Client, Context, Stopper};
 pub use error::Error;
 pub use event::{AutoModHit, Event, PollVote, VoiceEffect, VoiceInfo};
 pub use extra::{Sender, data_uri};
+pub use format::{TimeStyle, bold, code_block, created_at, emoji_link, escape, spoiler, timestamp};
 pub use form::{Choice, Field, Modal, TextInput};
 pub use interact::{
-    Button, ButtonStyle, Command, CommandOption, Component, Interaction, InteractionKind, OptionKind, Place, Reply, Select,
+    Button, ButtonStyle, Command, CommandOption, Component, InstalledOn, Interaction, InteractionKind, OptionKind, Place, Reply, Select,
 };
 pub use json::Value;
 pub use layout::{
@@ -68,10 +71,11 @@ pub use model::{
     Attachment, Channel, CommandKind, CommandPermissions, CommandRule, CommandRuleKind, Emoji, Guild, Member, Message, Reaction,
     RegisteredCommand, Role, User,
 };
+pub use parts::{EmbedField, Forwarded, MessageEmbed, MessageKind, MessageReference, ReactionCount};
 pub use poll::NewPoll;
 pub use presence::{Activity, ActivityKind, OnlineStatus, Presence, UserPresence};
 pub use rest::Rest;
-pub use time::time_after;
+pub use time::{seconds_of, time_after};
 pub use token::{Secret, Token};
 pub use tunnel::Tunnel;
 

@@ -623,12 +623,8 @@ fn without_lists(guild: &Guild) -> Guild {
             fields.push((name.clone(), value.clone()));
         }
     }
-    Guild {
-        id: guild.id,
-        name: guild.name.clone(),
-        owner_id: guild.owner_id,
-        roles: Vec::new(),
-        channels: Vec::new(),
-        raw: Value::Object(fields),
+    match Guild::from_json(&Value::Object(fields)) {
+        Some(guild) => guild,
+        None => guild.clone(),
     }
 }
