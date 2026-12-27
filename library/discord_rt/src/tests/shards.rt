@@ -1,0 +1,80 @@
+//! Several connections at once.
+
+use super::{answer_pings, usual};
+use super::mock::start;
+use crate::connection::shards::Shards;
+use crate::{Error, Event};
+use json::Value;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const THREE_AT_ONCE: &str = "{\"shards\":3,\"session_start_limit\":{\"remaining\":9,\"max_concurrency\":3}}";
+
+#[test]
+fn runs_all_shards_that_discord_wants() {
+    let mock = start(|_, _| (200, "", THREE_AT_ONCE), |_, peer| {
+        peer.hello(40000);
+        let shard = peer.expect(2).get("shard").clone();
+        assert!(shard.items().len() == 2 && shard.items().get(1).unwrap().as_u64() == Some(3));
+        peer.ready();
+        peer.message(2, format!("{}", shard.items().first().unwrap().as_u64().unwrap()).as_str());
+        // All of them have to leave when the bot stops.
+        assert!(peer.expect_close() == 1000);
+    });
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let all = seen.clone();
+    let result = mock.client().run(move |context, event| {
+        if let Event::Message(message) = event {
+            let mut all = all.lock();
+            all.push(message.content.clone());
+            if all.len() == 3 {
+                context.stopper.stop();
+            }
+        }
+    });
+    let mut seen = seen.lock().clone();
+    seen.sort();
+    assert!(result.is_ok() && seen.join(" ").as_str() == "0 1 2" && mock.calls_to("GET").len() == 1);
+}
+
+#[test]
+fn starts_one_shard_after_the_other() {
+    let mock = start(usual, |number, peer| {
+        peer.hello(40000);
+        let shard = peer.expect(2).get("shard").to_json();
+        assert!(shard.as_str() == if number == 0 { "[2,4]" } else { "[3,4]" });
+        peer.ready();
+        if number == 1 {
+            peer.message(2, "stop");
+        }
+        peer.stay();
+    });
+    let start = Instant::now();
+    assert!(answer_pings(mock.client().shards(2..4, 4)).is_ok());
+    assert!(start.elapsed() >= Duration::from_secs(5));
+    for (which, total) in [(0..0, 1), (0..3, 2), (3..2, 5)] {
+        assert!(matches!(answer_pings(mock.client().shards(which, total)), Err(Error::Invalid(_))));
+    }
+}
+
+#[test]
+fn stops_every_shard_when_one_is_refused() {
+    let mock = start(|_, _| (200, "", THREE_AT_ONCE), |_, peer| {
+        peer.hello(40000);
+        if peer.expect(2).get("shard").items().first().unwrap().as_u64() == Some(1) {
+            peer.close(4013);
+        } else {
+            peer.ready();
+            assert!(peer.expect_close() == 1000);
+        }
+    });
+    assert!(matches!(answer_pings(mock.client()), Err(Error::Refused(_))));
+}
+
+#[test]
+fn asks_each_shard_about_its_own_servers() {
+    let shards = Shards::new(0, 2, 2, 1, None);
+    let _ = shards.ask(1, 31, Value::Null, Instant::now());
+    assert!(shards.has(1) && !shards.has(2) && shards.next_payload(0, Instant::now()).is_none());
+    assert!(shards.next_payload(1, Instant::now()).unwrap().get("op").as_u64() == Some(31));
+}

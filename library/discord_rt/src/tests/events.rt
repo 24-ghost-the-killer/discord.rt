@@ -1,7 +1,8 @@
-//! The events that had no type of their own before 1.1, with data like that in Discord's documentation.
+//! The events that had no type of their own before 1.1, with data like that in Discord's documentation. After them come
+//! interactions, and events about servers.
 
-use crate::types::{AutoModEvent, StickerKind, SubscriptionStatus};
-use crate::{ActivityKind, CommandRuleKind, Event, OnlineStatus};
+use crate::types::{AutoModEvent, ChannelKind, StickerKind, SubscriptionStatus};
+use crate::{ActivityKind, CommandRuleKind, Event, Interaction, InteractionKind, OnlineStatus};
 use std::time::Duration;
 
 const RULE: &str = r#"{"id":"1","guild_id":"2","creator_id":"3","name":"No spam","event_type":1,"trigger_type":3,"trigger_metadata":{},"actions":[{"type":1,"metadata":{}}],"enabled":true,"exempt_roles":[],"exempt_channels":[]}"#;
@@ -189,4 +190,112 @@ fn passes_broken_events_on() {
         let text = format!("{{\"opcode\":8,\"retry_after\":{time},\"meta\":{{\"guild_id\":\"1\"}}}}");
         assert!(matches!(event("RATE_LIMITED", text.as_str()), Event::Other { .. }));
     }
+}
+
+fn interaction(text: &str) -> Interaction {
+    let value = json::parse(text).unwrap();
+    match Event::from_json("INTERACTION_CREATE", &value) {
+        Event::Interaction(it) => it,
+        _ => panic!(),
+    }
+}
+
+#[test]
+fn reads_interactions() {
+    let it = interaction(
+        "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"very-secret\",\"guild_id\":\"3\",\"member\":{\"user\":{\"id\":\"4\",\"username\":\"u\"},\"roles\":[\"8\"],\"permissions\":\"32\"},\"data\":{\"name\":\"set\",\"options\":[{\"type\":1,\"name\":\"size\",\"options\":[{\"type\":4,\"name\":\"n\",\"value\":7}]}]}}",
+    );
+    assert!(it.kind == InteractionKind::Command && it.name.as_str() == "set" && it.user.id == 4);
+    assert!(!format!("{it:?}").as_str().contains("very-secret"));
+    assert!(it.subcommand().as_deref() == Some("size") && it.option("n").as_u64() == Some(7) && it.option("m").is_null());
+    assert!(it.member.unwrap().permissions == Some(32));
+
+    let it = interaction(
+        "{\"id\":\"1\",\"application_id\":\"2\",\"type\":5,\"token\":\"t\",\"user\":{\"id\":\"4\"},\"data\":{\"custom_id\":\"f\",\"components\":[{\"type\":1,\"components\":[{\"custom_id\":\"name\",\"value\":\"Ann\"}]}]}}",
+    );
+    assert!(it.kind == InteractionKind::Modal && it.input("name") == Some("Ann") && it.input("x").is_none());
+}
+
+#[test]
+fn passes_unknown_events_on() {
+    let data = json::parse("{\"a\":1}").unwrap();
+    let Event::Other { name, data } = Event::from_json("NEW_THING", &data) else { panic!() };
+    assert!(name.as_str() == "NEW_THING" && data.get("a").as_u64() == Some(1));
+    // One that lacks a field is no reason to stop either.
+    assert!(matches!(Event::from_json("MESSAGE_CREATE", &data), Event::Other { .. }));
+}
+
+#[test]
+fn reads_forms_with_labels() {
+    let it = interaction(
+        "{\"id\":\"1\",\"application_id\":\"2\",\"type\":5,\"token\":\"t\",\"user\":{\"id\":\"4\"},\"data\":{\"custom_id\":\"f\",\
+        \"resolved\":{\"attachments\":{\"77\":{\"id\":\"77\",\"filename\":\"a.png\",\"size\":12,\"url\":\"https://x\"}}},\
+        \"components\":[{\"type\":10,\"id\":1},\
+        {\"type\":18,\"component\":{\"type\":4,\"custom_id\":\"name\",\"value\":\"Ann\"}},\
+        {\"type\":18,\"component\":{\"type\":5,\"custom_id\":\"who\",\"values\":[\"9\",\"10\"]}},\
+        {\"type\":18,\"component\":{\"type\":21,\"custom_id\":\"one\",\"value\":null}},\
+        {\"type\":18,\"component\":{\"type\":23,\"custom_id\":\"box\",\"value\":false}},\
+        {\"type\":18,\"component\":{\"type\":19,\"custom_id\":\"files\",\"values\":[\"77\",\"78\"]}},\
+        {\"type\":18,\"component\":{\"type\":28,\"custom_id\":\"color\",\"value\":255}}]}}",
+    );
+    assert!(it.input("name") == Some("Ann") && it.input("one").is_none() && it.field("one").is_null());
+    assert!(it.field("who").items().len() == 2 && it.field("who").items().get(1).unwrap().as_id() == Some(10));
+    assert!(it.field("box").as_bool() == Some(false) && it.field("color").as_u64() == Some(255));
+    assert!(it.field("nothing").is_null() && it.files("name").is_empty());
+    // The second file isn't described, so it is left out.
+    let files = it.files("files");
+    assert!(files.len() == 1 && files.first().unwrap().filename.as_str() == "a.png");
+}
+
+#[test]
+fn reads_what_is_deleted_at_once() {
+    let data = json::parse("{\"ids\":[\"1\",\"2\"],\"channel_id\":\"3\"}").unwrap();
+    let Event::MessagesDeleted { ids, channel_id, guild_id } = Event::from_json("MESSAGE_DELETE_BULK", &data) else {
+        panic!()
+    };
+    assert!(ids.as_slice() == [1, 2].as_slice() && channel_id == 3 && guild_id.is_none());
+
+    let all = json::parse("{\"message_id\":\"1\",\"channel_id\":\"3\",\"guild_id\":\"4\"}").unwrap();
+    let cleared = Event::from_json("MESSAGE_REACTION_REMOVE_ALL", &all);
+    assert!(matches!(cleared, Event::ReactionsCleared { message_id: 1, guild_id: Some(4), emoji: None, .. }));
+    let one = all.with("emoji", json::parse("{\"id\":null,\"name\":\"x\"}").unwrap());
+    let cleared = Event::from_json("MESSAGE_REACTION_REMOVE_EMOJI", &one);
+    assert!(matches!(cleared, Event::ReactionsCleared { emoji: Some(_), .. }));
+}
+
+#[test]
+fn finds_what_ids_stand_for() {
+    let it = interaction(
+        "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"t\",\"user\":{\"id\":\"4\"},\"locale\":\"da\",\
+        \"app_permissions\":\"32\",\"data\":{\"name\":\"x\",\"options\":[{\"type\":11,\"name\":\"file\",\"value\":\"77\"}],\
+        \"resolved\":{\"users\":{\"5\":{\"id\":\"5\",\"username\":\"ann\"}},\"members\":{\"5\":{\"nick\":\"A\",\"roles\":[]}},\
+        \"roles\":{\"6\":{\"id\":\"6\",\"name\":\"mod\"}},\"channels\":{\"7\":{\"id\":\"7\",\"type\":0}},\
+        \"messages\":{\"8\":{\"id\":\"8\",\"channel_id\":\"7\",\"content\":\"hi\"}},\
+        \"attachments\":{\"77\":{\"id\":\"77\",\"filename\":\"a.png\",\"size\":1,\"url\":\"u\"}}}}}",
+    );
+    assert!(it.resolved_user(5).unwrap().username.as_str() == "ann" && it.resolved_user(6).is_none());
+    assert!(it.resolved_member(5).unwrap().nick.as_deref() == Some("A"));
+    assert!(it.resolved_role(6).unwrap().name.as_str() == "mod" && it.resolved_channel(7).unwrap().kind == ChannelKind::GuildText);
+    assert!(it.resolved_message(8).unwrap().content.as_str() == "hi");
+    assert!(it.attachment("file").unwrap().filename.as_str() == "a.png" && it.attachment("other").is_none());
+    assert!(it.language.as_deref() == Some("da") && it.bot_permissions == Some(32));
+}
+
+#[test]
+fn reads_events_about_servers() {
+    let event = |name: &str, text: &str| Event::from_json(name, &json::parse(text).unwrap());
+    let role = event("GUILD_ROLE_CREATE", "{\"guild_id\":\"1\",\"role\":{\"id\":\"2\",\"name\":\"r\"}}");
+    assert!(matches!(role, Event::RoleCreated { guild_id: 1, role } if role.id == 2));
+    let vote = event("MESSAGE_POLL_VOTE_ADD", "{\"user_id\":\"1\",\"channel_id\":\"2\",\"message_id\":\"3\",\"answer_id\":4}");
+    assert!(matches!(vote, Event::PollVoteAdded(vote) if vote.answer_id == 4 && vote.guild_id.is_none()));
+    let left = event("VOICE_STATE_UPDATE", "{\"user_id\":\"1\",\"guild_id\":\"2\",\"channel_id\":null,\"session_id\":\"s\"}");
+    assert!(matches!(left, Event::VoiceChanged(state) if state.channel_id.is_none() && state.user_id == 1));
+    let hit = event(
+        "AUTO_MODERATION_ACTION_EXECUTION",
+        "{\"guild_id\":\"1\",\"rule_id\":\"2\",\"user_id\":\"3\",\"action\":{\"type\":1},\"content\":\"x\",\"matched_keyword\":\"k\"}",
+    );
+    assert!(matches!(hit, Event::AutoMod(hit) if hit.keyword.as_deref() == Some("k") && hit.channel_id.is_none()));
+    let audit = event("GUILD_AUDIT_LOG_ENTRY_CREATE", "{\"guild_id\":\"1\",\"id\":\"2\",\"action_type\":20,\"reason\":\"spam\"}");
+    assert!(matches!(audit, Event::Audit { guild_id: 1, entry } if entry.reason.as_deref() == Some("spam")));
+    assert!(matches!(event("GUILD_ROLE_CREATE", "{\"guild_id\":\"1\"}"), Event::Other { .. }));
 }

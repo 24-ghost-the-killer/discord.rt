@@ -1,0 +1,164 @@
+//! Commands, and answers to interactions.
+
+use super::{SENT, interaction, is_json, rest};
+use super::mock::{CUT, SILENT};
+use crate::types::ChannelKind;
+use crate::{Command, CommandOption, Error, NewMessage, OptionKind, Place, Reply, Rest, Token};
+use std::time::{Duration, Instant};
+
+const TAKEN: &str = "{\"message\":\"Interaction has already been acknowledged.\",\"code\":40060}";
+
+#[test]
+fn answers_again_after_a_broken_connection() {
+    // Discord takes the answer, and the connection breaks before the bot hears of it.
+    let (mock, rest) = rest(|number, _| if number == 0 { (CUT, "", "") } else { (400, "", TAKEN) });
+    let start = Instant::now();
+    assert!(rest.answer(&interaction(), &crate::Reply::text("x")).is_ok());
+    assert!(mock.calls_to("POST").len() == 2 && start.elapsed().as_millis() < 3000);
+}
+
+#[test]
+fn answers_again_after_silence() {
+    let (mock, rest) = rest(|number, _| if number == 0 { (SILENT, "", "") } else { (204, "", "") });
+    let start = Instant::now();
+    assert!(rest.answer(&interaction(), &crate::Reply::text("x")).is_ok());
+    assert!(mock.calls_to("POST").len() == 2 && start.elapsed().as_millis() < 3000);
+}
+
+#[test]
+fn tells_when_an_answer_was_there_already() {
+    let (mock, rest) = rest(|_, _| (400, "", TAKEN));
+    // Nothing got lost here, so the bot itself answered twice.
+    let twice = rest.answer(&interaction(), &crate::Reply::text("x"));
+    assert!(matches!(twice, Err(Error::Discord { code: 40060, .. })) && mock.calls_to("POST").len() == 1);
+}
+
+#[test]
+fn stops_answering_when_the_time_is_over() {
+    let (mock, rest) = rest(|_, _| (CUT, "", ""));
+    let interaction = interaction();
+    let start = Instant::now();
+    assert!(matches!(rest.answer(&interaction, &crate::Reply::text("x")), Err(Error::Connection(_) | Error::BadAnswer(_))));
+    let took = start.elapsed().as_millis();
+    let tries = mock.calls_to("POST").len();
+    assert!(took >= 1500 && took < 3100 && tries >= 4 && tries < 10);
+    // One try is left for an answer that comes late.
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(rest.answer(&interaction, &crate::Reply::text("x")).is_err());
+    assert!(mock.calls_to("POST").len() == tries + 1);
+}
+
+#[test]
+fn sends_a_follow_up_again_only_if_it_never_left() {
+    let (mock, rest) = rest(|_, _| (CUT, "", ""));
+    assert!(rest.follow_up(&interaction(), &NewMessage::text("x")).is_err() && mock.calls_to("POST").len() == 1);
+
+    // Nobody listens on this port until a little later.
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0u16)).unwrap().local_addr().unwrap().port();
+    let rest = Rest::through(Token::new("mock-token").unwrap(), crate::Tunnel::on_ports(port, port)).unwrap();
+    let late = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        super::mock::serve_once(port, SENT)
+    });
+    assert!(rest.follow_up(&interaction(), &NewMessage::text("x")).is_ok());
+    assert!(late.join().starts_with("POST /api/v10/webhooks/2/tok "));
+}
+
+#[test]
+fn goes_on_after_an_interaction_that_is_over() {
+    let (mock, rest) = rest(|_, line| {
+        if line.contains("/webhooks/") || line.contains("/interactions/") {
+            (401, "", "{\"message\":\"Invalid Webhook Token\",\"code\":50027}")
+        } else {
+            (200, "", "{\"id\":\"9\",\"username\":\"bot\"}")
+        }
+    });
+    let late = rest.edit_answer(&interaction(), &NewMessage::text("x"));
+    assert!(matches!(late, Err(Error::Discord { status: 401, code: 50027, .. })));
+    assert!(rest.answer(&interaction(), &crate::Reply::text("x")).is_err());
+    // That was about the interaction's token. The bot's is still good.
+    assert!(rest.me().is_ok() && mock.calls_to("GET").len() == 1);
+}
+
+#[test]
+fn manages_single_commands_and_answers() {
+    let (mock, rest) = rest(|_, line| {
+        if line.starts_with("DELETE") {
+            (204, "", "")
+        } else if line.starts_with("GET") {
+            (200, "", "[]")
+        } else { (200, "", "{\"id\":\"5\",\"name\":\"x\",\"channel_id\":\"8\"}") }
+    });
+    let added = rest.add_command(9, Some(3), &Command::slash("x", "X")).unwrap();
+    assert!(added.id == 5 && added.mention().as_str() == "</x:5>");
+    assert!(rest.remove_command(9, None, 5).is_ok() && rest.commands(9, None).unwrap().is_empty());
+    let it = interaction();
+    assert!(rest.edit_follow_up(&it, 6, &NewMessage::text("y")).is_ok());
+    assert!(rest.delete_follow_up(&it, 6).is_ok() && rest.delete_answer(&it).is_ok());
+    for line in [
+        "POST /api/v10/applications/9/guilds/3/commands ",
+        "DELETE /api/v10/applications/9/commands/5 ",
+        "GET /api/v10/applications/9/commands ",
+        "PATCH /api/v10/webhooks/2/tok/messages/6 ",
+        "DELETE /api/v10/webhooks/2/tok/messages/6 ",
+        "DELETE /api/v10/webhooks/2/tok/messages/@original ",
+    ] {
+        assert!(mock.calls_to(line).len() == 1);
+    }
+}
+
+#[test]
+fn reads_answers_and_who_may_use_commands() {
+    let (mock, rest) = rest(|_, line| {
+        if line.contains("/commands/7/permissions") {
+            (200, "", "{\"id\":\"7\",\"application_id\":\"2\",\"guild_id\":\"1\",\"permissions\":[{\"id\":\"1\",\"type\":1,\"permission\":false}]}")
+        } else if line.contains("/commands/permissions") {
+            (200, "", "[{\"id\":\"2\",\"application_id\":\"2\",\"guild_id\":\"1\",\"permissions\":[]}]")
+        } else if line.contains("/commands/7") {
+            (200, "", "{\"id\":\"7\",\"name\":\"ping\",\"type\":1}")
+        } else {
+            (200, "", SENT)
+        }
+    });
+    assert!(rest.command(2, None, 7).unwrap().name.as_str() == "ping" && rest.command(2, Some(1), 7).unwrap().id == 7);
+    assert!(rest.command_permissions(2, 1, 7).unwrap().rules[0].id == 1);
+    assert!(rest.all_command_permissions(2, 1).unwrap()[0].id == 2);
+    assert!(rest.read_answer(&interaction()).unwrap().id == 1);
+    for path in [
+        "/applications/2/commands/7 ", "/applications/2/guilds/1/commands/7 ", "/applications/2/guilds/1/commands/7/permissions ",
+        "/applications/2/guilds/1/commands/permissions ", "/webhooks/2/tok/messages/@original ",
+    ] {
+        assert!(mock.calls_to(format!("GET /api/v10{path}").as_str()).len() == 1);
+    }
+}
+
+#[test]
+fn builds_commands() {
+    let count = CommandOption::new(OptionKind::Integer, "count", "c").between(-1, 9).number_choice("one", 1);
+    let text = CommandOption::new(OptionKind::Text, "text", "t").length(1, 5).translated("da", "tekst", "T");
+    let place = CommandOption::new(OptionKind::Channel, "place", "p").channel_kinds(&[ChannelKind::GuildText, ChannelKind::GuildAnnouncement]);
+    let file = CommandOption::new(OptionKind::Attachment, "file", "f").file_kinds(&["image"]);
+    let command = Command::slash("say", "Says")
+        .only_in(&[Place::Server, Place::DirectMessage, Place::OtherDirectMessage])
+        .age_restricted()
+        .translated("da", "sig", "Siger")
+        .translated("de", "sag", "Sagt")
+        .set("integration_types", json::parse("[0,1]").unwrap());
+    assert!(is_json(
+        &command.option(count).option(text).option(place).option(file).to_value(),
+        "{\"type\":1,\"name\":\"say\",\"description\":\"Says\",\"contexts\":[0,1,2],\"nsfw\":true,\
+        \"name_localizations\":{\"da\":\"sig\",\"de\":\"sag\"},\
+        \"description_localizations\":{\"da\":\"Siger\",\"de\":\"Sagt\"},\"integration_types\":[0,1],\"options\":[\
+        {\"type\":4,\"name\":\"count\",\"description\":\"c\",\"min_value\":-1,\"max_value\":9,\
+        \"choices\":[{\"name\":\"one\",\"value\":1}]},\
+        {\"type\":3,\"name\":\"text\",\"description\":\"t\",\"min_length\":1,\"max_length\":5,\
+        \"name_localizations\":{\"da\":\"tekst\"},\"description_localizations\":{\"da\":\"T\"}},\
+        {\"type\":7,\"name\":\"place\",\"description\":\"p\",\"channel_types\":[0,5]},\
+        {\"type\":11,\"name\":\"file\",\"description\":\"f\",\"file_types\":[\"image\"]}]}"
+    ));
+    // An entry in a menu has no description in any language.
+    let entry = Command::on_user("Show").translated("da", "Vis", "");
+    assert!(is_json(&entry.to_value(), "{\"type\":2,\"name\":\"Show\",\"name_localizations\":{\"da\":\"Vis\"}}"));
+    let numbers = Reply::NumberSuggestions(vec![("six".to_string(), 6)]);
+    assert!(is_json(&numbers.to_value(), "{\"type\":8,\"data\":{\"choices\":[{\"name\":\"six\",\"value\":6}]}}"));
+}

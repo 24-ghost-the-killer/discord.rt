@@ -163,3 +163,36 @@ fn formats_text() {
     assert_eq!(escape("# a\n> b\n- c\n 12. d").as_str(), "\\# a\n\\> b\n\\- c\n 12\\. d");
     assert_eq!(escape("a-b #1 1.5 > 2. \u{e9}").as_str(), "a-b #1 1.5 > 2. \u{e9}");
 }
+
+#[test]
+fn reads_generated_models() {
+    use crate::types::*;
+    let read = |text: &str| json::parse(text).unwrap();
+    assert!(AuditLogAction::from_number(32) == AuditLogAction::RoleDelete && AuditLogAction::RoleDelete.number() == 32);
+    assert!(AuditLogAction::from_number(9999) == AuditLogAction::Other(9999) && AuditLogAction::Other(9999).number() == 9999);
+    let hook = Webhook::from_json(&read("{\"id\":\"1\",\"type\":1,\"name\":\"n\",\"token\":\"tt\",\"url\":\"https://x/tt\"}")).unwrap();
+    assert!(hook.token.as_ref().unwrap().as_str() == "tt" && !format!("{hook:?}").contains("tt"));
+    // A server's subscription has no user, whatever Discord's file says.
+    let bought = read("{\"id\":\"1\",\"sku_id\":\"2\",\"application_id\":\"3\",\"type\":8,\"guild_id\":\"4\"}");
+    assert!(Entitlement::from_json(&bought).unwrap().user_id.is_none());
+    // One item that makes no sense doesn't lose the others.
+    let pins = Pins::from_json(&read("{\"items\":[{\"pinned_at\":\"a\"},{\"pinned_at\":\"b\",\"message\":{\"id\":\"1\",\"channel_id\":\"2\"}}]}"));
+    assert!(pins.unwrap().items.len() == 1);
+    assert!(Sticker::from_json(&Value::Null).is_none() && Webhook::from_json(&read("[]")).is_none());
+}
+
+#[test]
+fn writes_times() {
+    let times = [
+        (0, "1970-01-01T00:00:00+00:00"),
+        (951782400, "2000-02-29T00:00:00+00:00"),
+        (951868800, "2000-03-01T00:00:00+00:00"),
+        (1798761599, "2026-12-31T23:59:59+00:00"),
+        (1798761600, "2027-01-01T00:00:00+00:00"),
+        (4107542399, "2100-02-28T23:59:59+00:00"),
+        (4107542400, "2100-03-01T00:00:00+00:00"),
+    ];
+    for (seconds, text) in times {
+        assert_eq!(crate::time::written(seconds).as_str(), text);
+    }
+}

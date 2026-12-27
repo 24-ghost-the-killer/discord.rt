@@ -1,0 +1,249 @@
+//! Requests: their limits, their tries and what they say.
+
+use super::{SENT, interaction, is_json, rest, usual};
+use crate::rest::millis;
+use crate::rest::route::{encode, route_of};
+use crate::{Command, Error, NewMessage};
+use json::Value;
+use std::time::Instant;
+
+#[test]
+fn names_routes() {
+    assert!(route_of("GET", "/channels/12/messages/34").as_str() == "GET /channels/major/messages/id 12");
+    assert!(route_of("GET", "/channels/12/messages?limit=5").as_str() == "GET /channels/major/messages 12");
+    assert!(route_of("PUT", "/channels/1/messages/2/reactions/%F0/@me").as_str() == "PUT /channels/major/messages/id/reactions 1");
+    assert!(route_of("POST", "/webhooks/1/tok").as_str() == "POST /webhooks/major/token 1/tok");
+    // Tokens of interactions are all different, so they can't be a part of the name.
+    assert!(route_of("POST", "/interactions/1/tok/callback") == route_of("POST", "/interactions/2/other/callback"));
+    assert!(encode("a:1/\u{e9}").as_str() == "a%3A1%2F%C3%A9");
+}
+
+#[test]
+fn reads_waits() {
+    assert!(millis("1") == Some(1000) && millis("0.35") == Some(350) && millis("2.0001") == Some(2001));
+    assert!(millis("") == None && millis("-1") == None && millis("1.x") == None && millis("1e9") == None);
+}
+
+#[test]
+fn waits_when_it_is_rate_limited() {
+    let (mock, rest) = rest(|number, _| match number {
+        0 => (429, "X-RateLimit-Bucket: b\r\n", "{\"retry_after\":0.4,\"global\":false}"),
+        _ => (200, "", SENT),
+    });
+    let start = Instant::now();
+    assert!(rest.send_message(80, &NewMessage::text("x")).is_ok());
+    assert!(start.elapsed().as_millis() >= 400 && mock.calls_to("POST").len() == 2);
+}
+
+#[test]
+fn waits_before_a_limit_is_reached() {
+    let (mock, rest) = rest(|_, _| {
+        (200, "X-RateLimit-Bucket: b\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset-After: 0.3\r\n", SENT)
+    });
+    let start = Instant::now();
+    assert!(rest.send_message(80, &NewMessage::text("x")).is_ok());
+    assert!(rest.send_message(80, &NewMessage::text("y")).is_ok());
+    assert!(start.elapsed().as_millis() >= 300 && mock.calls_to("POST").len() == 2);
+}
+
+#[test]
+fn tries_again_only_where_that_is_safe() {
+    let (mock, rest) = rest(|_, _| (502, "", ""));
+    // Discord has no way to tell that a message after an answer came twice.
+    assert!(matches!(rest.follow_up(&interaction(), &NewMessage::text("x")), Err(Error::Discord { status: 502, .. })));
+    assert!(mock.calls_to("POST").len() == 1);
+    // Reading is safe to repeat.
+    assert!(rest.me().is_err() && mock.calls_to("GET").len() == 4);
+}
+
+#[test]
+fn sends_a_message_again_with_the_same_nonce() {
+    let (mock, rest) = rest(|number, _| if number == 0 { (502, "", "") } else { (200, "", SENT) });
+    assert!(rest.send_message(80, &NewMessage::text("x")).is_ok() && rest.send_message(80, &NewMessage::text("x")).is_ok());
+    let calls = mock.calls_to("POST");
+    let nonce = |place: usize| calls.get(place).unwrap().body.get("nonce").as_text().unwrap().to_string();
+    assert!(calls.len() == 3 && nonce(0).len() == 24 && nonce(0) == nonce(1) && nonce(1) != nonce(2));
+    assert!(calls.first().unwrap().body.get("enforce_nonce").as_bool() == Some(true));
+}
+
+#[test]
+fn keeps_to_the_limit_for_each_second() {
+    let (mock, rest) = rest(|_, _| (200, "", "{\"id\":\"9\",\"username\":\"bot\"}"));
+    assert!(rest.clone().requests_per_second(0).is_err());
+    let rest = rest.requests_per_second(5).unwrap();
+    let start = Instant::now();
+    let mut threads = Vec::new();
+    for _ in 0..12 {
+        let rest = rest.clone();
+        threads.push(std::thread::spawn(move || rest.me().is_ok()));
+    }
+    for thread in threads {
+        assert!(thread.join());
+    }
+    // Five go out at once, five a second later, and two after another one.
+    assert!(start.elapsed().as_millis() >= 2100);
+    // The rate limiter has its own tests for the exact times. A busy computer may bring requests in late here.
+    let calls = mock.calls.lock();
+    for (first, last) in calls.iter().zip(calls.iter().skip(5)) {
+        assert!(last.at.duration_since(first.at).as_millis() >= 500);
+    }
+}
+
+#[test]
+fn stops_calling_after_a_refused_token() {
+    let (mock, rest) = rest(|_, _| (401, "", "{\"message\":\"401: Unauthorized\",\"code\":0}"));
+    assert!(matches!(rest.me(), Err(Error::Unauthorized)) && matches!(rest.me(), Err(Error::Unauthorized)));
+    assert!(mock.calls_to("GET").len() == 1);
+}
+
+#[test]
+fn passes_discords_reason_on() {
+    let (_, rest) = rest(|_, _| (403, "", "{\"message\":\"Missing Permissions\",\"code\":50013}"));
+    let Err(Error::Discord { status, code, message }) = rest.kick(1, 2) else { panic!() };
+    assert!(status == 403 && code == 50013 && message.as_str() == "Missing Permissions");
+}
+
+#[test]
+fn says_which_field_is_wrong() {
+    let (_, rest) = rest(|_, _| {
+        (400, "", "{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":{\"embeds\":{\"0\":{\"title\":{\"_errors\":[{\"code\":\"X\",\"message\":\"Too long.\"}]}}},\"_errors\":[{\"message\":\"And more.\"}]}}")
+    });
+    let Err(Error::Discord { message, .. }) = rest.send_message(80, &NewMessage::text("x")) else { panic!() };
+    assert_eq!(message.as_str(), "Invalid Form Body (embeds.0.title: Too long.; And more.)");
+}
+
+#[test]
+fn asks_for_messages_and_reactions() {
+    let (mock, rest) = rest(|_, _| (200, "", "[{\"id\":\"5\",\"username\":\"ann\",\"channel_id\":\"80\"}]"));
+    let crab = crate::Emoji { name: "crab".to_string(), id: Some(7) };
+    assert!(rest.messages_before(80, 3, 500).unwrap().len() == 1 && rest.messages_after(80, 3, 2).is_ok());
+    assert!(rest.who_reacted(80, 3, &crab, 0).unwrap().first().unwrap().id == 5);
+    assert!(rest.remove_reaction(80, 3, &crab, 5).is_ok() && rest.clear_emoji(80, 3, &crab).is_ok());
+    for line in [
+        "GET /api/v10/channels/80/messages?limit=100&before=3 ",
+        "GET /api/v10/channels/80/messages?limit=2&after=3 ",
+        "GET /api/v10/channels/80/messages/3/reactions/crab%3A7?limit=100&after=0 ",
+        "DELETE /api/v10/channels/80/messages/3/reactions/crab%3A7/5 ",
+        "DELETE /api/v10/channels/80/messages/3/reactions/crab%3A7 ",
+    ] {
+        assert!(mock.calls_to(line).len() == 1);
+    }
+}
+
+#[test]
+fn uploads_files_and_registers_commands() {
+    let (mock, rest) = rest(usual);
+    let message = NewMessage::text("see").file("a\".txt", b"hello".to_vec());
+    assert!(rest.send_message(80, &message).is_ok());
+    let calls = mock.calls_to("POST");
+    let form = calls.first().unwrap().body.as_text().unwrap();
+    assert!(form.contains("name=\"payload_json\"") && form.contains("name=\"files[0]\"; filename=\"a_.txt\""));
+    assert!(form.contains("\r\n\r\nhello\r\n--discord-rt-"));
+
+    let commands = [Command::slash("roll", "Rolls a die"), Command::on_user("Show user")];
+    assert!(rest.set_commands(9, Some(3), &commands).is_ok());
+    let calls = mock.calls_to("PUT /api/v10/applications/9/guilds/3/commands ");
+    let body = calls.first().unwrap().body.to_json();
+    // Neither has options, and an entry in a menu may not even have an empty list of them.
+    assert_eq!(
+        body.as_str(),
+        "[{\"type\":1,\"name\":\"roll\",\"description\":\"Rolls a die\"},{\"type\":2,\"name\":\"Show user\"}]"
+    );
+}
+
+#[test]
+fn sends_blocks_and_refuses_mixtures() {
+    let (mock, rest) = rest(usual);
+    let mixed = NewMessage::text("see").block(crate::Block::line());
+    assert!(matches!(rest.send_message(80, &mixed), Err(Error::Invalid(_))));
+    assert!(matches!(rest.edit_message(80, 5, &mixed), Err(Error::Invalid(_))));
+    assert!(mock.calls_to("P").is_empty());
+    assert!(rest.send_message(80, &NewMessage::new().block(crate::Block::text("x"))).is_ok());
+    let calls = mock.calls_to("POST");
+    assert!(calls.first().unwrap().body.get("flags").as_u64() == Some(32768));
+}
+
+#[test]
+fn runs_webhooks_and_says_why() {
+    let (mock, rest) = rest(|_, _| (200, "", "{\"id\":\"5\",\"channel_id\":\"8\",\"type\":11}"));
+    let sender = crate::Sender::new().name("Ann").in_thread(4);
+    assert!(rest.run_webhook(3, "to/k", &NewMessage::text("x"), &sender).is_ok());
+    let calls = mock.calls_to("POST /api/v10/webhooks/3/to%2Fk?wait=true&with_components=true&thread_id=4 ");
+    let body = &calls.first().unwrap().body;
+    assert!(body.get("username").as_text() == Some("Ann") && !body.get("allowed_mentions").is_null());
+    assert!(rest.edit_webhook_message(3, "t", 5, None, &NewMessage::text("y")).is_ok());
+    assert!(mock.calls_to("PATCH /api/v10/webhooks/3/t/messages/5?with_components=true ").len() == 1);
+    assert!(rest.create_post(80, "Title", &NewMessage::text("x"), &[6]).is_ok());
+    let calls = mock.calls_to("POST /api/v10/channels/80/threads ");
+    let body = &calls.first().unwrap().body;
+    assert!(body.get("message").get("content").as_text() == Some("x") && body.get("applied_tags").items().len() == 1);
+
+    // The reason is for one use of the API, and can't add headers of its own.
+    assert!(rest.because("Spam\r\nX: \u{e6}").kick(1, 2).is_ok() && rest.kick(1, 2).is_ok());
+    let calls = mock.calls_to("DELETE");
+    assert!(calls.first().unwrap().head.contains("X-Audit-Log-Reason: Spam%0D%0AX%3A%20%C3%A6\r\n"));
+    assert!(!calls.get(1).unwrap().head.contains("X-Audit-Log-Reason"));
+}
+
+#[test]
+fn uploads_a_sticker() {
+    let (mock, rest) = rest(|_, _| (201, "", "{\"id\":\"5\",\"name\":\"Wave\",\"type\":2,\"format_type\":1}"));
+    let sticker = rest.create_sticker(3, "Wave", "A \u{e6}", "wave", "a\"b.gif", b"bytes").unwrap();
+    assert!(sticker.id == 5 && sticker.name.as_str() == "Wave");
+    let calls = mock.calls_to("POST /api/v10/guilds/3/stickers ");
+    let form = calls.first().unwrap().body.as_text().unwrap();
+    assert!(form.contains("name=\"description\"\r\n\r\nA \u{e6}\r\n--"));
+    assert!(form.contains("name=\"file\"; filename=\"a_b.gif\"\r\nContent-Type: image/gif\r\n\r\nbytes\r\n--"));
+}
+
+#[test]
+fn waits_for_a_search() {
+    use crate::types::SearchMessagesQuery;
+    let (mock, rest) = rest(|number, _| match number {
+        0 => (202, "", "{\"code\":110000,\"message\":\"Index not yet available\",\"retry_after\":0}"),
+        _ => (200, "", "{\"total_results\":1,\"messages\":[[{\"id\":\"5\",\"channel_id\":\"8\"}]]}"),
+    });
+    let found = rest.search_messages(3, &SearchMessagesQuery::new().content("x")).unwrap();
+    assert!(found.total_results == 1 && found.messages.first().unwrap().len() == 1 && mock.calls_to("GET").len() == 2);
+}
+
+#[test]
+fn refuses_answers_of_the_wrong_kind() {
+    let (_, rest) = rest(|_, _| (200, "", "{\"message\":\"no list\"}"));
+    assert!(matches!(rest.guild_emojis(3), Err(Error::BadAnswer(_))));
+    assert!(matches!(rest.role(3, 4), Err(Error::BadAnswer(_))));
+}
+
+#[test]
+fn writes_queries_and_lists() {
+    use crate::generated::write::{ToValue, from_decimal, with_query};
+    use crate::types::*;
+    let query = AuditLogQuery::new().action_type(AuditLogAction::RoleDelete).user_id(7).limit(5);
+    let path = with_query("/a".to_string(), &query.to_value());
+    assert_eq!(path.as_str(), "/a?action_type=32&user_id=7&limit=5");
+    let query = SearchMessagesQuery::new().content("a b&c").author_id(&[1, 2]);
+    assert_eq!(with_query("/a?x=1".to_string(), &query.to_value()).as_str(), "/a?x=1&content=a%20b%26c&author_id=1&author_id=2");
+    let query = EntitlementsQuery::new().sku_ids(&[1, 2]).exclude_ended(true);
+    assert_eq!(with_query("/a".to_string(), &query.to_value()).as_str(), "/a?sku_ids=1%2C2&exclude_ended=true");
+    assert_eq!(with_query("/a".to_string(), &Value::object()).as_str(), "/a");
+    assert!(from_decimal(0.5).to_json().as_str() == "0.5" && from_decimal(1.0 / 0.0).is_null());
+}
+
+#[test]
+fn builds_generated_requests() {
+    use crate::generated::write::ToValue;
+    use crate::types::*;
+    let rule = CreateAutoModRule::new("r", AutoModEvent::MessageSend, AutoModTriggerKind::Keyword)
+        .actions(&[NewAutoModAction::new(AutoModActionKind::BlockMessage)])
+        .trigger_metadata(&NewAutoModTrigger::new().keyword_filter(&["bad"]))
+        .exempt_roles(&[9]);
+    assert!(is_json(
+        &rule.to_value(),
+        "{\"name\":\"r\",\"event_type\":1,\"trigger_type\":1,\"actions\":[{\"type\":1}],\
+        \"trigger_metadata\":{\"keyword_filter\":[\"bad\"]},\"exempt_roles\":[\"9\"]}"
+    ));
+    let settings = UpdateChannel::new().set("topic", Value::Null).archived(true);
+    assert!(is_json(&settings.to_value(), "{\"topic\":null,\"archived\":true}"));
+    let settings = SetPermissions::new(OverwriteKind::Member).allow(1 << 40).deny(8);
+    assert!(is_json(&settings.to_value(), "{\"type\":1,\"allow\":\"1099511627776\",\"deny\":\"8\"}"));
+}

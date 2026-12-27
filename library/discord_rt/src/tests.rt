@@ -1,14 +1,80 @@
+//! The library against the mock, and what needs no connection. This file has what several tests use.
+
 mod cache;
+mod client;
 mod collect;
+mod component;
+mod connection;
 mod data;
 mod endpoint;
 mod events;
 mod framework;
+mod interactions;
 mod limits;
-mod live;
+mod message;
 mod mock;
-mod pure;
 mod pages;
 mod queue;
+mod rest;
+mod shards;
 mod share;
 mod unpack;
+
+use mock::{Peer, start};
+use crate::{Error, Event, NewMessage, Rest, Token};
+
+const SENT: &str = "{\"id\":\"1\",\"channel_id\":\"80\",\"content\":\"\"}";
+
+fn usual(_: usize, line: &str) -> (u16, &'static str, &'static str) {
+    if line.contains("/gateway/bot") {
+        (200, "", "{\"url\":\"wss://x\",\"session_start_limit\":{\"remaining\":5}}")
+    } else {
+        (200, "", SENT)
+    }
+}
+
+/// Runs a bot that answers "ping" and stops at "stop". Gives how many messages it saw.
+fn answer_pings(client: crate::Client) -> Result<(), Error> {
+    client.run(|context, event| {
+        if let Event::Message(message) = event {
+            if message.content.as_str() == "ping" {
+                context.rest.reply(message, &NewMessage::text("pong @everyone")).unwrap();
+            }
+            if message.content.as_str() == "stop" {
+                context.stopper.stop();
+            }
+        }
+    })
+}
+
+fn identify(peer: &mut Peer) {
+    peer.hello(40000);
+    let data = peer.expect(2);
+    assert!(data.get("token").as_text() == Some("mock-token") && data.get("intents").as_u64() == Some(33280));
+    peer.ready();
+}
+
+fn nobody(_: usize, _: &mut Peer) {}
+
+fn rest(answer: fn(usize, &str) -> (u16, &'static str, &'static str)) -> (mock::Mock, Rest) {
+    let mock = start(answer, nobody);
+    let rest = Rest::through(Token::new("mock-token").unwrap(), mock.tunnel).unwrap();
+    (mock, rest)
+}
+
+fn interaction() -> crate::Interaction {
+    let text = "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"tok\",\"user\":{\"id\":\"4\"},\"data\":{\"name\":\"x\"}}";
+    let Event::Interaction(it) = Event::from_json("INTERACTION_CREATE", &json::parse(text).unwrap()) else { panic!() };
+    it
+}
+
+const HOME: &str = "{\"op\":0,\"s\":2,\"t\":\"GUILD_CREATE\",\"d\":{\"id\":\"1\",\"name\":\"Home\",\"owner_id\":\"5\",\"channels\":[],\"roles\":[],\"members\":[]}}";
+
+/// What Discord should get for a message or a form.
+fn is_json(value: &json::Value, wanted: &str) -> bool {
+    let is_same = value.to_json().as_str() == json::parse(wanted).unwrap().to_json().as_str();
+    if !is_same {
+        println!("got    {}\nwanted {wanted}", value.to_json());
+    }
+    is_same
+}
