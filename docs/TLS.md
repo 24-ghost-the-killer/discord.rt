@@ -2,7 +2,7 @@
 
 Discord only takes encrypted connections. Rattle has no TLS library, so this project has one of its own, written in Rattle: `library/crypto` and `library/tls`. A bot uses it without any setup, except that the system needs its list of trusted roots. On Debian or Ubuntu that is the package `ca-certificates`.
 
-**No expert has reviewed it, and nothing about it is proved yet.** Writing your own cryptography is risky, even when it passes every test. If that matters to you, let [a tunnel](TUNNEL.md) do the encryption.
+**No expert has reviewed it.** Rattle proves that it has no undefined behavior, but not that it is secure. Writing your own cryptography is risky, even when it passes every test. If that matters to you, let [a tunnel](TUNNEL.md) do the encryption.
 
 ## What it speaks
 

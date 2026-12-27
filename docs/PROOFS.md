@@ -1,20 +1,22 @@
 # What is proved
 
-**Nothing yet.** The contracts below are written, but no proof of them has been checked to the end. This page changes when one has.
+Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...` checks them again. The first time takes over an hour, since Rattle's own library is proved too.
 
-| Part | What its contracts claim | State |
-|---|---|---|
-| `gateway` | `step` only ever makes a transition that the table in `specs/Lib.antt` allows, and always returns | not checked yet |
-| `rate_limit` | `count` never grants a request over the limit, and only refuses at the limit | not checked yet |
-| `json` | No contract yet. The aim is that the parser never panics, on any text | not checked yet |
-| `http`, `websocket` | No contract yet. The aim is that they have no undefined behavior | not checked yet |
-| `crypto`, `tls` | No contract yet. Tests are all there is, see [TLS.md](TLS.md) | not checked yet |
-| `discord_rt` | None. Its `BUILD.bazel` says `proved = False` | unproved |
+| Part | What is proved |
+|---|---|
+| `gateway` | `step` only ever makes a transition that the table in `specs/Lib.antt` allows, and always returns |
+| `rate_limit` | `count` never grants a request over the limit, and only refuses at the limit |
+| `json` | Reading and printing never panic, on any text or value |
+| `http`, `websocket` | No undefined behavior, whatever bytes come in. A panic isn't ruled out |
+| `crypto`, `tls` | The same. This doesn't mean that the encryption is secure |
 
-## What the proofs won't say
+**`discord_rt`, the library that bots use, isn't proved.** Its `BUILD.bazel` says `proved = False`. The programs that run the tests aren't either.
 
-- That stack or heap never run out. The parser's depth limit is tested, not proved.
-- That `Limiter` as a whole keeps to Discord's limits. The contract is about `count`, which it uses for the global limit. The limits of single routes are only tested.
-- Anything about the program that a bot becomes. It uses `discord_rt`, which is unproved, so Rattle gives no guarantees for it.
-- That the encryption is secure. A proof that `crypto` and `tls` have no undefined behavior wouldn't show that, and nothing covers timing.
-- Anything about stunnel, or about what Discord does.
+## What the proofs don't say
+
+- That stack or memory never run out. The JSON parser stops at 128 levels, which is tested and not proved.
+- That JSON is read correctly. That is only tested.
+- That the bot as a whole keeps to Discord's limits. The proof is about `count`, which counts for one window. How `Limiter` puts windows together, and what it learns from Discord's answers, is only tested.
+- That `Session` does what each phase asks for. The proof is about which phase may follow which.
+- That the encryption is secure, that certificates are judged rightly, or that timing gives nothing away. [TLS.md](TLS.md) says how it is tested.
+- Anything about a bot. It uses `discord_rt`, so Rattle gives no guarantees for it.
