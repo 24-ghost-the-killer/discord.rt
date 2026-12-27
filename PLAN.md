@@ -2,7 +2,7 @@
 
 **Status:** 1.0.1 is on `main` with the tags `v1.0.0` and `v1.0.1`. The release page on GitHub needs the user's click, since `gh` isn't installed.
 
-**1.1 has started on `version-1.1`.** Done: messages and embeds, and `/messagetest` and `/testall` in the example bot. `/testall` runs all tests and writes `build/report/report.md`, which the user can hand over; it says too that no tunnel was used. On 27 December 2026 all 207 checks passed on the real Discord, at 03b42ff. `/survey` failed there, since a form holds 5 parts and not 40 as the OpenAPI file says; fixed in 230c554, with which `/testall` passed there again. All 33 events have types, in `event.rt` with tests in `tests/events.rt`, not yet tried on the real Discord. Next, in this order: old values, data, helpers, running, `/selftest` checks, documents and `PARITY.md`. The version in `MODULE.bazel` and the User-Agent changes at the end.
+**1.1 has started on `version-1.1`.** Done: messages and embeds, and `/messagetest` and `/testall` in the example bot. `/testall` runs all tests and writes `build/report/report.md`, which the user can hand over; it says too that no tunnel was used. On 27 December 2026 all 207 checks passed on the real Discord, at 03b42ff. `/survey` failed there, since a form holds 5 parts and not 40 as the OpenAPI file says; fixed in 230c554, with which `/testall` passed there again. All 33 events have types, in `event.rt` with tests in `tests/events.rt`, not yet tried on the real Discord. Old values are done too: `Cache::learn` gives them, and they wait in the queue beside their event. Next, in this order: data, helpers, running, `/selftest` checks, documents and `PARITY.md`. The version in `MODULE.bazel` and the User-Agent changes at the end.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 
@@ -87,7 +87,8 @@
 - Only `docs/VOICE_PLAN.md`, then I stop.
 
 ## How it goes on
-- After 1.0.1 and after each later version I report and wait for you. This file keeps the status between sessions.
+- On 27 December 2026 the user asked for 1.2, 1.3, 1.4 and 2.0 without a stop in between. Pushes, merges, tags and releases still need a yes each time. For 2.0, `docs/VOICE_PLAN.md` comes first, and the user chooses between all Rattle and a helper program before any voice code.
+- Before that, the rule was: after 1.0.1 and after each later version I report and wait for you. This file keeps the status between sessions.
 - The Mac was short of memory during my last tests. I run heavy checks one after another, and let GitHub do the full run when you allow a push.
 
 ## Questions for you

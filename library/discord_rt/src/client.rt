@@ -1,7 +1,8 @@
-use crate::cache::Cache;
+use crate::cache::{Cache, Old};
 use crate::event::Event;
 use crate::link::Way;
-use crate::model::Channel;
+use crate::generated::models::VoiceState;
+use crate::model::{Channel, Guild, Member, Message, Role};
 use crate::presence::Presence;
 use crate::queue::Queue;
 use crate::rest::PER_SECOND;
@@ -33,9 +34,116 @@ pub struct Context {
     pub stopper: Stopper,
     intents: u64,
     shards: Arc<Shards>,
+    /// What the cache had before this event.
+    old: Arc<Old>,
 }
 
 impl Context {
+    /// The message as it was before it was edited or deleted, for `Event::MessageEdited` and `Event::MessageDeleted`.
+    /// It is `None` unless `Client::cached_messages` is on and the message was among the newest. Discord also sends an
+    /// edit when it adds the preview of a link, and then the text is the same.
+    ///
+    /// ```rattle
+    /// if let (Event::MessageEdited(new), Some(old)) = (event, context.old_message()) {
+    ///     if new.content != old.content {
+    ///         println!("{} became {}", old.content, new.content);
+    ///     }
+    /// }
+    /// ```
+    pub fn old_message(&self) -> Option<&Message> {
+        match &*self.old {
+            Old::Message(message) => Some(message),
+            _ => None,
+        }
+    }
+
+    /// Those of the messages of `Event::MessagesDeleted` that the cache still had.
+    ///
+    /// ```rattle
+    /// for message in context.old_messages().iter() {
+    ///     println!("Deleted: {}", message.content);
+    /// }
+    /// ```
+    pub fn old_messages(&self) -> &[Message] {
+        match &*self.old {
+            Old::Messages(messages) => messages.as_slice(),
+            _ => &[],
+        }
+    }
+
+    /// The member as they were before `Event::MemberChanged` or `Event::MemberLeft`, if the cache knew them.
+    ///
+    /// ```rattle
+    /// if let (Event::MemberChanged { member, .. }, Some(old)) = (event, context.old_member()) {
+    ///     println!("They had {} roles, and have {} now", old.roles.len(), member.roles.len());
+    /// }
+    /// ```
+    pub fn old_member(&self) -> Option<&Member> {
+        match &*self.old {
+            Old::Member(member) => Some(member),
+            _ => None,
+        }
+    }
+
+    /// The role as it was before `Event::RoleChanged` or `Event::RoleDeleted`.
+    ///
+    /// ```rattle
+    /// if let (Event::RoleDeleted { .. }, Some(old)) = (event, context.old_role()) {
+    ///     println!("The role {} is gone", old.name);
+    /// }
+    /// ```
+    pub fn old_role(&self) -> Option<&Role> {
+        match &*self.old {
+            Old::Role(role) => Some(role),
+            _ => None,
+        }
+    }
+
+    /// The channel or the thread as it was before it was changed or deleted.
+    ///
+    /// ```rattle
+    /// if let (Event::ChannelChanged(new), Some(old)) = (event, context.old_channel()) {
+    ///     println!("{:?} is called {:?} now", old.name, new.name);
+    /// }
+    /// ```
+    pub fn old_channel(&self) -> Option<&Channel> {
+        match &*self.old {
+            Old::Channel(channel) => Some(channel),
+            _ => None,
+        }
+    }
+
+    /// The server as it was before `Event::GuildChanged`, or before the bot left it with `Event::GuildGone`. For
+    /// `Event::EmojisChanged` and `Event::StickersChanged`, its `raw` has the lists from before.
+    ///
+    /// ```rattle
+    /// if let (Event::GuildGone { is_outage: false, .. }, Some(old)) = (event, context.old_guild()) {
+    ///     println!("The bot left {}", old.name);
+    /// }
+    /// ```
+    pub fn old_guild(&self) -> Option<&Guild> {
+        match &*self.old {
+            Old::Guild(guild) => Some(guild),
+            _ => None,
+        }
+    }
+
+    /// Where somebody was in voice before `Event::VoiceChanged`. It is `None` if they weren't in voice.
+    ///
+    /// ```rattle
+    /// if let (Event::VoiceChanged(new), Some(old)) = (event, context.old_voice()) {
+    ///     if new.channel_id.is_none() {
+    ///         println!("They left {:?}", old.channel_id);
+    ///     }
+    /// }
+    /// ```
+    pub fn old_voice(&self) -> Option<&VoiceState> {
+        match &*self.old {
+            Old::Voice(voice) => Some(voice),
+            _ => None,
+        }
+    }
+
     /// Changes how the bot shows in the list of members, within a second or two.
     ///
     /// ```rattle
@@ -345,6 +453,7 @@ impl Client {
             stopper: self.stopper.clone(),
             intents: self.intents,
             shards: shards.clone(),
+            old: Arc::new(Old::Nothing),
         };
 
         let queues = Arc::new(Queues {
@@ -436,9 +545,9 @@ fn connect(mut session: Session, shard: u64, context: &Context, queues: &Queues)
             Ok(Some((name, data))) => {
                 let event = Event::from_json(name.as_str(), &data);
                 // The cache comes first, so that a handler finds at least what its event says.
-                context.cache.learn(&event, &data, |guild_id| context.shards.of_guild(guild_id) == shard);
+                let old = context.cache.learn(&event, &data, |guild_id| context.shards.of_guild(guild_id) == shard);
                 let queue = if matches!(event, Event::Interaction(_)) { &queues.interactions } else { &queues.events };
-                if let Some(lost) = queue.push(event, Instant::now()) {
+                if let Some(lost) = queue.push(event, old, Instant::now()) {
                     eprintln!("discord.rt: the handlers are too slow, so {lost} events are lost by now");
                 }
             }
@@ -458,12 +567,14 @@ where
     H: Fn(&Context, &Event) + Unconditional,
 {
     let queue = if is_for_interactions { &queues.interactions } else { &queues.events };
-    while let Some((event, since)) = queue.next() {
-        let waited = since.elapsed();
+    let mut context = context.clone();
+    while let Some(next) = queue.next() {
+        let waited = next.since.elapsed();
         if is_for_interactions && waited >= LATE && queue.may_warn(Instant::now()) {
             let seconds = waited.as_secs();
             eprintln!("discord.rt: an interaction waited {seconds} s for a worker. Client::interaction_workers sets how many there are");
         }
-        handler(context, &event);
+        context.old = Arc::new(next.old);
+        handler(&context, &next.event);
     }
 }

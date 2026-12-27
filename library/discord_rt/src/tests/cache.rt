@@ -1,6 +1,6 @@
 //! What the cache makes of events, and how shards share their limits.
 
-use crate::cache::Cache;
+use crate::cache::{Cache, Old};
 use crate::permissions::*;
 use crate::shards::Shards;
 use crate::{Event, Member, Presence};
@@ -17,9 +17,9 @@ const GUILD: &str = r#"{"id":"1","name":"Home","owner_id":"5","member_count":3,"
     "voice_states":[{"user_id":"6","channel_id":"85","session_id":"s"}],
     "members":[{"user":{"id":"9","username":"bot"},"roles":["20"]},{"user":{"id":"6","username":"bob"},"roles":["21"]}]}"#;
 
-fn hear(cache: &Cache, name: &str, text: &str) {
+fn hear(cache: &Cache, name: &str, text: &str) -> Old {
     let data = json::parse(text).unwrap();
-    cache.learn(&Event::from_json(name, &data), &data, |_| true);
+    cache.learn(&Event::from_json(name, &data), &data, |_| true)
 }
 
 fn member(roles: &str) -> Member {
@@ -200,4 +200,55 @@ fn writes_a_presence() {
         let activity = presence.to_value().get("activities").items().first().unwrap().clone();
         assert!(activity.get("type").as_u64() == Some(kind) && activity.get("name").as_text() == Some("a"));
     }
+}
+
+#[test]
+fn gives_what_was_there_before() {
+    let cache = filled(true, 10);
+    // Something new has nothing before it.
+    let is_new = |old: Old| matches!(old, Old::Nothing);
+    assert!(is_new(hear(&cache, "MESSAGE_CREATE", r#"{"id":"100","channel_id":"80","content":"a"}"#)));
+    let old = hear(&cache, "MESSAGE_UPDATE", r#"{"id":"100","channel_id":"80","content":"b"}"#);
+    assert!(matches!(old, Old::Message(it) if it.content.as_str() == "a"));
+    assert!(is_new(hear(&cache, "MESSAGE_UPDATE", r#"{"id":"99","channel_id":"80","content":"x"}"#)));
+    let old = hear(&cache, "MESSAGE_DELETE", r#"{"id":"100","channel_id":"80"}"#);
+    assert!(matches!(old, Old::Message(it) if it.content.as_str() == "b"));
+    // It stays in the cache, as before 1.1.
+    assert!(cache.message(100).is_some());
+    let old = hear(&cache, "MESSAGE_DELETE_BULK", r#"{"ids":["7","99","100"],"channel_id":"80"}"#);
+    assert!(matches!(old, Old::Messages(all) if all.len() == 2 && all[0].id == 99 && all[1].id == 100));
+
+    let old = hear(&cache, "GUILD_MEMBER_UPDATE", r#"{"guild_id":"1","user":{"id":"6","username":"bob"},"roles":["20"]}"#);
+    assert!(matches!(old, Old::Member(it) if it.roles.as_slice() == [21].as_slice()));
+    let old = hear(&cache, "GUILD_MEMBER_REMOVE", r#"{"guild_id":"1","user":{"id":"6","username":"bob"}}"#);
+    assert!(matches!(old, Old::Member(it) if it.roles.as_slice() == [20].as_slice()));
+    assert!(is_new(hear(&cache, "GUILD_MEMBER_REMOVE", r#"{"guild_id":"1","user":{"id":"6","username":"bob"}}"#)));
+
+    let old = hear(&cache, "GUILD_ROLE_UPDATE", r#"{"guild_id":"1","role":{"id":"20","name":"new","permissions":"1"}}"#);
+    assert!(matches!(old, Old::Role(it) if it.name.as_str() == "mod" && it.permissions == 8192));
+    let old = hear(&cache, "GUILD_ROLE_DELETE", r#"{"guild_id":"1","role_id":"20"}"#);
+    assert!(matches!(old, Old::Role(it) if it.name.as_str() == "new"));
+
+    let old = hear(&cache, "CHANNEL_UPDATE", r#"{"id":"80","type":0,"guild_id":"1","name":"new"}"#);
+    assert!(matches!(old, Old::Channel(it) if it.name.as_deref() == Some("general")));
+    // An archived thread leaves the cache, and still gives what it was.
+    let archived = r#"{"id":"90","type":11,"guild_id":"1","parent_id":"80","thread_metadata":{"archived":true}}"#;
+    assert!(matches!(hear(&cache, "THREAD_UPDATE", archived), Old::Channel(it) if it.name.as_deref() == Some("talk")));
+    assert!(is_new(hear(&cache, "THREAD_DELETE", r#"{"id":"90","guild_id":"1","parent_id":"80","type":11}"#)));
+    let old = hear(&cache, "CHANNEL_DELETE", r#"{"id":"80","type":0,"guild_id":"1"}"#);
+    assert!(matches!(old, Old::Channel(it) if it.name.as_deref() == Some("new")));
+
+    assert!(is_new(hear(&cache, "VOICE_STATE_UPDATE", r#"{"guild_id":"1","user_id":"7","channel_id":"85"}"#)));
+    let old = hear(&cache, "VOICE_STATE_UPDATE", r#"{"guild_id":"1","user_id":"7","channel_id":"86"}"#);
+    assert!(matches!(old, Old::Voice(it) if it.channel_id == Some(85)));
+    let old = hear(&cache, "VOICE_STATE_UPDATE", r#"{"guild_id":"1","user_id":"7","channel_id":null}"#);
+    assert!(matches!(old, Old::Voice(it) if it.channel_id == Some(86)));
+
+    let old = hear(&cache, "GUILD_EMOJIS_UPDATE", r#"{"guild_id":"1","emojis":[{"id":"3","name":"x"}]}"#);
+    assert!(matches!(old, Old::Guild(it) if it.raw.get("emojis").items().is_empty()));
+    let old = hear(&cache, "GUILD_UPDATE", r#"{"id":"1","name":"New","owner_id":"5","roles":[]}"#);
+    assert!(matches!(old, Old::Guild(it) if it.name.as_str() == "Home" && it.roles.len() == 3 && it.channels.len() == 1));
+    // An outage changes nothing, so it has nothing from before.
+    assert!(is_new(hear(&cache, "GUILD_DELETE", r#"{"id":"1","unavailable":true}"#)));
+    assert!(matches!(hear(&cache, "GUILD_DELETE", r#"{"id":"1"}"#), Old::Guild(it) if it.name.as_str() == "New"));
 }

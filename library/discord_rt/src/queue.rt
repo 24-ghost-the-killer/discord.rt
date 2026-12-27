@@ -1,5 +1,6 @@
 //! What waits for a worker. It has a limit, so that slow handlers can't fill the memory.
 
+use crate::cache::Old;
 use crate::event::Event;
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
@@ -15,9 +16,17 @@ pub(crate) struct Queue {
     news: Condvar,
 }
 
+/// An event, with what it changed and when it came.
+#[derive(Drop)]
+pub(crate) struct Waiting {
+    pub(crate) event: Event,
+    pub(crate) old: Old,
+    pub(crate) since: Instant,
+}
+
 #[derive(Drop)]
 struct State {
-    events: VecDeque<(Event, Instant)>,
+    events: VecDeque<Waiting>,
     /// How many events found no room since the last `Event::Lost`.
     lost: u64,
     warned_at: Option<Instant>,
@@ -45,29 +54,29 @@ impl Queue {
     }
 
     /// Adds an event. If there is no room, the event is lost, and this may give how many are by now, for a warning.
-    pub(crate) fn push(&self, event: Event, now: Instant) -> Option<u64> {
+    pub(crate) fn push(&self, event: Event, old: Old, now: Instant) -> Option<u64> {
         let mut state = self.state.lock();
         if state.events.len() >= self.limit {
             state.lost = state.lost.saturating_add(1);
             return if state.may_warn(now) { Some(state.lost) } else { None };
         }
-        state.events.push_back((event, now));
+        state.events.push_back(Waiting { event, old, since: now });
         drop(state);
         self.news.notify_one();
         None
     }
 
-    /// Waits for the oldest event, and gives it with the time when it came. It is `None` once the queue is closed and
+    /// Waits for the oldest event, and gives it. It is `None` once the queue is closed and
     /// empty. After a loss, `Event::Lost` comes as soon as half of the queue is free. Sooner, it would only take the
     /// place of other events.
-    pub(crate) fn next(&self) -> Option<(Event, Instant)> {
+    pub(crate) fn next(&self) -> Option<Waiting> {
         let mut state = self.news.wait_while(self.state.lock(), |state| {
             state.events.is_empty() && state.lost == 0 && !state.is_closed
         });
         if state.lost > 0 && state.events.len() <= self.limit / 2 {
             let count = state.lost;
             state.lost = 0;
-            return Some((Event::Lost { count }, Instant::now()));
+            return Some(Waiting { event: Event::Lost { count }, old: Old::Nothing, since: Instant::now() });
         }
         state.events.pop_front()
     }

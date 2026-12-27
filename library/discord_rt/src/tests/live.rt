@@ -800,3 +800,44 @@ fn refuses_to_run_without_workers() {
     }
     assert!(mock.calls_to("GET").is_empty());
 }
+
+#[test]
+fn gives_each_handler_the_old_value() {
+    let mock = start(usual, |_, peer| {
+        identify(peer);
+        peer.send("{\"op\":0,\"s\":2,\"t\":\"MESSAGE_CREATE\",\"d\":{\"id\":\"100\",\"channel_id\":\"80\",\"content\":\"0\"}}");
+        // They come faster than the handlers take them, and each still has its own old text.
+        for text in 1..9 {
+            peer.send(format!(
+                "{{\"op\":0,\"s\":{},\"t\":\"MESSAGE_UPDATE\",\"d\":{{\"id\":\"100\",\"channel_id\":\"80\",\"content\":\"{text}\"}}}}",
+                text + 2
+            ).as_str());
+        }
+        peer.send("{\"op\":0,\"s\":11,\"t\":\"MESSAGE_DELETE\",\"d\":{\"id\":\"100\",\"channel_id\":\"80\"}}");
+        peer.send(CLICK);
+        peer.stay();
+    });
+    let seen = Arc::new(Mutex::new(0));
+    let count = seen.clone();
+    let result = mock.client().cached_messages(10).run(move |context, event| {
+        let old = match context.old_message() {
+            Some(old) => old.content.parse::<u64>().ok(),
+            None => None,
+        };
+        match event {
+            Event::MessageEdited(new) => {
+                std::thread::sleep(Duration::from_millis(30));
+                assert!(new.content.parse::<u64>().unwrap() == old.unwrap() + 1);
+            }
+            Event::MessageDeleted { .. } => assert!(old == Some(8)),
+            Event::Message(_) | Event::Interaction(_) => assert!(old.is_none() && context.old_messages().is_empty()),
+            _ => return,
+        }
+        let mut count = count.lock();
+        *count += 1;
+        if *count == 11 {
+            context.stopper.stop();
+        }
+    });
+    assert!(result.is_ok() && *seen.lock() == 11);
+}

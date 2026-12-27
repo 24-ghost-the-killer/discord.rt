@@ -22,6 +22,28 @@ const LISTS: [&str; 10] = [
     "member_count",
 ];
 
+/// What the cache had before an event changed it.
+#[derive(Clone, Debug, Drop)]
+pub(crate) enum Old {
+    Nothing,
+    Message(Message),
+    Messages(Vec<Message>),
+    Member(Member),
+    Role(Role),
+    Channel(Channel),
+    Guild(Guild),
+    Voice(VoiceState),
+}
+
+impl Old {
+    fn of<T: Drop>(value: Option<T>, wrap: fn(T) -> Old) -> Old {
+        match value {
+            Some(value) => wrap(value),
+            None => Old::Nothing,
+        }
+    }
+}
+
 /// The servers, channels, roles and members that the bot has heard of. It needs no requests, so it is fast and has no
 /// rate limit. What it doesn't know is `None`: then ask `Rest`.
 ///
@@ -105,18 +127,7 @@ impl Cache {
     /// }
     /// ```
     pub fn guild(&self, id: u64) -> Option<Guild> {
-        let state = self.0.lock();
-        let server = state.servers.get(&id)?;
-        let mut guild = server.guild.clone();
-        for role in server.roles.values() {
-            guild.roles.push(role.clone());
-        }
-        for channel in server.channels.values() {
-            if !is_thread(channel) {
-                guild.channels.push(channel.clone());
-            }
-        }
-        Some(guild)
+        self.0.lock().guild(id)
     }
 
     /// A channel, or a thread that isn't archived. Of a channel that the bot can't see, only the id, the kind and the
@@ -155,7 +166,7 @@ impl Cache {
     /// let everyone = cache.role(guild_id, guild_id);
     /// ```
     pub fn role(&self, guild_id: u64, role_id: u64) -> Option<Role> {
-        self.0.lock().servers.get(&guild_id)?.roles.get(&role_id).cloned()
+        self.0.lock().role(guild_id, role_id)
     }
 
     /// A member that the bot has heard of. `None` doesn't mean that they aren't in the server.
@@ -167,7 +178,7 @@ impl Cache {
     /// };
     /// ```
     pub fn member(&self, guild_id: u64, user_id: u64) -> Option<Member> {
-        Member::from_json(self.0.lock().servers.get(&guild_id)?.members.get(&user_id)?)
+        self.0.lock().member(guild_id, user_id)
     }
 
     /// The members that the bot has heard of, which may not be all.
@@ -196,7 +207,7 @@ impl Cache {
     /// }
     /// ```
     pub fn voice(&self, guild_id: u64, user_id: u64) -> Option<VoiceState> {
-        self.0.lock().servers.get(&guild_id)?.voices.get(&user_id).cloned()
+        self.0.lock().voice(guild_id, user_id)
     }
 
     /// One of the newest messages, if `Client::cached_messages` turned that on. A deleted message stays until newer
@@ -273,9 +284,11 @@ impl Cache {
         Some(user_id == owner || server.rank(&member) > server.rank(&other))
     }
 
-    /// Takes in what an event says. `is_ours` tells which servers belong to the shard that got it.
-    pub(crate) fn learn(&self, event: &Event, data: &Value, is_ours: impl Fn(u64) -> bool + Drop) {
+    /// Takes in what an event says, and gives what was there before. `is_ours` tells which servers belong to the shard
+    /// that got it.
+    pub(crate) fn learn(&self, event: &Event, data: &Value, is_ours: impl Fn(u64) -> bool + Drop) -> Old {
         let mut state = self.0.lock();
+        let old = state.before(event);
         match event {
             Event::Ready(me) => {
                 state.me = Some(me.clone());
@@ -361,10 +374,72 @@ impl Cache {
             Event::MeChanged(me) => state.me = Some(me.clone()),
             _ => {}
         }
+        old
     }
 }
 
 impl State {
+    /// What this event is about to change or remove.
+    fn before(&self, event: &Event) -> Old {
+        match event {
+            Event::MessageEdited(message) => Old::of(self.messages.get(&message.id).cloned(), Old::Message),
+            Event::MessageDeleted { id, .. } => Old::of(self.messages.get(id).cloned(), Old::Message),
+            Event::MessagesDeleted { ids, .. } => {
+                let mut known = Vec::new();
+                for id in ids.iter() {
+                    if let Some(message) = self.messages.get(id) {
+                        known.push(message.clone());
+                    }
+                }
+                Old::Messages(known)
+            }
+            Event::MemberChanged { guild_id, member } => match &member.user {
+                Some(user) => Old::of(self.member(*guild_id, user.id), Old::Member),
+                None => Old::Nothing,
+            },
+            Event::MemberLeft { guild_id, user } => Old::of(self.member(*guild_id, user.id), Old::Member),
+            Event::RoleChanged { guild_id, role } => Old::of(self.role(*guild_id, role.id), Old::Role),
+            Event::RoleDeleted { guild_id, role_id } => Old::of(self.role(*guild_id, *role_id), Old::Role),
+            Event::ChannelChanged(channel) | Event::ThreadChanged(channel) | Event::ChannelDeleted(channel) => {
+                Old::of(self.channel(channel.id).cloned(), Old::Channel)
+            }
+            Event::ThreadDeleted { id, .. } => Old::of(self.channel(*id).cloned(), Old::Channel),
+            Event::GuildChanged(guild) => Old::of(self.guild(guild.id), Old::Guild),
+            Event::GuildGone { id, is_outage: false } => Old::of(self.guild(*id), Old::Guild),
+            Event::EmojisChanged { guild_id, .. } | Event::StickersChanged { guild_id, .. } => {
+                Old::of(self.guild(*guild_id), Old::Guild)
+            }
+            Event::VoiceChanged(voice) => Old::of(self.voice(voice.guild_id.unwrap_or(0), voice.user_id), Old::Voice),
+            _ => Old::Nothing,
+        }
+    }
+
+    fn guild(&self, id: u64) -> Option<Guild> {
+        let server = self.servers.get(&id)?;
+        let mut guild = server.guild.clone();
+        for role in server.roles.values() {
+            guild.roles.push(role.clone());
+        }
+        for channel in server.channels.values() {
+            if !is_thread(channel) {
+                guild.channels.push(channel.clone());
+            }
+        }
+        Some(guild)
+    }
+
+    fn role(&self, guild_id: u64, role_id: u64) -> Option<Role> {
+        self.servers.get(&guild_id)?.roles.get(&role_id).cloned()
+    }
+
+    fn member(&self, guild_id: u64, user_id: u64) -> Option<Member> {
+        Member::from_json(self.servers.get(&guild_id)?.members.get(&user_id)?)
+    }
+
+    fn voice(&self, guild_id: u64, user_id: u64) -> Option<VoiceState> {
+        self.servers.get(&guild_id)?.voices.get(&user_id).cloned()
+    }
+
     fn server_of(&self, channel_id: u64) -> Option<&Server> {
         self.servers.get(self.places.get(&channel_id)?)
     }

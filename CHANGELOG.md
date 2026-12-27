@@ -9,6 +9,7 @@
 - **Messages:** `NewMessage::forward`, `NewMessage::voice`, `sticker`, `silent`, `no_previews`, `spoken`, `ping_author` for replies, and `no_embeds` for edits.
 - **Embeds:** `timestamp`, `author_url`, `author_icon` and `footer_icon`.
 - **Events:** every event that Discord documents has a type now. The 33 new ones are in the table below.
+- **What was there before:** in a handler, `context.old_message()`, `old_messages()`, `old_member()`, `old_role()`, `old_channel()`, `old_guild()` and `old_voice()` give what the cache had before the event changed or removed it.
 - **The example bot:** `/testall` runs all its tests and writes a report, and `/messagetest` tries the new messages.
 
 ### Fixed
