@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 /// How the library calls itself in its requests.
-pub const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 2.1.0)";
+pub const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 2.1.1)";
 /// How often one request is tried.
 const TRIES: u32 = 4;
 /// How long Discord may take for its answer.

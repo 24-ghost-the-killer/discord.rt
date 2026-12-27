@@ -96,7 +96,7 @@ Say this as soon as it comes up:
 | Messages to every member | Don't. Discord treats that as spam and blocks the bot |
 | Running on Windows, or a server or Raspberry Pi with ARM | The bot is a program for x86-64 Linux. Docker runs it on a Mac, and nobody has tried Windows |
 
-If you aren't sure whether something works, look it up before you promise it: https://github.com/24-ghost-the-killer/discord.rt/tree/v2.1.0/docs. `API.md`, `COMPONENTS.md` and `VOICE.md` have the most.
+If you aren't sure whether something works, look it up before you promise it: https://github.com/24-ghost-the-killer/discord.rt/tree/v2.1.1/docs. `API.md`, `COMPONENTS.md` and `VOICE.md` have the most.
 
 ## An example
 

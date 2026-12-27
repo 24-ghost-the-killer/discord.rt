@@ -31,7 +31,7 @@ bazel_dep(name = "discord_rt")
 git_override(
     module_name = "discord_rt",
     remote = "https://github.com/24-ghost-the-killer/discord.rt.git",
-    tag = "v2.1.0",
+    tag = "v2.1.1",
 )
 
 bazel_dep(name = "rattle")

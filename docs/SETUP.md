@@ -13,7 +13,7 @@ From nothing to a bot that answers `/ping`, in a folder of its own. The library 
 You do this once on each computer, like `rustup` for Rust:
 
 ```sh
-git clone --depth 1 --branch v2.1.0 https://github.com/24-ghost-the-killer/discord.rt.git
+git clone --depth 1 --branch v2.1.1 https://github.com/24-ghost-the-killer/discord.rt.git
 discord.rt/toolchain/install.sh
 ```
 
@@ -48,7 +48,7 @@ bazel_dep(name = "discord_rt")
 git_override(
     module_name = "discord_rt",
     remote = "https://github.com/24-ghost-the-killer/discord.rt.git",
-    tag = "v2.1.0",
+    tag = "v2.1.1",
 )
 
 bazel_dep(name = "rattle")

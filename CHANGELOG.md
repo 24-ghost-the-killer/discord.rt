@@ -2,7 +2,9 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
-## Not released yet
+## 2.1.1, 28 December 2026
+
+The library works as in 2.1.0. New are a tutorial and a skill.
 
 - **[docs/SETUP.md](docs/SETUP.md)** sets up a first bot step by step, in a project of its own.
 - **[A skill for Claude Code](plugins/discord-bot/README.md)** that asks what a bot should do, and then plans, builds and tests it.
