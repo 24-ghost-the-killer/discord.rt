@@ -1,0 +1,450 @@
+//! What there is on the pretend Discord.
+
+use crate::Request;
+use discord_rt::{Value, intents, time_after};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
+use std::net::{Shutdown, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// The bot, and its application.
+pub const BOT: u64 = 1100000000000000001;
+pub const HIDDEN: u64 = 64;
+
+#[derive(Drop)]
+pub struct Place {
+    /// Without its lists.
+    pub guild: Value,
+    pub roles: BTreeMap<u64, Value>,
+    pub members: BTreeMap<u64, Value>,
+    pub bans: BTreeSet<u64>,
+}
+
+/// An answer that a test prepared.
+#[derive(Drop)]
+pub struct Prepared {
+    pub method: String,
+    pub path: String,
+    pub status: u16,
+    pub body: Value,
+    pub is_for_once: bool,
+}
+
+/// An interaction that the bot got.
+#[derive(Clone, Drop)]
+pub struct Asked {
+    pub id: u64,
+    pub token: String,
+    pub kind: u64,
+    pub since: Instant,
+    pub channel_id: u64,
+    /// The message with the button.
+    pub source: Option<u64>,
+    /// What the bot sent first.
+    pub first: Option<Value>,
+    /// The message that is the answer.
+    pub original: Option<u64>,
+    pub later: Vec<u64>,
+}
+
+/// A shard of the bot.
+#[derive(Drop)]
+pub struct Session {
+    pub id: String,
+    pub shard: u64,
+    pub total: u64,
+    pub intents: u64,
+    /// All events so far, for a bot that lost its connection.
+    pub log: Vec<String>,
+    pub line: Option<Arc<Mutex<TcpStream>>>,
+}
+
+#[derive(Drop)]
+pub struct World {
+    last_id: u64,
+    pub users: BTreeMap<u64, Value>,
+    pub guilds: BTreeMap<u64, Place>,
+    pub channels: BTreeMap<u64, Value>,
+    pub messages: BTreeMap<u64, Value>,
+    /// The commands of each server, and at 0 those for everywhere.
+    pub commands: BTreeMap<u64, Vec<Value>>,
+    pub asked: Vec<Asked>,
+    pub requests: Vec<Request>,
+    pub prepared: Vec<Prepared>,
+    pub sessions: Vec<Session>,
+    /// Messages by the bot's own number for them, which keeps it from sending one twice.
+    pub nonces: BTreeMap<String, u64>,
+    /// The last message of each channel that a test was told of.
+    pub seen: BTreeMap<u64, u64>,
+    pub presence: Value,
+}
+
+/// Ends the test. The program that runs tests doesn't show why one panicked, so this says it first.
+pub fn fail(why: &str) -> ! {
+    eprintln!("discord_mock: {why}");
+    panic!("{why}")
+}
+
+pub fn text(value: &str) -> Value {
+    Value::from_text(value)
+}
+
+pub fn set(value: &mut Value, name: &str, new: Value) {
+    let old = std::mem::replace(value, Value::Null);
+    *value = old.with(name, new);
+}
+
+/// Two values that are written the same way.
+pub fn same(one: &Value, other: &Value) -> bool {
+    one.to_json() == other.to_json()
+}
+
+pub fn without(value: &Value, name: &str) -> Value {
+    let mut left = Vec::new();
+    for (field, value) in value.fields().iter() {
+        if field.as_str() != name {
+            left.push((field.clone(), value.clone()));
+        }
+    }
+    Value::Object(left)
+}
+
+pub fn all(values: &BTreeMap<u64, Value>) -> Value {
+    let mut list = Vec::new();
+    for value in values.values() {
+        list.push(value.clone());
+    }
+    Value::Array(list)
+}
+
+pub fn now() -> String {
+    time_after(Duration::from_secs(0))
+}
+
+fn milliseconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
+}
+
+/// Writes one message of a WebSocket.
+pub fn write_frame(line: &Mutex<TcpStream>, kind: u8, payload: &[u8]) {
+    let mut frame = vec![0x80 | kind];
+    if payload.len() < 126 {
+        frame.push(payload.len() as u8);
+    } else if payload.len() < 65536 {
+        frame.push(126);
+        frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    } else {
+        frame.push(127);
+        frame.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+    }
+    frame.extend_from_slice(payload);
+    // The bot may be gone, which the thread that reads finds out.
+    let _ = line.lock().write_all(frame.as_slice());
+}
+
+/// What a bot has to ask for in order to get this event, in a server and in direct messages.
+fn intents_for(name: &str) -> (u64, u64) {
+    if name.starts_with("MESSAGE_REACTION") {
+        (intents::GUILD_MESSAGE_REACTIONS, intents::DIRECT_MESSAGE_REACTIONS)
+    } else if name.starts_with("MESSAGE_") {
+        (intents::GUILD_MESSAGES, intents::DIRECT_MESSAGES)
+    } else if name.starts_with("GUILD_MEMBER_") {
+        (intents::GUILD_MEMBERS, 0)
+    } else if name.starts_with("GUILD_BAN_") {
+        (intents::GUILD_MODERATION, 0)
+    } else if name.starts_with("GUILD_") || name.starts_with("CHANNEL_") {
+        (intents::GUILDS, intents::GUILDS)
+    } else {
+        (0, 0)
+    }
+}
+
+impl World {
+    pub fn new() -> World {
+        let mut users = BTreeMap::new();
+        let me = Value::object()
+            .with("id", Value::from_id(BOT))
+            .with("username", text("mock-bot"))
+            .with("discriminator", text("0"))
+            .with("global_name", Value::Null)
+            .with("avatar", Value::Null)
+            .with("bot", Value::Bool(true));
+        let _ = users.insert(BOT, me);
+        World {
+            last_id: 0,
+            users,
+            guilds: BTreeMap::new(),
+            channels: BTreeMap::new(),
+            messages: BTreeMap::new(),
+            commands: BTreeMap::new(),
+            asked: Vec::new(),
+            requests: Vec::new(),
+            prepared: Vec::new(),
+            sessions: Vec::new(),
+            nonces: BTreeMap::new(),
+            seen: BTreeMap::new(),
+            presence: Value::Null,
+        }
+    }
+
+    /// Like Discord's: they go up, and have the time in them.
+    pub fn new_id(&mut self) -> u64 {
+        let id = (milliseconds() - 1420070400000) << 22;
+        self.last_id = id.max(self.last_id + 1);
+        self.last_id
+    }
+
+    pub fn guild_of(&self, channel_id: u64) -> Option<u64> {
+        self.channels.get(&channel_id)?.get("guild_id").as_id()
+    }
+
+    pub fn name_of(&self, user_id: u64) -> String {
+        match self.users.get(&user_id) {
+            Some(user) => user.get("username").as_text().unwrap_or("").to_string(),
+            None => fail(format!("there is no user {user_id} on this Discord. `add_user` adds one").as_str()),
+        }
+    }
+
+    // ---- Events
+
+    /// Tells the shard that this belongs to, if it asked for such events.
+    pub fn emit(&mut self, name: &str, data: &Value, guild_id: Option<u64>) {
+        let (in_server, in_private) = intents_for(name);
+        let wanted = if guild_id.is_some() { in_server } else { in_private };
+        for session in self.sessions.iter_mut() {
+            let is_theirs = match guild_id {
+                Some(id) => (id >> 22) % session.total.max(1) == session.shard,
+                None => session.shard == 0,
+            };
+            if is_theirs && session.intents & wanted == wanted {
+                let is_message = name == "MESSAGE_CREATE" || name == "MESSAGE_UPDATE";
+                if is_message && guild_id.is_some() && session.intents & intents::MESSAGE_CONTENT == 0 {
+                    session.tell(name, &without_content(data));
+                } else {
+                    session.tell(name, data);
+                }
+            }
+        }
+    }
+
+    /// A server as the bot gets it when it comes online.
+    pub fn whole_guild(&self, id: u64, has_members: bool) -> Value {
+        let Some(place) = self.guilds.get(&id) else { return Value::Null };
+        let (mut channels, mut threads) = (Vec::new(), Vec::new());
+        for channel in self.channels.values() {
+            if channel.get("guild_id").as_id() == Some(id) {
+                let is_thread = matches!(channel.get("type").as_u64(), Some(10..=12));
+                if is_thread { threads.push(channel.clone()) } else { channels.push(channel.clone()) }
+            }
+        }
+        let mut members = Vec::new();
+        for (user_id, member) in place.members.iter() {
+            if has_members || *user_id == BOT {
+                members.push(member.clone());
+            }
+        }
+        place
+            .guild
+            .clone()
+            .with("roles", all(&place.roles))
+            .with("channels", Value::Array(channels))
+            .with("threads", Value::Array(threads))
+            .with("members", Value::Array(members))
+            .with("member_count", Value::from_u64(place.members.len() as u64))
+            .with("voice_states", Value::Array(Vec::new()))
+            .with("presences", Value::Array(Vec::new()))
+    }
+
+    // ---- Messages
+
+    /// Who a text mentions, of those that are there.
+    fn mentions_in(&self, content: &str) -> Vec<u64> {
+        let mut found = Vec::new();
+        for part in content.split("<@").skip(1) {
+            let Some((id, _)) = part.split_once('>') else { continue };
+            if let Ok(id) = id.trim_start_matches('!').parse::<u64>() {
+                if self.users.contains_key(&id) && !found.contains(&id) {
+                    found.push(id);
+                }
+            }
+        }
+        found
+    }
+
+    /// Makes a message of what somebody sends, and keeps it.
+    pub fn write(&mut self, channel_id: u64, author: u64, body: &Value, files: &[(String, usize)]) -> Value {
+        let id = self.new_id();
+        let guild_id = self.guild_of(channel_id);
+        let content = body.get("content").as_text().unwrap_or("").trim().to_string();
+        let allowed = body.get("allowed_mentions");
+        let mut mentions = Vec::new();
+        for user_id in self.mentions_in(content.as_str()) {
+            let is_listed = allowed.get("users").items().iter().any(|it| it.as_id() == Some(user_id));
+            let is_allowed = allowed.get("parse").items().iter().any(|it| it.as_text() == Some("users"));
+            if author != BOT || allowed.is_null() || is_listed || is_allowed {
+                mentions.push(self.users.get(&user_id).unwrap().clone());
+            }
+        }
+        let mut attachments = Vec::new();
+        for (number, (name, size)) in files.iter().enumerate() {
+            attachments.push(
+                Value::object()
+                    .with("id", Value::from_id(id + number as u64 + 1))
+                    .with("filename", text(name.as_str()))
+                    .with("size", Value::from_u64(*size as u64))
+                    .with("url", Value::Text(format!("https://cdn.discordapp.com/attachments/{channel_id}/{id}/{name}"))),
+            );
+        }
+        self.last_id = self.last_id + files.len() as u64;
+        let mut message = Value::object()
+            .with("id", Value::from_id(id))
+            .with("channel_id", Value::from_id(channel_id))
+            .with_some("guild_id", guild_id.map(Value::from_id))
+            .with("type", Value::from_u64(0))
+            .with("author", self.users.get(&author).unwrap().clone())
+            .with("content", Value::Text(content))
+            .with("timestamp", Value::Text(now()))
+            .with("edited_timestamp", Value::Null)
+            .with("tts", Value::Bool(body.get("tts").as_bool() == Some(true)))
+            .with("mention_everyone", Value::Bool(false))
+            .with("mentions", Value::Array(mentions))
+            .with("mention_roles", Value::Array(Vec::new()))
+            .with("attachments", Value::Array(attachments))
+            .with("embeds", embeds_of(body))
+            .with("components", list_of(body, "components"))
+            .with("pinned", Value::Bool(false))
+            .with("flags", Value::from_u64(body.get("flags").as_u64().unwrap_or(0)));
+        let member = guild_id.and_then(|it| self.guilds.get(&it)).and_then(|it| it.members.get(&author));
+        if let Some(member) = member {
+            message = message.with("member", without(member, "user"));
+        }
+        let poll = body.get("poll");
+        if !poll.is_null() {
+            let mut answers = Vec::new();
+            for (number, answer) in poll.get("answers").items().iter().enumerate() {
+                answers.push(answer.clone().with("answer_id", Value::from_u64(number as u64 + 1)));
+            }
+            message = message.with("poll", poll.clone().with("answers", Value::Array(answers)));
+        }
+        let reference = body.get("message_reference");
+        if let Some(old) = reference.get("message_id").as_id().and_then(|it| self.messages.get(&it)) {
+            message = message.with("message_reference", reference.clone());
+            if reference.get("type").as_u64() == Some(1) {
+                let snapshot = Value::object().with("message", old.clone());
+                message = message.with("message_snapshots", Value::Array(vec![snapshot]));
+            } else {
+                message = message.with("type", Value::from_u64(19)).with("referenced_message", without(old, "referenced_message"));
+            }
+        }
+        let _ = self.messages.insert(id, message.clone());
+        message
+    }
+
+    /// Changes what is in `body`, and gives the new message.
+    pub fn edit(&mut self, id: u64, body: &Value, files: &[(String, usize)]) -> Option<Value> {
+        let mut message = self.messages.get(&id)?.clone();
+        for name in ["content", "components", "flags"] {
+            let new = body.get(name);
+            if !new.is_null() {
+                set(&mut message, name, new.clone());
+            }
+        }
+        if !body.get("embeds").is_null() {
+            set(&mut message, "embeds", embeds_of(body));
+        }
+        if !body.get("attachments").is_null() || !files.is_empty() {
+            let mut left = Vec::new();
+            for old in message.get("attachments").items().iter() {
+                if body.get("attachments").items().iter().any(|it| it.get("id").as_id() == old.get("id").as_id()) {
+                    left.push(old.clone());
+                }
+            }
+            for (name, size) in files.iter() {
+                let id = self.new_id();
+                left.push(
+                    Value::object()
+                        .with("id", Value::from_id(id))
+                        .with("filename", text(name.as_str()))
+                        .with("size", Value::from_u64(*size as u64))
+                        .with("url", Value::Text(format!("https://cdn.discordapp.com/{id}/{name}"))),
+                );
+            }
+            set(&mut message, "attachments", Value::Array(left));
+        }
+        set(&mut message, "edited_timestamp", Value::Text(now()));
+        let _ = self.messages.insert(id, message.clone());
+        Some(message)
+    }
+
+    /// Tells the bot of a message, unless only one user sees it.
+    pub fn announce(&mut self, name: &str, message: &Value) {
+        if message.get("flags").as_u64().unwrap_or(0) & HIDDEN == 0 {
+            self.emit(name, message, message.get("guild_id").as_id());
+        }
+    }
+
+    /// The channel of direct messages with a user. It is made when somebody needs it.
+    pub fn private_channel(&mut self, user_id: u64) -> u64 {
+        for (id, channel) in self.channels.iter() {
+            if channel.get("type").as_u64() == Some(1) && channel.get("recipients").items().iter().any(|it| it.get("id").as_id() == Some(user_id)) {
+                return *id;
+            }
+        }
+        let id = self.new_id();
+        let user = self.users.get(&user_id).unwrap().clone();
+        let channel = Value::object()
+            .with("id", Value::from_id(id))
+            .with("type", Value::from_u64(1))
+            .with("recipients", Value::Array(vec![user]));
+        let _ = self.channels.insert(id, channel);
+        id
+    }
+}
+
+impl Session {
+    pub fn tell(&mut self, name: &str, data: &Value) {
+        let payload = Value::object()
+            .with("op", Value::from_u64(0))
+            .with("s", Value::from_u64(self.log.len() as u64 + 1))
+            .with("t", text(name))
+            .with("d", data.clone())
+            .to_json();
+        if let Some(line) = &self.line {
+            write_frame(&**line, 1, payload.as_bytes());
+        }
+        self.log.push(payload);
+    }
+
+    /// Breaks the connection, as the internet does.
+    pub fn cut(&mut self) {
+        if let Some(line) = self.line.take() {
+            let _ = line.lock().shutdown(Shutdown::Both);
+        }
+    }
+}
+
+fn list_of(body: &Value, name: &str) -> Value {
+    Value::Array(body.get(name).items().to_vec())
+}
+
+fn embeds_of(body: &Value) -> Value {
+    let mut embeds = Vec::new();
+    for embed in body.get("embeds").items().iter() {
+        embeds.push(embed.clone().with("type", text("rich")));
+    }
+    Value::Array(embeds)
+}
+
+/// Without the intent `MESSAGE_CONTENT`, a bot only sees what it wrote, and what mentions it.
+fn without_content(message: &Value) -> Value {
+    let is_about_me = message.get("mentions").items().iter().any(|it| it.get("id").as_id() == Some(BOT));
+    if is_about_me || message.get("author").get("id").as_id() == Some(BOT) {
+        return message.clone();
+    }
+    let mut hidden = message.clone().with("content", text(""));
+    for name in ["embeds", "attachments", "components"] {
+        set(&mut hidden, name, Value::Array(Vec::new()));
+    }
+    hidden
+}

@@ -1,0 +1,559 @@
+//! What users do with the bot's commands, buttons and forms.
+
+use crate::rest;
+use crate::world::{Asked, BOT, HIDDEN, World, fail, same, text};
+use crate::{Answer, Discord};
+use discord_rt::{Message, Value, permissions};
+use std::time::{Duration, Instant};
+
+/// How long a test waits for the bot.
+pub const PATIENCE: Duration = Duration::from_secs(10);
+
+const TEXT: u64 = 3;
+const INTEGER: u64 = 4;
+const YES_OR_NO: u64 = 5;
+const DECIMAL: u64 = 10;
+
+/// What a member may do in the whole server.
+fn permissions_of(world: &World, guild_id: u64, user_id: u64) -> u64 {
+    let Some(place) = world.guilds.get(&guild_id) else { return 0 };
+    if place.guild.get("owner_id").as_id() == Some(user_id) {
+        return permissions::ALL;
+    }
+    let mut have = 0;
+    let member = place.members.get(&user_id);
+    for (id, role) in place.roles.iter() {
+        let has_it = *id == guild_id || member.is_some_and(|it| it.get("roles").items().iter().any(|role| role.as_id() == Some(*id)));
+        if has_it {
+            have |= role.get("permissions").as_id().unwrap_or(0);
+        }
+    }
+    if have & permissions::ADMINISTRATOR != 0 { permissions::ALL } else { have }
+}
+
+/// An interaction without its `data`.
+fn interaction(world: &mut World, channel_id: u64, user_id: u64, kind: u64, source: Option<u64>) -> (Value, Asked) {
+    let _ = world.name_of(user_id);
+    let Some(channel) = world.channels.get(&channel_id).cloned() else { fail(format!("there is no channel {channel_id} on this Discord").as_str()) };
+    let id = world.new_id();
+    let token = format!("interaction-{id}");
+    let guild_id = world.guild_of(channel_id);
+    let user = world.users.get(&user_id).unwrap().clone();
+    let mut value = Value::object()
+        .with("id", Value::from_id(id))
+        .with("application_id", Value::from_id(BOT))
+        .with("type", Value::from_u64(kind))
+        .with("token", text(token.as_str()))
+        .with("version", Value::from_u64(1))
+        .with("channel_id", Value::from_id(channel_id))
+        .with("channel", channel)
+        .with("locale", text("en-US"))
+        .with("entitlements", Value::Array(Vec::new()))
+        .with("attachment_size_limit", Value::from_u64(10485760));
+    match guild_id {
+        Some(guild_id) => {
+            let Some(member) = world.guilds.get(&guild_id).and_then(|it| it.members.get(&user_id)).cloned() else {
+                fail(format!("{} isn't in that server. `join` lets them in", world.name_of(user_id)).as_str());
+            };
+            let (theirs, ours) = (permissions_of(world, guild_id, user_id), permissions_of(world, guild_id, BOT));
+            let owners = Value::object().with("0", Value::from_id(guild_id));
+            value = value
+                .with("guild_id", Value::from_id(guild_id))
+                .with("guild_locale", text("en-US"))
+                .with("member", member.with("permissions", Value::from_id(theirs)))
+                .with("app_permissions", Value::from_id(ours))
+                .with("authorizing_integration_owners", owners)
+                .with("context", Value::from_u64(0));
+        }
+        None => {
+            let owners = Value::object().with("1", Value::from_id(user_id));
+            value = value
+                .with("user", user)
+                .with("app_permissions", Value::from_id(permissions::ALL))
+                .with("authorizing_integration_owners", owners)
+                .with("context", Value::from_u64(1));
+        }
+    }
+    if let Some(message) = source.and_then(|it| world.messages.get(&it)) {
+        value = value.with("message", message.clone());
+    }
+    let asked =
+        Asked { id, token, kind, since: Instant::now(), channel_id, source, first: None, original: None, later: Vec::new() };
+    (value, asked)
+}
+
+fn send(world: &mut World, value: Value, asked: Asked) {
+    let guild_id = value.get("guild_id").as_id();
+    world.asked.push(asked);
+    world.emit("INTERACTION_CREATE", &value, guild_id);
+}
+
+/// Finds what a user picks in the list of commands.
+fn command(world: &World, guild_id: u64, kind: u64, name: &str) -> Option<Value> {
+    for place in [guild_id, 0] {
+        let Some(commands) = world.commands.get(&place) else { continue };
+        for command in commands.iter() {
+            if command.get("name").as_text() == Some(name) && command.get("type").as_u64().unwrap_or(1) == kind {
+                return Some(command.clone());
+            }
+        }
+    }
+    None
+}
+
+/// Fills in the options as Discord does, and gathers what they are about.
+fn fill(world: &World, guild_id: u64, name: &str, definitions: &[Value], given: &[(&str, Value)], focus: Option<&str>) -> (Value, Value) {
+    let mut options = Vec::new();
+    let mut resolved = Value::object();
+    for (option, _) in given.iter() {
+        if !definitions.iter().any(|it| it.get("name").as_text() == Some(*option)) {
+            fail(format!("/{name} has no option {option}").as_str());
+        }
+    }
+    for definition in definitions.iter() {
+        let option = definition.get("name").as_text().unwrap_or("");
+        let Some((_, value)) = given.iter().find(|it| it.0 == option) else {
+            if definition.get("required").as_bool() == Some(true) && focus.is_none() {
+                fail(format!("/{name} needs the option {option}").as_str());
+            }
+            continue;
+        };
+        let kind = definition.get("type").as_u64().unwrap_or(0);
+        let fits = match kind {
+            TEXT => value.as_text().is_some(),
+            INTEGER => value.as_i64().is_some(),
+            YES_OR_NO => value.as_bool().is_some(),
+            DECIMAL => matches!(value, Value::Number(_)),
+            _ => value.as_id().is_some(),
+        };
+        if !fits && focus != Some(option) {
+            fail(format!("the option {option} of /{name} is of another type").as_str());
+        }
+        let choices = definition.get("choices").items();
+        if !choices.is_empty() && !choices.iter().any(|it| same(it.get("value"), value)) {
+            fail(format!("the option {option} of /{name} has no such choice").as_str());
+        }
+        if let Some(id) = value.as_id() {
+            resolved = resolve(world, guild_id, kind, id, resolved);
+        }
+        let filled = Value::object().with("name", text(option)).with("type", Value::from_u64(kind)).with("value", value.clone());
+        options.push(if focus == Some(option) { filled.with("focused", Value::Bool(true)) } else { filled });
+    }
+    (Value::Array(options), resolved)
+}
+
+fn resolve(world: &World, guild_id: u64, kind: u64, id: u64, mut resolved: Value) -> Value {
+    let mut add = |list: &str, value: Option<Value>| {
+        if let Some(value) = value {
+            let known = if resolved.get(list).is_null() { Value::object() } else { resolved.get(list).clone() };
+            let old = std::mem::replace(&mut resolved, Value::Null);
+            resolved = old.with(list, known.with(id.to_string().as_str(), value));
+        }
+    };
+    let place = world.guilds.get(&guild_id);
+    if matches!(kind, 6 | 9) {
+        add("users", world.users.get(&id).cloned());
+        add("members", place.and_then(|it| it.members.get(&id)).map(|it| crate::world::without(it, "user")));
+    }
+    if matches!(kind, 8 | 9) {
+        add("roles", place.and_then(|it| it.roles.get(&id)).cloned());
+    }
+    if kind == 7 {
+        add("channels", world.channels.get(&id).cloned());
+    }
+    resolved
+}
+
+/// The component with this id, wherever it is in the message or form.
+fn component(value: &Value, custom_id: &str) -> Option<Value> {
+    if value.get("custom_id").as_text() == Some(custom_id) {
+        return Some(value.clone());
+    }
+    for name in ["components", "accessory", "component", "items", "actions"] {
+        let inner = value.get(name);
+        if !inner.fields().is_empty() {
+            if let Some(found) = component(inner, custom_id) {
+                return Some(found);
+            }
+        }
+        for one in inner.items().iter() {
+            if let Some(found) = component(one, custom_id) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}
+
+/// The parts of a form as Discord sends them back.
+fn filled_in(value: &Value, fields: &[(&str, Value)]) -> Vec<Value> {
+    let mut out = Vec::new();
+    for part in value.items().iter() {
+        let kind = part.get("type").clone();
+        let mut new = Value::object().with("type", kind).with("id", Value::from_u64(out.len() as u64 + 1));
+        if let Some(custom_id) = part.get("custom_id").as_text() {
+            new = new.with("custom_id", text(custom_id));
+            match fields.iter().find(|it| it.0 == custom_id) {
+                Some((_, given @ Value::Array(_))) => new = new.with("values", given.clone()),
+                Some((_, given)) => new = new.with("value", given.clone()),
+                None if part.get("type").as_u64() == Some(4) => new = new.with("value", text("")),
+                None => new = new.with("values", Value::Array(Vec::new())),
+            }
+        }
+        if !part.get("components").items().is_empty() {
+            new = new.with("components", Value::Array(filled_in(part.get("components"), fields)));
+        }
+        if !part.get("component").fields().is_empty() {
+            let inner = Value::Array(vec![part.get("component").clone()]);
+            if let Some(inner) = filled_in(&inner, fields).first() {
+                new = new.with("component", inner.clone());
+            }
+        }
+        out.push(new);
+    }
+    out
+}
+
+impl Discord {
+    /// Lets a user use a slash command, and waits for the bot's answer, also if it thinks first. The name of a subcommand
+    /// comes after a space.
+    ///
+    /// It panics if Discord wouldn't let the user do this: if there is no such command, if an option is missing or of the
+    /// wrong type, or if they lack the permissions that the command asks for.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, channel_id: u64, ann: u64) {
+    ///     let answer = discord.use_command(channel_id, ann, "config set", &[("name", Value::from_text("a"))]);
+    ///     assert!(answer.text() == "Done." && answer.is_hidden);
+    /// }
+    /// ```
+    pub fn use_command(&self, channel_id: u64, user_id: u64, name: &str, options: &[(&str, Value)]) -> Answer {
+        let token = self.start_command(channel_id, user_id, name, options, None);
+        self.wait_for_answer(token.as_str(), name)
+    }
+
+    /// What the bot suggests while a user writes into an option, with the name and the value of each. Discord shows them
+    /// for options with `autocomplete`.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, channel_id: u64, ann: u64) {
+    ///     let found = discord.suggestions(channel_id, ann, "play", "song", "yest");
+    ///     assert!(found.first().unwrap().0.as_str() == "Yesterday");
+    /// }
+    /// ```
+    pub fn suggestions(&self, channel_id: u64, user_id: u64, name: &str, option: &str, written: &str) -> Vec<(String, Value)> {
+        let token = self.start_command(channel_id, user_id, name, &[(option, Value::from_text(written))], Some(option));
+        let answer = self.wait_for_answer(token.as_str(), name);
+        let mut found = Vec::new();
+        for choice in answer.raw.get("data").get("choices").items().iter() {
+            found.push((choice.get("name").as_text().unwrap_or("").to_string(), choice.get("value").clone()));
+        }
+        found
+    }
+
+    fn start_command(&self, channel_id: u64, user_id: u64, name: &str, given: &[(&str, Value)], focus: Option<&str>) -> String {
+        let mut words = name.split(' ');
+        let first = words.next().unwrap_or("");
+        let known = self.wait_for_command(channel_id, 1, first);
+        let mut world = self.world.lock();
+        let guild_id = world.guild_of(channel_id).unwrap_or(0);
+        // Each word goes one level deeper.
+        let mut path = Vec::new();
+        let mut definitions = known.get("options").items().to_vec();
+        for word in words {
+            let Some(next) = definitions.iter().find(|it| it.get("name").as_text() == Some(word)).cloned() else {
+                fail(format!("/{name} has no part {word}").as_str());
+            };
+            path.push((word.to_string(), next.get("type").clone()));
+            definitions = next.get("options").items().to_vec();
+        }
+        if definitions.iter().any(|it| matches!(it.get("type").as_u64(), Some(1 | 2))) {
+            fail(format!("/{name} isn't whole, since it has subcommands").as_str());
+        }
+        let (mut options, resolved) = fill(&*world, guild_id, name, definitions.as_slice(), given, focus);
+        path.reverse();
+        for (word, kind) in path.iter() {
+            let level = Value::object().with("name", text(word.as_str())).with("type", kind.clone()).with("options", options);
+            options = Value::Array(vec![level]);
+        }
+        let (value, asked) = interaction(&mut *world, channel_id, user_id, if focus.is_some() { 4 } else { 2 }, None);
+        self.check_permissions(&*world, &known, &value, name);
+        let data = Value::object()
+            .with("id", known.get("id").clone())
+            .with("name", text(first))
+            .with("type", Value::from_u64(1))
+            .with("options", options)
+            .with("resolved", resolved);
+        let token = asked.token.clone();
+        send(&mut *world, value.with("data", data), asked);
+        token
+    }
+
+    fn check_permissions(&self, world: &World, command: &Value, value: &Value, name: &str) {
+        let needed = command.get("default_member_permissions").as_id().unwrap_or(0);
+        let have = value.get("member").get("permissions").as_id().unwrap_or(permissions::ALL);
+        if have & needed != needed {
+            let user = value.get("member").get("user").get("id").as_id().unwrap_or(0);
+            fail(format!("Discord doesn't show {name} to {}, since they lack {:?}", world.name_of(user), permissions::names(needed & !have)).as_str());
+        }
+    }
+
+    /// Lets a user pick a command in the menu of a message.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, message_id: u64, ann: u64) {
+    ///     assert!(discord.use_on_message(message_id, ann, "Report").is_hidden);
+    /// }
+    /// ```
+    pub fn use_on_message(&self, message_id: u64, user_id: u64, name: &str) -> Answer {
+        let message = self.raw_message(message_id);
+        let channel_id = message.get("channel_id").as_id().unwrap_or(0);
+        let resolved = Value::object().with("messages", Value::object().with(message_id.to_string().as_str(), message));
+        self.use_on(channel_id, user_id, 3, name, message_id, |_, _| resolved.clone())
+    }
+
+    /// Lets a user pick a command in the menu of another user, in this channel.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, channel_id: u64, ann: u64, bob: u64) {
+    ///     assert!(discord.use_on_user(channel_id, ann, bob, "Info").text().contains("bob"));
+    /// }
+    /// ```
+    pub fn use_on_user(&self, channel_id: u64, user_id: u64, target: u64, name: &str) -> Answer {
+        self.use_on(channel_id, user_id, 2, name, target, |world, guild_id| resolve(world, guild_id, 6, target, Value::object()))
+    }
+
+    fn use_on(
+        &self,
+        channel_id: u64,
+        user_id: u64,
+        kind: u64,
+        name: &str,
+        target: u64,
+        resolved: impl Fn(&World, u64) -> Value + Drop,
+    ) -> Answer {
+        let known = self.wait_for_command(channel_id, kind, name);
+        let token = {
+            let mut world = self.world.lock();
+            let (value, asked) = interaction(&mut *world, channel_id, user_id, 2, None);
+            self.check_permissions(&*world, &known, &value, name);
+            let guild_id = world.guild_of(channel_id).unwrap_or(0);
+            let data = Value::object()
+                .with("id", known.get("id").clone())
+                .with("name", text(name))
+                .with("type", Value::from_u64(kind))
+                .with("target_id", Value::from_id(target))
+                .with("resolved", resolved(&*world, guild_id));
+            let token = asked.token.clone();
+            send(&mut *world, value.with("data", data), asked);
+            token
+        };
+        self.wait_for_answer(token.as_str(), name)
+    }
+
+    /// A bot adds its commands when it starts, so they may take a moment.
+    fn wait_for_command(&self, channel_id: u64, kind: u64, name: &str) -> Value {
+        self.wait_until_online();
+        let until = Instant::now() + PATIENCE;
+        loop {
+            {
+                let world = self.world.lock();
+                let guild_id = world.guild_of(channel_id).unwrap_or(0);
+                if let Some(command) = command(&*world, guild_id, kind, name) {
+                    return command;
+                }
+            }
+            if Instant::now() >= until {
+                fail(format!("the bot has no command {name}").as_str());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Lets a user click a button, and waits for the bot's answer. It panics if there is no such button, or if it is
+    /// disabled.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, message_id: u64, ann: u64) {
+    ///     let answer = discord.click(message_id, ann, "yes");
+    ///     assert!(answer.text() == "You said yes.");
+    /// }
+    /// ```
+    pub fn click(&self, message_id: u64, user_id: u64, custom_id: &str) -> Answer {
+        self.choose(message_id, user_id, custom_id, &[])
+    }
+
+    /// Lets a user choose in a menu. Users, roles and channels are chosen by their ids.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, message_id: u64, ann: u64) {
+    ///     let answer = discord.choose(message_id, ann, "color", &["red"]);
+    ///     assert!(answer.text() == "red");
+    /// }
+    /// ```
+    pub fn choose(&self, message_id: u64, user_id: u64, custom_id: &str, values: &[&str]) -> Answer {
+        let message = self.raw_message(message_id);
+        let Some(part) = component(&message, custom_id) else { fail(format!("that message has no {custom_id}").as_str()) };
+        if part.get("disabled").as_bool() == Some(true) {
+            fail(format!("{custom_id} is disabled").as_str());
+        }
+        let options = part.get("options").items();
+        let kind = part.get("type").as_u64().unwrap_or(0);
+        let mut chosen = Vec::new();
+        for value in values.iter() {
+            if kind == 3 && !options.iter().any(|it| it.get("value").as_text() == Some(*value)) {
+                fail(format!("{custom_id} has no option {value}").as_str());
+            }
+            chosen.push(text(*value));
+        }
+        let token = {
+            let mut world = self.world.lock();
+            let channel_id = message.get("channel_id").as_id().unwrap_or(0);
+            let guild_id = world.guild_of(channel_id).unwrap_or(0);
+            let (value, asked) = interaction(&mut *world, channel_id, user_id, 3, Some(message_id));
+            let mut data = Value::object().with("custom_id", text(custom_id)).with("component_type", Value::from_u64(kind));
+            if kind != 2 {
+                let mut resolved = Value::object();
+                // The menus for users, roles, both, and channels are 5 to 8, and options of these types 6, 8, 9 and 7.
+                let like = match kind {
+                    5 => 6,
+                    6 => 8,
+                    7 => 9,
+                    8 => 7,
+                    _ => 0,
+                };
+                for value in values.iter() {
+                    resolved = resolve(&*world, guild_id, like, value.parse::<u64>().unwrap_or(0), resolved);
+                }
+                data = data.with("values", Value::Array(chosen)).with("resolved", resolved);
+            }
+            let token = asked.token.clone();
+            send(&mut *world, value.with("data", data), asked);
+            token
+        };
+        self.wait_for_answer(token.as_str(), custom_id)
+    }
+
+    /// Lets a user send the form that an answer opened. A field that isn't given stays empty. Menus and checkboxes take a
+    /// `Value::Array` of texts.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, channel_id: u64, ann: u64) {
+    ///     let form = discord.use_command(channel_id, ann, "feedback", &[]);
+    ///     let answer = discord.submit(&form, ann, &[("what", Value::from_text("Nice"))]);
+    ///     assert!(answer.text() == "Thanks!");
+    /// }
+    /// ```
+    pub fn submit(&self, form: &Answer, user_id: u64, fields: &[(&str, Value)]) -> Answer {
+        let Some(modal) = &form.form else { fail(format!("that answer opened no form").as_str()) };
+        for (field, _) in fields.iter() {
+            if component(modal, *field).is_none() {
+                fail(format!("the form has no field {field}").as_str());
+            }
+        }
+        let name = modal.get("custom_id").as_text().unwrap_or("").to_string();
+        let token = {
+            let mut world = self.world.lock();
+            let Some(old) = world.asked.iter().find(|it| it.id == form.interaction_id).cloned() else {
+                fail(format!("that form is from another Discord").as_str());
+            };
+            let (value, asked) = interaction(&mut *world, old.channel_id, user_id, 5, old.source);
+            let data = Value::object()
+                .with("custom_id", text(name.as_str()))
+                .with("components", Value::Array(filled_in(modal.get("components"), fields)));
+            let token = asked.token.clone();
+            send(&mut *world, value.with("data", data), asked);
+            token
+        };
+        self.wait_for_answer(token.as_str(), name.as_str())
+    }
+
+    fn wait_for_answer(&self, token: &str, what: &str) -> Answer {
+        let until = Instant::now() + PATIENCE;
+        loop {
+            {
+                let world = self.world.lock();
+                let asked = world.asked.iter().find(|it| it.token.as_str() == token).unwrap();
+                if let Some(first) = &asked.first {
+                    let is_thinking = first.get("type").as_u64() == Some(5) && asked.original.is_none();
+                    if !is_thinking {
+                        return self.answer_of(&*world, asked, first);
+                    }
+                    if Instant::now() >= until {
+                        fail(format!("the bot thinks about {what}, and then says nothing").as_str());
+                    }
+                } else if Instant::now() >= until {
+                    fail(format!("the bot doesn't answer {what}").as_str());
+                }
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    }
+
+    fn answer_of(&self, world: &World, asked: &Asked, first: &Value) -> Answer {
+        let message = asked.original.and_then(|it| world.messages.get(&it));
+        let is_hidden = message.is_some_and(|it| it.get("flags").as_u64().unwrap_or(0) & HIDDEN != 0);
+        let form = if first.get("type").as_u64() == Some(9) { Some(first.get("data").clone()) } else { None };
+        Answer { interaction_id: asked.id, message: message.and_then(Message::from_json), is_hidden, form, raw: first.clone() }
+    }
+
+    /// What the bot sent after its answer to an interaction, the first one first. It doesn't wait.
+    ///
+    /// ```rattle
+    /// use discord_mock::{Answer, Discord};
+    ///
+    /// fn check(discord: &Discord, answer: &Answer) {
+    ///     discord.wait_until(|it| it.later(answer).len() == 1);
+    /// }
+    /// ```
+    pub fn later(&self, answer: &Answer) -> Vec<Message> {
+        let world = self.world.lock();
+        let mut found = Vec::new();
+        if let Some(asked) = world.asked.iter().find(|it| it.id == answer.interaction_id) {
+            for id in asked.later.iter() {
+                if let Some(message) = world.messages.get(id).and_then(Message::from_json) {
+                    found.push(message);
+                }
+            }
+        }
+        found
+    }
+
+    /// Lets a user react to a message, with a character or with `name:id` of an emoji.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, message_id: u64, ann: u64) {
+    ///     discord.react(message_id, ann, "👍");
+    /// }
+    /// ```
+    pub fn react(&self, message_id: u64, user_id: u64, emoji: &str) {
+        self.wait_until_online();
+        if !rest::react(&mut *self.world.lock(), message_id, user_id, emoji, true) {
+            fail(format!("there is no message {message_id} on this Discord").as_str());
+        }
+    }
+
+    fn raw_message(&self, id: u64) -> Value {
+        self.wait_until_online();
+        match self.world.lock().messages.get(&id) {
+            Some(message) => message.clone(),
+            None => fail(format!("there is no message {id} on this Discord").as_str()),
+        }
+    }
+}

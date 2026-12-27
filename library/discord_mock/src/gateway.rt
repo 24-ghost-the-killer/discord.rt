@@ -1,0 +1,201 @@
+//! The WebSocket side.
+
+use crate::TOKEN;
+use crate::world::{BOT, Session, World, text, write_frame};
+use discord_rt::{Value, intents};
+use http::read_request;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+pub fn listen(listener: TcpListener, world: Arc<Mutex<World>>) {
+    loop {
+        if let Ok((stream, _)) = listener.accept() {
+            let world = world.clone();
+            thread::spawn_detached(move || {
+                let _ = serve(stream, &*world);
+            });
+        }
+    }
+}
+
+/// Reads one message of the bot. The end of the connection is `None`.
+fn read_frame(stream: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
+    let mut head = [0u8; 2];
+    stream.read_exact(&mut head).ok()?;
+    let mut length = (head[1] & 127) as usize;
+    if length == 126 {
+        let mut long = [0u8; 2];
+        stream.read_exact(&mut long).ok()?;
+        length = u16::from_be_bytes(long) as usize;
+    } else if length == 127 {
+        let mut long = [0u8; 8];
+        stream.read_exact(&mut long).ok()?;
+        length = u64::from_be_bytes(long) as usize;
+    }
+    // Discord takes no more than 4096 bytes.
+    if length > 4096 || head[1] & 0x80 == 0 {
+        return None;
+    }
+    let mut mask = [0u8; 4];
+    stream.read_exact(&mut mask).ok()?;
+    let mut payload = vec![0u8; length];
+    stream.read_exact(payload.as_mut_slice()).ok()?;
+    let mut plain = Vec::new();
+    for (byte, key) in payload.iter().zip(mask.iter().cycle()) {
+        plain.push(*byte ^ *key);
+    }
+    Some((head[0] & 15, plain))
+}
+
+fn say(line: &Mutex<TcpStream>, op: u64, data: Value) {
+    let payload = Value::object().with("op", Value::from_u64(op)).with("d", data);
+    write_frame(line, 1, payload.to_json().as_bytes());
+}
+
+fn close(line: &Mutex<TcpStream>, code: u16) -> Option<()> {
+    write_frame(line, 8, &code.to_be_bytes());
+    None
+}
+
+fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
+    let request = read_request(&mut stream, 0).ok()?;
+    let mut key = request.header("Sec-WebSocket-Key")?.to_string();
+    key.push_str("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    let accept = websocket::accept_key(key.as_str());
+    let answer = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+    );
+    stream.write_all(answer.as_bytes()).ok()?;
+    let line = Arc::new(Mutex::new(stream.try_clone().ok()?));
+    say(&*line, 10, Value::object().with("heartbeat_interval", Value::from_u64(41250)));
+    let result = talk(&mut stream, &line, world);
+    let mut world = world.lock();
+    for session in world.sessions.iter_mut() {
+        if session.line.as_ref().is_some_and(|it| Arc::ptr_eq(it, &line)) {
+            session.line = None;
+        }
+    }
+    result
+}
+
+fn talk(stream: &mut TcpStream, line: &Arc<Mutex<TcpStream>>, world: &Mutex<World>) -> Option<()> {
+    loop {
+        let (kind, payload) = read_frame(stream)?;
+        match kind {
+            1 => {}
+            9 => {
+                write_frame(&**line, 10, payload.as_slice());
+                continue;
+            }
+            8 => return close(&**line, 1000),
+            _ => continue,
+        }
+        let Some(payload) = std::str::from_utf8(payload.as_slice()).ok().and_then(|it| json::parse(it).ok()) else {
+            return close(&**line, 4002);
+        };
+        let data = payload.get("d");
+        match payload.get("op").as_u64() {
+            Some(1) => say(&**line, 11, Value::Null),
+            Some(2) => {
+                if data.get("token").as_text() != Some(TOKEN) {
+                    return close(&**line, 4004);
+                }
+                identify(data, line, &mut *world.lock());
+            }
+            Some(3) => world.lock().presence = data.clone(),
+            Some(6) => resume(data, line, &mut *world.lock()),
+            Some(8) => members(data, &mut *world.lock()),
+            _ => {}
+        }
+    }
+}
+
+fn identify(data: &Value, line: &Arc<Mutex<TcpStream>>, world: &mut World) {
+    if !data.get("presence").is_null() {
+        world.presence = data.get("presence").clone();
+    }
+    let shard = data.get("shard").items();
+    let mut session = Session {
+        id: format!("session-{}", world.new_id()),
+        shard: shard.first().and_then(|it| it.as_u64()).unwrap_or(0),
+        total: shard.get(1).and_then(|it| it.as_u64()).unwrap_or(1).max(1),
+        intents: data.get("intents").as_u64().unwrap_or(0),
+        log: Vec::new(),
+        line: Some(line.clone()),
+    };
+    let mut ours = Vec::new();
+    let mut guilds = Vec::new();
+    for id in world.guilds.keys() {
+        if (*id >> 22) % session.total == session.shard {
+            ours.push(*id);
+            guilds.push(Value::object().with("id", Value::from_id(*id)).with("unavailable", Value::Bool(true)));
+        }
+    }
+    let ready = Value::object()
+        .with("v", Value::from_u64(10))
+        .with("user", world.users.get(&BOT).unwrap().clone())
+        .with("guilds", Value::Array(guilds))
+        .with("session_id", text(session.id.as_str()))
+        .with("resume_gateway_url", text("wss://gateway.discord.gg"))
+        .with("shard", Value::Array(shard.to_vec()))
+        .with("application", Value::object().with("id", Value::from_id(BOT)).with("flags", Value::from_u64(0)));
+    session.tell("READY", &ready);
+    if session.intents & intents::GUILDS != 0 {
+        for id in ours.iter() {
+            session.tell("GUILD_CREATE", &world.whole_guild(*id, session.intents & intents::GUILD_MEMBERS != 0));
+        }
+    }
+    world.sessions.push(session);
+}
+
+fn resume(data: &Value, line: &Arc<Mutex<TcpStream>>, world: &mut World) {
+    let after = data.get("seq").as_u64().unwrap_or(0) as usize;
+    for session in world.sessions.iter_mut() {
+        if data.get("session_id").as_text() == Some(session.id.as_str()) {
+            for payload in session.log.iter().skip(after) {
+                write_frame(&**line, 1, payload.as_bytes());
+            }
+            session.line = Some(line.clone());
+            session.tell("RESUMED", &Value::object());
+            return;
+        }
+    }
+    say(&**line, 9, Value::Bool(false));
+}
+
+fn members(data: &Value, world: &mut World) {
+    let Some(guild_id) = data.get("guild_id").as_id() else { return };
+    let (mut found, mut missing) = (Vec::new(), Vec::new());
+    if let Some(place) = world.guilds.get(&guild_id) {
+        if let Some(query) = data.get("query").as_text() {
+            let limit = data.get("limit").as_u64().unwrap_or(0) as usize;
+            for member in place.members.values() {
+                let name = member.get("user").get("username").as_text().unwrap_or("");
+                if name.to_lowercase().starts_with(query.to_lowercase().as_str()) && (limit == 0 || found.len() < limit) {
+                    found.push(member.clone());
+                }
+            }
+        }
+        for id in data.get("user_ids").items().iter() {
+            match id.as_id().and_then(|it| place.members.get(&it)) {
+                Some(member) => found.push(member.clone()),
+                None => missing.push(id.clone()),
+            }
+        }
+    }
+    let nonce = data.get("nonce");
+    let chunk = Value::object()
+        .with("guild_id", Value::from_id(guild_id))
+        .with("members", Value::Array(found))
+        .with("chunk_index", Value::from_u64(0))
+        .with("chunk_count", Value::from_u64(1))
+        .with("not_found", Value::Array(missing))
+        .with_some("nonce", if nonce.is_null() { None } else { Some(nonce.clone()) });
+    for session in world.sessions.iter_mut() {
+        if (guild_id >> 22) % session.total == session.shard {
+            session.tell("GUILD_MEMBERS_CHUNK", &chunk);
+        }
+    }
+}

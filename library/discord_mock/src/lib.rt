@@ -1,0 +1,587 @@
+//! A pretend Discord on your machine, to test a bot without a token and without the internet.
+//!
+//! ```rattle
+//! use discord_mock::Discord;
+//!
+//! fn says_pong() {
+//!     let discord = Discord::start();
+//!     let guild_id = discord.add_guild("Home");
+//!     let channel_id = discord.add_channel(guild_id, "general");
+//!     let ann = discord.add_user("ann");
+//!     discord.join(guild_id, ann);
+//!
+//!     // The bot itself, as in `main`.
+//!     let client = discord.client(intents::GUILD_MESSAGES | intents::MESSAGE_CONTENT);
+//!     std::thread::spawn(move || client.run(|context, event| {
+//!         if let Event::Message(message) = event {
+//!             if message.content.as_str() == "!ping" {
+//!                 let _ = context.rest.reply(message, &NewMessage::text("Pong!"));
+//!             }
+//!         }
+//!     }));
+//!
+//!     discord.say(channel_id, ann, "!ping");
+//!     assert!(discord.next_message(channel_id).content.as_str() == "Pong!");
+//! }
+//! ```
+//!
+//! It listens on this machine only, and each `Discord` is one of its own, so tests can run at the same time. Its functions
+//! wait for the bot up to 10 seconds, and then panic, which makes a test fail.
+//!
+//! It knows what most bots do: messages, reactions, commands, buttons, menus, forms, members, roles, bans and channels.
+//! For anything else, `answer_with` gives an endpoint an answer, and `send_event` sends an event. It isn't as strict as
+//! Discord. Above all, it doesn't check the bot's own permissions, and it has no rate limits.
+
+#![targets("x86_64-linux")]
+
+mod act;
+mod gateway;
+mod rest;
+mod world;
+
+use discord_rt::{Client, Message, Token, Tunnel, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::net::TcpListener;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+use world::{BOT, HIDDEN, Place, Prepared, World, fail, text};
+
+/// The bot's token on every pretend Discord. The real Discord knows no such token.
+pub const TOKEN: &str = "mock-token";
+
+/// A pretend Discord. Clones are the same one.
+#[derive(Clone, Drop)]
+pub struct Discord {
+    world: Arc<Mutex<World>>,
+    tunnel: Tunnel,
+}
+
+/// How the bot answered a command, a click or a form.
+#[derive(Clone, Debug, Drop)]
+pub struct Answer {
+    pub interaction_id: u64,
+    /// The message, if the answer is one. For a click that changed its message, it is that one. It is as it was when the
+    /// answer came.
+    pub message: Option<Message>,
+    /// Whether only the user sees it.
+    pub is_hidden: bool,
+    /// The form that opened. `Discord::submit` sends it.
+    pub form: Option<Value>,
+    /// What the bot sent first, as Discord's JSON.
+    pub raw: Value,
+}
+
+impl Answer {
+    /// The text of the message, or nothing.
+    ///
+    /// ```rattle
+    /// use discord_mock::Answer;
+    ///
+    /// fn check(answer: &Answer) {
+    ///     assert!(answer.text().starts_with("Hello"));
+    /// }
+    /// ```
+    pub fn text(&self) -> &str {
+        match &self.message {
+            Some(message) => message.content.as_str(),
+            None => "",
+        }
+    }
+}
+
+/// A request of the bot.
+#[derive(Clone, Debug, Drop)]
+pub struct Request {
+    pub method: String,
+    /// Such as `/channels/1/messages`.
+    pub path: String,
+    pub query: String,
+    pub body: Value,
+    /// The names of its files.
+    pub files: Vec<String>,
+    /// Whether there was an answer for it. Without one, the bot got a 404.
+    pub is_known: bool,
+}
+
+impl Discord {
+    /// Starts one with nothing on it but the bot.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// ```
+    pub fn start() -> Discord {
+        let listen = || TcpListener::bind(("127.0.0.1", 0u16)).expect("a port on this machine");
+        let (http, sockets) = (listen(), listen());
+        let port = |listener: &TcpListener| listener.local_addr().unwrap().port();
+        let tunnel = Tunnel::on_ports(port(&http), port(&sockets));
+        let world = Arc::new(Mutex::new(World::new()));
+        let (one, two) = (world.clone(), world.clone());
+        thread::spawn_detached(move || rest::listen(http, one));
+        thread::spawn_detached(move || gateway::listen(sockets, two));
+        Discord { world, tunnel }
+    }
+
+    /// Where the bot finds it. A bot that makes its own `Client` needs this, and `TOKEN`.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let client = Client::new(Token::new(discord_mock::TOKEN)?, intents::GUILDS).tunnel(discord.tunnel());
+    /// ```
+    pub fn tunnel(&self) -> Tunnel {
+        self.tunnel
+    }
+
+    /// A client for this Discord.
+    ///
+    /// ```rattle
+    /// let client = discord_mock::Discord::start().client(intents::GUILDS);
+    /// ```
+    pub fn client(&self, intents: u64) -> Client {
+        Client::new(Token::new(TOKEN).unwrap(), intents).tunnel(self.tunnel)
+    }
+
+    /// The bot's id, which is also its application's.
+    ///
+    /// ```rattle
+    /// let mention = format!("<@{}>", discord_mock::Discord::start().bot_id());
+    /// ```
+    pub fn bot_id(&self) -> u64 {
+        BOT
+    }
+
+    // ---- What there is
+
+    /// A new server with the bot in it. Its owner is somebody who isn't there, and the bot may do everything.
+    ///
+    /// ```rattle
+    /// let guild_id = discord_mock::Discord::start().add_guild("Home");
+    /// ```
+    pub fn add_guild(&self, name: &str) -> u64 {
+        let mut world = self.world.lock();
+        let (id, owner, bots_role) = (world.new_id(), world.new_id(), world.new_id());
+        let guild = Value::object()
+            .with("id", Value::from_id(id))
+            .with("name", text(name))
+            .with("owner_id", Value::from_id(owner))
+            .with("features", Value::Array(Vec::new()))
+            .with("emojis", Value::Array(Vec::new()))
+            .with("stickers", Value::Array(Vec::new()))
+            .with("preferred_locale", text("en-US"))
+            .with("premium_tier", Value::from_u64(0))
+            .with("verification_level", Value::from_u64(0));
+        // What Discord gives everybody in a new server.
+        let everyone = new_role(id, "@everyone", 0, 2248473465835073);
+        let mut roles = BTreeMap::new();
+        let _ = roles.insert(id, everyone);
+        let _ = roles.insert(bots_role, new_role(bots_role, "mock-bot", 1, discord_rt::permissions::ADMINISTRATOR));
+        let mut members = BTreeMap::new();
+        let me = rest::new_member(&*world, BOT).with("roles", Value::Array(vec![Value::from_id(bots_role)]));
+        let _ = members.insert(BOT, me);
+        let _ = world.guilds.insert(id, Place { guild, roles, members, bans: BTreeSet::new() });
+        let whole = world.whole_guild(id, true);
+        world.emit("GUILD_CREATE", &whole, Some(id));
+        id
+    }
+
+    /// A new text channel in a server.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let channel_id = discord.add_channel(discord.add_guild("Home"), "general");
+    /// ```
+    pub fn add_channel(&self, guild_id: u64, name: &str) -> u64 {
+        let mut world = self.world.lock();
+        let id = world.new_id();
+        let channel = Value::object()
+            .with("id", Value::from_id(id))
+            .with("type", Value::from_u64(0))
+            .with("guild_id", Value::from_id(guild_id))
+            .with("name", text(name))
+            .with("position", Value::from_u64(world.channels.len() as u64))
+            .with("permission_overwrites", Value::Array(Vec::new()));
+        let _ = world.channels.insert(id, channel.clone());
+        world.emit("CHANNEL_CREATE", &channel, Some(guild_id));
+        id
+    }
+
+    /// A new role in a server, above all others.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let role_id = discord.add_role(discord.add_guild("Home"), "mod", permissions::KICK_MEMBERS);
+    /// ```
+    pub fn add_role(&self, guild_id: u64, name: &str, permissions: u64) -> u64 {
+        let mut world = self.world.lock();
+        let id = world.new_id();
+        let Some(place) = world.guilds.get_mut(&guild_id) else { fail(format!("there is no server {guild_id} on this Discord").as_str()) };
+        let role = new_role(id, name, place.roles.len() as u64, permissions);
+        let _ = place.roles.insert(id, role.clone());
+        let data = Value::object().with("guild_id", Value::from_id(guild_id)).with("role", role);
+        world.emit("GUILD_ROLE_CREATE", &data, Some(guild_id));
+        id
+    }
+
+    /// A new user, who is in no server yet.
+    ///
+    /// ```rattle
+    /// let ann = discord_mock::Discord::start().add_user("ann");
+    /// ```
+    pub fn add_user(&self, name: &str) -> u64 {
+        let mut world = self.world.lock();
+        let id = world.new_id();
+        let user = Value::object()
+            .with("id", Value::from_id(id))
+            .with("username", text(name))
+            .with("discriminator", text("0"))
+            .with("global_name", Value::Null)
+            .with("avatar", Value::Null);
+        let _ = world.users.insert(id, user);
+        id
+    }
+
+    /// Lets a user into a server.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// discord.join(discord.add_guild("Home"), discord.add_user("ann"));
+    /// ```
+    pub fn join(&self, guild_id: u64, user_id: u64) {
+        let mut world = self.world.lock();
+        let _ = world.name_of(user_id);
+        let member = rest::new_member(&*world, user_id);
+        let Some(place) = world.guilds.get_mut(&guild_id) else { fail(format!("there is no server {guild_id} on this Discord").as_str()) };
+        let _ = place.members.insert(user_id, member.clone());
+        world.emit("GUILD_MEMBER_ADD", &member.with("guild_id", Value::from_id(guild_id)), Some(guild_id));
+    }
+
+    /// Lets a member leave a server.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, guild_id: u64, ann: u64) {
+    ///     discord.leave(guild_id, ann);
+    /// }
+    /// ```
+    pub fn leave(&self, guild_id: u64, user_id: u64) {
+        let _ = rest::member_left(&mut *self.world.lock(), guild_id, user_id);
+    }
+
+    /// Gives a member a role.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, guild_id: u64, ann: u64) {
+    ///     discord.give_role(guild_id, ann, discord.add_role(guild_id, "mod", permissions::BAN_MEMBERS));
+    /// }
+    /// ```
+    pub fn give_role(&self, guild_id: u64, user_id: u64, role_id: u64) {
+        rest::set_role(&mut *self.world.lock(), guild_id, user_id, role_id, true);
+    }
+
+    /// The channel where a user and the bot write to each other alone.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let channel_id = discord.private_channel(discord.add_user("ann"));
+    /// ```
+    pub fn private_channel(&self, user_id: u64) -> u64 {
+        let mut world = self.world.lock();
+        let _ = world.name_of(user_id);
+        world.private_channel(user_id)
+    }
+
+    /// A member as Discord's JSON, or `None` if they aren't in the server.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, guild_id: u64, ann: u64) {
+    ///     let member = Member::from_json(&discord.member(guild_id, ann).unwrap()).unwrap();
+    ///     assert!(member.roles.is_empty());
+    /// }
+    /// ```
+    pub fn member(&self, guild_id: u64, user_id: u64) -> Option<Value> {
+        self.world.lock().guilds.get(&guild_id)?.members.get(&user_id).cloned()
+    }
+
+    /// Whether a user is banned from a server.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, guild_id: u64, bob: u64) {
+    ///     discord.wait_until(|it| it.is_banned(guild_id, bob));
+    /// }
+    /// ```
+    pub fn is_banned(&self, guild_id: u64, user_id: u64) -> bool {
+        self.world.lock().guilds.get(&guild_id).is_some_and(|it| it.bans.contains(&user_id))
+    }
+
+    // ---- Messages
+
+    /// Lets a user write a message, and gives its id.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, channel_id: u64, ann: u64) {
+    ///     let message_id = discord.say(channel_id, ann, "Hello");
+    /// }
+    /// ```
+    pub fn say(&self, channel_id: u64, user_id: u64, content: &str) -> u64 {
+        self.wait_until_online();
+        let mut world = self.world.lock();
+        let _ = world.name_of(user_id);
+        if !world.channels.contains_key(&channel_id) {
+            fail(format!("there is no channel {channel_id} on this Discord").as_str());
+        }
+        let message = world.write(channel_id, user_id, &Value::object().with("content", text(content)), &[]);
+        world.announce("MESSAGE_CREATE", &message);
+        message.get("id").as_id().unwrap()
+    }
+
+    /// The next message of the bot in a channel. It waits for it, and gives each only once. Answers to commands, clicks and
+    /// forms don't count, since `use_command` and the others give those.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, channel_id: u64, ann: u64) {
+    ///     discord.say(channel_id, ann, "!ping");
+    ///     assert!(discord.next_message(channel_id).content.as_str() == "Pong!");
+    /// }
+    /// ```
+    pub fn next_message(&self, channel_id: u64) -> Message {
+        let until = Instant::now() + act::PATIENCE;
+        loop {
+            if let Some(message) = self.unseen(channel_id) {
+                return message;
+            }
+            if Instant::now() >= until {
+                fail(format!("the bot writes nothing in that channel").as_str());
+            }
+            thread::sleep(Duration::from_millis(3));
+        }
+    }
+
+    /// Checks that the bot writes nothing in a channel for this long.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, channel_id: u64, ann: u64) {
+    ///     discord.say(channel_id, ann, "Nothing for the bot");
+    ///     assert!(discord.is_silent(channel_id, Duration::from_millis(300)));
+    /// }
+    /// ```
+    pub fn is_silent(&self, channel_id: u64, how_long: Duration) -> bool {
+        thread::sleep(how_long);
+        self.unseen(channel_id).is_none()
+    }
+
+    fn unseen(&self, channel_id: u64) -> Option<Message> {
+        let mut world = self.world.lock();
+        let seen = world.seen.get(&channel_id).copied().unwrap_or(0);
+        let mut found = None;
+        for (id, message) in world.messages.iter() {
+            let is_new = *id > seen && message.get("channel_id").as_id() == Some(channel_id);
+            let is_from_bot = message.get("author").get("id").as_id() == Some(BOT);
+            if is_new && is_from_bot && message.get("interaction_metadata").is_null() {
+                found = Some((*id, Message::from_json(message)?));
+                break;
+            }
+        }
+        let (id, message) = found?;
+        let _ = world.seen.insert(channel_id, id);
+        Some(message)
+    }
+
+    /// A message as it is now, or `None` if it was deleted.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, message_id: u64) {
+    ///     discord.wait_until(|it| it.message(message_id).is_none());
+    /// }
+    /// ```
+    pub fn message(&self, id: u64) -> Option<Message> {
+        Message::from_json(self.world.lock().messages.get(&id)?)
+    }
+
+    /// All messages of a channel that everybody sees, the oldest first.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, channel_id: u64) {
+    ///     assert!(discord.messages(channel_id).len() == 3);
+    /// }
+    /// ```
+    pub fn messages(&self, channel_id: u64) -> Vec<Message> {
+        let mut found = Vec::new();
+        for message in self.world.lock().messages.values() {
+            let is_hidden = message.get("flags").as_u64().unwrap_or(0) & HIDDEN != 0;
+            if message.get("channel_id").as_id() == Some(channel_id) && !is_hidden {
+                if let Some(message) = Message::from_json(message) {
+                    found.push(message);
+                }
+            }
+        }
+        found
+    }
+
+    // ---- The rest
+
+    /// Waits until this is true. It panics after 10 seconds.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, guild_id: u64, bob: u64) {
+    ///     discord.wait_until(|it| it.member(guild_id, bob).is_none());
+    /// }
+    /// ```
+    pub fn wait_until(&self, is_true: impl Fn(&Discord) -> bool + Drop) {
+        let until = Instant::now() + act::PATIENCE;
+        while !is_true(self) {
+            if Instant::now() >= until {
+                fail(format!("what the test waits for doesn't happen").as_str());
+            }
+            thread::sleep(Duration::from_millis(3));
+        }
+    }
+
+    /// Waits until the bot is online. What users do waits for this by itself.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord) {
+    ///     discord.wait_until_online();
+    /// }
+    /// ```
+    pub fn wait_until_online(&self) {
+        let until = Instant::now() + act::PATIENCE;
+        while !self.world.lock().sessions.iter().any(|it| it.line.is_some()) {
+            if Instant::now() >= until {
+                fail(format!("the bot doesn't come online. Does it run in a thread of its own?").as_str());
+            }
+            thread::sleep(Duration::from_millis(3));
+        }
+    }
+
+    /// Sends any event to all shards of the bot, whatever they asked for. `data` is what Discord calls `d`.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, guild_id: u64, channel_id: u64, ann: u64) {
+    ///     let data = Value::object().with("guild_id", Value::from_id(guild_id)).with("channel_id", Value::from_id(channel_id));
+    ///     discord.send_event("TYPING_START", &data.with("user_id", Value::from_id(ann)));
+    /// }
+    /// ```
+    pub fn send_event(&self, name: &str, data: &Value) {
+        self.wait_until_online();
+        for session in self.world.lock().sessions.iter_mut() {
+            session.tell(name, data);
+        }
+    }
+
+    /// Breaks the bot's connection. It should come back by itself, and lose no event.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, channel_id: u64, ann: u64) {
+    ///     discord.break_connection();
+    ///     discord.say(channel_id, ann, "!ping");
+    ///     assert!(discord.next_message(channel_id).content.as_str() == "Pong!");
+    /// }
+    /// ```
+    pub fn break_connection(&self) {
+        for session in self.world.lock().sessions.iter_mut() {
+            session.cut();
+        }
+    }
+
+    /// All requests of the bot so far.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord) {
+    ///     for request in discord.requests().iter().filter(|it| !it.is_known) {
+    ///         println!("{} {} has no answer", request.method, request.path);
+    ///     }
+    /// }
+    /// ```
+    pub fn requests(&self) -> Vec<Request> {
+        self.world.lock().requests.clone()
+    }
+
+    /// What the bot shows, as Discord's JSON, or `Value::Null`.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord) {
+    ///     discord.wait_until(|it| it.presence().get("status").as_text() == Some("idle"));
+    /// }
+    /// ```
+    pub fn presence(&self) -> Value {
+        self.world.lock().presence.clone()
+    }
+
+    /// Gives an endpoint this answer from now on. The path is without `/api/v10` and without what follows a `?`.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, guild_id: u64) {
+    ///     discord.answer_with("GET", format!("/guilds/{guild_id}/invites").as_str(), 200, Value::Array(Vec::new()));
+    /// }
+    /// ```
+    pub fn answer_with(&self, method: &str, path: &str, status: u16, body: Value) {
+        self.prepare(method, path, status, body, false);
+    }
+
+    /// Gives an endpoint this answer once, such as to see what the bot does with an error.
+    ///
+    /// ```rattle
+    /// use discord_mock::Discord;
+    ///
+    /// fn check(discord: &Discord, guild_id: u64, bob: u64) {
+    ///     let body = Value::object().with("code", Value::from_u64(50013)).with("message", Value::from_text("Missing Permissions"));
+    ///     discord.answer_once("PUT", format!("/guilds/{guild_id}/bans/{bob}").as_str(), 403, body);
+    /// }
+    /// ```
+    pub fn answer_once(&self, method: &str, path: &str, status: u16, body: Value) {
+        self.prepare(method, path, status, body, true);
+    }
+
+    fn prepare(&self, method: &str, path: &str, status: u16, body: Value, is_for_once: bool) {
+        let one = Prepared { method: method.to_string(), path: path.to_string(), status, body, is_for_once };
+        let mut world = self.world.lock();
+        // The newest counts.
+        world.prepared.insert(0, one);
+    }
+}
+
+fn new_role(id: u64, name: &str, position: u64, permissions: u64) -> Value {
+    Value::object()
+        .with("id", Value::from_id(id))
+        .with("name", text(name))
+        .with("position", Value::from_u64(position))
+        .with("permissions", Value::from_id(permissions))
+        .with("color", Value::from_u64(0))
+        .with("hoist", Value::Bool(false))
+        .with("managed", Value::Bool(false))
+        .with("mentionable", Value::Bool(false))
+}
+
+#[cfg(test)]
+mod tests;
