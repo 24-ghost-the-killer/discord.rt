@@ -1,7 +1,7 @@
 //! What waits for a worker. It has a limit, so that slow handlers can't fill the memory.
 
 use crate::cache::Old;
-use crate::collect::Ending;
+use crate::collector::running::Ending;
 use crate::event::Event;
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};

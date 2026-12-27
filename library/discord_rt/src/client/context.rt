@@ -2,7 +2,8 @@
 
 use crate::cache::{Cache, Old};
 use crate::client::Stopper;
-use crate::collect::{Collect, Collecting, Collector, Collectors, EndReason};
+use crate::collector::{Collect, Collecting, Collector, EndReason};
+use crate::collector::running::Collectors;
 use crate::connection::shards::Shards;
 use crate::generated::models::VoiceState;
 use crate::generated::write::ids;

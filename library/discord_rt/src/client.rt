@@ -14,7 +14,7 @@ use crate::cache::{Cache, Old};
 use crate::cache::outside::Outside;
 use crate::client::stopper::listen;
 use crate::client::workers::{Queues, connect, work};
-use crate::collect::Collectors;
+use crate::collector::running::Collectors;
 use crate::connection::session::{Session, started_too_often};
 use crate::connection::shards::{Shards, Start};
 use crate::endpoint::{Endpoint, wake};

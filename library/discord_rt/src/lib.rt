@@ -23,7 +23,7 @@ mod action;
 mod cache;
 mod call;
 mod client;
-mod collect;
+mod collector;
 mod component;
 mod connection;
 mod endpoint;
@@ -53,7 +53,7 @@ pub use action::{Action, Cooldown};
 pub use cache::{Cache, Store};
 pub use call::{Call, FromOption};
 pub use client::{Activity, ActivityKind, Client, Context, OnlineStatus, Presence, Stopper, UserPresence};
-pub use collect::{Collect, Collecting, Collector, EndReason};
+pub use collector::{Collect, Collecting, Collector, EndReason};
 pub use component::{
     Block, Button, ButtonStyle, Choice, CollapsibleItem, Component, Container, Field, Media, MenuAction, Modal,
     OverflowMenu, Section, Select, TextInput, ThumbnailSize,

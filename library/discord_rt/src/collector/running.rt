@@ -1,0 +1,216 @@
+//! The collectors that wait now, and what ends them.
+
+use crate::client::Context;
+use crate::collector::EndReason;
+use crate::event::Event;
+use std::marker::Unconditional;
+use std::sync::{Arc, Mutex};
+use std::thread::{self, Thread};
+use std::time::Instant;
+
+/// One collector, whatever it collects.
+#[derive(Drop)]
+pub(crate) struct One {
+    pub(super) until: Option<Instant>,
+    pub(super) most: usize,
+    pub(super) matches: Box<dyn Fn(&Context, &Event) -> bool + Unconditional + Drop + Send + Sync>,
+    pub(super) keep: Box<dyn Fn(&Event) + Unconditional + Drop + Send + Sync>,
+    pub(super) each: Box<dyn Fn(&Context, &Event) + Unconditional + Drop + Send + Sync>,
+    pub(super) end: Box<dyn Fn(&Context, EndReason) + Unconditional + Drop + Send + Sync>,
+    pub(super) progress: Mutex<Progress>,
+}
+
+#[derive(Drop)]
+pub(super) struct Progress {
+    pub(super) count: usize,
+    /// How many workers are in `each` right now. The end waits for them.
+    pub(super) running: usize,
+    pub(super) reason: Option<EndReason>,
+    /// Whether somebody took on calling `end`, which happens once.
+    pub(super) is_done: bool,
+}
+
+impl One {
+    /// Takes an event, unless it is over.
+    fn take(&self, event: &Event) -> bool {
+        let mut progress = self.progress.lock();
+        if progress.reason.is_some() {
+            return false;
+        }
+        (self.keep)(event);
+        progress.count += 1;
+        progress.running += 1;
+        if progress.count >= self.most {
+            progress.reason = Some(EndReason::Enough);
+        }
+        true
+    }
+
+    /// After `each`. It gives a reason if the caller has to end it now.
+    fn finish_one(&self) -> Option<EndReason> {
+        let mut progress = self.progress.lock();
+        progress.running -= 1;
+        progress.may_end()
+    }
+
+    /// Whether it has to end now, because of the time or since the bot stops.
+    fn is_due(&self, now: Instant, bot_stops: bool) -> Option<EndReason> {
+        let mut progress = self.progress.lock();
+        if progress.reason.is_none() {
+            if bot_stops {
+                progress.reason = Some(EndReason::BotStops);
+            } else if self.until.is_some_and(|until| until <= now) {
+                progress.reason = Some(EndReason::Time);
+            }
+        }
+        progress.may_end()
+    }
+}
+
+impl Progress {
+    fn may_end(&mut self) -> Option<EndReason> {
+        if self.running > 0 || self.is_done {
+            return None;
+        }
+        let reason = self.reason?;
+        self.is_done = true;
+        Some(reason)
+    }
+}
+
+/// The end of a collector, which waits for a worker.
+#[derive(Drop)]
+pub(crate) struct Ending {
+    one: Arc<One>,
+    reason: EndReason,
+}
+
+impl Ending {
+    pub(crate) fn run(&self, context: &Context) {
+        (self.one.end)(context, self.reason);
+    }
+}
+
+/// All collectors that run.
+#[derive(Drop)]
+pub(crate) struct Collectors {
+    state: Mutex<Running>,
+}
+
+#[derive(Drop)]
+struct Running {
+    all: Vec<Arc<One>>,
+    is_closed: bool,
+    /// The thread that is in `watch`.
+    watcher: Option<Thread>,
+}
+
+impl Running {
+    /// Lets `watch` look again. If it isn't asleep yet, it won't fall asleep.
+    fn wake(&self) {
+        if let Some(watcher) = &self.watcher {
+            watcher.unpark();
+        }
+    }
+}
+
+impl Collectors {
+    pub(crate) fn new() -> Collectors {
+        Collectors { state: Mutex::new(Running { all: Vec::new(), is_closed: false, watcher: None }) }
+    }
+
+    pub(super) fn start(&self, context: &Context, one: &Arc<One>) {
+        {
+            let mut state = self.state.lock();
+            if !state.is_closed {
+                state.all.push(one.clone());
+                state.wake();
+                return;
+            }
+        }
+        // Nobody would end it any more.
+        if let Some(reason) = one.is_due(Instant::now(), true) {
+            (one.end)(context, reason);
+        }
+    }
+
+    /// Gives an event to each collector that wants it, and says whether one did.
+    pub(crate) fn offer(&self, context: &Context, event: &Event) -> bool {
+        if !matches!(event, Event::Message(_) | Event::ReactionAdded(_) | Event::Interaction(_)) {
+            return false;
+        }
+        let all = {
+            let state = self.state.lock();
+            if state.all.is_empty() {
+                return false;
+            }
+            // A filter may take long, or start another collector, so it can't run under the lock.
+            state.all.clone()
+        };
+        let mut is_collected = false;
+        for one in all.iter() {
+            if !(one.matches)(context, event) || !one.take(event) {
+                continue;
+            }
+            is_collected = true;
+            (one.each)(context, event);
+            if let Some(reason) = one.finish_one() {
+                self.state.lock().all.retain(|it| !Arc::ptr_eq(it, one));
+                (one.end)(context, reason);
+            }
+        }
+        is_collected
+    }
+
+    pub(super) fn wake(&self) {
+        self.state.lock().wake();
+    }
+
+    /// Ends all of them, since the bot stops.
+    pub(crate) fn close(&self) {
+        let mut state = self.state.lock();
+        state.is_closed = true;
+        state.wake();
+    }
+
+    /// Finds those whose time is over until `close`, and gives each to a worker. One thread does this for all.
+    pub(crate) fn watch(&self, send: impl Fn(Ending) + Drop) {
+        self.state.lock().watcher = Some(thread::current());
+        loop {
+            let mut state = self.state.lock();
+            let now = Instant::now();
+            let is_closed = state.is_closed;
+            let (mut stay, mut next): (Vec<Arc<One>>, Option<Instant>) = (Vec::new(), None);
+            for one in std::mem::take(&mut state.all) {
+                if let Some(reason) = one.is_due(now, is_closed) {
+                    send(Ending { one, reason });
+                    continue;
+                }
+                // One whose time is over, but that a worker still works on, is ended by that worker.
+                if let Some(until) = one.until {
+                    if until > now {
+                        next = Some(match next {
+                            Some(next) => next.min(until),
+                            None => until,
+                        });
+                    }
+                }
+                stay.push(one);
+            }
+            state.all = stay;
+            if is_closed {
+                return;
+            }
+            drop(state);
+            match next {
+                Some(next) => thread::park_timeout(next.saturating_duration_since(now)),
+                None => thread::park(),
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.state.lock().all.len()
+    }
+}
