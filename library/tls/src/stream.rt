@@ -34,6 +34,7 @@ pub(crate) struct Secrets {
     pub(crate) session: [u8; 32],
 }
 
+#[unconfined]
 fn random() -> Result<[u8; 32], Error> {
     let mut bytes = [0u8; 32];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
@@ -49,6 +50,7 @@ fn protect(secret: Vec<u8>) -> Result<Option<Protection>, Error> {
 
 impl<S: Read + Write + Drop> Stream<S> {
     /// Greets the server, and checks that it is this host.
+    #[unconfined]
     pub fn connect(inner: S, host: &str, roots: &Roots) -> Result<Stream<S>, Error> {
         match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
             Ok(time) => Stream::connect_at(inner, host, roots, time.as_secs()),
@@ -56,6 +58,7 @@ impl<S: Read + Write + Drop> Stream<S> {
         }
     }
 
+    #[unconfined]
     fn connect_at(inner: S, host: &str, roots: &Roots, now: u64) -> Result<Stream<S>, Error> {
         Stream::connect_with(inner, host, roots, now, Secrets { key: random()?, random: random()?, session: random()? })
     }
@@ -181,7 +184,7 @@ impl<S: Read + Write + Drop> Stream<S> {
             None => Vec::new(),
         };
         self.messages = rest;
-        Ok(Some((kind as u8, body, whole)))
+        Ok(Some(((kind & 0xff) as u8, body, whole)))
     }
 
     /// Waits for a message of this kind, and adds it to what was said.

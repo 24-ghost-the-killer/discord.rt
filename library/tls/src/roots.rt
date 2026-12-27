@@ -17,6 +17,7 @@ const PLACES: [&str; 4] = [
 
 impl Roots {
     /// Reads the system's. On Debian and Ubuntu they come with the package `ca-certificates`.
+    #[unconfined]
     pub fn from_system() -> Result<Roots, Error> {
         for place in PLACES {
             if let Ok(text) = std::fs::read_to_string(place) {
