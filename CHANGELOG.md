@@ -2,6 +2,10 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## Not released yet
+
+- **[docs/SETUP.md](docs/SETUP.md)** sets up a first bot step by step, in a project of its own.
+
 ## 2.1.0, 27 December 2026
 
 The first release since 1.0.1. It has everything from 1.1.0 to 2.0.0 in it, which never came out on their own.

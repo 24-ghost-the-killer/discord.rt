@@ -4,6 +4,8 @@ A Discord bot library for [Rattle](https://github.com/anthropics/rattle), writte
 
 This is an unofficial project. It has nothing to do with Discord Inc. or Anthropic.
 
+**New here? [Set up your first bot](docs/SETUP.md)**, step by step.
+
 ```rattle
 use discord_rt::{Client, Error, Event, NewMessage, Token, intents};
 
@@ -54,7 +56,7 @@ fn main() -> u8 {
 
 ## Use it in your project
 
-You need Docker, on a Mac or on Linux. Nobody has tried it on Windows. This makes a project with a bot and a test in it:
+[docs/SETUP.md](docs/SETUP.md) explains each step. In short: you need Docker, on a Mac or on Linux. Nobody has tried it on Windows. This makes a project with a bot and a test in it:
 
 ```sh
 git clone https://github.com/24-ghost-the-killer/discord.rt.git

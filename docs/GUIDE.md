@@ -1,5 +1,7 @@
 # Writing a bot
 
+Is this your first one? [SETUP.md](SETUP.md) goes through it step by step.
+
 ## 1. A bot at Discord
 
 [examples/bot/README.md](../examples/bot/README.md) says how to make one, and which switches to turn on.

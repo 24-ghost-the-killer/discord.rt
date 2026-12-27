@@ -103,6 +103,8 @@ fn examples(text: &str, is_document: bool) -> Result<Vec<(usize, String)>, usize
 fn module(example: &str) -> String {
     // A test here would have to be a whole module, and nobody would run it.
     let example = example.replace("#[test]\n", "");
+    // Only a crate can say this, and the one with all examples does.
+    let example = example.replace("#![targets(\"x86_64-linux\")]\n", "");
     let example = example.as_str();
     if example.contains("fn main()") {
         return example.to_string();
