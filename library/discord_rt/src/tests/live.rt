@@ -283,12 +283,45 @@ fn waits_before_a_limit_is_reached() {
 }
 
 #[test]
-fn sends_a_message_only_once() {
+fn tries_again_only_where_that_is_safe() {
     let (mock, rest) = rest(|_, _| (502, "", ""));
-    assert!(matches!(rest.send_message(80, &NewMessage::text("x")), Err(Error::Discord { status: 502, .. })));
+    // Discord has no way to tell that a message after an answer came twice.
+    assert!(matches!(rest.follow_up(&interaction(), &NewMessage::text("x")), Err(Error::Discord { status: 502, .. })));
     assert!(mock.calls_to("POST").len() == 1);
     // Reading is safe to repeat.
     assert!(rest.me().is_err() && mock.calls_to("GET").len() == 4);
+}
+
+#[test]
+fn sends_a_message_again_with_the_same_nonce() {
+    let (mock, rest) = rest(|number, _| if number == 0 { (502, "", "") } else { (200, "", SENT) });
+    assert!(rest.send_message(80, &NewMessage::text("x")).is_ok() && rest.send_message(80, &NewMessage::text("x")).is_ok());
+    let calls = mock.calls_to("POST");
+    let nonce = |place: usize| calls.get(place).unwrap().body.get("nonce").as_text().unwrap().to_string();
+    assert!(calls.len() == 3 && nonce(0).len() == 24 && nonce(0) == nonce(1) && nonce(1) != nonce(2));
+    assert!(calls.first().unwrap().body.get("enforce_nonce").as_bool() == Some(true));
+}
+
+fn interaction() -> crate::Interaction {
+    let text = "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"tok\",\"user\":{\"id\":\"4\"},\"data\":{\"name\":\"x\"}}";
+    let Event::Interaction(it) = Event::from_json("INTERACTION_CREATE", &json::parse(text).unwrap()) else { panic!() };
+    it
+}
+
+#[test]
+fn goes_on_after_an_interaction_that_is_over() {
+    let (mock, rest) = rest(|_, line| {
+        if line.contains("/webhooks/") || line.contains("/interactions/") {
+            (401, "", "{\"message\":\"Invalid Webhook Token\",\"code\":50027}")
+        } else {
+            (200, "", "{\"id\":\"9\",\"username\":\"bot\"}")
+        }
+    });
+    let late = rest.edit_answer(&interaction(), &NewMessage::text("x"));
+    assert!(matches!(late, Err(Error::Discord { status: 401, code: 50027, .. })));
+    assert!(rest.answer(&interaction(), &crate::Reply::text("x")).is_err());
+    // That was about the interaction's token. The bot's is still good.
+    assert!(rest.me().is_ok() && mock.calls_to("GET").len() == 1);
 }
 
 #[test]
@@ -303,6 +336,33 @@ fn passes_discords_reason_on() {
     let (_, rest) = rest(|_, _| (403, "", "{\"message\":\"Missing Permissions\",\"code\":50013}"));
     let Err(Error::Discord { status, code, message }) = rest.kick(1, 2) else { panic!() };
     assert!(status == 403 && code == 50013 && message.as_str() == "Missing Permissions");
+}
+
+#[test]
+fn says_which_field_is_wrong() {
+    let (_, rest) = rest(|_, _| {
+        (400, "", "{\"code\":50035,\"message\":\"Invalid Form Body\",\"errors\":{\"embeds\":{\"0\":{\"title\":{\"_errors\":[{\"code\":\"X\",\"message\":\"Too long.\"}]}}},\"_errors\":[{\"message\":\"And more.\"}]}}")
+    });
+    let Err(Error::Discord { message, .. }) = rest.send_message(80, &NewMessage::text("x")) else { panic!() };
+    assert_eq!(message.as_str(), "Invalid Form Body (embeds.0.title: Too long.; And more.)");
+}
+
+#[test]
+fn asks_for_messages_and_reactions() {
+    let (mock, rest) = rest(|_, _| (200, "", "[{\"id\":\"5\",\"username\":\"ann\",\"channel_id\":\"80\"}]"));
+    let crab = crate::Emoji { name: "crab".to_string(), id: Some(7) };
+    assert!(rest.messages_before(80, 3, 500).unwrap().len() == 1 && rest.messages_after(80, 3, 2).is_ok());
+    assert!(rest.who_reacted(80, 3, &crab, 0).unwrap().first().unwrap().id == 5);
+    assert!(rest.remove_reaction(80, 3, &crab, 5).is_ok() && rest.clear_emoji(80, 3, &crab).is_ok());
+    for line in [
+        "GET /api/v10/channels/80/messages?limit=100&before=3 ",
+        "GET /api/v10/channels/80/messages?limit=2&after=3 ",
+        "GET /api/v10/channels/80/messages/3/reactions/crab%3A7?limit=100&after=0 ",
+        "DELETE /api/v10/channels/80/messages/3/reactions/crab%3A7/5 ",
+        "DELETE /api/v10/channels/80/messages/3/reactions/crab%3A7 ",
+    ] {
+        assert!(mock.calls_to(line).len() == 1);
+    }
 }
 
 #[test]

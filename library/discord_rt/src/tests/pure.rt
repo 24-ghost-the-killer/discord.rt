@@ -277,3 +277,12 @@ fn reads_what_is_deleted_at_once() {
     let cleared = Event::from_json("MESSAGE_REACTION_REMOVE_EMOJI", &one);
     assert!(matches!(cleared, Event::ReactionsCleared { emoji: Some(_), .. }));
 }
+
+#[test]
+fn removes_old_files_in_an_edit() {
+    let edit = NewMessage::text("x").no_files();
+    assert!(edit.to_edit().get("attachments").to_json().as_str() == "[]");
+    let edit = edit.file("new.txt", b"x".to_vec());
+    assert!(edit.to_edit().get("attachments").to_json().as_str() == "[{\"id\":\"0\"}]");
+    assert!(NewMessage::text("x").file("a", b"x".to_vec()).to_value().get("attachments").is_null());
+}

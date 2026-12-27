@@ -31,6 +31,7 @@ pub struct NewMessage {
     allows_everyone: bool,
     reply_to: Option<u64>,
     is_hidden: bool,
+    drops_files: bool,
 }
 
 impl NewMessage {
@@ -46,6 +47,7 @@ impl NewMessage {
             allows_everyone: false,
             reply_to: None,
             is_hidden: false,
+            drops_files: false,
         }
     }
 
@@ -96,6 +98,12 @@ impl NewMessage {
     /// Adds a file. An embed can show it as `attachment://NAME`. With blocks, it needs `Block::file` or `Media::file`.
     pub fn file(mut self, name: &str, bytes: Vec<u8>) -> NewMessage {
         self.files.push((name.to_string(), bytes));
+        self
+    }
+
+    /// Removes the files that a message had, in an edit. New ones from `file` stay.
+    pub fn no_files(mut self) -> NewMessage {
+        self.drops_files = true;
         self
     }
 
@@ -179,12 +187,23 @@ impl NewMessage {
         let hidden = if self.is_hidden { 64 } else { 0 };
         let flags = hidden | if self.blocks.is_empty() { 0 } else { 32768 };
         let flags = if flags == 0 { None } else { Some(Value::from_u64(flags)) };
+        // Discord keeps the files in this list, and new ones have their place as their id.
+        let attachments = if self.drops_files {
+            let mut all = Vec::new();
+            for (place, _) in self.files.iter().enumerate() {
+                all.push(Value::object().with("id", Value::from_id(place as u64)));
+            }
+            Some(Value::Array(all))
+        } else {
+            None
+        };
         Value::object()
             .with_some("content", content)
             .with_some("embeds", embeds)
             .with_some("components", rows)
             .with_some("message_reference", reference)
             .with_some("flags", flags)
+            .with_some("attachments", attachments)
             .with("allowed_mentions", allowed)
     }
 }

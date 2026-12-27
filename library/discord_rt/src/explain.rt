@@ -1,0 +1,44 @@
+//! What Discord says is wrong with a request.
+
+use json::Value;
+
+/// How many of the wrong fields are named.
+const MOST: usize = 5;
+
+/// Discord's message, and which fields it is about, such as
+/// `Invalid Form Body (embeds.0.title: Must be 256 or fewer in length.)`.
+pub(crate) fn explain(body: &Value) -> String {
+    let mut out = body.get("message").as_text().unwrap_or("it gave no reason").to_string();
+    let mut found = Vec::new();
+    collect(body.get("errors"), "", &mut found);
+    let mut before = " (";
+    for one in found.iter() {
+        out.push_str(before);
+        out.push_str(one.as_str());
+        before = "; ";
+    }
+    if !found.is_empty() {
+        out.push(')');
+    }
+    out
+}
+
+/// Each field has its own object, and `_errors` has what is wrong there.
+fn collect(errors: &Value, place: &str, found: &mut Vec<String>) {
+    for field in errors.fields().iter() {
+        if found.len() >= MOST {
+            return;
+        }
+        let name = field.0.as_str();
+        if name == "_errors" {
+            for error in field.1.items().iter() {
+                let why = error.get("message").as_text().unwrap_or("it is wrong");
+                found.push(if place.is_empty() { why.to_string() } else { format!("{place}: {why}") });
+            }
+        } else if place.is_empty() {
+            collect(&field.1, name, found);
+        } else {
+            collect(&field.1, format!("{place}.{name}").as_str(), found);
+        }
+    }
+}

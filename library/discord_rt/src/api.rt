@@ -42,10 +42,11 @@ fn emoji_part(emoji: &Emoji) -> String {
 impl Rest {
     // ---- Messages
 
+    /// Sends a message. If the connection breaks, it tries again, and the message still only shows once.
     pub fn send_message(&self, channel_id: u64, message: &NewMessage) -> Result<Message, Error> {
         message.check()?;
         let path = format!("/channels/{channel_id}/messages");
-        read(self.call_with_files("POST", path.as_str(), Some(message.to_value()), message.files())?, Message::from_json)
+        read(self.send_once(path.as_str(), message.to_value(), message.files())?, Message::from_json)
     }
 
     /// Answers a message, in its channel.
@@ -60,6 +61,25 @@ impl Rest {
     /// The newest messages, the newest first. Discord gives up to 100 at once.
     pub fn messages(&self, channel_id: u64, count: u32) -> Result<Vec<Message>, Error> {
         let path = format!("/channels/{channel_id}/messages?limit={}", count.clamp(1, 100));
+        Ok(read_all(self.call("GET", path.as_str(), None)?, Message::from_json))
+    }
+
+    /// The messages right before this one, the newest first. It may be deleted already, so any id can mark the place.
+    ///
+    /// ```rattle
+    /// let mut page = rest.messages(channel_id, 100)?;
+    /// while let Some(oldest) = page.last() {
+    ///     page = rest.messages_before(channel_id, oldest.id, 100)?;
+    /// }
+    /// ```
+    pub fn messages_before(&self, channel_id: u64, id: u64, count: u32) -> Result<Vec<Message>, Error> {
+        let path = format!("/channels/{channel_id}/messages?limit={}&before={id}", count.clamp(1, 100));
+        Ok(read_all(self.call("GET", path.as_str(), None)?, Message::from_json))
+    }
+
+    /// The messages right after this one, the newest first.
+    pub fn messages_after(&self, channel_id: u64, id: u64, count: u32) -> Result<Vec<Message>, Error> {
+        let path = format!("/channels/{channel_id}/messages?limit={}&after={id}", count.clamp(1, 100));
         Ok(read_all(self.call("GET", path.as_str(), None)?, Message::from_json))
     }
 
@@ -105,6 +125,28 @@ impl Rest {
         done(self.call("DELETE", path.as_str(), None))
     }
 
+    /// Takes somebody else's reaction away.
+    pub fn remove_reaction(&self, channel_id: u64, message_id: u64, emoji: &Emoji, user_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}/{user_id}", emoji_part(emoji));
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Who reacted with this emoji: up to 100 users, by their id, that come after the one in `after`. Start with 0.
+    pub fn who_reacted(&self, channel_id: u64, message_id: u64, emoji: &Emoji, after: u64) -> Result<Vec<User>, Error> {
+        let path = format!(
+            "/channels/{channel_id}/messages/{message_id}/reactions/{}?limit=100&after={after}",
+            emoji_part(emoji)
+        );
+        Ok(read_all(self.call("GET", path.as_str(), None)?, User::from_json))
+    }
+
+    /// Takes all reactions with this emoji away.
+    pub fn clear_emoji(&self, channel_id: u64, message_id: u64, emoji: &Emoji) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}", emoji_part(emoji));
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Takes all reactions away.
     pub fn clear_reactions(&self, channel_id: u64, message_id: u64) -> Result<(), Error> {
         done(self.call("DELETE", format!("/channels/{channel_id}/messages/{message_id}/reactions").as_str(), None))
     }
@@ -193,7 +235,7 @@ impl Rest {
     pub fn answer(&self, interaction: &Interaction, reply: &Reply) -> Result<(), Error> {
         reply.check()?;
         let path = format!("/interactions/{}/{}/callback", interaction.id, encode(interaction.token()));
-        done(self.call_with_files("POST", path.as_str(), Some(reply.to_value()), reply.files()))
+        done(self.call_for_interaction("POST", path.as_str(), reply.to_value(), reply.files()))
     }
 
     /// Changes the answer, or gives the one that `Reply::Later` promised. That works for 15 minutes.
@@ -204,13 +246,13 @@ impl Rest {
             interaction.application_id,
             encode(interaction.token())
         );
-        read(self.call_with_files("PATCH", path.as_str(), Some(message.to_edit()), message.files())?, Message::from_json)
+        read(self.call_for_interaction("PATCH", path.as_str(), message.to_edit(), message.files())?, Message::from_json)
     }
 
     /// Sends another message after the answer, for 15 minutes.
     pub fn follow_up(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
         message.check()?;
         let path = format!("/webhooks/{}/{}", interaction.application_id, encode(interaction.token()));
-        read(self.call_with_files("POST", path.as_str(), Some(message.to_value()), message.files())?, Message::from_json)
+        read(self.call_for_interaction("POST", path.as_str(), message.to_value(), message.files())?, Message::from_json)
     }
 }

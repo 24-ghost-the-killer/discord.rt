@@ -21,6 +21,7 @@ mod build;
 mod client;
 mod error;
 mod event;
+mod explain;
 mod form;
 pub mod intents;
 mod interact;

@@ -7,6 +7,20 @@ fn report(bucket: &str, remaining: u32, reset_after: u64) -> Report {
         reset_after: Some(reset_after),
         is_refused: false,
         is_global: false,
+        is_ban: false,
+        is_counted: false,
+    }
+}
+
+fn refusal(wait: u64, is_global: bool) -> Report {
+    Report {
+        bucket: None,
+        remaining: None,
+        reset_after: Some(wait),
+        is_refused: true,
+        is_global,
+        is_ban: false,
+        is_counted: true,
     }
 }
 
@@ -46,10 +60,52 @@ fn keeps_to_a_bucket() {
 #[test]
 fn waits_after_a_refusal() {
     let mut limiter = Limiter::new();
-    let refused = Report { bucket: None, remaining: None, reset_after: Some(700), is_refused: true, is_global: false };
+    let refused = refusal(700, false);
     limiter.update("GET /a", refused, 0);
     assert!(limiter.take("GET /a", 1) == Err(699) && limiter.take("GET /b", 1) == Ok(()));
-    let refused = Report { bucket: None, remaining: None, reset_after: Some(900), is_refused: true, is_global: true };
+    let refused = refusal(900, true);
     limiter.update("GET /a", refused, 100);
+    // Discord still takes answers to interactions then.
+    assert!(limiter.take_for_interaction("POST /c", 200) == Ok(()));
     assert!(limiter.take("GET /b", 200) == Err(800) && limiter.take("GET /b", 1000) == Ok(()));
+}
+
+#[test]
+fn answers_interactions_beside_the_global_limit() {
+    let mut limiter = Limiter::new();
+    for _ in 0..50 {
+        assert!(limiter.take("GET /a", 10) == Ok(()));
+    }
+    assert!(limiter.take("GET /a", 11).is_err() && limiter.take_for_interaction("POST /b", 11) == Ok(()));
+    // They still have limits of their own.
+    limiter.update("POST /b", report("abc", 0, 500), 20);
+    assert!(limiter.take_for_interaction("POST /b", 30) == Err(490));
+}
+
+#[test]
+fn stops_everything_before_and_during_a_ban() {
+    let mut limiter = Limiter::new();
+    for _ in 0..9000 {
+        limiter.update("GET /a", Report { is_refused: false, ..refusal(0, false) }, 1000);
+    }
+    assert!(limiter.take_for_interaction("POST /b", 1000) == Ok(()));
+    limiter.update("GET /a", Report { is_refused: false, ..refusal(0, false) }, 2000);
+    assert!(limiter.take_for_interaction("POST /b", 2000) == Err(599000) && limiter.take("GET /c", 2000).is_err());
+    assert!(limiter.take("GET /c", 601000) == Ok(()));
+
+    let mut limiter = Limiter::new();
+    limiter.update("GET /a", Report { is_ban: true, ..refusal(7000, false) }, 0);
+    assert!(limiter.take_for_interaction("POST /b", 1) == Err(6999) && limiter.take("GET /c", 7000) == Ok(()));
+}
+
+#[test]
+fn forgets_old_routes() {
+    let mut limiter = Limiter::new();
+    limiter.update("GET /kept 1", report("kept", 0, 900000), 0);
+    for number in 0..5000u64 {
+        // Each has a second to live, so only the last thousand or so still count.
+        limiter.update(format!("POST /webhooks {number}").as_str(), report("hook", 4, 1000), number);
+    }
+    assert!(limiter.known() < 5000);
+    assert!(limiter.take("GET /kept 1", 5000) == Err(895000));
 }

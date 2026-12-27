@@ -1,7 +1,8 @@
 use crate::link::{Link, REST as HOST, Way};
+use crate::explain::explain;
 use crate::multipart::form;
 use crate::random::{random, random_thousandths};
-use crate::route::route_of;
+use crate::route::{has_own_token, route_of};
 use crate::{Error, Token, Tunnel};
 use http::{Request, Response, read_response};
 use json::Value;
@@ -11,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub(crate) const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 0.1.0)";
+pub(crate) const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 0.2.0)";
 /// How often one request is tried.
 const TRIES: u32 = 4;
 /// A server may close a connection that rests for longer, just as a request goes out on it.
@@ -20,6 +21,18 @@ const MAX_REST: Duration = Duration::from_secs(5);
 const PATIENCE: u64 = 60000;
 /// How many connections stay open for the next requests.
 const SPARE: usize = 4;
+
+/// How a request is sent.
+#[derive(Clone, Copy)]
+struct Plan {
+    tries: u32,
+    /// Whether nothing happens twice if Discord gets it twice.
+    is_repeatable: bool,
+    /// Whether it answers an interaction. Discord doesn't count those for the whole bot.
+    is_for_interaction: bool,
+    /// Whether a 401 is about a token in the path, and not about the bot's.
+    has_own_token: bool,
+}
 
 /// Discord's HTTP API. It keeps to the rate limits by itself, so a call may take a while.
 ///
@@ -81,7 +94,8 @@ impl Rest {
 
     /// The same with one try, for a caller that tries again by itself.
     pub(crate) fn call_once(&self, method: &str, path: &str) -> Result<Value, Error> {
-        self.prepare_and_send(method, path, None, &[], 1)
+        let plan = Plan { tries: 1, ..usual(method, path) };
+        self.prepare_and_send(method, path, None, &[], plan)
     }
 
     pub(crate) fn call_with_files(
@@ -91,7 +105,30 @@ impl Rest {
         body: Option<Value>,
         files: &[(String, Vec<u8>)],
     ) -> Result<Value, Error> {
-        self.prepare_and_send(method, path, body, files, TRIES)
+        self.prepare_and_send(method, path, body, files, usual(method, path))
+    }
+
+    /// Sends a new message. Discord knows the nonce for some minutes, so trying again can't send it twice.
+    pub(crate) fn send_once(&self, path: &str, body: Value, files: &[(String, Vec<u8>)]) -> Result<Value, Error> {
+        let mut nonce = String::new();
+        for byte in random::<12>()?.iter() {
+            nonce.push_str(format!("{byte:02x}").as_str());
+        }
+        let body = body.with("nonce", Value::Text(nonce)).with("enforce_nonce", Value::Bool(true));
+        let plan = Plan { is_repeatable: true, ..usual("POST", path) };
+        self.prepare_and_send("POST", path, Some(body), files, plan)
+    }
+
+    /// Answers an interaction, or changes its answer.
+    pub(crate) fn call_for_interaction(
+        &self,
+        method: &str,
+        path: &str,
+        body: Value,
+        files: &[(String, Vec<u8>)],
+    ) -> Result<Value, Error> {
+        let plan = Plan { is_for_interaction: true, ..usual(method, path) };
+        self.prepare_and_send(method, path, Some(body), files, plan)
     }
 
     fn prepare_and_send(
@@ -100,7 +137,7 @@ impl Rest {
         path: &str,
         body: Option<Value>,
         files: &[(String, Vec<u8>)],
-        most_tries: u32,
+        plan: Plan,
     ) -> Result<Value, Error> {
         let mut full = "/api/v10".to_string();
         full.push_str(path);
@@ -119,17 +156,16 @@ impl Rest {
             }
         }
         let bytes = request.to_bytes()?;
-        self.send(method, route_of(method, path).as_str(), bytes.as_slice(), most_tries)
+        self.send(route_of(method, path).as_str(), bytes.as_slice(), plan)
     }
 
-    fn send(&self, method: &str, route: &str, bytes: &[u8], most_tries: u32) -> Result<Value, Error> {
-        // A message that is sent twice shows twice, so that isn't tried again unless Discord surely didn't take it.
-        let is_repeatable = method != "POST";
+    fn send(&self, route: &str, bytes: &[u8], plan: Plan) -> Result<Value, Error> {
+        let is_repeatable = plan.is_repeatable;
         let mut tries = 0u32;
         loop {
             tries = tries.saturating_add(1);
-            let is_last = tries >= most_tries;
-            self.wait_for_turn(route)?;
+            let is_last = tries >= plan.tries;
+            self.wait_for_turn(route, plan.is_for_interaction)?;
             let response = match self.exchange(bytes) {
                 Ok(response) => response,
                 Err(error) => {
@@ -144,7 +180,7 @@ impl Rest {
             self.learn(route, &response, &body);
             match response.status {
                 200..=299 => return Ok(body),
-                401 => {
+                401 if !plan.has_own_token => {
                     self.shared.state.lock().is_unauthorized = true;
                     return Err(Error::Unauthorized);
                 }
@@ -152,8 +188,8 @@ impl Rest {
                 429 if !is_last => {}
                 500 | 502 | 503 | 504 if !is_last && is_repeatable => pause(tries),
                 status => {
-                    let message = body.get("message").as_text().unwrap_or("it gave no reason").to_string();
-                    return Err(Error::Discord { status, code: body.get("code").as_u64().unwrap_or(0), message });
+                    let code = body.get("code").as_u64().unwrap_or(0);
+                    return Err(Error::Discord { status, code, message: explain(&body) });
                 }
             }
         }
@@ -163,7 +199,7 @@ impl Rest {
         self.shared.started.elapsed().as_millis() as u64
     }
 
-    fn wait_for_turn(&self, route: &str) -> Result<(), Error> {
+    fn wait_for_turn(&self, route: &str, is_for_interaction: bool) -> Result<(), Error> {
         let start = self.now();
         loop {
             let now = self.now();
@@ -172,7 +208,11 @@ impl Rest {
                 if state.is_unauthorized {
                     return Err(Error::Unauthorized);
                 }
-                state.limiter.take(route, now)
+                if is_for_interaction {
+                    state.limiter.take_for_interaction(route, now)
+                } else {
+                    state.limiter.take(route, now)
+                }
             };
             let Err(wait) = turn else { return Ok(()) };
             if now.saturating_sub(start).saturating_add(wait) > PATIENCE {
@@ -236,9 +276,23 @@ impl Rest {
             None => None,
         };
         let is_global = response.header("X-RateLimit-Global").is_some() || body.get("global").as_bool() == Some(true);
-        let report = Report { bucket, remaining, reset_after, is_refused, is_global };
+        // Discord's own refusals are JSON. The service before it that bans addresses sends a page.
+        let is_ban = is_refused && body.is_null();
+        let is_shared = response.header("X-RateLimit-Scope").as_deref() == Some("shared");
+        let is_counted = matches!(response.status, 401 | 403) || (is_refused && !is_shared);
+        let report = Report { bucket, remaining, reset_after, is_refused, is_global, is_ban, is_counted };
         let now = self.now();
         self.shared.state.lock().limiter.update(route, report, now);
+    }
+}
+
+/// Everything but POST can be sent again. Two equal messages would show twice.
+fn usual(method: &str, path: &str) -> Plan {
+    Plan {
+        tries: TRIES,
+        is_repeatable: method != "POST",
+        is_for_interaction: false,
+        has_own_token: has_own_token(path),
     }
 }
 

@@ -5,6 +5,11 @@ use std::collections::HashMap;
 
 /// Discord allows a bot 50 requests a second over all routes.
 const GLOBAL: u32 = 50;
+/// Discord bans an address for a while after 10,000 refused requests in 10 minutes. This stops a little sooner.
+const REFUSED: u32 = 9000;
+const REFUSED_IN: u64 = 600000;
+/// How many routes and buckets are kept before old ones go.
+const MOST_KNOWN: usize = 1000;
 
 /// What a response's headers say of its route's limit.
 #[derive(Clone, Debug, Drop)]
@@ -19,6 +24,10 @@ pub struct Report {
     pub is_refused: bool,
     /// Whether that 429 is for the whole bot.
     pub is_global: bool,
+    /// Whether that 429 is a ban of the bot's address, which holds for everything.
+    pub is_ban: bool,
+    /// Whether this counts towards such a ban, as a 401, a 403 and most 429s do.
+    pub is_counted: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -32,26 +41,46 @@ struct Bucket {
 #[derive(Drop)]
 pub struct Limiter {
     global: Window,
-    /// No request goes out before this.
+    refused: Window,
+    /// No request that counts for the whole bot goes out before this.
     blocked_until: u64,
+    /// No request at all goes out before this.
+    banned_until: u64,
     /// The bucket of each route that Discord named one for.
     names: HashMap<String, String>,
     buckets: HashMap<String, Bucket>,
+    /// With this many entries, old ones go.
+    clean_at: usize,
 }
 
 impl Limiter {
     pub fn new() -> Limiter {
         Limiter {
             global: Window::new(GLOBAL, 1000),
+            refused: Window::new(REFUSED, REFUSED_IN),
             blocked_until: 0,
+            banned_until: 0,
             names: HashMap::new(),
             buckets: HashMap::new(),
+            clean_at: MOST_KNOWN,
         }
     }
 
     /// Counts a request, or says how many milliseconds to wait before asking again.
     pub fn take(&mut self, route: &str, now: u64) -> Result<(), u64> {
-        if now < self.blocked_until {
+        self.take_turn(route, true, now)
+    }
+
+    /// The same for an answer to an interaction, which Discord doesn't count for the whole bot.
+    pub fn take_for_interaction(&mut self, route: &str, now: u64) -> Result<(), u64> {
+        self.take_turn(route, false, now)
+    }
+
+    fn take_turn(&mut self, route: &str, is_global: bool, now: u64) -> Result<(), u64> {
+        if now < self.banned_until {
+            return Err(self.banned_until.saturating_sub(now));
+        }
+        if is_global && now < self.blocked_until {
             return Err(self.blocked_until.saturating_sub(now));
         }
         let key = self.key_of(route);
@@ -61,7 +90,9 @@ impl Limiter {
                 return Err(bucket.resets_at.saturating_sub(now));
             }
         }
-        self.global.take(now)?;
+        if is_global {
+            self.global.take(now)?;
+        }
         if let Some(bucket) = bucket {
             if now < bucket.resets_at {
                 let remaining = bucket.remaining.saturating_sub(1);
@@ -77,6 +108,16 @@ impl Limiter {
     pub fn update(&mut self, route: &str, report: Report, now: u64) {
         let wait = report.reset_after.unwrap_or(1000);
         let resets_at = now.saturating_add(wait);
+        if report.is_counted {
+            if let Err(rest) = self.refused.take(now) {
+                self.banned_until = self.banned_until.max(now.saturating_add(rest));
+            }
+        }
+        if report.is_ban {
+            self.banned_until = self.banned_until.max(resets_at);
+            return;
+        }
+        self.clean(now);
         if report.is_refused && report.is_global {
             self.blocked_until = self.blocked_until.max(resets_at);
             return;
@@ -97,6 +138,26 @@ impl Limiter {
             _ => told,
         };
         self.buckets.insert(key, Bucket { remaining, resets_at });
+    }
+
+    /// Forgets limits that are over. Each interaction has a route of its own, so there would be ever more.
+    fn clean(&mut self, now: u64) {
+        if self.known() < self.clean_at {
+            return;
+        }
+        self.buckets.retain(move |_, bucket| now < bucket.resets_at);
+        let mut names = HashMap::new();
+        for (route, name) in self.names.iter() {
+            if self.buckets.contains_key(name) {
+                names.insert(route.clone(), name.clone());
+            }
+        }
+        self.names = names;
+        self.clean_at = self.known().saturating_mul(2).max(MOST_KNOWN);
+    }
+
+    pub(crate) fn known(&self) -> usize {
+        self.names.len().saturating_add(self.buckets.len())
     }
 
     fn key_of(&self, route: &str) -> String {
