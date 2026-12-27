@@ -1,11 +1,12 @@
 use crate::cache::{Cache, Old};
+use crate::collect::{Collect, Collecting, Collector, Collectors, EndReason};
 use crate::event::Event;
 use crate::link::Way;
 use crate::log::{Log, LogLevel};
 use crate::generated::models::VoiceState;
 use crate::model::{Channel, Guild, Member, Message, Role};
 use crate::presence::Presence;
-use crate::queue::Queue;
+use crate::queue::{Job, Queue};
 use crate::rest::PER_SECOND;
 use crate::session::{Session, started_too_often};
 use crate::shards::{Shards, Start};
@@ -38,6 +39,8 @@ pub struct Context {
     shards: Arc<Shards>,
     /// What the cache had before this event.
     old: Arc<Old>,
+    pub(crate) collectors: Arc<Collectors>,
+    is_collected: bool,
 }
 
 impl Context {
@@ -153,6 +156,40 @@ impl Context {
     /// ```
     pub fn set_presence(&self, presence: &Presence) {
         self.shards.set_presence(presence);
+    }
+
+    /// Waits for messages, reactions, clicks or forms without holding a worker. It calls `each` for every one that comes,
+    /// and `end` once at the end, with all of them and the reason. Nothing is left of it after that.
+    ///
+    /// Your own handler gets the same events right after `each`, and `is_collected` tells it.
+    ///
+    /// ```rattle
+    /// let votes = Collector::reactions(message.id, Duration::from_secs(300));
+    /// context.collect(votes, |_, _| {}, move |context, all, _| {
+    ///     let text = format!("{} votes", all.len());
+    ///     let _ = context.rest.send_message(channel_id, &NewMessage::text(text.as_str()));
+    /// });
+    /// ```
+    pub fn collect<T, E, F>(&self, collector: Collector<T>, each: E, end: F) -> Collecting
+    where
+        T: Collect,
+        E: Fn(&Context, &T) + Send + Sync + Unconditional + Drop + 'static,
+        F: Fn(&Context, &[T], EndReason) + Send + Sync + Unconditional + Drop + 'static,
+    {
+        Collecting { one: collector.start(self, each, end), collectors: self.collectors.clone() }
+    }
+
+    /// Whether a collector took the event already. It has answered a click then, so the handler shouldn't.
+    ///
+    /// ```rattle
+    /// if let Event::Interaction(interaction) = event {
+    ///     if !context.is_collected() {
+    ///         context.rest.answer(interaction, &Reply::text("This button is too old."))?;
+    ///     }
+    /// }
+    /// ```
+    pub fn is_collected(&self) -> bool {
+        self.is_collected
     }
 
     /// How long Discord took to answer the last heartbeat of a shard, which it gets about every 40 seconds. It is
@@ -544,6 +581,8 @@ impl Client {
             intents: self.intents,
             shards: shards.clone(),
             old: Arc::new(Old::Nothing),
+            collectors: Arc::new(Collectors::new()),
+            is_collected: false,
         };
 
         let queues = Arc::new(Queues {
@@ -557,6 +596,9 @@ impl Client {
             let is_for_interactions = number >= self.workers;
             workers.push(thread::spawn(move || work(&context, &*handler, &*queues, is_for_interactions)));
         }
+
+        let (collectors, to) = (context.collectors.clone(), queues.clone());
+        let timer = thread::spawn(move || collectors.watch(|ending| to.events.push_ending(ending)));
 
         let mut connections = Vec::new();
         for shard in first..first + count {
@@ -579,6 +621,8 @@ impl Client {
                 result = one;
             }
         }
+        context.collectors.close();
+        timer.join();
         // The workers finish what is left, and then end.
         queues.events.close();
         queues.interactions.close();
@@ -659,7 +703,15 @@ where
 {
     let queue = if is_for_interactions { &queues.interactions } else { &queues.events };
     let mut context = context.clone();
-    while let Some(next) = queue.next() {
+    while let Some(job) = queue.next() {
+        let next = match job {
+            Job::Handle(next) => next,
+            Job::End(ending) => {
+                context.old = Arc::new(Old::Nothing);
+                ending.run(&context);
+                continue;
+            }
+        };
         let waited = next.since.elapsed();
         if is_for_interactions && waited >= LATE && queue.may_warn(Instant::now()) {
             let seconds = waited.as_secs();
@@ -667,6 +719,7 @@ where
             context.shards.log.warning(text.as_str());
         }
         context.old = Arc::new(next.old);
+        context.is_collected = context.collectors.offer(&context, &next.event);
         handler(&context, &next.event);
     }
 }

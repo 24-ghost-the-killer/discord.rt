@@ -2,7 +2,7 @@
 
 use crate::Event;
 use crate::cache::Old;
-use crate::queue::Queue;
+use crate::queue::{Job, Queue};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -13,7 +13,8 @@ fn event(id: u64) -> Event {
 
 /// The id of the next event, or how many were lost as a negative number.
 fn next(queue: &Queue) -> Option<i64> {
-    match queue.next()?.event {
+    let Job::Handle(next) = queue.next()? else { return None };
+    match next.event {
         Event::GuildGone { id, .. } => Some(id as i64),
         Event::Lost { count } => Some(-(count as i64)),
         _ => None,
@@ -57,7 +58,7 @@ fn gives_each_event_to_one_worker() {
         let queue = queue.clone();
         workers.push(thread::spawn(move || {
             let (mut count, mut sum) = (0u64, 0u64);
-            while let Some(next) = queue.next() {
+            while let Some(Job::Handle(next)) = queue.next() {
                 if let Event::GuildGone { id, .. } = next.event {
                     count += 1;
                     sum += id;
