@@ -1,6 +1,6 @@
 //! One function for each endpoint that bots use most. `Rest::call` reaches the others.
 
-use crate::build::NewMessage;
+use crate::build::{Goal, NewMessage};
 use crate::generated::read::{done, read, read_list};
 use crate::interact::{Command, Interaction, Reply};
 use crate::model::{Channel, Emoji, Guild, Member, Message, RegisteredCommand, Role, User};
@@ -41,7 +41,7 @@ impl Rest {
     /// let sent = rest.send_message(channel_id, &NewMessage::text("Hello!"))?;
     /// ```
     pub fn send_message(&self, channel_id: u64, message: &NewMessage) -> Result<Message, Error> {
-        message.check()?;
+        message.check(Goal::Channel)?;
         let path = format!("/channels/{channel_id}/messages");
         read(self.send_once(path.as_str(), message.to_value(), message.files())?, Message::from_json)
     }
@@ -105,7 +105,7 @@ impl Rest {
     /// rest.edit_message(channel_id, message_id, &NewMessage::text("Done."))?;
     /// ```
     pub fn edit_message(&self, channel_id: u64, id: u64, message: &NewMessage) -> Result<Message, Error> {
-        message.check()?;
+        message.check(Goal::Edit)?;
         let path = format!("/channels/{channel_id}/messages/{id}");
         read(self.call_with_files("PATCH", path.as_str(), Some(message.to_edit()), message.files())?, Message::from_json)
     }
@@ -417,7 +417,7 @@ impl Rest {
     /// rest.edit_answer(interaction, &NewMessage::text("It took a while."))?;
     /// ```
     pub fn edit_answer(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
-        message.check()?;
+        message.check(Goal::Edit)?;
         let path = answer_path(interaction, None);
         read(self.call_for_interaction("PATCH", path.as_str(), message.to_edit(), message.files())?, Message::from_json)
     }
@@ -431,7 +431,7 @@ impl Rest {
     /// rest.follow_up(interaction, &NewMessage::text("Only you see this.").hidden())?;
     /// ```
     pub fn follow_up(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
-        message.check()?;
+        message.check(Goal::Webhook)?;
         let path = format!("/webhooks/{}/{}", interaction.application_id, encode(interaction.token()));
         read(self.call_for_interaction("POST", path.as_str(), message.to_value(), message.files())?, Message::from_json)
     }
@@ -452,7 +452,7 @@ impl Rest {
     /// rest.edit_follow_up(interaction, sent.id, &NewMessage::text("2"))?;
     /// ```
     pub fn edit_follow_up(&self, interaction: &Interaction, id: u64, message: &NewMessage) -> Result<Message, Error> {
-        message.check()?;
+        message.check(Goal::Edit)?;
         let path = answer_path(interaction, Some(id));
         read(self.call_for_interaction("PATCH", path.as_str(), message.to_edit(), message.files())?, Message::from_json)
     }

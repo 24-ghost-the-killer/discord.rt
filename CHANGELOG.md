@@ -2,6 +2,17 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## 1.1.0, not released yet
+
+### Added
+
+- **Messages:** `NewMessage::forward`, `NewMessage::voice`, `sticker`, `silent`, `no_previews`, `spoken`, `ping_author` for replies, and `no_embeds` for edits.
+- **Embeds:** `timestamp`, `author_url`, `author_icon` and `footer_icon`.
+
+### Changed
+
+- The library refuses a message with both blocks and a poll before it sends it. Discord refused that anyway.
+
 ## 1.0.1
 
 ### Fixed

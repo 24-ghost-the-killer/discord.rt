@@ -1,6 +1,6 @@
 //! Endpoints that take files or messages in a way of their own, so that `codegen` can't write them.
 
-use crate::build::NewMessage;
+use crate::build::{Goal, NewMessage};
 use crate::generated::models::Sticker;
 use crate::generated::read::{done, read};
 use crate::generated::write::ids;
@@ -101,7 +101,7 @@ impl Rest {
     /// let post = rest.create_post(forum_id, "It crashes", &NewMessage::text("How to fix this?"), &[])?;
     /// ```
     pub fn create_post(&self, forum_id: u64, title: &str, message: &NewMessage, tags: &[u64]) -> Result<Channel, Error> {
-        message.check()?;
+        message.check(Goal::Post)?;
         let mut body = Value::object().with("name", Value::from_text(title)).with("message", message.to_value());
         if !tags.is_empty() {
             body = body.with("applied_tags", ids(tags));
@@ -125,7 +125,7 @@ impl Rest {
         message: &NewMessage,
         sender: &Sender,
     ) -> Result<Message, Error> {
-        message.check()?;
+        message.check(Goal::Webhook)?;
         let mut body = message.to_value();
         for (name, value) in sender.value.fields().iter() {
             body = body.with(name.as_str(), value.clone());
@@ -164,7 +164,7 @@ impl Rest {
         thread_id: Option<u64>,
         message: &NewMessage,
     ) -> Result<Message, Error> {
-        message.check()?;
+        message.check(Goal::Edit)?;
         let separator = if thread_id.is_some() { '&' } else { '?' };
         let path = format!("{}{separator}with_components=true", message_path(webhook_id, token, id, thread_id));
         let answer = self.call_with_files("PATCH", path.as_str(), Some(message.to_edit()), message.files())?;

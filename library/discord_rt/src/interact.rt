@@ -1,7 +1,7 @@
 //! Commands, buttons and menus, and what comes back from them and from forms.
 
 use crate::{Error, Token};
-use crate::build::NewMessage;
+use crate::build::{Goal, NewMessage};
 use crate::form::{Choice, Modal};
 use crate::generated::enums::ChannelKind;
 use crate::layout::OverflowMenu;
@@ -665,8 +665,8 @@ impl Reply {
 
     pub(crate) fn check(&self) -> Result<(), Error> {
         match self {
-            Reply::Message(message) => message.check(),
-            Reply::Update(message) => message.check(),
+            Reply::Message(message) => message.check(Goal::Answer),
+            Reply::Update(message) => message.check(Goal::Edit),
             _ => Ok(()),
         }
     }
