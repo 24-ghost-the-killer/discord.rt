@@ -1,0 +1,127 @@
+//! The limits of commands.
+
+use crate::limits::{count, full_text, inside_named, list, over, shortened, translations};
+use crate::limits::component::choices;
+use crate::Error;
+use json::Value;
+
+// ---- Commands
+
+pub(crate) fn commands(all: &[Value]) -> Result<(), Error> {
+    let mut known: Vec<(u64, &str)> = Vec::new();
+    for it in all.iter() {
+        let (kind, name) = (it.get("type").as_u64().unwrap_or(1), it.get("name").as_text().unwrap_or(""));
+        if known.contains(&(kind, name)) {
+            return Err(Error::Limit(format!("two commands have the name \"{}\"", shortened(name))));
+        }
+        known.push((kind, name));
+        command(it)?;
+    }
+    for (kind, what, most) in [(1, "slash commands", 100), (2, "commands for users", 15), (3, "commands for messages", 15)] {
+        let have = known.iter().filter(|it| it.0 == kind).count();
+        if have > most {
+            return Err(over("the bot", have, what, most));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn command(value: &Value) -> Result<(), Error> {
+    let result = parts_of_command(value).and_then(|_| {
+        let size = size(value);
+        if size > 8000 { Err(over("it", size, "characters in all its texts", 8000)) } else { Ok(()) }
+    });
+    inside_named(result, "command", value.get("name").as_text().unwrap_or(""))
+}
+
+fn parts_of_command(value: &Value) -> Result<(), Error> {
+    // Names in menus can have capital letters and spaces.
+    let is_typed = value.get("type").as_u64().unwrap_or(1) == 1;
+    name(value, is_typed)?;
+    if is_typed {
+        full_text(value, "description", "the description", 100)?;
+    }
+    translations(value, "description_localizations", "the description", 100)?;
+    options(value.get("options").items())
+}
+
+fn name(value: &Value, is_typed: bool) -> Result<(), Error> {
+    full_text(value, "name", "the name", 32)?;
+    translations(value, "name_localizations", "the name", 32)?;
+    if !is_typed {
+        return Ok(());
+    }
+    let mut names = vec![value.get("name").as_text().unwrap_or("")];
+    for (_, it) in value.get("name_localizations").fields().iter() {
+        names.push(it.as_text().unwrap_or(""));
+    }
+    for name in names.iter() {
+        if name.chars().any(|it| it.is_whitespace()) {
+            return Err(Error::Limit(format!("the name \"{}\" has a space in it", shortened(name))));
+        }
+        // Letters without a small form are fine.
+        if name.chars().any(|it| it.to_lowercase().next() != Some(it)) {
+            return Err(Error::Limit(format!("the name \"{}\" needs small letters", shortened(name))));
+        }
+    }
+    Ok(())
+}
+
+fn options(all: &[Value]) -> Result<(), Error> {
+    list(all, "it", "options", 0, 25)?;
+    let mut known: Vec<&str> = Vec::new();
+    let mut had_optional = false;
+    for it in all.iter() {
+        let its_name = it.get("name").as_text().unwrap_or("");
+        let is_required = it.get("required").as_bool() == Some(true);
+        let result = option(it).and_then(|_| {
+            if known.contains(&its_name) {
+                Err(Error::Limit("another one has the same name".to_string()))
+            } else if is_required && had_optional {
+                Err(Error::Limit("it is required, so it has to come before those that aren't".to_string()))
+            } else {
+                Ok(())
+            }
+        });
+        inside_named(result, "option", its_name)?;
+        known.push(its_name);
+        had_optional = had_optional || !is_required;
+    }
+    Ok(())
+}
+
+fn option(value: &Value) -> Result<(), Error> {
+    name(value, true)?;
+    full_text(value, "description", "the description", 100)?;
+    translations(value, "description_localizations", "the description", 100)?;
+    let choices_here = value.get("choices").items();
+    if !choices_here.is_empty() && value.get("autocomplete").as_bool() == Some(true) {
+        return Err(Error::Limit("it can have choices or autocomplete, but not both".to_string()));
+    }
+    choices(choices_here, "it")?;
+    list(value.get("file_types").items(), "it", "kinds of files", 0, 10)?;
+    for (field, least) in [("min_length", 0), ("max_length", 1)] {
+        if value.get(field).as_u64().is_some_and(|it| it < least || it > 6000) {
+            return Err(Error::Limit("the length of its text has to be up to 6000, and more than 0".to_string()));
+        }
+    }
+    options(value.get("options").items())
+}
+
+/// What counts for the limit of a whole command: its names, descriptions and values, each in its longest language.
+fn size(value: &Value) -> usize {
+    let mut size = 0usize;
+    for (field, translated) in [("name", "name_localizations"), ("description", "description_localizations"), ("value", "")] {
+        let mut longest = count(value.get(field).as_text().unwrap_or(""));
+        for (_, it) in value.get(translated).fields().iter() {
+            longest = longest.max(count(it.as_text().unwrap_or("")));
+        }
+        size = size.saturating_add(longest);
+    }
+    for field in ["options", "choices"] {
+        for it in value.get(field).items().iter() {
+            size = size.saturating_add(self::size(it));
+        }
+    }
+    size
+}

@@ -2,7 +2,7 @@
 
 use crate::rest::commands::commands_path;
 use crate::generated::read::read_list;
-use crate::interact::Command;
+use crate::interaction::Command;
 use crate::model::RegisteredCommand;
 use crate::{Error, Rest, limits};
 use json::Value;

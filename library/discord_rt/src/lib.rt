@@ -24,17 +24,16 @@ mod cache;
 mod call;
 mod client;
 mod collect;
+mod component;
 mod connection;
 mod endpoint;
 mod error;
 mod event;
-mod form;
 mod format;
 mod framework;
 mod generated;
 pub mod intents;
-mod interact;
-mod layout;
+mod interaction;
 mod limits;
 mod log;
 mod login;
@@ -58,19 +57,17 @@ pub use cache::Cache;
 pub use call::{Call, FromOption};
 pub use client::{Client, Context, Stopper};
 pub use collect::{Collect, Collecting, Collector, EndReason};
+pub use component::{
+    Block, Button, ButtonStyle, Choice, CollapsibleItem, Component, Container, Field, Media, MenuAction, Modal,
+    OverflowMenu, Section, Select, TextInput, ThumbnailSize,
+};
 pub use endpoint::{Endpoint, PublicKey};
 pub use error::Error;
 pub use event::{AutoModHit, Event, PollVote, VoiceEffect, VoiceInfo};
 pub use format::{TimeStyle, bold, code_block, created_at, data_uri, emoji_link, escape, spoiler, timestamp};
 pub use framework::Framework;
-pub use form::{Choice, Field, Modal, TextInput};
-pub use interact::{
-    Button, ButtonStyle, Command, CommandOption, Component, InstalledOn, Interaction, InteractionKind, OptionKind, Place, Reply, Select,
-};
+pub use interaction::{Command, CommandOption, InstalledOn, Interaction, InteractionKind, OptionKind, Place, Reply};
 pub use json::Value;
-pub use layout::{
-    Block, CollapsibleItem, Container, Media, MenuAction, OverflowMenu, Section, ThumbnailSize,
-};
 pub use log::LogLevel;
 pub use login::{LinkedAccount, Login, UserToken};
 pub use message::{Embed, NewMessage, NewPoll};

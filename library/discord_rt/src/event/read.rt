@@ -6,7 +6,7 @@ use crate::generated::models::{
     Subscription, ThreadMember, VoiceState,
 };
 use crate::generated::read::{decimal, items, owned};
-use crate::interact::Interaction;
+use crate::interaction::Interaction;
 use crate::model::{Channel, CommandPermissions, Emoji, Guild, Member, Message, Reaction, Role, User};
 use crate::presence::UserPresence;
 use crate::token::Secret;

@@ -1,167 +1,8 @@
-//! Forms, which Discord calls modals.
+//! The parts of a form.
 
-use crate::error::Error;
-use crate::interact::Select;
-use crate::layout::text;
-use crate::limits;
+use crate::component::Select;
 use crate::model::Emoji;
 use json::Value;
-
-/// A form that opens over Discord, as an answer to a command or a button. It holds 1 to 5 parts, and a text is one too.
-///
-/// Discord doesn't open a form as the answer to another form. For more parts, answer with a button that opens the next.
-///
-/// ```rattle
-/// let form = Modal::new("signup", "Sign up")
-///     .text("We only use this for the tournament.")
-///     .input(TextInput::line("name", "Your name"))
-///     .field(Field::choose_one("team", "Team", vec![Choice::new("red", "Red"), Choice::new("blue", "Blue")]))
-///     .field(Field::files("photo", "A photo").optional());
-/// ```
-#[derive(Clone, Debug, Drop)]
-pub struct Modal {
-    id: String,
-    title: String,
-    parts: Vec<Value>,
-}
-
-impl Modal {
-    /// A form with this title, which may have 45 characters. The answer has the same id.
-    ///
-    /// ```rattle
-    /// let form = Modal::new("feedback", "Feedback").input(TextInput::paragraph("text", "What do you think?"));
-    /// rest.answer(interaction, &Reply::Modal(form))?;
-    /// ```
-    pub fn new(id: &str, title: &str) -> Modal {
-        Modal { id: id.to_string(), title: title.to_string(), parts: Vec::new() }
-    }
-
-    /// Adds a field for text.
-    ///
-    /// ```rattle
-    /// let form = Modal::new("name", "Your name").input(TextInput::line("first", "First name"));
-    /// ```
-    pub fn input(mut self, input: TextInput) -> Modal {
-        let TextInput(field) = input;
-        self.parts.push(field.into_value());
-        self
-    }
-
-    /// Adds any other field.
-    ///
-    /// ```rattle
-    /// let form = Modal::new("order", "Order").field(Field::checkbox("news", "Send me news", false));
-    /// ```
-    pub fn field(mut self, field: Field) -> Modal {
-        self.parts.push(field.into_value());
-        self
-    }
-
-    /// Adds text to read, with Discord's formatting.
-    ///
-    /// ```rattle
-    /// let form = Modal::new("rules", "Rules").text("Read them **first**.").input(TextInput::line("ok", "Agreed?"));
-    /// ```
-    pub fn text(mut self, content: &str) -> Modal {
-        self.parts.push(text(content));
-        self
-    }
-
-    // Discord's documentation says 5, and so does Discord. Its description for programs says 40, which is wrong.
-    pub(crate) fn check(&self) -> Result<(), Error> {
-        match self.parts.len() {
-            0 => Err(Error::Invalid("a form needs at least one part")),
-            1..=5 => limits::form(&self.to_value()),
-            _ => Err(Error::Invalid("a form holds up to 5 parts, and each text counts as one")),
-        }
-    }
-
-    pub(crate) fn to_value(&self) -> Value {
-        Value::object()
-            .with("custom_id", Value::from_text(self.id.as_str()))
-            .with("title", Value::from_text(self.title.as_str()))
-            .with("components", Value::Array(self.parts.clone()))
-    }
-}
-
-/// A form's field for text. It has to be filled in, unless it is optional.
-#[derive(Clone, Debug, Drop)]
-pub struct TextInput(Field);
-
-impl TextInput {
-    /// A field with one line.
-    ///
-    /// ```rattle
-    /// let input = TextInput::line("name", "Your name");
-    /// ```
-    pub fn line(id: &str, label: &str) -> TextInput {
-        TextInput::of_style(1, id, label)
-    }
-
-    /// A field with many lines.
-    ///
-    /// ```rattle
-    /// let input = TextInput::paragraph("story", "What happened?");
-    /// ```
-    pub fn paragraph(id: &str, label: &str) -> TextInput {
-        TextInput::of_style(2, id, label)
-    }
-
-    fn of_style(style: u64, id: &str, label: &str) -> TextInput {
-        TextInput(Field::of_kind(4, id, label).set("style", Value::from_u64(style)))
-    }
-
-    fn set(self, name: &str, value: Value) -> TextInput {
-        let TextInput(field) = self;
-        TextInput(field.set(name, value))
-    }
-
-    /// The user may leave it empty.
-    ///
-    /// ```rattle
-    /// let input = TextInput::line("nick", "Nickname").optional();
-    /// ```
-    pub fn optional(self) -> TextInput {
-        self.set("required", Value::Bool(false))
-    }
-
-    /// A smaller text that explains the field.
-    ///
-    /// ```rattle
-    /// let input = TextInput::line("name", "Your name").description("As your friends call you");
-    /// ```
-    pub fn description(self, text: &str) -> TextInput {
-        let TextInput(field) = self;
-        TextInput(field.description(text))
-    }
-
-    /// What shows while the field is empty.
-    ///
-    /// ```rattle
-    /// let input = TextInput::line("name", "Your name").placeholder("Ann");
-    /// ```
-    pub fn placeholder(self, text: &str) -> TextInput {
-        self.set("placeholder", Value::from_text(text))
-    }
-
-    /// Fills it in already.
-    ///
-    /// ```rattle
-    /// let input = TextInput::line("name", "Your name").value(interaction.user.username.as_str());
-    /// ```
-    pub fn value(self, text: &str) -> TextInput {
-        self.set("value", Value::from_text(text))
-    }
-
-    /// How many characters it takes, up to 4000.
-    ///
-    /// ```rattle
-    /// let input = TextInput::line("code", "The code").length(6, 6);
-    /// ```
-    pub fn length(self, least: u64, most: u64) -> TextInput {
-        self.set("min_length", Value::from_u64(least)).set("max_length", Value::from_u64(most))
-    }
-}
 
 /// A form's field for something other than text. It has to be filled in, unless it is optional.
 ///
@@ -295,6 +136,85 @@ impl Field {
             .with("label", Value::Text(label))
             .with_some("description", description)
             .with("component", input)
+    }
+}
+
+/// A form's field for text. It has to be filled in, unless it is optional.
+#[derive(Clone, Debug, Drop)]
+pub struct TextInput(pub(super) Field);
+
+impl TextInput {
+    /// A field with one line.
+    ///
+    /// ```rattle
+    /// let input = TextInput::line("name", "Your name");
+    /// ```
+    pub fn line(id: &str, label: &str) -> TextInput {
+        TextInput::of_style(1, id, label)
+    }
+
+    /// A field with many lines.
+    ///
+    /// ```rattle
+    /// let input = TextInput::paragraph("story", "What happened?");
+    /// ```
+    pub fn paragraph(id: &str, label: &str) -> TextInput {
+        TextInput::of_style(2, id, label)
+    }
+
+    fn of_style(style: u64, id: &str, label: &str) -> TextInput {
+        TextInput(Field::of_kind(4, id, label).set("style", Value::from_u64(style)))
+    }
+
+    fn set(self, name: &str, value: Value) -> TextInput {
+        let TextInput(field) = self;
+        TextInput(field.set(name, value))
+    }
+
+    /// The user may leave it empty.
+    ///
+    /// ```rattle
+    /// let input = TextInput::line("nick", "Nickname").optional();
+    /// ```
+    pub fn optional(self) -> TextInput {
+        self.set("required", Value::Bool(false))
+    }
+
+    /// A smaller text that explains the field.
+    ///
+    /// ```rattle
+    /// let input = TextInput::line("name", "Your name").description("As your friends call you");
+    /// ```
+    pub fn description(self, text: &str) -> TextInput {
+        let TextInput(field) = self;
+        TextInput(field.description(text))
+    }
+
+    /// What shows while the field is empty.
+    ///
+    /// ```rattle
+    /// let input = TextInput::line("name", "Your name").placeholder("Ann");
+    /// ```
+    pub fn placeholder(self, text: &str) -> TextInput {
+        self.set("placeholder", Value::from_text(text))
+    }
+
+    /// Fills it in already.
+    ///
+    /// ```rattle
+    /// let input = TextInput::line("name", "Your name").value(interaction.user.username.as_str());
+    /// ```
+    pub fn value(self, text: &str) -> TextInput {
+        self.set("value", Value::from_text(text))
+    }
+
+    /// How many characters it takes, up to 4000.
+    ///
+    /// ```rattle
+    /// let input = TextInput::line("code", "The code").length(6, 6);
+    /// ```
+    pub fn length(self, least: u64, most: u64) -> TextInput {
+        self.set("min_length", Value::from_u64(least)).set("max_length", Value::from_u64(most))
     }
 }
 

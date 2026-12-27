@@ -1,0 +1,55 @@
+//! Pictures and videos in a message.
+
+use json::Value;
+
+/// A picture or a video, from the web or from a file of the message.
+///
+/// ```rattle
+/// let cat = Media::file("cat.png").description("A sleeping cat");
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct Media(pub(super) Value);
+
+impl Media {
+    /// One from the web.
+    ///
+    /// ```rattle
+    /// let picture = Media::url("https://example.com/cat.png");
+    /// ```
+    pub fn url(url: &str) -> Media {
+        Media(Value::object().with("media", link(url)))
+    }
+
+    /// One that `NewMessage::file` adds under this name.
+    ///
+    /// ```rattle
+    /// let block = Block::gallery(vec![Media::file("cat.png")]);
+    /// ```
+    pub fn file(name: &str) -> Media {
+        Media::url(format!("attachment://{name}").as_str())
+    }
+
+    /// Says what it shows, for those who can't see it.
+    ///
+    /// ```rattle
+    /// let picture = Media::file("cat.png").description("A cat on a roof");
+    /// ```
+    pub fn description(self, text: &str) -> Media {
+        let Media(value) = self;
+        Media(value.with("description", Value::from_text(text)))
+    }
+
+    /// Only shows it after a click.
+    ///
+    /// ```rattle
+    /// let picture = Media::file("end.png").spoiler();
+    /// ```
+    pub fn spoiler(self) -> Media {
+        let Media(value) = self;
+        Media(value.with("spoiler", Value::Bool(true)))
+    }
+}
+
+pub(super) fn link(url: &str) -> Value {
+    Value::object().with("url", Value::from_text(url))
+}

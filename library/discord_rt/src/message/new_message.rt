@@ -1,8 +1,9 @@
 //! A message to send, and where it may go.
 
 use crate::generated::write::{ToValue, from_decimal, ids};
-use crate::interact::Component;
-use crate::layout::{Block, CollapsibleItem, Container, check};
+use crate::component::Component;
+use crate::component::{Block, CollapsibleItem, Container};
+use crate::limits::blocks::check;
 use crate::message::Embed;
 use crate::message::NewPoll;
 use crate::{Error, limits};

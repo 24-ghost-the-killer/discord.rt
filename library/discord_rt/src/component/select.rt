@@ -1,0 +1,178 @@
+//! Menus to choose from.
+
+use crate::component::Choice;
+use crate::generated::enums::ChannelKind;
+use json::Value;
+
+/// A menu. Its id comes back with what somebody chose.
+#[derive(Clone, Debug, Drop)]
+pub struct Select {
+    value: Value,
+    options: Option<Vec<Value>>,
+    preselected: Vec<Value>,
+}
+
+impl Select {
+    /// A menu of texts, which `option` adds.
+    ///
+    /// ```rattle
+    /// let menu = Select::texts("fruit").option("a", "Apple").option("b", "Banana");
+    /// let message = NewMessage::text("Which?").row(vec![Component::Select(menu)]);
+    /// ```
+    pub fn texts(id: &str) -> Select {
+        Select { value: Select::of_kind(3, id), options: Some(Vec::new()), preselected: Vec::new() }
+    }
+
+    /// A menu of the server's members.
+    ///
+    /// ```rattle
+    /// let menu = Select::users("who");
+    /// ```
+    pub fn users(id: &str) -> Select {
+        Select::of_ids(5, id)
+    }
+
+    /// A menu of the server's roles.
+    ///
+    /// ```rattle
+    /// let menu = Select::roles("role");
+    /// ```
+    pub fn roles(id: &str) -> Select {
+        Select::of_ids(6, id)
+    }
+
+    /// A menu of users and roles.
+    ///
+    /// ```rattle
+    /// let menu = Select::mentionables("whom");
+    /// ```
+    pub fn mentionables(id: &str) -> Select {
+        Select::of_ids(7, id)
+    }
+
+    /// A menu of the server's channels.
+    ///
+    /// ```rattle
+    /// let menu = Select::channels("where");
+    /// ```
+    pub fn channels(id: &str) -> Select {
+        Select::of_ids(8, id)
+    }
+
+    fn of_ids(kind: u64, id: &str) -> Select {
+        Select { value: Select::of_kind(kind, id), options: None, preselected: Vec::new() }
+    }
+
+    fn of_kind(kind: u64, id: &str) -> Value {
+        Value::object().with("type", Value::from_u64(kind)).with("custom_id", Value::from_text(id))
+    }
+
+    /// Adds a text to choose. The value comes back, and the label shows.
+    ///
+    /// ```rattle
+    /// let menu = Select::texts("fruit").option("a", "Apple");
+    /// ```
+    pub fn option(self, value: &str, label: &str) -> Select {
+        self.choice(Choice::new(value, label))
+    }
+
+    /// The same for a text with a description or an emoji, or one that is chosen at first.
+    ///
+    /// ```rattle
+    /// let menu = Select::texts("fruit").choice(Choice::new("a", "Apple").description("Red").chosen());
+    /// ```
+    pub fn choice(mut self, choice: Choice) -> Select {
+        let Choice(value) = choice;
+        if let Some(options) = &mut self.options {
+            options.push(value);
+        }
+        self
+    }
+
+    /// Chooses this user at first, in a menu that has users.
+    ///
+    /// ```rattle
+    /// let menu = Select::users("who").preselect_user(interaction.user.id);
+    /// ```
+    pub fn preselect_user(self, id: u64) -> Select {
+        self.preselect("user", id)
+    }
+
+    /// Chooses this role at first, in a menu that has roles.
+    ///
+    /// ```rattle
+    /// let menu = Select::roles("role").preselect_role(role_id);
+    /// ```
+    pub fn preselect_role(self, id: u64) -> Select {
+        self.preselect("role", id)
+    }
+
+    /// Chooses this channel at first, in a menu of channels.
+    ///
+    /// ```rattle
+    /// let menu = Select::channels("where").preselect_channel(channel_id);
+    /// ```
+    pub fn preselect_channel(self, id: u64) -> Select {
+        self.preselect("channel", id)
+    }
+
+    fn preselect(mut self, kind: &str, id: u64) -> Select {
+        self.preselected.push(Value::object().with("type", Value::from_text(kind)).with("id", Value::from_id(id)));
+        self
+    }
+
+    /// Only offers channels of these kinds.
+    ///
+    /// ```rattle
+    /// let menu = Select::channels("where").channel_kinds(&[types::ChannelKind::GuildVoice]);
+    /// ```
+    pub fn channel_kinds(self, kinds: &[ChannelKind]) -> Select {
+        let mut all = Vec::new();
+        for kind in kinds.iter() {
+            all.push(Value::from_u64(kind.number()));
+        }
+        self.set("channel_types", Value::Array(all))
+    }
+
+    /// Shows it, but nobody can use it. Forms can't have such a menu.
+    ///
+    /// ```rattle
+    /// let menu = Select::texts("fruit").option("a", "Apple").disabled();
+    /// ```
+    pub fn disabled(self) -> Select {
+        self.set("disabled", Value::Bool(true))
+    }
+
+    fn set(self, name: &str, value: Value) -> Select {
+        let Select { value: old, options, preselected } = self;
+        Select { value: old.with(name, value), options, preselected }
+    }
+
+    /// What shows before anything is chosen.
+    ///
+    /// ```rattle
+    /// let menu = Select::users("who").placeholder("Choose somebody");
+    /// ```
+    pub fn placeholder(self, text: &str) -> Select {
+        self.set("placeholder", Value::from_text(text))
+    }
+
+    /// How many can be chosen at once.
+    ///
+    /// ```rattle
+    /// let menu = Select::users("who").between(1, 5);
+    /// ```
+    pub fn between(self, least: u64, most: u64) -> Select {
+        self.set("min_values", Value::from_u64(least)).set("max_values", Value::from_u64(most))
+    }
+
+    pub(crate) fn into_value(self) -> Value {
+        let Select { value, options, preselected } = self;
+        let options = match options {
+            Some(options) => Some(Value::Array(options)),
+            None => None,
+        };
+        let preselected = if preselected.is_empty() { None } else { Some(Value::Array(preselected)) };
+        value.with_some("options", options).with_some("default_values", preselected)
+    }
+}

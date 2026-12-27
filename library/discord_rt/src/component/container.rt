@@ -1,0 +1,133 @@
+//! Boxes around blocks, and parts that open.
+
+use crate::component::{Block, of_kind};
+use json::Value;
+
+/// A box around blocks, with a color at its edge.
+///
+/// ```rattle
+/// let card = Container::new().color(0x57f287).block(Block::text("Saved."));
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct Container {
+    value: Value,
+    children: Vec<Value>,
+}
+
+impl Container {
+    /// A frame with nothing in it yet.
+    ///
+    /// ```rattle
+    /// let container = Container::new().block(Block::text("Hello"));
+    /// ```
+    pub fn new() -> Container {
+        Container { value: of_kind(17), children: Vec::new() }
+    }
+
+    fn set(self, name: &str, value: Value) -> Container {
+        let Container { value: old, children } = self;
+        Container { value: old.with(name, value), children }
+    }
+
+    /// The color of its edge, such as `0x5865f2`.
+    ///
+    /// ```rattle
+    /// let container = Container::new().color(0x57f287).block(Block::text("Done"));
+    /// ```
+    pub fn color(self, color: u32) -> Container {
+        self.set("accent_color", Value::from_u64(color as u64))
+    }
+
+    /// Only shows it after a click.
+    ///
+    /// ```rattle
+    /// let container = Container::new().spoiler().block(Block::text("The end"));
+    /// ```
+    pub fn spoiler(self) -> Container {
+        self.set("spoiler", Value::Bool(true))
+    }
+
+    /// Adds a block at the end.
+    ///
+    /// ```rattle
+    /// let container = Container::new().block(Block::text("One")).block(Block::text("Two"));
+    /// ```
+    pub fn block(mut self, block: Block) -> Container {
+        let Block(value) = block;
+        self.children.push(value);
+        self
+    }
+
+    /// Adds 1 to 10 items that users can open and close.
+    ///
+    /// ```rattle
+    /// let item = CollapsibleItem::new("More", vec![Block::text("Here it is.")]);
+    /// let container = Container::new().collapsible(vec![item]);
+    /// ```
+    pub fn collapsible(mut self, items: Vec<CollapsibleItem>) -> Container {
+        self.children.push(CollapsibleItem::join(items));
+        self
+    }
+
+    pub(crate) fn into_value(self) -> Value {
+        let Container { value, children } = self;
+        value.with("components", Value::Array(children))
+    }
+}
+
+/// Blocks that show when a user opens them. The bot isn't told.
+///
+/// ```rattle
+/// let rules = CollapsibleItem::new("Rules", vec![Block::text("Be kind.")]).description("Read them first");
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct CollapsibleItem(Value);
+
+impl CollapsibleItem {
+    /// A part with this title. Its blocks show when somebody opens it.
+    ///
+    /// ```rattle
+    /// let item = CollapsibleItem::new("More", vec![Block::text("Here it is.")]);
+    /// ```
+    pub fn new(label: &str, blocks: Vec<Block>) -> CollapsibleItem {
+        CollapsibleItem(Value::object().with("label", Value::from_text(label)).with("components", values(blocks)))
+    }
+
+    /// A smaller text below the label.
+    ///
+    /// ```rattle
+    /// let item = CollapsibleItem::new("More", vec![Block::text("Here it is.")]).description("Three lines");
+    /// ```
+    pub fn description(self, text: &str) -> CollapsibleItem {
+        let CollapsibleItem(value) = self;
+        CollapsibleItem(value.with("description", Value::from_text(text)))
+    }
+
+    /// Shows it open at first.
+    ///
+    /// ```rattle
+    /// let item = CollapsibleItem::new("More", vec![Block::text("Here it is.")]).expanded();
+    /// ```
+    pub fn expanded(self) -> CollapsibleItem {
+        let CollapsibleItem(value) = self;
+        CollapsibleItem(value.with("expanded", Value::Bool(true)))
+    }
+
+    pub(crate) fn join(items: Vec<CollapsibleItem>) -> Value {
+        let mut all = Vec::new();
+        for item in items {
+            let CollapsibleItem(value) = item;
+            all.push(value);
+        }
+        of_kind(24).with("items", Value::Array(all))
+    }
+}
+
+fn values(blocks: Vec<Block>) -> Value {
+    let mut all = Vec::new();
+    for block in blocks {
+        let Block(value) = block;
+        all.push(value);
+    }
+    Value::Array(all)
+}

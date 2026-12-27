@@ -1,7 +1,7 @@
 //! The bot's commands, and who may use them.
 
 use crate::generated::read::{done, read, read_list};
-use crate::interact::Command;
+use crate::interaction::Command;
 use crate::model::{CommandPermissions, CommandRule, RegisteredCommand};
 use crate::{Error, Rest, limits};
 use json::Value;

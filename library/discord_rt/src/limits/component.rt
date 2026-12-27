@@ -1,0 +1,145 @@
+//! The limits of buttons, menus, blocks and forms.
+
+use crate::limits::{full_text, inside, list, shortened, text, translations};
+use crate::Error;
+use json::Value;
+
+// ---- Buttons, menus, blocks and the parts of a form
+
+pub(crate) fn components(all: &[Value]) -> Result<(), Error> {
+    let mut ids = Vec::new();
+    for (index, it) in all.iter().enumerate() {
+        inside(component(it, &mut ids), name_of(it), index)?;
+    }
+    Ok(())
+}
+
+fn name_of(component: &Value) -> &'static str {
+    match component.get("type").as_u64().unwrap_or(0) {
+        1 => "row",
+        2 => "button",
+        3 | 5 | 6 | 7 | 8 => "menu",
+        9 => "section",
+        12 => "gallery",
+        17 => "container",
+        24 => "collapsible",
+        26 => "action",
+        _ => "part",
+    }
+}
+
+fn children(value: &Value, what: &str, unit: &str, most: usize, ids: &mut Vec<String>) -> Result<(), Error> {
+    let all = value.get("components").items();
+    list(all, what, unit, 1, most)?;
+    for (index, it) in all.iter().enumerate() {
+        inside(component(it, ids), name_of(it), index)?;
+    }
+    Ok(())
+}
+
+fn component(value: &Value, ids: &mut Vec<String>) -> Result<(), Error> {
+    if let Some(id) = value.get("custom_id").as_text() {
+        full_text(value, "custom_id", "the id", 100)?;
+        if ids.iter().any(|it| it.as_str() == id) {
+            return Err(Error::Limit(format!("the id \"{}\" is there twice", shortened(id))));
+        }
+        ids.push(id.to_string());
+    }
+    let kind = value.get("type").as_u64().unwrap_or(0);
+    match kind {
+        1 => children(value, "it", "buttons, or one menu", 5, ids),
+        2 => {
+            text(value, "label", "the label", 80)?;
+            text(value, "url", "the link", 512)
+        }
+        3 | 5 | 6 | 7 | 8 | 21 | 22 => {
+            text(value, "placeholder", "the placeholder", 150)?;
+            let (least, most) = match kind {
+                3 => (1, 25),
+                21 => (2, 10),
+                22 => (1, 10),
+                _ => return Ok(()),
+            };
+            let choices = value.get("options").items();
+            list(choices, "it", "choices", least, most)?;
+            for (index, it) in choices.iter().enumerate() {
+                inside(choice(it), "choice", index)?;
+            }
+            Ok(())
+        }
+        4 => {
+            text(value, "placeholder", "the placeholder", 100)?;
+            text(value, "value", "the text", 4000)
+        }
+        9 => {
+            children(value, "it", "texts", 3, ids)?;
+            component(value.get("accessory"), ids)
+        }
+        10 => full_text(value, "content", "the text", 4000),
+        11 => full_text(value, "description", "the description", 1024),
+        12 => {
+            let items = value.get("items").items();
+            list(items, "it", "pictures", 1, 10)?;
+            for (index, it) in items.iter().enumerate() {
+                inside(full_text(it, "description", "the description", 1024), "picture", index)?;
+            }
+            Ok(())
+        }
+        17 => children(value, "it", "blocks", 40, ids),
+        18 => {
+            full_text(value, "label", "the label", 45)?;
+            full_text(value, "description", "the description", 100)?;
+            component(value.get("component"), ids)
+        }
+        24 => {
+            let items = value.get("items").items();
+            list(items, "it", "items", 1, 10)?;
+            for (index, it) in items.iter().enumerate() {
+                let result = full_text(it, "label", "the label", 100)
+                    .and_then(|_| full_text(it, "description", "the description", 100))
+                    .and_then(|_| children(it, "it", "blocks", 40, ids));
+                inside(result, "item", index)?;
+            }
+            Ok(())
+        }
+        25 => {
+            let groups = value.get("groups").items();
+            list(groups, "it", "groups", 1, 8)?;
+            for (index, it) in groups.iter().enumerate() {
+                let result = full_text(it, "label", "the title", 80).and_then(|_| children(it, "it", "actions", 8, ids));
+                inside(result, "group", index)?;
+            }
+            Ok(())
+        }
+        26 => {
+            full_text(value, "label", "the label", 80)?;
+            full_text(value, "description", "the description", 100)?;
+            text(value, "url", "the link", 512)
+        }
+        _ => Ok(()),
+    }
+}
+
+fn choice(value: &Value) -> Result<(), Error> {
+    full_text(value, "label", "the label", 100)?;
+    full_text(value, "value", "the value", 100)?;
+    text(value, "description", "the description", 100)
+}
+
+pub(crate) fn form(value: &Value) -> Result<(), Error> {
+    full_text(value, "custom_id", "the form's id", 100)?;
+    full_text(value, "title", "the form's title", 45)?;
+    components(value.get("components").items())
+}
+
+/// Suggestions, or the choices of an option.
+pub(crate) fn choices(all: &[Value], what: &str) -> Result<(), Error> {
+    list(all, what, "choices", 0, 25)?;
+    for (index, it) in all.iter().enumerate() {
+        let result = full_text(it, "name", "the name", 100)
+            .and_then(|_| translations(it, "name_localizations", "the name", 100))
+            .and_then(|_| text(it, "value", "the value", 6000));
+        inside(result, "choice", index)?;
+    }
+    Ok(())
+}

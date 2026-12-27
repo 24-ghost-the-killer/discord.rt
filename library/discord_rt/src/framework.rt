@@ -5,7 +5,7 @@ use crate::message::{Embed, NewMessage};
 use crate::call::{Call, only_in_servers};
 use crate::client::{Client, Context};
 use crate::event::Event;
-use crate::interact::{Command, Interaction, InteractionKind, Reply};
+use crate::interaction::{Command, Interaction, InteractionKind, Reply};
 use crate::model::RegisteredCommand;
 use crate::permissions;
 use crate::types::TeamMembership;

@@ -1,0 +1,103 @@
+//! Answers to an interaction.
+
+use crate::component::Modal;
+use crate::error::Error;
+use crate::generated::write::from_decimal;
+use crate::interaction::option::choice;
+use crate::message::{Goal, NewMessage};
+use crate::model::Message;
+use crate::limits;
+use json::Value;
+
+/// An answer to an interaction.
+#[derive(Clone, Debug, Drop)]
+pub enum Reply {
+    Message(NewMessage),
+    /// Shows that the bot is thinking. `Rest::edit_answer` then has 15 minutes to follow. If it is hidden, only the
+    /// user sees both. `Rest::follow_up` is only for what comes after that.
+    Later { is_hidden: bool },
+    /// Changes the message that has the button or the menu.
+    Update(NewMessage),
+    /// Changes nothing, for a button or a menu.
+    Nothing,
+    Modal(Modal),
+    /// Up to 25 suggestions for autocomplete, each with the name that shows and its value.
+    Suggestions(Vec<(String, String)>),
+    /// The same for `OptionKind::Integer` and `OptionKind::Number`.
+    NumberSuggestions(Vec<(String, i64)>),
+    /// The same with decimal numbers, for `OptionKind::Number`.
+    DecimalSuggestions(Vec<(String, f64)>),
+    /// Starts the bot's Activity for the user. The bot needs to have one.
+    LaunchActivity,
+}
+
+impl Reply {
+    /// An answer that all can see.
+    ///
+    /// ```rattle
+    /// rest.answer(interaction, &Reply::text("Pong!"))?;
+    /// ```
+    pub fn text(content: &str) -> Reply {
+        Reply::Message(NewMessage::text(content))
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        let (kind, data) = match self {
+            Reply::Message(message) => (4, message.to_value()),
+            Reply::Later { is_hidden } => {
+                (5, Value::object().with("flags", Value::from_u64(if *is_hidden { 64 } else { 0 })))
+            }
+            Reply::Nothing => (6, Value::object()),
+            Reply::Update(message) => (7, message.to_edit()),
+            Reply::Suggestions(all) => {
+                let mut choices = Vec::new();
+                for it in all.iter() {
+                    choices.push(choice(it.0.as_str(), it.1.as_str()));
+                }
+                (8, Value::object().with("choices", Value::Array(choices)))
+            }
+            Reply::NumberSuggestions(all) => {
+                let mut choices = Vec::new();
+                for it in all.iter() {
+                    let name = Value::from_text(it.0.as_str());
+                    choices.push(Value::object().with("name", name).with("value", Value::from_i64(it.1)));
+                }
+                (8, Value::object().with("choices", Value::Array(choices)))
+            }
+            Reply::DecimalSuggestions(all) => {
+                let mut choices = Vec::new();
+                for it in all.iter() {
+                    let name = Value::from_text(it.0.as_str());
+                    choices.push(Value::object().with("name", name).with("value", from_decimal(it.1)));
+                }
+                (8, Value::object().with("choices", Value::Array(choices)))
+            }
+            Reply::Modal(modal) => (9, modal.to_value()),
+            Reply::LaunchActivity => return Value::object().with("type", Value::from_u64(12)),
+        };
+        Value::object().with("type", Value::from_u64(kind)).with("data", data)
+    }
+
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        match self {
+            Reply::Message(message) => message.check(Goal::Answer),
+            Reply::Modal(modal) => modal.check(),
+            Reply::Update(message) => message.check(Goal::Edit),
+            Reply::DecimalSuggestions(all) if all.iter().any(|it| !it.1.is_finite()) => {
+                Err(Error::Invalid("a number has to be finite"))
+            }
+            Reply::Suggestions(_) | Reply::NumberSuggestions(_) | Reply::DecimalSuggestions(_) => {
+                limits::choices(self.to_value().get("data").get("choices").items(), "the answer")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn files(&self) -> &[(String, Vec<u8>)] {
+        match self {
+            Reply::Message(message) => message.files(),
+            Reply::Update(message) => message.files(),
+            _ => &[],
+        }
+    }
+}

@@ -1,0 +1,219 @@
+//! What a user fills in for a command.
+
+use crate::generated::enums::ChannelKind;
+use crate::generated::write::from_decimal;
+use crate::interaction::command::{description, translate};
+use crate::model::{Attachment, Channel, Role, User};
+use json::Value;
+
+pub(super) fn options_value(options: &Vec<CommandOption>) -> Value {
+    let mut all = Vec::new();
+    for option in options.iter() {
+        all.push(option.to_value());
+    }
+    Value::Array(all)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum OptionKind {
+    Subcommand,
+    SubcommandGroup,
+    Text,
+    Integer,
+    Boolean,
+    User,
+    Channel,
+    Role,
+    Mentionable,
+    Number,
+    Attachment,
+}
+
+/// What a user can fill in after a command's name.
+#[derive(Clone, Debug, Drop)]
+pub struct CommandOption {
+    value: Value,
+    choices: Vec<Value>,
+    options: Vec<CommandOption>,
+}
+
+impl CommandOption {
+    /// An option with a name in small letters, and a description.
+    ///
+    /// ```rattle
+    /// let option = CommandOption::new(OptionKind::Integer, "count", "How many");
+    /// ```
+    pub fn new(kind: OptionKind, name: &str, description: &str) -> CommandOption {
+        let kind = match kind {
+            OptionKind::Subcommand => 1,
+            OptionKind::SubcommandGroup => 2,
+            OptionKind::Text => 3,
+            OptionKind::Integer => 4,
+            OptionKind::Boolean => 5,
+            OptionKind::User => 6,
+            OptionKind::Channel => 7,
+            OptionKind::Role => 8,
+            OptionKind::Mentionable => 9,
+            OptionKind::Number => 10,
+            OptionKind::Attachment => 11,
+        };
+        let value = Value::object()
+            .with("type", Value::from_u64(kind))
+            .with("name", Value::from_text(name))
+            .with("description", Value::from_text(description));
+        CommandOption { value, choices: Vec::new(), options: Vec::new() }
+    }
+
+    /// Sets any other field that Discord knows, by its name in Discord's documentation.
+    ///
+    /// ```rattle
+    /// let option = CommandOption::new(OptionKind::Text, "text", "Any text").set("new_field", Value::Null);
+    /// ```
+    pub fn set(self, name: &str, value: Value) -> CommandOption {
+        let CommandOption { value: old, choices, options } = self;
+        CommandOption { value: old.with(name, value), choices, options }
+    }
+
+    /// The user has to fill it in. Those have to come before all others.
+    ///
+    /// ```rattle
+    /// let option = CommandOption::new(OptionKind::Text, "text", "What to say").required();
+    /// ```
+    pub fn required(self) -> CommandOption {
+        self.set("required", Value::Bool(true))
+    }
+
+    /// Asks the bot for suggestions as the user types. They come as `InteractionKind::Autocomplete`.
+    ///
+    /// ```rattle
+    /// let option = CommandOption::new(OptionKind::Text, "city", "Where").autocomplete();
+    /// ```
+    pub fn autocomplete(self) -> CommandOption {
+        self.set("autocomplete", Value::Bool(true))
+    }
+
+    /// Adds a text that the user can choose. With any, there is no other choice.
+    ///
+    /// ```rattle
+    /// let option = CommandOption::new(OptionKind::Text, "size", "Which size").choice("Small", "s").choice("Large", "l");
+    /// ```
+    pub fn choice(mut self, name: &str, value: &str) -> CommandOption {
+        self.choices.push(choice(name, value));
+        self
+    }
+
+    /// The same for `OptionKind::Integer` and `OptionKind::Number`.
+    ///
+    /// ```rattle
+    /// let option = CommandOption::new(OptionKind::Integer, "days", "For how long").number_choice("A week", 7);
+    /// ```
+    pub fn number_choice(mut self, name: &str, value: i64) -> CommandOption {
+        self.choices.push(Value::object().with("name", Value::from_text(name)).with("value", Value::from_i64(value)));
+        self
+    }
+
+    /// The same with a decimal number, for `OptionKind::Number`.
+    ///
+    /// ```rattle
+    /// let option = CommandOption::new(OptionKind::Number, "size", "Which size").decimal_choice("Half", 0.5);
+    /// ```
+    pub fn decimal_choice(mut self, name: &str, value: f64) -> CommandOption {
+        self.choices.push(Value::object().with("name", Value::from_text(name)).with("value", from_decimal(value)));
+        self
+    }
+
+    /// The least and the most that a decimal number can be, for `OptionKind::Number`.
+    ///
+    /// ```rattle
+    /// let share = CommandOption::new(OptionKind::Number, "share", "From nothing to all").between_decimals(0.0, 1.0);
+    /// ```
+    pub fn between_decimals(self, least: f64, most: f64) -> CommandOption {
+        self.set("min_value", from_decimal(least)).set("max_value", from_decimal(most))
+    }
+
+    /// The least and the most that a number can be.
+    ///
+    /// ```rattle
+    /// let count = CommandOption::new(OptionKind::Integer, "count", "How many").between(1, 100);
+    /// ```
+    pub fn between(self, least: i64, most: i64) -> CommandOption {
+        self.set("min_value", Value::from_i64(least)).set("max_value", Value::from_i64(most))
+    }
+
+    /// How many characters a text can have, up to 6000.
+    ///
+    /// ```rattle
+    /// let option = CommandOption::new(OptionKind::Text, "code", "The code").length(6, 6);
+    /// ```
+    pub fn length(self, least: u64, most: u64) -> CommandOption {
+        self.set("min_length", Value::from_u64(least)).set("max_length", Value::from_u64(most))
+    }
+
+    /// Only offers channels of these kinds.
+    ///
+    /// ```rattle
+    /// let kinds = [types::ChannelKind::GuildText];
+    /// let option = CommandOption::new(OptionKind::Channel, "channel", "Where").channel_kinds(&kinds);
+    /// ```
+    pub fn channel_kinds(self, kinds: &[ChannelKind]) -> CommandOption {
+        let mut all = Vec::new();
+        for kind in kinds.iter() {
+            all.push(Value::from_u64(kind.number()));
+        }
+        self.set("channel_types", Value::Array(all))
+    }
+
+    /// Only takes files of these kinds: `image`, `video`, `audio`, or endings such as `.pdf`. This only looks at
+    /// their names.
+    ///
+    /// ```rattle
+    /// let option = CommandOption::new(OptionKind::Attachment, "picture", "Which").file_kinds(&["image"]);
+    /// ```
+    pub fn file_kinds(self, kinds: &[&str]) -> CommandOption {
+        let mut all = Vec::new();
+        for kind in kinds.iter() {
+            all.push(Value::from_text(*kind));
+        }
+        self.set("file_types", Value::Array(all))
+    }
+
+    /// Its name and description for those who use Discord in this language, such as `da` or `pt-BR`.
+    ///
+    /// ```rattle
+    /// let option = CommandOption::new(OptionKind::Text, "name", "Who").translated("de", "name", "Wer");
+    /// ```
+    pub fn translated(self, language: &str, name: &str, description: &str) -> CommandOption {
+        let CommandOption { value, choices, options } = self;
+        CommandOption { value: translate(value, language, name, description), choices, options }
+    }
+
+    /// Adds an option to a subcommand, or a subcommand to a group.
+    ///
+    /// ```rattle
+    /// let user = CommandOption::new(OptionKind::User, "user", "Who").required();
+    /// let add = CommandOption::new(OptionKind::Subcommand, "add", "Adds somebody").option(user);
+    /// let command = Command::slash("team", "The team").option(add);
+    /// ```
+    pub fn option(mut self, option: CommandOption) -> CommandOption {
+        self.options.push(option);
+        self
+    }
+
+    fn to_value(&self) -> Value {
+        let choices = if self.choices.is_empty() { None } else { Some(Value::Array(self.choices.clone())) };
+        let options = if self.options.is_empty() { None } else { Some(options_value(&self.options)) };
+        self.value.clone().with_some("choices", choices).with_some("options", options)
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        self.value.get("name").as_text().unwrap_or("")
+    }
+
+    pub(crate) fn description(&self, language: Option<&str>) -> String {
+        description(&self.value, language)
+    }
+}
+
+pub(super) fn choice(name: &str, value: &str) -> Value {
+    Value::object().with("name", Value::from_text(name)).with("value", Value::from_text(value))
+}

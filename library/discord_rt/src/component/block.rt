@@ -1,0 +1,100 @@
+//! The parts of a message that take the full width.
+
+use crate::component::{Component, Media, Section, of_kind, text};
+use crate::component::media::link;
+use json::Value;
+
+/// A part of a message that takes the full width.
+///
+/// ```rattle
+/// let message = NewMessage::new()
+///     .block(Block::text("# News"))
+///     .block(Block::line())
+///     .block(Block::row(vec![Component::Button(Button::new(ButtonStyle::Primary, "more", "More"))]));
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct Block(pub(crate) Value);
+
+impl Block {
+    /// Text with Discord's formatting, such as `# Title`. All texts of a message can have 4000 characters together.
+    ///
+    /// ```rattle
+    /// let block = Block::text("# News\nIt **works**.");
+    /// ```
+    pub fn text(content: &str) -> Block {
+        Block(text(content))
+    }
+
+    /// Up to five buttons and overflow menus, or one menu to select from.
+    ///
+    /// ```rattle
+    /// let button = Button::new(ButtonStyle::Primary, "more", "More");
+    /// let block = Block::row(vec![Component::Button(button)]);
+    /// ```
+    pub fn row(components: Vec<Component>) -> Block {
+        Block(Component::row(components))
+    }
+
+    /// Text with something beside it.
+    ///
+    /// ```rattle
+    /// let button = Button::link("https://example.com", "Open");
+    /// let block = Block::section(Section::with_button("The page", button));
+    /// ```
+    pub fn section(section: Section) -> Block {
+        let Section { texts, accessory } = section;
+        Block(of_kind(9).with("components", Value::Array(texts)).with("accessory", accessory))
+    }
+
+    /// 1 to 10 pictures or videos.
+    ///
+    /// ```rattle
+    /// let block = Block::gallery(vec![Media::url("https://example.com/cat.png")]);
+    /// ```
+    pub fn gallery(items: Vec<Media>) -> Block {
+        let mut all = Vec::new();
+        for item in items {
+            let Media(value) = item;
+            all.push(value);
+        }
+        Block(of_kind(12).with("items", Value::Array(all)))
+    }
+
+    /// A file that `NewMessage::file` adds under this name. Without a block, a file doesn't show.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::new().block(Block::file("list.txt")).file("list.txt", b"One\n".to_vec());
+    /// ```
+    pub fn file(name: &str) -> Block {
+        Block(of_kind(13).with("file", link(format!("attachment://{name}").as_str())))
+    }
+
+    /// The same, but it only shows after a click.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::new().block(Block::file_spoiler("end.txt")).file("end.txt", b"Secret\n".to_vec());
+    /// ```
+    pub fn file_spoiler(name: &str) -> Block {
+        let Block(value) = Block::file(name);
+        Block(value.with("spoiler", Value::Bool(true)))
+    }
+
+    /// A line across, with a little space.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::new().block(Block::text("One")).block(Block::line()).block(Block::text("Two"));
+    /// ```
+    pub fn line() -> Block {
+        Block::separator(true, false)
+    }
+
+    /// Space, with or without a line.
+    ///
+    /// ```rattle
+    /// let block = Block::separator(false, true);
+    /// ```
+    pub fn separator(has_line: bool, is_large: bool) -> Block {
+        let spacing = if is_large { 2 } else { 1 };
+        Block(of_kind(14).with("divider", Value::Bool(has_line)).with("spacing", Value::from_u64(spacing)))
+    }
+}

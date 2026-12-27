@@ -1,0 +1,55 @@
+//! What a user can click or fill in, and the blocks that messages are made of. Discord calls those Components V2.
+
+mod block;
+mod button;
+mod container;
+mod field;
+mod media;
+mod modal;
+mod overflow;
+mod section;
+mod select;
+
+pub use block::Block;
+pub use button::{Button, ButtonStyle};
+pub use container::{CollapsibleItem, Container};
+pub use field::{Choice, Field, TextInput};
+pub use media::Media;
+pub use modal::Modal;
+pub use overflow::{MenuAction, OverflowMenu};
+pub use section::{Section, ThumbnailSize};
+pub use select::Select;
+
+use json::Value;
+
+/// What a row of a message can hold.
+#[derive(Clone, Debug, Drop)]
+pub enum Component {
+    Button(Button),
+    Select(Select),
+    /// This one only works in messages made of blocks.
+    Overflow(OverflowMenu),
+}
+
+impl Component {
+    pub(crate) fn row(components: Vec<Component>) -> Value {
+        let mut all = Vec::new();
+        for component in components {
+            all.push(match component {
+                Component::Button(Button(value)) => value,
+                Component::Select(select) => select.into_value(),
+                Component::Overflow(menu) => menu.into_value(),
+            });
+        }
+        Value::object().with("type", Value::from_u64(1)).with("components", Value::Array(all))
+    }
+}
+
+fn of_kind(kind: u64) -> Value {
+    Value::object().with("type", Value::from_u64(kind))
+}
+
+/// A text, which takes Discord's formatting.
+fn text(content: &str) -> Value {
+    of_kind(10).with("content", Value::from_text(content))
+}

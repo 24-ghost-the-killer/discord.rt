@@ -2,7 +2,7 @@
 
 use crate::Error;
 use crate::call::Call;
-use crate::interact::{Command, CommandOption, OptionKind, Place, Reply};
+use crate::interaction::{Command, CommandOption, OptionKind, Place, Reply};
 use std::collections::{BTreeMap, VecDeque};
 use std::marker::Unconditional;
 use std::sync::Mutex;

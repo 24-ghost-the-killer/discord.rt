@@ -1,0 +1,355 @@
+//! What comes back from commands, buttons, menus and forms.
+
+mod command;
+mod option;
+mod reply;
+
+pub use command::{Command, InstalledOn};
+pub use option::{CommandOption, OptionKind};
+pub use reply::Reply;
+
+use crate::component::{Component, Modal};
+use crate::generated::models::Entitlement;
+use crate::generated::read::items;
+use crate::model::{Attachment, Channel, Member, Message, Role, User};
+use crate::Token;
+use json::Value;
+use std::time::Instant;
+
+/// Where a command can be used, or where one was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Server,
+    /// The direct messages with the bot.
+    DirectMessage,
+    /// Direct messages and groups of others, for users who installed the bot for themselves.
+    OtherDirectMessage,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InteractionKind {
+    Command,
+    /// A button, a menu or an action of an overflow menu.
+    Component,
+    Autocomplete,
+    /// A form was sent.
+    Modal,
+}
+
+fn without_token(value: &Value) -> Value {
+    let mut fields = Vec::new();
+    for (name, field) in value.fields().iter() {
+        if name.as_str() != "token" {
+            fields.push((name.clone(), field.clone()));
+        }
+    }
+    Value::Object(fields)
+}
+
+/// What a user did with a command, a button, a menu or a form.
+#[derive(Clone, Debug, Drop)]
+pub struct Interaction {
+    pub id: u64,
+    pub application_id: u64,
+    pub kind: InteractionKind,
+    /// The command's name, or the id that the bot gave to the button, menu or form.
+    pub name: String,
+    pub guild_id: Option<u64>,
+    pub channel_id: Option<u64>,
+    pub user: User,
+    /// Only in a server.
+    pub member: Option<Member>,
+    /// The message with the button or the menu.
+    pub message: Option<Message>,
+    /// What was chosen in a menu.
+    pub values: Vec<String>,
+    /// The user or message that a command from a menu is about.
+    pub target_id: Option<u64>,
+    /// What the bot may do in that channel.
+    pub bot_permissions: Option<u64>,
+    /// The language that the user has Discord in, such as `da` or `en-US`.
+    pub language: Option<String>,
+    /// The server's language.
+    pub server_language: Option<String>,
+    /// The channel where it happened, with the parts that Discord sends.
+    pub channel: Option<Channel>,
+    /// Where it happened. It is `None` for a place that this library doesn't know.
+    pub place: Option<Place>,
+    /// The server that added the bot, if it did. In a direct message with the bot, it is 0.
+    pub installed_by_server: Option<u64>,
+    /// The user who installed the bot for themselves, if that is why the command is there.
+    pub installed_by_user: Option<u64>,
+    /// What the user or the server bought from the bot.
+    pub entitlements: Vec<Entitlement>,
+    /// How large the files in an answer may be together, in bytes.
+    pub max_file_size: Option<u64>,
+    pub data: Value,
+    /// All that Discord sent, without the token.
+    pub raw: Value,
+    /// Lets anyone answer in the bot's name for 15 minutes, so `{:?}` hides it.
+    token: Token,
+    /// When the bot got it.
+    arrived: Instant,
+}
+
+impl Interaction {
+    pub(crate) fn from_json(value: &Value) -> Option<Interaction> {
+        let kind = match value.get("type").as_u64()? {
+            2 => InteractionKind::Command,
+            3 => InteractionKind::Component,
+            4 => InteractionKind::Autocomplete,
+            5 => InteractionKind::Modal,
+            _ => return None,
+        };
+        let data = value.get("data");
+        let member = Member::from_json(value.get("member"));
+        let user = match User::from_json(value.get("user")) {
+            Some(user) => user,
+            None => User::from_json(value.get("member").get("user"))?,
+        };
+        let name = match kind {
+            InteractionKind::Command | InteractionKind::Autocomplete => data.get("name"),
+            InteractionKind::Component | InteractionKind::Modal => data.get("custom_id"),
+        };
+        let mut values = Vec::new();
+        for it in data.get("values").items().iter() {
+            if let Some(text) = it.as_text() {
+                values.push(text.to_string());
+            }
+        }
+        Some(Interaction {
+            id: value.get("id").as_id()?,
+            application_id: value.get("application_id").as_id()?,
+            kind,
+            name: name.as_text()?.to_string(),
+            guild_id: value.get("guild_id").as_id(),
+            channel_id: value.get("channel_id").as_id(),
+            user,
+            member,
+            message: Message::from_json(value.get("message")),
+            values,
+            target_id: data.get("target_id").as_id(),
+            bot_permissions: value.get("app_permissions").as_id(),
+            language: match value.get("locale").as_text() {
+                Some(language) => Some(language.to_string()),
+                None => None,
+            },
+            server_language: match value.get("guild_locale").as_text() {
+                Some(language) => Some(language.to_string()),
+                None => None,
+            },
+            channel: Channel::from_json(value.get("channel")),
+            place: match value.get("context").as_u64() {
+                Some(0) => Some(Place::Server),
+                Some(1) => Some(Place::DirectMessage),
+                Some(2) => Some(Place::OtherDirectMessage),
+                _ => None,
+            },
+            installed_by_server: value.get("authorizing_integration_owners").get("0").as_id(),
+            installed_by_user: value.get("authorizing_integration_owners").get("1").as_id(),
+            entitlements: items(value.get("entitlements"), Entitlement::from_json),
+            max_file_size: value.get("attachment_size_limit").as_u64(),
+            data: data.clone(),
+            raw: without_token(value),
+            token: Token::new(value.get("token").as_text()?).ok()?,
+            arrived: Instant::now(),
+        })
+    }
+
+    pub(crate) fn arrived(&self) -> Instant {
+        self.arrived
+    }
+
+    pub(crate) fn token(&self) -> &str {
+        self.token.secret()
+    }
+
+    /// The subcommand that was used, after its group if it has one, as in `"group sub"`.
+    ///
+    /// ```rattle
+    /// match interaction.subcommand().as_deref() {
+    ///     Some("list roles") => println!("/info list roles"),
+    ///     _ => {}
+    /// }
+    /// ```
+    pub fn subcommand(&self) -> Option<String> {
+        let first = self.data.get("options").items().first()?;
+        match first.get("type").as_u64()? {
+            1 => Some(first.get("name").as_text()?.to_string()),
+            2 => {
+                let mut name = first.get("name").as_text()?.to_string();
+                name.push(' ');
+                name.push_str(first.get("options").items().first()?.get("name").as_text()?);
+                Some(name)
+            }
+            _ => None,
+        }
+    }
+
+    /// The value of an option, also within a subcommand. It is `Null` if the user left it out. Users, channels and
+    /// roles come as ids, which `as_id` reads.
+    ///
+    /// ```rattle
+    /// let sides = interaction.option("sides").as_u64().unwrap_or(6);
+    /// ```
+    pub fn option(&self, name: &str) -> &Value {
+        let mut options = self.data.get("options");
+        // A group holds a subcommand, which holds the options.
+        for _ in 0..2 {
+            if let Some(first) = options.items().first() {
+                if let Some(1 | 2) = first.get("type").as_u64() {
+                    options = first.get("options");
+                }
+            }
+        }
+        for option in options.items().iter() {
+            if option.get("name").as_text() == Some(name) {
+                return option.get("value");
+            }
+        }
+        self.data.get("no such option")
+    }
+
+    // ---- What the ids stand for
+
+    /// Discord describes the users, roles, channels, messages and files that options and menus name.
+    fn resolved(&self, kind: &str, id: u64) -> &Value {
+        self.data.get("resolved").get(kind).get(id.to_string().as_str())
+    }
+
+    /// The user with this id, if an option, a menu or a form named them.
+    ///
+    /// ```rattle
+    /// if let Some(user) = interaction.resolved_user(interaction.option("who").as_id().unwrap_or(0)) {
+    ///     println!("{}", user.username);
+    /// }
+    /// ```
+    pub fn resolved_user(&self, id: u64) -> Option<User> {
+        User::from_json(self.resolved("users", id))
+    }
+
+    /// The same as a member of this server. It has no `user`, which `resolved_user` gives.
+    ///
+    /// ```rattle
+    /// let id = interaction.option("user").as_id().unwrap_or(0);
+    /// let nick = interaction.resolved_member(id).and_then(|it| it.nick);
+    /// ```
+    pub fn resolved_member(&self, id: u64) -> Option<Member> {
+        Member::from_json(self.resolved("members", id))
+    }
+
+    /// A role that the user chose.
+    ///
+    /// ```rattle
+    /// let role = interaction.resolved_role(role_id);
+    /// ```
+    pub fn resolved_role(&self, id: u64) -> Option<Role> {
+        Role::from_json(self.resolved("roles", id))
+    }
+
+    /// A channel that the user chose.
+    ///
+    /// ```rattle
+    /// let channel = interaction.resolved_channel(channel_id);
+    /// ```
+    pub fn resolved_channel(&self, id: u64) -> Option<Channel> {
+        Channel::from_json(self.resolved("channels", id))
+    }
+
+    /// The message that a command from a message's menu is about, with the id in `target_id`.
+    ///
+    /// ```rattle
+    /// if let Some(id) = interaction.target_id {
+    ///     let quoted = interaction.resolved_message(id);
+    /// }
+    /// ```
+    pub fn resolved_message(&self, id: u64) -> Option<Message> {
+        Message::from_json(self.resolved("messages", id))
+    }
+
+    /// The file in an option for files. Its address stops working after a while.
+    ///
+    /// ```rattle
+    /// if let Some(file) = interaction.attachment("picture") {
+    ///     println!("{} has {} bytes", file.filename, file.size);
+    /// }
+    /// ```
+    pub fn attachment(&self, option: &str) -> Option<Attachment> {
+        Attachment::from_json(self.resolved("attachments", self.option(option).as_id()?))
+    }
+
+    /// The option that the user is typing in, with its name and the text so far.
+    ///
+    /// ```rattle
+    /// if let Some((option, typed)) = interaction.focused() {
+    ///     println!("{option}: {typed}");
+    /// }
+    /// ```
+    pub fn focused(&self) -> Option<(String, String)> {
+        let mut options = self.data.get("options");
+        for _ in 0..3 {
+            for option in options.items().iter() {
+                if option.get("focused").as_bool() == Some(true) {
+                    // Numbers come as text too while they are typed.
+                    let text = option.get("value").as_text().unwrap_or("");
+                    return Some((option.get("name").as_text()?.to_string(), text.to_string()));
+                }
+            }
+            options = options.items().first()?.get("options");
+        }
+        None
+    }
+
+    /// What was written in a form's field for text, or which value was chosen in `Field::choose_one`.
+    ///
+    /// ```rattle
+    /// let name = interaction.input("name").unwrap_or("nobody");
+    /// ```
+    pub fn input(&self, id: &str) -> Option<&str> {
+        self.field(id).as_text()
+    }
+
+    /// What came back in any field of a form. It is `Null` if the field was left empty.
+    ///
+    /// ```rattle
+    /// let color = interaction.field("color").as_u64();
+    /// let agrees = interaction.field("rules").as_bool() == Some(true);
+    /// for name in interaction.field("toppings").items().iter() { }
+    /// ```
+    ///
+    /// A menu, files and `Field::choose_many` give a list of texts. Users, roles and channels are ids, which `as_id`
+    /// reads.
+    pub fn field(&self, id: &str) -> &Value {
+        for part in self.data.get("components").items().iter() {
+            let field = part.get("component");
+            if field.get("custom_id").as_text() == Some(id) {
+                return if field.get("values").is_null() { field.get("value") } else { field.get("values") };
+            }
+            // Forms from before Discord had labels.
+            for field in part.get("components").items().iter() {
+                if field.get("custom_id").as_text() == Some(id) {
+                    return field.get("value");
+                }
+            }
+        }
+        self.data.get("no such field")
+    }
+
+    /// The files that came with `Field::files`. Their addresses stop working after a while.
+    ///
+    /// ```rattle
+    /// for file in interaction.files("proof").iter() {
+    ///     println!("{}", file.url);
+    /// }
+    /// ```
+    pub fn files(&self, id: &str) -> Vec<Attachment> {
+        let known = self.data.get("resolved").get("attachments");
+        let mut all = Vec::new();
+        for file in self.field(id).items().iter() {
+            if let Some(file) = Attachment::from_json(known.get(file.as_text().unwrap_or(""))) {
+                all.push(file);
+            }
+        }
+        all
+    }
+}

@@ -1,0 +1,48 @@
+//! How many blocks a message can have, and how much text.
+
+use crate::error::Error;
+use json::Value;
+
+/// How many components a message can have, counting those inside others.
+const MAX_COMPONENTS: u64 = 40;
+
+/// How many characters all its texts can have together.
+const MAX_TEXT: u64 = 4000;
+
+/// Discord only says that something is wrong with such a message, so this says what.
+pub(crate) fn check(blocks: &Vec<Value>) -> Result<(), Error> {
+    let (mut count, mut length) = (0u64, 0u64);
+    for block in blocks.iter() {
+        measure(block, &mut count, &mut length);
+    }
+    if count > MAX_COMPONENTS {
+        return Err(Error::Invalid("a message can have 40 components, counting those inside others"));
+    }
+    if length > MAX_TEXT {
+        return Err(Error::Invalid("the texts of a message can have 4000 characters together"));
+    }
+    Ok(())
+}
+
+/// Adds up the components and the characters, also of what is inside.
+fn measure(component: &Value, count: &mut u64, length: &mut u64) {
+    *count = count.saturating_add(1);
+    if component.get("type").as_u64() == Some(10) {
+        let characters = component.get("content").as_text().unwrap_or("").chars().count() as u64;
+        *length = length.saturating_add(characters);
+    }
+    for child in component.get("components").items().iter() {
+        measure(child, count, length);
+    }
+    if !component.get("accessory").is_null() {
+        measure(component.get("accessory"), count, length);
+    }
+    // The items of a collapsible and the groups of a menu don't count, but what is in them does.
+    for name in ["items", "groups"] {
+        for part in component.get(name).items().iter() {
+            for child in part.get("components").items().iter() {
+                measure(child, count, length);
+            }
+        }
+    }
+}

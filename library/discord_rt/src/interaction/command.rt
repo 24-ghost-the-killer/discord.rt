@@ -1,0 +1,197 @@
+//! Commands, as the bot makes them.
+
+use crate::interaction::{CommandOption, Place};
+use crate::interaction::option::options_value;
+use crate::model::User;
+use json::Value;
+
+/// A command, to be registered with `Rest::set_commands`.
+///
+/// ```rattle
+/// let roll = Command::slash("roll", "Rolls a die")
+///     .option(CommandOption::new(OptionKind::Integer, "sides", "How many sides it has").required());
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct Command {
+    value: Value,
+    options: Vec<CommandOption>,
+}
+
+impl Command {
+    /// A command that users type, as in `/name`.
+    ///
+    /// ```rattle
+    /// let command = Command::slash("ping", "Says pong");
+    /// ```
+    pub fn slash(name: &str, description: &str) -> Command {
+        let value = Command::of_kind(1, name).with("description", Value::from_text(description));
+        Command { value, options: Vec::new() }
+    }
+
+    /// An entry in the menu of a user.
+    ///
+    /// ```rattle
+    /// let command = Command::on_user("Show user");
+    /// ```
+    pub fn on_user(name: &str) -> Command {
+        Command { value: Command::of_kind(2, name), options: Vec::new() }
+    }
+
+    /// An entry in the menu of a message.
+    ///
+    /// ```rattle
+    /// let command = Command::on_message("Quote message");
+    /// ```
+    pub fn on_message(name: &str) -> Command {
+        Command { value: Command::of_kind(3, name), options: Vec::new() }
+    }
+
+    /// The command that starts the bot's Activity, for a bot that has one. A bot has only one of these, for all servers.
+    /// Discord makes one itself, and it has to be among the commands of `Rest::set_commands`. If the bot answers, it
+    /// gets an `Event::Interaction`, and `Reply::LaunchActivity` starts the Activity. Otherwise Discord does that.
+    ///
+    /// ```rattle
+    /// let bot_answers = true;
+    /// let command = Command::activity("launch", "Starts the game", bot_answers);
+    /// ```
+    pub fn activity(name: &str, description: &str, bot_answers: bool) -> Command {
+        let value = Command::of_kind(4, name).with("description", Value::from_text(description));
+        let handler = Value::from_u64(if bot_answers { 1 } else { 2 });
+        Command { value: value.with("handler", handler), options: Vec::new() }
+    }
+
+    fn of_kind(kind: u64, name: &str) -> Value {
+        Value::object().with("type", Value::from_u64(kind)).with("name", Value::from_text(name))
+    }
+
+    /// Adds an option. The required ones have to come first.
+    ///
+    /// ```rattle
+    /// let user = CommandOption::new(OptionKind::User, "user", "Who").required();
+    /// let command = Command::slash("info", "About a member").option(user);
+    /// ```
+    pub fn option(mut self, option: CommandOption) -> Command {
+        self.options.push(option);
+        self
+    }
+
+    /// Only shows it to members with all these permissions.
+    ///
+    /// ```rattle
+    /// let command = Command::slash("purge", "Deletes messages").needs_permissions(permissions::MANAGE_MESSAGES);
+    /// ```
+    pub fn needs_permissions(self, permissions: u64) -> Command {
+        self.set("default_member_permissions", Value::from_id(permissions))
+    }
+
+    /// Only offers it in these places. Commands of one server ignore this.
+    ///
+    /// ```rattle
+    /// let help = Command::slash("help", "Shows what I can do").only_in(&[Place::Server, Place::DirectMessage]);
+    /// ```
+    pub fn only_in(self, places: &[Place]) -> Command {
+        let mut all = Vec::new();
+        for place in places.iter() {
+            all.push(Value::from_u64(match place {
+                Place::Server => 0,
+                Place::DirectMessage => 1,
+                Place::OtherDirectMessage => 2,
+            }));
+        }
+        self.set("contexts", Value::Array(all))
+    }
+
+    /// Who can have it: servers that added the bot, users who installed it for themselves, or both. A user has it
+    /// everywhere, also in servers without the bot. Commands of one server ignore this, and at first it is what the
+    /// developer portal says.
+    ///
+    /// ```rattle
+    /// let command = Command::slash("remind", "Reminds you")
+    ///     .installed_on(&[InstalledOn::Server, InstalledOn::User])
+    ///     .only_in(&[Place::Server, Place::DirectMessage, Place::OtherDirectMessage]);
+    /// ```
+    pub fn installed_on(self, owners: &[InstalledOn]) -> Command {
+        let mut all = Vec::new();
+        for owner in owners.iter() {
+            all.push(Value::from_u64(match owner {
+                InstalledOn::Server => 0,
+                InstalledOn::User => 1,
+            }));
+        }
+        self.set("integration_types", Value::Array(all))
+    }
+
+    /// Only offers it in channels with an age limit.
+    ///
+    /// ```rattle
+    /// let command = Command::slash("bet", "Bets").age_restricted();
+    /// ```
+    pub fn age_restricted(self) -> Command {
+        self.set("nsfw", Value::Bool(true))
+    }
+
+    /// Its name and description for those who use Discord in this language, such as `da` or `pt-BR`. An entry in a
+    /// menu has no description, so give an empty one.
+    ///
+    /// ```rattle
+    /// let command = Command::slash("help", "Shows help").translated("de", "hilfe", "Zeigt Hilfe");
+    /// ```
+    pub fn translated(self, language: &str, name: &str, description: &str) -> Command {
+        let Command { value, options } = self;
+        Command { value: translate(value, language, name, description), options }
+    }
+
+    /// Sets any other field that Discord knows, by its name in Discord's documentation.
+    ///
+    /// ```rattle
+    /// let command = Command::slash("ping", "Says pong").set("new_field", Value::Null);
+    /// ```
+    pub fn set(self, field: &str, value: Value) -> Command {
+        let Command { value: old, options } = self;
+        Command { value: old.with(field, value), options }
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        // Entries in a menu can have none, so an empty list stays out.
+        let options = if self.options.is_empty() { None } else { Some(options_value(&self.options)) };
+        self.value.clone().with_some("options", options)
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        self.value.get("name").as_text().unwrap_or("")
+    }
+
+    pub(crate) fn kind(&self) -> u64 {
+        self.value.get("type").as_u64().unwrap_or(1)
+    }
+
+    pub(crate) fn description(&self, language: Option<&str>) -> String {
+        description(&self.value, language)
+    }
+}
+
+/// Who can install a bot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstalledOn {
+    Server,
+    /// A user, for themselves.
+    User,
+}
+
+fn object_or_new(value: &Value) -> Value {
+    if value.is_null() { Value::object() } else { value.clone() }
+}
+
+pub(super) fn description(value: &Value, language: Option<&str>) -> String {
+    let translated = value.get("description_localizations").get(language.unwrap_or("")).as_text();
+    translated.or(value.get("description").as_text()).unwrap_or("").to_string()
+}
+
+/// Adds a language to those that a command or an option has.
+pub(super) fn translate(value: Value, language: &str, name: &str, description: &str) -> Value {
+    let add = |field: &str, text: &str| object_or_new(value.get(field)).with(language, Value::from_text(text));
+    let names = add("name_localizations", name);
+    let descriptions = add("description_localizations", description);
+    let value = value.with("name_localizations", names);
+    if description.is_empty() { value } else { value.with("description_localizations", descriptions) }
+}

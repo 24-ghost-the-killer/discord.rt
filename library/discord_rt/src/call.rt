@@ -2,7 +2,7 @@
 
 use crate::message::NewMessage;
 use crate::client::Context;
-use crate::interact::{Interaction, Reply};
+use crate::interaction::{Interaction, Reply};
 use crate::model::{Attachment, Channel, Member, Role, User};
 use crate::{Error, Rest};
 use json::Value;

@@ -1,0 +1,77 @@
+//! Texts with something beside them.
+
+use crate::component::{Button, Media, OverflowMenu, text};
+use json::Value;
+
+/// How large the picture beside a section is. The first two that adapt are smaller on phones.
+#[derive(Clone, Copy, Debug)]
+pub enum ThumbnailSize {
+    LargeOrMedium,
+    Large,
+    MediumOrSmall,
+    Medium,
+    Small,
+}
+
+/// Up to three texts with a button, a picture or an overflow menu beside them.
+///
+/// ```rattle
+/// let section = Section::with_thumbnail("**Ann**", Media::file("ann.png"), ThumbnailSize::Small).text("Joined today");
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct Section {
+    pub(super) texts: Vec<Value>,
+    pub(super) accessory: Value,
+}
+
+impl Section {
+    /// A text with a button at its side.
+    ///
+    /// ```rattle
+    /// let section = Section::with_button("Ready?", Button::new(ButtonStyle::Success, "go", "Go"));
+    /// ```
+    pub fn with_button(content: &str, button: Button) -> Section {
+        let Button(accessory) = button;
+        Section { texts: vec![text(content)], accessory }
+    }
+
+    /// A text with a picture at its side.
+    ///
+    /// ```rattle
+    /// let picture = Media::url("https://example.com/cat.png");
+    /// let section = Section::with_thumbnail("A cat", picture, ThumbnailSize::Small);
+    /// ```
+    pub fn with_thumbnail(content: &str, picture: Media, size: ThumbnailSize) -> Section {
+        let size = match size {
+            ThumbnailSize::LargeOrMedium => 0,
+            ThumbnailSize::Large => 1,
+            ThumbnailSize::MediumOrSmall => 2,
+            ThumbnailSize::Medium => 3,
+            ThumbnailSize::Small => 4,
+        };
+        let Media(value) = picture;
+        let accessory = value.with("type", Value::from_u64(11)).with("size", Value::from_u64(size));
+        Section { texts: vec![text(content)], accessory }
+    }
+
+    /// A text with a menu of actions behind three dots.
+    ///
+    /// ```rattle
+    /// let menu = OverflowMenu::new().group(None, vec![MenuAction::new("edit", "Edit")]);
+    /// let section = Section::with_menu("The note", menu);
+    /// ```
+    pub fn with_menu(content: &str, menu: OverflowMenu) -> Section {
+        Section { texts: vec![text(content)], accessory: menu.into_value() }
+    }
+
+    /// Adds another text below.
+    ///
+    /// ```rattle
+    /// let button = Button::new(ButtonStyle::Success, "go", "Go");
+    /// let section = Section::with_button("One", button).text("Two");
+    /// ```
+    pub fn text(mut self, content: &str) -> Section {
+        self.texts.push(text(content));
+        self
+    }
+}

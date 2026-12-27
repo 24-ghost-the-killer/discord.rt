@@ -2,7 +2,7 @@
 
 use crate::client::Context;
 use crate::event::Event;
-use crate::interact::{Interaction, InteractionKind};
+use crate::interaction::{Interaction, InteractionKind};
 use crate::model::{Message, Reaction};
 use std::marker::Unconditional;
 use std::sync::{Arc, Mutex};

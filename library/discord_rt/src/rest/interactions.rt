@@ -2,7 +2,7 @@
 
 use crate::message::{Goal, NewMessage};
 use crate::generated::read::{done, read};
-use crate::interact::{Interaction, Reply};
+use crate::interaction::{Interaction, Reply};
 use crate::model::Message;
 use crate::rest::route::encode;
 use crate::{Error, Rest};

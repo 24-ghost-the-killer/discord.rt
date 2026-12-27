@@ -1,0 +1,116 @@
+//! Menus of actions behind three dots.
+
+use crate::component::of_kind;
+use crate::model::Emoji;
+use json::Value;
+
+/// A button that opens a list of up to 8 actions, in groups. It only works in messages made of blocks.
+///
+/// ```rattle
+/// let menu = OverflowMenu::new().group(None, vec![MenuAction::new("edit", "Edit"), MenuAction::danger("drop", "Delete")]);
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct OverflowMenu(Vec<Value>);
+
+impl OverflowMenu {
+    /// A menu with nothing in it yet.
+    ///
+    /// ```rattle
+    /// let menu = OverflowMenu::new().group(None, vec![MenuAction::new("edit", "Edit")]);
+    /// ```
+    pub fn new() -> OverflowMenu {
+        OverflowMenu(Vec::new())
+    }
+
+    /// Adds actions, maybe with a title above them.
+    ///
+    /// ```rattle
+    /// let menu = OverflowMenu::new().group(Some("Danger"), vec![MenuAction::danger("delete", "Delete")]);
+    /// ```
+    pub fn group(self, title: Option<&str>, actions: Vec<MenuAction>) -> OverflowMenu {
+        let OverflowMenu(mut groups) = self;
+        let mut all = Vec::new();
+        for action in actions {
+            let MenuAction(value) = action;
+            all.push(value);
+        }
+        let title = match title {
+            Some(title) => Some(Value::from_text(title)),
+            None => None,
+        };
+        groups.push(Value::object().with_some("label", title).with("components", Value::Array(all)));
+        OverflowMenu(groups)
+    }
+
+    pub(crate) fn into_value(self) -> Value {
+        let OverflowMenu(groups) = self;
+        of_kind(25).with("groups", Value::Array(groups))
+    }
+}
+
+/// An action in an overflow menu. Its id comes back when somebody picks it, just as a button's does.
+#[derive(Clone, Debug, Drop)]
+pub struct MenuAction(Value);
+
+impl MenuAction {
+    /// An action. Its id comes back as `Interaction::name` when somebody chooses it.
+    ///
+    /// ```rattle
+    /// let action = MenuAction::new("edit", "Edit");
+    /// ```
+    pub fn new(id: &str, label: &str) -> MenuAction {
+        MenuAction(MenuAction::of_style(1, label).with("custom_id", Value::from_text(id)))
+    }
+
+    /// One that can't be undone. It shows in red.
+    ///
+    /// ```rattle
+    /// let action = MenuAction::danger("delete", "Delete");
+    /// ```
+    pub fn danger(id: &str, label: &str) -> MenuAction {
+        MenuAction(MenuAction::of_style(2, label).with("custom_id", Value::from_text(id)))
+    }
+
+    /// One that opens a page. The bot isn't told.
+    ///
+    /// ```rattle
+    /// let action = MenuAction::link("https://example.com", "Open the page");
+    /// ```
+    pub fn link(url: &str, label: &str) -> MenuAction {
+        MenuAction(MenuAction::of_style(3, label).with("url", Value::from_text(url)))
+    }
+
+    fn of_style(style: u64, label: &str) -> Value {
+        of_kind(26).with("style", Value::from_u64(style)).with("label", Value::from_text(label))
+    }
+
+    /// A smaller text below the label.
+    ///
+    /// ```rattle
+    /// let action = MenuAction::new("edit", "Edit").description("Changes the text");
+    /// ```
+    pub fn description(self, text: &str) -> MenuAction {
+        let MenuAction(value) = self;
+        MenuAction(value.with("description", Value::from_text(text)))
+    }
+
+    /// Shows an emoji before the text.
+    ///
+    /// ```rattle
+    /// let action = MenuAction::new("like", "Like").emoji(&Emoji::unicode("\u{1f44d}"));
+    /// ```
+    pub fn emoji(self, emoji: &Emoji) -> MenuAction {
+        let MenuAction(value) = self;
+        MenuAction(value.with("emoji", emoji.to_value()))
+    }
+
+    /// It shows, and nobody can choose it.
+    ///
+    /// ```rattle
+    /// let action = MenuAction::new("edit", "Edit").disabled();
+    /// ```
+    pub fn disabled(self) -> MenuAction {
+        let MenuAction(value) = self;
+        MenuAction(value.with("disabled", Value::Bool(true)))
+    }
+}

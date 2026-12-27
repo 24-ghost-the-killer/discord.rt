@@ -1,0 +1,79 @@
+//! Buttons.
+
+use crate::model::Emoji;
+use json::Value;
+
+#[derive(Clone, Copy, Debug)]
+pub enum ButtonStyle {
+    Primary,
+    Secondary,
+    Success,
+    Danger,
+}
+
+/// A button. Its id comes back when somebody presses it.
+#[derive(Clone, Debug, Drop)]
+pub struct Button(pub(crate) Value);
+
+impl Button {
+    /// A button. Its id comes back as `Interaction::name` when somebody presses it.
+    ///
+    /// ```rattle
+    /// let button = Button::new(ButtonStyle::Success, "yes", "Yes");
+    /// ```
+    pub fn new(style: ButtonStyle, id: &str, label: &str) -> Button {
+        let style = match style {
+            ButtonStyle::Primary => 1,
+            ButtonStyle::Secondary => 2,
+            ButtonStyle::Success => 3,
+            ButtonStyle::Danger => 4,
+        };
+        Button(Button::of_style(style, label).with("custom_id", Value::from_text(id)))
+    }
+
+    /// A button that opens a page. The bot isn't told.
+    ///
+    /// ```rattle
+    /// let button = Button::link("https://example.com", "Open the page");
+    /// ```
+    pub fn link(url: &str, label: &str) -> Button {
+        Button(Button::of_style(5, label).with("url", Value::from_text(url)))
+    }
+
+    /// A button that sells something, which Discord calls an SKU. It has its name and price, and the bot isn't told.
+    ///
+    /// ```rattle
+    /// let button = Button::premium(sku_id);
+    /// ```
+    pub fn premium(sku_id: u64) -> Button {
+        let value = Value::object().with("type", Value::from_u64(2)).with("style", Value::from_u64(6));
+        Button(value.with("sku_id", Value::from_id(sku_id)))
+    }
+
+    fn of_style(style: u64, label: &str) -> Value {
+        Value::object()
+            .with("type", Value::from_u64(2))
+            .with("style", Value::from_u64(style))
+            .with("label", Value::from_text(label))
+    }
+
+    /// Shows an emoji before the text.
+    ///
+    /// ```rattle
+    /// let button = Button::new(ButtonStyle::Secondary, "like", "Like").emoji(&Emoji::unicode("\u{1f44d}"));
+    /// ```
+    pub fn emoji(self, emoji: &Emoji) -> Button {
+        let Button(value) = self;
+        Button(value.with("emoji", emoji.to_value()))
+    }
+
+    /// It shows, and nobody can press it.
+    ///
+    /// ```rattle
+    /// let button = Button::new(ButtonStyle::Secondary, "sold", "Sold out").disabled();
+    /// ```
+    pub fn disabled(self) -> Button {
+        let Button(value) = self;
+        Button(value.with("disabled", Value::Bool(true)))
+    }
+}
