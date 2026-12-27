@@ -1,0 +1,3 @@
+# `bazel test` only builds what it runs.
+test --build_tests_only
+common --experimental_convenience_symlinks=ignore

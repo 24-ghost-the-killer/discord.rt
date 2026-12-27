@@ -1,0 +1,8 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Its tests are in //tests/opus.
+rattle_library(
+    name = "opus",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

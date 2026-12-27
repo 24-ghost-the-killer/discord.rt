@@ -1,0 +1,431 @@
+//! The range coder. It writes numbers into a packet with as many bits as their probability says, and reads them again.
+//! Numbers whose values are all as likely go to the end of the packet instead, one behind the other.
+
+use crate::int::{Int, Table};
+
+const TOP: u32 = 0x80000000;
+const BOTTOM: u32 = 0x00800000;
+
+/// Both directions, so that the code for the bands can use either. Each decides by `is_encoder`.
+#[derive(Clone, Drop)]
+pub struct Coder {
+    pub(crate) is_encoder: bool,
+    pub(crate) bytes: Vec<u8>,
+    /// How many bytes the packet has.
+    pub(crate) size: usize,
+    front: usize,
+    back: usize,
+    window: u32,
+    window_bits: Int,
+    total: Int,
+    pub(crate) range: u32,
+    value: u32,
+    ext: u32,
+    rest: Int,
+    pub(crate) is_broken: bool,
+}
+
+impl Coder {
+    pub fn reader(packet: &[u8]) -> Coder {
+        let mut it = Coder {
+            is_encoder: false,
+            bytes: packet.to_vec(),
+            size: packet.len(),
+            front: 0,
+            back: 0,
+            window: 0,
+            window_bits: Int(0),
+            total: Int(9),
+            range: 128,
+            value: 0,
+            ext: 0,
+            rest: Int(0),
+            is_broken: false,
+        };
+        it.rest = it.next_byte();
+        it.value = 127u32.wrapping_sub((it.rest >> 1).raw());
+        it.fill();
+        it
+    }
+
+    /// For a packet of `size` bytes.
+    pub fn writer(size: usize) -> Coder {
+        Coder {
+            is_encoder: true,
+            bytes: vec![0; size],
+            size,
+            front: 0,
+            back: 0,
+            window: 0,
+            window_bits: Int(0),
+            total: Int(33),
+            range: TOP,
+            value: 0,
+            ext: 0,
+            rest: Int(-1),
+            is_broken: false,
+        }
+    }
+
+    /// How many bits are used, rounded up.
+    pub(crate) fn tell(&self) -> Int {
+        self.total - Int::of(self.range).bits()
+    }
+
+    /// The same in eighths of a bit.
+    pub(crate) fn tell_eighths(&self) -> Int {
+        let mut l = Int::of(self.range).bits();
+        let mut r = self.range.wrapping_shr((l - 16).raw());
+        for _ in 0..3 {
+            r = r.wrapping_mul(r).wrapping_shr(15);
+            let bit = r.wrapping_shr(16);
+            l = (l << 1) | Int::of(bit);
+            r = r.wrapping_shr(bit);
+        }
+        (self.total << 3) - l
+    }
+
+    /// Counts bits as used, such as those that something else has.
+    pub(crate) fn skip(&mut self, bits: Int) {
+        self.total += bits;
+    }
+
+    fn next_byte(&mut self) -> Int {
+        if self.front >= self.size {
+            return Int(0);
+        }
+        let byte = self.bytes.get(self.front).copied().unwrap_or(0);
+        self.front = self.front.wrapping_add(1);
+        Int(byte as i32)
+    }
+
+    fn byte_from_end(&mut self) -> u32 {
+        if self.back >= self.size {
+            return 0;
+        }
+        self.back = self.back.wrapping_add(1);
+        self.bytes.get(self.size.wrapping_sub(self.back)).copied().unwrap_or(0) as u32
+    }
+
+    fn fill(&mut self) {
+        // A range of 0 can't happen, but it would never end.
+        self.range = self.range.max(1);
+        while self.range <= BOTTOM {
+            self.total += 8;
+            self.range = self.range.wrapping_shl(8);
+            let old = self.rest;
+            self.rest = self.next_byte();
+            let byte = ((old << 8) | self.rest) >> 1;
+            self.value = self.value.wrapping_shl(8).wrapping_add(255 & !byte.raw()) & 0x7fffffff;
+        }
+    }
+
+    fn take(&mut self, low: u32, high: u32, total: u32) {
+        let s = self.ext.wrapping_mul(total.wrapping_sub(high));
+        self.value = self.value.wrapping_sub(s);
+        self.range = if low > 0 { self.ext.wrapping_mul(high.wrapping_sub(low)) } else { self.range.wrapping_sub(s) };
+        self.fill();
+    }
+
+    /// Where the next number is in a range of `total`. `take` then says which one it was.
+    pub(crate) fn find(&mut self, total: Int) -> Int {
+        let total = total.raw().max(1);
+        self.ext = self.range.wrapping_div(total).max(1);
+        let s = self.value.wrapping_div(self.ext);
+        Int::of(total.wrapping_sub(s.wrapping_add(1).min(total)))
+    }
+
+    pub(crate) fn found(&mut self, low: Int, high: Int, total: Int) {
+        self.take(low.raw(), high.raw(), total.raw());
+    }
+
+    /// A yes or no. A yes has the probability of 1 in 2 to the power of `rare`.
+    pub(crate) fn flag(&mut self, yes: bool, rare: Int) -> bool {
+        let s = self.range.wrapping_shr(rare.raw());
+        if self.is_encoder {
+            let r = self.range.wrapping_sub(s);
+            if yes {
+                self.value = self.value.wrapping_add(r);
+            }
+            self.range = if yes { s } else { r };
+            self.empty();
+            return yes;
+        }
+        let yes = self.value < s;
+        if !yes {
+            self.value = self.value.wrapping_sub(s);
+        }
+        self.range = if yes { s } else { self.range.wrapping_sub(s) };
+        self.fill();
+        yes
+    }
+
+    /// A number whose probabilities are in a table, from `start` on. It has how much is left after each number, and `bits`
+    /// is for the whole.
+    pub(crate) fn symbol(&mut self, value: Int, table: Table<u8>, start: Int, bits: Int) -> Int {
+        let r = self.range.wrapping_shr(bits.raw());
+        if self.is_encoder {
+            let after = table.at(start + value).raw();
+            if value.0 > 0 {
+                let before = table.at(start + value - 1).raw();
+                self.value = self.value.wrapping_add(self.range.wrapping_sub(r.wrapping_mul(before)));
+                self.range = r.wrapping_mul(before.wrapping_sub(after));
+            } else {
+                self.range = self.range.wrapping_sub(r.wrapping_mul(after));
+            }
+            self.empty();
+            return value;
+        }
+        let mut found = Int(0);
+        let mut before = self.range;
+        loop {
+            let after = r.wrapping_mul(table.at(start + found).raw());
+            // Each table ends with 0.
+            if self.value >= after {
+                self.value = self.value.wrapping_sub(after);
+                self.range = before.wrapping_sub(after);
+                break;
+            }
+            before = after;
+            found += 1;
+        }
+        self.fill();
+        found
+    }
+
+    /// Bits at the end of the packet.
+    pub(crate) fn raw(&mut self, value: Int, count: Int) -> Int {
+        let mask = (Int(1) << count) - 1;
+        if self.is_encoder {
+            if (self.window_bits + count).0 > 32 {
+                while self.window_bits.0 >= 8 {
+                    self.write_back(self.window);
+                    self.window = self.window.wrapping_shr(8);
+                    self.window_bits -= 8;
+                }
+            }
+            self.window |= value.raw().wrapping_shl(self.window_bits.raw());
+            self.window_bits += count;
+            self.total += count;
+            return value;
+        }
+        if self.window_bits.0 < count.0 {
+            while self.window_bits.0 <= 24 {
+                let byte = self.byte_from_end();
+                self.window |= byte.wrapping_shl(self.window_bits.raw());
+                self.window_bits += 8;
+            }
+        }
+        let value = Int::of(self.window) & mask;
+        self.window = self.window.wrapping_shr(count.raw());
+        self.window_bits -= count;
+        self.total += count;
+        value
+    }
+
+    /// A number below `total`, where all are as likely.
+    pub(crate) fn uniform(&mut self, value: Int, total: Int) -> Int {
+        let last = total - 1;
+        let bits = last.bits() - 8;
+        if bits.0 <= 0 {
+            if self.is_encoder {
+                self.encode(value, value + 1, total);
+                return value;
+            }
+            let found = self.find(total);
+            self.found(found, found + 1, total);
+            return found;
+        }
+        let parts = Int::of(last.raw().wrapping_shr(bits.raw())) + 1;
+        let high = Int::of(value.raw().wrapping_shr(bits.raw()));
+        if self.is_encoder {
+            self.encode(high, high + 1, parts);
+            let _ = self.raw(value & ((Int(1) << bits) - 1), bits);
+            return value;
+        }
+        let high = self.find(parts);
+        self.found(high, high + 1, parts);
+        let found = (high << bits) | self.raw(Int(0), bits);
+        if found.raw() <= last.raw() {
+            return found;
+        }
+        self.is_broken = true;
+        last
+    }
+
+    /// A number where larger ones are less and less likely, on both sides of 0. The encoder gets back what it could write.
+    pub(crate) fn laplace(&mut self, value: Int, zero: Int, decay: Int) -> Int {
+        let after_zero = |share: Int| ((Int(32768 - 32) - share) * (Int(16384) - decay)) >> 15;
+        if self.is_encoder {
+            let (mut low, mut share, mut result) = (Int(0), zero, value);
+            if value.0 != 0 {
+                let s = if value.0 < 0 { Int(-1) } else { Int(0) };
+                let size = (value + s) ^ s;
+                low = share;
+                share = after_zero(share);
+                let mut i = Int(1);
+                while share.0 > 0 && i.0 < size.0 {
+                    share = share * 2;
+                    low += share + 2;
+                    share = (share * decay) >> 15;
+                    i += 1;
+                }
+                if share.0 == 0 {
+                    let most = (Int(32768) - low - s) >> 1;
+                    let more = (size - i).min(most - 1);
+                    low += more * 2 + 1 + s;
+                    share = Int(1).min(Int(32768) - low);
+                    result = (i + more + s) ^ s;
+                } else {
+                    share += 1;
+                    low += share & (s ^ -1);
+                }
+            }
+            self.encode_bits(low, low + share, Int(15));
+            return result;
+        }
+        self.ext = self.range.wrapping_shr(15).max(1);
+        let s = self.value.wrapping_div(self.ext);
+        let place = Int::of(32768u32.wrapping_sub(s.wrapping_add(1).min(32768)));
+        let (mut low, mut share, mut result) = (Int(0), zero, Int(0));
+        if place.0 >= share.0 {
+            result = Int(1);
+            low = share;
+            share = after_zero(share) + 1;
+            while share.0 > 1 && place.0 >= (low + share * 2).0 {
+                share = share * 2;
+                low += share;
+                share = (((share - 2) * decay) >> 15) + 1;
+                result += 1;
+            }
+            if share.0 <= 1 {
+                let more = (place - low) >> 1;
+                result += more;
+                low += more * 2;
+            }
+            if place.0 < (low + share).0 {
+                result = -result;
+            } else {
+                low += share;
+            }
+        }
+        self.found(low, (low + share).min(Int(32768)), Int(32768));
+        result
+    }
+
+    fn write_front(&mut self, value: u32) {
+        if self.front.wrapping_add(self.back) >= self.size {
+            self.is_broken = true;
+            return;
+        }
+        if let Some(byte) = self.bytes.get_mut(self.front) {
+            *byte = (value & 255) as u8;
+        }
+        self.front = self.front.wrapping_add(1);
+    }
+
+    fn write_back(&mut self, value: u32) {
+        if self.front.wrapping_add(self.back) >= self.size {
+            self.is_broken = true;
+            return;
+        }
+        self.back = self.back.wrapping_add(1);
+        if let Some(byte) = self.bytes.get_mut(self.size.wrapping_sub(self.back)) {
+            *byte = (value & 255) as u8;
+        }
+    }
+
+    fn carry(&mut self, value: u32) {
+        // Whether 255 stays 255 depends on what comes later.
+        if value == 255 {
+            self.ext = self.ext.wrapping_add(1);
+            return;
+        }
+        let carry = value.wrapping_shr(8);
+        if self.rest.0 >= 0 {
+            self.write_front(self.rest.raw().wrapping_add(carry));
+        }
+        while self.ext > 0 {
+            self.write_front(255u32.wrapping_add(carry));
+            self.ext = self.ext.wrapping_sub(1);
+        }
+        self.rest = Int::of(value & 255);
+    }
+
+    fn empty(&mut self) {
+        self.range = self.range.max(1);
+        while self.range <= BOTTOM {
+            self.carry(self.value.wrapping_shr(23));
+            self.value = self.value.wrapping_shl(8) & 0x7fffffff;
+            self.range = self.range.wrapping_shl(8);
+            self.total += 8;
+        }
+    }
+
+    fn encode_part(&mut self, part: u32, low: Int, high: Int, total: Int) {
+        if low.0 > 0 {
+            let before = part.wrapping_mul((total - low).raw());
+            self.value = self.value.wrapping_add(self.range.wrapping_sub(before));
+            self.range = part.wrapping_mul((high - low).raw());
+        } else {
+            self.range = self.range.wrapping_sub(part.wrapping_mul((total - high).raw()));
+        }
+        self.empty();
+    }
+
+    pub(crate) fn encode(&mut self, low: Int, high: Int, total: Int) {
+        let part = self.range.wrapping_div(total.raw().max(1));
+        self.encode_part(part, low, high, total);
+    }
+
+    fn encode_bits(&mut self, low: Int, high: Int, bits: Int) {
+        let part = self.range.wrapping_shr(bits.raw());
+        self.encode_part(part, low, high, Int(1) << bits);
+    }
+
+    /// Makes the packet smaller. What is at its end moves along.
+    pub(crate) fn shrink(&mut self, size: usize) {
+        let from = self.size.wrapping_sub(self.back);
+        let tail = self.bytes.get(from..self.size).unwrap_or(&[]).to_vec();
+        self.bytes.truncate(size.wrapping_sub(self.back));
+        self.bytes.extend_from_slice(tail.as_slice());
+        self.size = size;
+    }
+
+    /// Ends the packet, which is `None` if there was too much for it.
+    pub(crate) fn finish(mut self) -> Option<Vec<u8>> {
+        let mut left = Int(32) - Int::of(self.range).bits();
+        let mut mask = 0x7fffffffu32.wrapping_shr(left.raw());
+        let mut end = self.value.wrapping_add(mask) & !mask;
+        if (end | mask) >= self.value.wrapping_add(self.range) {
+            left += 1;
+            mask = mask.wrapping_shr(1);
+            end = self.value.wrapping_add(mask) & !mask;
+        }
+        while left.0 > 0 {
+            self.carry(end.wrapping_shr(23));
+            end = end.wrapping_shl(8) & 0x7fffffff;
+            left -= 8;
+        }
+        if self.rest.0 >= 0 || self.ext > 0 {
+            self.carry(0);
+        }
+        while self.window_bits.0 >= 8 {
+            self.write_back(self.window);
+            self.window = self.window.wrapping_shr(8);
+            self.window_bits -= 8;
+        }
+        if self.window_bits.0 > 0 && !self.is_broken {
+            if self.back >= self.size {
+                return None;
+            }
+            if self.front.wrapping_add(self.back) >= self.size && (-left).0 < self.window_bits.0 {
+                return None;
+            }
+            if let Some(byte) = self.bytes.get_mut(self.size.wrapping_sub(self.back).wrapping_sub(1)) {
+                *byte |= (self.window & 255) as u8;
+            }
+        }
+        if self.is_broken { None } else { Some(self.bytes) }
+    }
+}

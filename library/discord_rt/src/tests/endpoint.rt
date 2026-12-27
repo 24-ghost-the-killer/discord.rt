@@ -1,0 +1,420 @@
+//! What Discord and browsers send to the bot's own server, also when somebody else sends it.
+
+use super::mock::{Peer, start};
+use crate::{Client, Endpoint, Error, Event, LinkedAccount, Login, Page, PublicKey, Reply, Rest, Secret, Token, UserToken, Visit, escape_html};
+use crypto::sign_for_tests;
+use http::{Request, Response, read_response};
+use std::io::Write;
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const SECRET: [u8; 32] = [7; 32];
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for byte in bytes.iter() {
+        out.push_str(format!("{byte:02x}").as_str());
+    }
+    out
+}
+
+fn key() -> PublicKey {
+    PublicKey::new(hex(&sign_for_tests(&SECRET, b"").0).as_str()).unwrap()
+}
+
+fn sign(timestamp: &str, body: &str) -> String {
+    hex(sign_for_tests(&SECRET, format!("{timestamp}{body}").as_bytes()).1.as_slice())
+}
+
+fn now(later: i64) -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() as i64;
+    (now + later).to_string()
+}
+
+fn free_port() -> u16 {
+    TcpListener::bind(("127.0.0.1", 0u16)).unwrap().local_addr().unwrap().port()
+}
+
+fn send(port: u16, bytes: &[u8]) -> Response {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let _ = stream.write_all(bytes);
+    read_response(&mut stream).unwrap()
+}
+
+fn get(port: u16, path: &str, cookie: &str) -> Response {
+    let request = Request::new("GET", path, "bot").header("Cookie", cookie);
+    send(port, request.to_bytes().unwrap().as_slice())
+}
+
+fn post(port: u16, signature: &str, timestamp: &str, body: &str) -> Response {
+    let request = Request::new("POST", "/discord", "bot")
+        .header("X-Signature-Ed25519", signature)
+        .header("X-Signature-Timestamp", timestamp)
+        .body("application/json", body.as_bytes().to_vec());
+    send(port, request.to_bytes().unwrap().as_slice())
+}
+
+/// Just as Discord does it.
+fn deliver(port: u16, body: &str) -> Response {
+    let timestamp = now(0);
+    post(port, sign(timestamp.as_str(), body).as_str(), timestamp.as_str(), body)
+}
+
+fn nobody(_: usize, _: &mut Peer) {
+    panic!("a bot without the gateway connects to it");
+}
+
+fn discord(_: usize, line: &str) -> (u16, &'static str, &'static str) {
+    if line.starts_with("GET /api/v10/users/@me ") {
+        (200, "", "{\"id\":\"9\",\"username\":\"bot\"}")
+    } else if line.starts_with("POST /api/v10/oauth2/token ") {
+        (200, "", "{\"access_token\":\"one7\",\"token_type\":\"Bearer\",\"expires_in\":604800,\"refresh_token\":\"two8\",\"scope\":\"identify guilds\"}")
+    } else if line.contains("/role-connection ") {
+        (200, "", "{\"platform_name\":\"Chess\",\"platform_username\":null,\"metadata\":{\"wins\":\"12\"}}")
+    } else {
+        (204, "", "")
+    }
+}
+
+#[test]
+fn knows_discords_signature() {
+    let key = key();
+    let (timestamp, body) = ("1700000000", "{\"type\":1}");
+    let signature = sign(timestamp, body);
+    let signature = signature.as_str();
+    assert!(key.verify(signature, timestamp, body.as_bytes()));
+    assert!(key.verify(signature.to_uppercase().as_str(), timestamp, body.as_bytes()));
+    assert!(!key.verify(signature, "1700000001", body.as_bytes()) && !key.verify(signature, timestamp, b"{\"type\":2}"));
+    // The end of the time and the start of the body aren't told apart, but no body of Discord starts with a digit.
+    assert!(!key.verify(signature, "", body.as_bytes()) && !key.verify("", timestamp, body.as_bytes()));
+    assert!(!key.verify(&signature[1..], timestamp, body.as_bytes()));
+    assert!(!key.verify("zz".repeat(64).as_str(), timestamp, body.as_bytes()));
+    assert!(!key.verify("00".repeat(64).as_str(), timestamp, body.as_bytes()));
+    // A name with a letter outside of ASCII isn't cut in half.
+    assert!(!key.verify("\u{e9}".repeat(64).as_str(), timestamp, body.as_bytes()));
+    for text in ["", "00", "0100000000000000000000000000000000000000000000000000000000000000", "not a key"] {
+        assert!(PublicKey::new(text).is_err());
+    }
+}
+
+/// What a test saw, from the bot's threads.
+type Seen = Arc<Mutex<Vec<String>>>;
+
+fn wait_for(seen: &Seen, count: usize) -> Vec<String> {
+    for _ in 0..500 {
+        if seen.lock().len() >= count {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    seen.lock().clone()
+}
+
+#[test]
+fn takes_only_what_discord_signed() {
+    let mock = start(discord, nobody);
+    let (port, seen): (u16, Seen) = (free_port(), Arc::new(Mutex::new(Vec::new())));
+    let endpoint = Endpoint::new(format!("127.0.0.1:{port}").as_str())
+        .unwrap()
+        .signed_by(key())
+        .page("/hello", |context, visit| {
+            let me = context.cache.me().map(|it| it.username).unwrap_or(String::new());
+            Page::text(format!("{me} greets {}", visit.query("name").unwrap_or("you")).as_str())
+        })
+        .page("/broken", |_, _| Page::text("").header("X", "a\r\nSet-Cookie: b=c"));
+    let client = mock.client().endpoint(endpoint).without_gateway();
+    let (stopper, saw) = (client.stopper(), seen.clone());
+    let bot = thread::spawn(move || {
+        client.run(move |context, event| {
+            let text = match event {
+                Event::Ready(me) => format!("ready {}", me.id),
+                Event::Interaction(it) => {
+                    context.rest.answer(it, &Reply::text("Hello!")).unwrap();
+                    format!("interaction {}", it.name)
+                }
+                Event::AppAuthorized { user, scopes, .. } => format!("authorized {} {}", user.id, scopes.len()),
+                Event::AppDeauthorized { user } => format!("gone {}", user.id),
+                Event::Other { name, .. } => name.clone(),
+                _ => "?".to_string(),
+            };
+            saw.lock().push(text);
+        })
+    });
+    assert_eq!(wait_for(&seen, 1), ["ready 9".to_string()]);
+
+    // Discord tests a new address with these.
+    let pong = deliver(port, "{\"type\":1,\"id\":\"1\",\"application_id\":\"9\",\"token\":\"t\",\"version\":1}");
+    assert!(pong.status == 200 && pong.body.as_slice() == b"{\"type\":1}");
+    assert_eq!(pong.header("Content-Type"), Some("application/json"));
+    assert_eq!(deliver(port, "{\"version\":1,\"application_id\":\"9\",\"type\":0}").status, 204);
+
+    let body = "{\"type\":2,\"id\":\"1\",\"application_id\":\"9\",\"token\":\"abc\",\"user\":{\"id\":\"5\",\"username\":\"ann\"},\"data\":{\"id\":\"3\",\"name\":\"ping\",\"type\":1}}";
+    let timestamp = now(0);
+    let signature = sign(timestamp.as_str(), body);
+    let (signature, timestamp) = (signature.as_str(), timestamp.as_str());
+    // Forged, changed, or without a signature.
+    let other = hex(sign_for_tests(&[8; 32], format!("{timestamp}{body}").as_bytes()).1.as_slice());
+    assert_eq!(post(port, other.as_str(), timestamp, body).status, 401);
+    assert_eq!(post(port, signature, timestamp, body.replace("ping", "ban").as_str()).status, 401);
+    assert_eq!(post(port, signature, now(1).as_str(), body).status, 401);
+    assert_eq!(post(port, "", timestamp, body).status, 401);
+    let bare = Request::new("POST", "/", "bot").body("application/json", body.as_bytes().to_vec());
+    assert_eq!(send(port, bare.to_bytes().unwrap().as_slice()).status, 401);
+    let twice = Request::new("POST", "/", "bot")
+        .header("X-Signature-Ed25519", signature)
+        .header("X-Signature-Ed25519", other.as_str())
+        .header("X-Signature-Timestamp", timestamp)
+        .body("application/json", body.as_bytes().to_vec());
+    assert_eq!(send(port, twice.to_bytes().unwrap().as_slice()).status, 401);
+    // Signed by Discord, but long ago, or not yet.
+    for later in [-700, 700] {
+        let timestamp = now(later);
+        assert_eq!(post(port, sign(timestamp.as_str(), body).as_str(), timestamp.as_str(), body).status, 401);
+    }
+    assert_eq!(seen.lock().len(), 1);
+
+    // The real one, and copies of it, which nobody handles again.
+    for _ in 0..3 {
+        assert_eq!(post(port, signature, timestamp, body).status, 202);
+        assert_eq!(post(port, signature.to_uppercase().as_str(), timestamp, body).status, 202);
+    }
+    assert_eq!(wait_for(&seen, 2).last().unwrap().as_str(), "interaction ping");
+    assert_eq!(mock.calls_to("POST /api/v10/interactions/1/abc/callback ").len(), 1);
+
+    // Webhook events.
+    let event = |name: &str, data: &str| {
+        let body = format!("{{\"version\":1,\"application_id\":\"9\",\"type\":1,\"event\":{{\"type\":\"{name}\",\"timestamp\":\"x\",\"data\":{data}}}}}");
+        deliver(port, body.as_str()).status
+    };
+    assert_eq!(event("APPLICATION_AUTHORIZED", "{\"integration_type\":1,\"scopes\":[\"a\",\"b\"],\"user\":{\"id\":\"6\",\"username\":\"x\"}}"), 204);
+    assert_eq!(wait_for(&seen, 3).last().unwrap().as_str(), "authorized 6 2");
+    assert_eq!(event("APPLICATION_DEAUTHORIZED", "{\"user\":{\"id\":\"6\",\"username\":\"x\"}}"), 204);
+    assert_eq!(wait_for(&seen, 4).last().unwrap().as_str(), "gone 6");
+    assert_eq!(event("SOMETHING_NEW", "{}"), 204);
+    assert_eq!(wait_for(&seen, 5).last().unwrap().as_str(), "SOMETHING_NEW");
+    for body in ["", "[]", "nonsense", "{\"type\":1}", "{\"type\":7}", "{\"type\":1,\"event\":{}}"] {
+        assert_eq!(deliver(port, body).status, 400);
+    }
+
+    // Browsers, and others.
+    let page = get(port, "/hello?name=Ann%20%26+co", "");
+    assert!(page.status == 200 && page.body.as_slice() == b"bot greets Ann & co");
+    assert!(page.header("Cache-Control") == Some("no-store") && page.header("X-Frame-Options") == Some("DENY"));
+    assert_eq!(get(port, "/hello/", "").status, 404);
+    assert_eq!(send(port, b"DELETE /hello HTTP/1.1\r\n\r\n").status, 405);
+    assert_eq!(send(port, b"POST / HTTP/1.1\r\nContent-Length: 1048577\r\n\r\n").status, 413);
+    assert_eq!(send(port, b"GET / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n").status, 400);
+    // A header that could smuggle in another isn't sent at all.
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.write_all(b"GET /broken HTTP/1.1\r\n\r\n").unwrap();
+    assert!(read_response(&mut stream).is_err());
+    // Somebody who says nothing holds nobody up.
+    let silent = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    assert_eq!(get(port, "/hello", "").status, 200);
+    drop(silent);
+    assert_eq!(seen.lock().len(), 5);
+
+    stopper.stop();
+    assert!(bot.join().is_ok());
+    assert!(TcpStream::connect(("127.0.0.1", port)).is_err());
+}
+
+#[test]
+fn an_endpoint_works_beside_the_gateway() {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let mock = start(
+        |_, line| if line.contains("/gateway/bot") { (200, "", "{\"session_start_limit\":{\"remaining\":5}}") } else { (204, "", "") },
+        |_, peer| {
+            peer.hello(40000);
+            peer.expect(2);
+            peer.ready();
+            while CALLS.load(Ordering::Acquire) == 0 {
+                thread::sleep(Duration::from_millis(5));
+            }
+            peer.message(2, "stop");
+            peer.stay();
+        },
+    );
+    let port = free_port();
+    let endpoint = Endpoint::new(format!("127.0.0.1:{port}").as_str()).unwrap().signed_by(key());
+    let client = mock.client().endpoint(endpoint);
+    let bot = thread::spawn(move || {
+        client.run(|context, event| match event {
+            Event::AppDeauthorized { .. } => {
+                CALLS.fetch_add(1, Ordering::AcqRel);
+            }
+            Event::Message(_) => context.stopper.stop(),
+            _ => {}
+        })
+    });
+    let body = "{\"type\":1,\"event\":{\"type\":\"APPLICATION_DEAUTHORIZED\",\"data\":{\"user\":{\"id\":\"6\",\"username\":\"x\"}}}}";
+    while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(deliver(port, body).status, 204);
+    assert!(bot.join().is_ok());
+}
+
+#[test]
+fn says_what_an_endpoint_lacks() {
+    assert!(Endpoint::new("localhost").is_err() && Endpoint::new("8080").is_err());
+    let client = Client::new(Token::new("x").unwrap(), 0).without_gateway();
+    assert!(matches!(client.run(|_, _| {}), Err(Error::Invalid(_))));
+    let taken = TcpListener::bind(("127.0.0.1", 0u16)).unwrap();
+    let endpoint = Endpoint::new(taken.local_addr().unwrap().to_string().as_str()).unwrap();
+    let client = Client::new(Token::new("x").unwrap(), 0).endpoint(endpoint);
+    assert!(matches!(client.run(|_, _| {}), Err(Error::Connection(_))));
+}
+
+#[test]
+fn reads_visits() {
+    let visit = Visit::new("/a?b=1&c=%C3%A9+x&d&b2=%zz&e=1&e=2", "x=1; y=a%20b;z; w=1; w=2");
+    assert!(visit.path.as_str() == "/a" && visit.query("b") == Some("1") && visit.query("c") == Some("\u{e9} x"));
+    assert!(visit.query("d") == Some("") && visit.query("b2").is_none() && visit.query("e").is_none());
+    assert!(visit.cookie("x") == Some("1") && visit.cookie("y") == Some("a b"));
+    assert!(visit.cookie("z").is_none() && visit.cookie("w").is_none());
+    assert_eq!(escape_html("<a href='x'>\"&").as_str(), "&lt;a href=&#39;x&#39;&gt;&quot;&amp;");
+}
+
+fn header(page: &Page, name: &str) -> String {
+    page.headers.iter().find(|it| it.0.as_str() == name).unwrap().1.clone()
+}
+
+/// What Discord sends the browser back with, and the cookie that the browser kept.
+fn came_back(page: &Page) -> (String, String) {
+    let sent = Visit::new(header(page, "Location").strip_prefix("https://discord.com").unwrap(), "");
+    let cookie = header(page, "Set-Cookie");
+    (sent.query("state").unwrap().to_string(), cookie.split(';').next().unwrap().to_string())
+}
+
+#[test]
+fn signs_users_in() {
+    let mock = start(discord, nobody);
+    let rest = Rest::through(Token::new("mock-token").unwrap(), mock.tunnel).unwrap();
+    let login = Login::new(9, Secret::new("s3cret"), "https://bot.example/done", &["identify", "guilds"]).unwrap();
+    let page = login.start().unwrap();
+    let (address, cookie) = (header(&page, "Location"), header(&page, "Set-Cookie"));
+    let sent = Visit::new(address.strip_prefix("https://discord.com").unwrap(), "");
+    assert_eq!(sent.path.as_str(), "/oauth2/authorize");
+    for (name, value) in [
+        ("response_type", "code"),
+        ("client_id", "9"),
+        ("scope", "identify guilds"),
+        ("redirect_uri", "https://bot.example/done"),
+        ("code_challenge_method", "S256"),
+        ("prompt", "consent"),
+    ] {
+        assert_eq!(sent.query(name), Some(value));
+    }
+    assert!(!address.contains("s3cret"));
+    for part in ["__Host-discord-login=", "; Secure", "; HttpOnly", "; SameSite=Lax", "; Path=/", "; Max-Age=600"] {
+        assert!(cookie.contains(part));
+    }
+
+    let (state, cookie) = came_back(&page);
+    let (state, cookie) = (state.as_str(), cookie.as_str());
+    let visit = |query: String, cookie: &str| login.finish(&rest, &Visit::new(format!("/done?{query}").as_str(), cookie));
+    // Somebody sends their own answer to another browser, or invents one.
+    let (other_state, other_cookie) = came_back(&login.start().unwrap());
+    for (query, cookie) in [
+        (format!("code=c&state={other_state}"), cookie),
+        (format!("code=c&state={state}"), other_cookie.as_str()),
+        (format!("code=c&state={state}"), ""),
+        ("code=c".to_string(), cookie),
+        ("code=c&state=".to_string(), "__Host-discord-login=."),
+        ("code=c&state=".to_string(), "__Host-discord-login="),
+        (format!("code=c&state={state}&state={state}"), cookie),
+        (format!("code=c&state={state}&iss=https%3A%2F%2Fevil.example"), cookie),
+        (format!("error=access_denied&state={state}"), cookie),
+    ] {
+        assert!(matches!(visit(query, cookie), Err(Error::Login(_))));
+    }
+    assert!(mock.calls.lock().is_empty());
+
+    let token = visit(format!("code=c%2B1&state={state}&iss=https%3A%2F%2Fdiscord.com"), cookie).unwrap();
+    let call = mock.calls_to("POST /api/v10/oauth2/token ").first().unwrap().clone();
+    // The id and the secret, and not the bot's token.
+    assert!(call.head.contains("Authorization: Basic OTpzM2NyZXQ=\r\n") && !call.head.contains("mock-token"));
+    assert!(call.head.contains("Content-Type: application/x-www-form-urlencoded\r\n"));
+    let form = Visit::new(format!("/?{}", call.body.as_text().unwrap()).as_str(), "");
+    assert!(form.query("grant_type") == Some("authorization_code") && form.query("code") == Some("c+1"));
+    assert_eq!(form.query("redirect_uri"), Some("https://bot.example/done"));
+    // The half that only this browser had fits to the half that Discord got.
+    let verifier = form.query("code_verifier").unwrap();
+    assert!(verifier.len() == 64 && cookie.ends_with(verifier));
+    let hash = crypto::Hash::Sha256.digest(verifier.as_bytes());
+    let challenge = websocket::to_base64(hash.as_slice()).replace('+', "-").replace('/', "_").replace('=', "");
+    assert_eq!(sent.query("code_challenge"), Some(challenge.as_str()));
+
+    assert!(token.access.as_str() == "one7" && token.scopes.len() == 2 && !token.has_ended());
+    assert!(!format!("{token:?}").contains("one7") && !format!("{token:?}").contains("two8"));
+    let kept = UserToken::from_json(&json::parse(token.to_json().to_json().as_str()).unwrap()).unwrap();
+    assert!(kept.access.as_str() == "one7" && kept.ends_at == token.ends_at && kept.scopes == token.scopes);
+    assert!(UserToken { ends_at: token.ends_at - 604800, ..kept }.has_ended());
+
+    // In the user's name.
+    assert_eq!(rest.for_user(&token).me().unwrap().id, 9);
+    assert!(mock.calls_to("GET /api/v10/users/@me ").first().unwrap().head.contains("Authorization: Bearer one7\r\n"));
+    login.refresh(&rest, &token).unwrap();
+    let call = mock.calls_to("POST /api/v10/oauth2/token ").last().unwrap().clone();
+    assert_eq!(call.body.as_text(), Some("grant_type=refresh_token&refresh_token=two8"));
+    login.revoke(&rest, &token).unwrap();
+    assert_eq!(mock.calls_to("POST /api/v10/oauth2/token/revoke ").first().unwrap().body.as_text(), Some("token=one7"));
+}
+
+#[test]
+fn links_accounts() {
+    let mock = start(discord, nobody);
+    let rest = Rest::through(Token::new("mock-token").unwrap(), mock.tunnel).unwrap();
+    let scopes = ["identify", "role_connections.write"];
+    let login = Login::new(9, Secret::new("s"), "https://bot.example/done", &scopes).unwrap().asks_once();
+    let page = login.start().unwrap();
+    // Discord takes no PKCE with linked roles.
+    let address = header(&page, "Location");
+    assert!(!address.contains("code_challenge") && address.contains("&prompt=none"));
+    let (state, cookie) = came_back(&page);
+    let token = login.finish(&rest, &Visit::new(format!("/?code=c&state={state}").as_str(), cookie.as_str())).unwrap();
+    assert!(!mock.calls.lock().last().unwrap().body.as_text().unwrap().contains("code_verifier"));
+
+    let account = LinkedAccount::new("Chess", "ann").number("wins", 12).flag("verified", true).time("since", 1700000000);
+    rest.for_user(&token).set_linked_account(9, &account).unwrap();
+    let call = mock.calls_to("PUT /api/v10/users/@me/applications/9/role-connection ").first().unwrap().clone();
+    assert!(call.head.contains("Authorization: Bearer one7\r\n"));
+    assert_eq!(
+        call.body.to_json().as_str(),
+        "{\"metadata\":{\"wins\":\"12\",\"verified\":\"1\",\"since\":\"2023-11-14T22:13:20+00:00\"},\"platform_name\":\"Chess\",\"platform_username\":\"ann\"}"
+    );
+    let known = rest.for_user(&token).linked_account(9).unwrap();
+    assert!(known.username.is_none() && known.values == vec![("wins".to_string(), "12".to_string())]);
+    let long = LinkedAccount::new("x".repeat(51).as_str(), "ann");
+    assert!(matches!(rest.for_user(&token).set_linked_account(9, &long), Err(Error::Limit(_))));
+}
+
+#[test]
+fn a_refused_sign_in_leaves_the_bot_alone() {
+    let mock = start(
+        |_, line| {
+            if line.contains("/oauth2/token ") {
+                (401, "", "{\"error\":\"invalid_client\",\"error_description\":\"Bad secret\"}")
+            } else {
+                (200, "", "{\"id\":\"9\",\"username\":\"bot\"}")
+            }
+        },
+        nobody,
+    );
+    let rest = Rest::through(Token::new("mock-token").unwrap(), mock.tunnel).unwrap();
+    let login = Login::new(9, Secret::new("s"), "http://localhost:8080/done", &["identify"]).unwrap();
+    let (state, cookie) = came_back(&login.start().unwrap());
+    let visit = Visit::new(format!("/done?code=c&state={state}").as_str(), cookie.as_str());
+    match login.finish(&rest, &visit) {
+        Err(Error::Discord { status: 401, message, .. }) => assert_eq!(message.as_str(), "Bad secret"),
+        _ => panic!(),
+    }
+    assert!(rest.me().is_ok());
+    for (address, scopes) in [("http://bot.example/done", ["identify"]), ("https://bot.example", ["a b"]), ("https://b", [""])] {
+        assert!(Login::new(9, Secret::new("s"), address, &scopes).is_err());
+    }
+}

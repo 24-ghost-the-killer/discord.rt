@@ -1,6 +1,9 @@
 use crate::certificate::{Certificate, matches};
+use crate::handshake::{self, client_hello};
+use crate::record::{ALERT, CHANGE, DATA, HANDSHAKE as MESSAGE, Protection, Records, derive};
 use crate::stream::Secrets;
 use crate::{Error, Roots, Stream, verify};
+use crypto::{Hash, extract, public_key, shared_secret};
 use data::{CHAINS, CLIENT, HANDSHAKE, NOW, ROOTS, SERVER};
 use std::io::{self, ErrorKind, Read, Write};
 use std::sync::{Arc, Mutex};
@@ -191,4 +194,229 @@ fn needs_readable_roots() {
     assert!(Roots::from_pem("-----BEGIN CERTIFICATE-----\nAAAA").is_err());
     assert!(Roots::from_pem("-----BEGIN CERTIFICATE-----\n!\n-----END CERTIFICATE-----").is_err());
     assert!(Roots::from_pem("-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----").is_err());
+}
+
+/// Marsaglia's xorshift. It is only for tests, since anybody can guess it.
+#[derive(Drop)]
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        let mut it = self.0;
+        it = it ^ it << 13;
+        it = it ^ it >> 7;
+        it = it ^ it << 17;
+        self.0 = it;
+        it
+    }
+
+    fn below(&mut self, limit: usize) -> usize {
+        (self.next() % limit.max(1) as u64) as usize
+    }
+
+    fn byte(&mut self) -> u8 {
+        (self.next() & 0xff) as u8
+    }
+
+    fn choose(&mut self, from: &[u8]) -> u8 {
+        let at = self.below(from.len());
+        from.get(at).copied().unwrap_or(0)
+    }
+
+    /// Changes, drops or adds a few bytes.
+    fn breaks(&mut self, bytes: &mut Vec<u8>) {
+        for _ in 0..self.below(3).saturating_add(1) {
+            let at = self.below(bytes.len());
+            match self.below(4) {
+                0 => bytes.truncate(at),
+                1 => bytes.insert(at, self.byte()),
+                // The start is where the lengths and kinds are.
+                2 => {
+                    let (at, new) = (at.min(self.below(48)), self.choose(&[0, 1, 0x7f, 0xff]));
+                    if let Some(byte) = bytes.get_mut(at) {
+                        *byte = new;
+                    }
+                }
+                _ => {
+                    let new = self.byte();
+                    if let Some(byte) = bytes.get_mut(at) {
+                        *byte = new;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Keeps what is written, so that `Records` can play the server.
+#[derive(Drop)]
+struct Sink(Vec<u8>);
+
+impl Read for Sink {
+    fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+        Ok(0)
+    }
+}
+
+impl Write for Sink {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Everything that a server without the certificate's key can say, some of it broken. The encryption is right, so what
+/// is broken gets as far as it can.
+fn lie(random: &mut Random, breaks: Option<usize>) -> Vec<u8> {
+    let field = |bytes: usize, content: &[u8]| {
+        let length = ((content.len() & 0xffffff) as u32).to_be_bytes().to_vec();
+        let mut out = length.get(4usize.saturating_sub(bytes)..).unwrap().to_vec();
+        out.extend_from_slice(content);
+        out
+    };
+    let mut hello: Vec<u8> = vec![3, 3];
+    hello.extend_from_slice(&[7; 32]);
+    hello.extend_from_slice(field(1, &[3; 32]).as_slice());
+    hello.extend_from_slice(&[0x13, 3, 0]);
+    let mut extensions: Vec<u8> = vec![0, 43, 0, 2, 3, 4, 0, 51, 0, 36, 0, 0x1d, 0, 32];
+    extensions.extend_from_slice(&public_key(&[9; 32]));
+    hello.extend_from_slice(field(2, extensions.as_slice()).as_slice());
+
+    let mut list: Vec<u8> = Vec::new();
+    for certificate in CHAINS[0].2.iter() {
+        list.extend_from_slice(field(3, unhex(*certificate).as_slice()).as_slice());
+        list.extend_from_slice(&[0, 0]);
+    }
+    let mut certificates: Vec<u8> = vec![0];
+    certificates.extend_from_slice(field(3, list.as_slice()).as_slice());
+    let mut greeting = handshake::message(handshake::SERVER_HELLO, hello.as_slice());
+    let mut messages = vec![
+        handshake::message(handshake::EXTENSIONS, &[0, 4, 0, 0, 0, 0]),
+        handshake::message(handshake::CERTIFICATE, certificates.as_slice()),
+        handshake::message(handshake::VERIFY, &[4, 3, 0, 8, 0x30, 6, 2, 1, 1, 2, 1, 1]),
+        handshake::message(handshake::FINISHED, &[5; 32]),
+    ];
+    match breaks {
+        Some(0) => random.breaks(&mut greeting),
+        Some(number) => {
+            if let Some(message) = messages.get_mut(number.saturating_sub(1)) {
+                random.breaks(message);
+            }
+        }
+        None => {}
+    }
+
+    let mut server = Records::new(Sink(Vec::new()));
+    server.write(MESSAGE, greeting.as_slice()).unwrap();
+    server.write_change().unwrap();
+    let mut said = client_hello("discord.com", &[2; 32], &[3; 32], &public_key(&[1; 32]));
+    said.extend_from_slice(greeting.as_slice());
+    let nothing = Hash::Sha256.digest(&[]);
+    let early = extract(Hash::Sha256, &[], &[0; 32]);
+    let next = derive(early.as_slice(), "derived", nothing.as_slice(), 32);
+    let shared = shared_secret(&[9; 32], &public_key(&[1; 32])).unwrap();
+    let middle = extract(Hash::Sha256, next.as_slice(), &shared);
+    let digest = Hash::Sha256.digest(said.as_slice());
+    server.writing = Protection::new(derive(middle.as_slice(), "s hs traffic", digest.as_slice(), 32));
+    let mut rest: Vec<u8> = Vec::new();
+    for message in messages.iter() {
+        rest.extend_from_slice(message.as_slice());
+    }
+    // The messages may be cut into records anywhere.
+    let mut rest = rest.as_slice();
+    while !rest.is_empty() {
+        let (part, after) = rest.split_at(random.below(3000).saturating_add(1).min(rest.len()));
+        server.write(MESSAGE, part).unwrap();
+        rest = after;
+    }
+    server.inner.0.clone()
+}
+
+/// Whatever a server says, and however it cuts that, nobody without the key gets through, and nothing crashes.
+#[test]
+fn survives_a_lying_server() {
+    let roots = Roots::from_pem(ROOTS).unwrap();
+    let mut random = Random(6);
+    let mut reasons: Vec<&'static str> = Vec::new();
+    for round in 0..1200 {
+        let breaks = if round == 0 { None } else { Some(random.below(4)) };
+        let (got, error, sent) = play(&roots, lie(&mut random, breaks), 100000, false);
+        let reason = match error {
+            Some(Error::Protocol(why) | Error::Certificate(why)) => why,
+            Some(Error::Io(_)) => "it is cut",
+            _ => panic!("round {round}"),
+        };
+        if round == 0 {
+            assert_eq!(reason, "the server doesn't have its key");
+        }
+        if !reasons.contains(&reason) {
+            reasons.push(reason);
+        }
+        // The client only greeted, and said that it stops.
+        assert!(got.is_empty() && sent.len() < 250);
+    }
+    // So the changes did get past the first check.
+    assert!(reasons.len() >= 9);
+}
+
+/// The same for what comes after the handshake: only data that the server really sent gets out, and in its order.
+#[test]
+fn survives_a_broken_connection() {
+    let mut random = Random(7);
+    let (mut good, mut bad) = (0u32, 0u32);
+    for _ in 0..3000 {
+        let mut server = Records::new(Sink(Vec::new()));
+        server.writing = Protection::new(vec![8; 32]);
+        let mut data: Vec<u8> = Vec::new();
+        let is_honest = random.below(3) == 0;
+        for _ in 0..random.below(6) {
+            match random.below(if is_honest { 4 } else { 7 }) {
+                0 | 1 => {
+                    let part = format!("part {} ", random.next()).repeat(random.below(40).saturating_add(1));
+                    data.extend_from_slice(part.as_bytes());
+                    server.write(DATA, part.as_bytes()).unwrap();
+                }
+                2 => {
+                    let ticket = handshake::message(handshake::TICKET, vec![random.byte(); random.below(300)].as_slice());
+                    let (first, second) = ticket.split_at(random.below(ticket.len()).min(ticket.len()));
+                    server.write(MESSAGE, first).unwrap();
+                    server.write(MESSAGE, second).unwrap();
+                }
+                3 => {
+                    let asks_back = random.byte() & 1;
+                    server.write(MESSAGE, handshake::message(handshake::KEY_UPDATE, &[asks_back]).as_slice()).unwrap();
+                    server.writing = server.writing.as_ref().unwrap().next();
+                }
+                4 => server.write_change().unwrap(),
+                5 => {
+                    let mut message = handshake::message(handshake::KEY_UPDATE, &[0]);
+                    random.breaks(&mut message);
+                    server.write(MESSAGE, message.as_slice()).unwrap();
+                }
+                _ => server.write(random.choose(&[ALERT, CHANGE, 0, 99]), &[random.byte(), random.byte()]).unwrap(),
+            }
+        }
+        server.write(ALERT, &[1, 0]).unwrap();
+        let mut bytes = server.inner.0.clone();
+        if !is_honest && random.below(2) == 0 {
+            random.breaks(&mut bytes);
+        }
+        let sent = Arc::new(Mutex::new(Vec::new()));
+        let replay = Replay { server: bytes, at: 0, step: random.below(5000).saturating_add(1), has_gaps: false, is_gap: false, sent };
+        let mut stream = Stream::already_open(replay, vec![8; 32], vec![9; 32]);
+        let mut got: Vec<u8> = Vec::new();
+        let is_good = stream.read_to_end(&mut got).is_ok();
+        assert!(data.as_slice().starts_with(got.as_slice()));
+        if is_good {
+            good = good.saturating_add(1);
+        } else {
+            bad = bad.saturating_add(1);
+        }
+        assert!(!is_honest || (is_good && got == data));
+    }
+    assert!(good > 500 && bad > 500);
 }

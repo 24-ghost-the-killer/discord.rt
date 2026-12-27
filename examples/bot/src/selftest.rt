@@ -2,102 +2,22 @@
 
 use crate::blocks;
 use crate::picture::PICTURE;
+use crate::report::Report;
 use crate::state::State;
-use discord_rt::{Block, Command, Container, Embed, Emoji, Error, Interaction, NewMessage, Rest, Value};
-use std::time::{Duration, Instant};
+use discord_rt::{Block, Command, Container, Context, Embed, Emoji, Error, Interaction, NewMessage, Value};
 
-#[derive(Drop)]
-pub(crate) struct Report {
-    text: String,
-    count: u32,
-    failed: u32,
-}
-
-impl Report {
-    pub(crate) fn new() -> Report {
-        Report { text: String::new(), count: 0, failed: 0 }
-    }
-
-    fn note(&mut self, name: &str, problem: Option<String>) {
-        self.count = self.count.saturating_add(1);
-        match problem {
-            None => self.text.push_str(format!("\u{2705} {name}\n").as_str()),
-            Some(problem) => {
-                self.failed = self.failed.saturating_add(1);
-                println!("Self-test: {name} failed: {problem}");
-                let short = problem.chars().take(120).collect::<String>();
-                self.text.push_str(format!("\u{274c} {name}: {short}\n").as_str());
-            }
-        }
-    }
-
-    /// Notes whether it worked, and gives what came.
-    pub(crate) fn check<T: Drop>(&mut self, name: &str, result: Result<T, Error>) -> Option<T> {
-        match result {
-            Ok(it) => {
-                self.note(name, None);
-                Some(it)
-            }
-            Err(error) => {
-                self.note(name, Some(error.to_string()));
-                None
-            }
-        }
-    }
-
-    pub(crate) fn expect(&mut self, name: &str, is_right: bool) {
-        self.note(name, if is_right { None } else { Some("it isn't as expected".to_string()) });
-    }
-
-    /// Waits for these events, up to 5 seconds, and notes which of them came since the counts in `before`.
-    pub(crate) fn wait_for(&mut self, state: &State, events: &[&str], before: &[u64]) {
-        let mut wait = 0u32;
-        while wait < 25 && events.iter().zip(before.iter()).any(|(name, old)| state.times(*name) <= *old) {
-            std::thread::sleep(Duration::from_millis(200));
-            wait = wait.saturating_add(1);
-        }
-        for (name, old) in events.iter().zip(before.iter()) {
-            self.expect(format!("event {name}").as_str(), state.times(*name) > *old);
-        }
-    }
-
-    pub(crate) fn into_message(self, name: &str, start: Instant) -> NewMessage {
-        let passed = self.count.saturating_sub(self.failed);
-        println!("{name}: {passed} of {} passed.", self.count);
-        // An embed holds 4096 characters. What failed matters most.
-        let text = if self.text.chars().count() <= 4000 {
-            self.text.clone()
-        } else {
-            let mut failed = String::new();
-            for line in self.text.lines() {
-                if line.starts_with("\u{274c}") {
-                    failed.push_str(line);
-                    failed.push('\n');
-                }
-            }
-            format!("{}The list is too long to show what worked.", failed.chars().take(3900).collect::<String>())
-        };
-        let embed = Embed::new()
-            .author(name)
-            .title(format!("{passed} of {} passed", self.count).as_str())
-            .description(text.as_str())
-            .color(if self.failed == 0 { 0x57f287 } else { 0xed4245 })
-            .footer(format!("It took {} s. The other commands need you: see /help.", start.elapsed().as_secs()).as_str());
-        NewMessage::new().embed(embed)
-    }
-}
-
+const NAME: &str = "The self-test";
 const EVENTS: [&str; 7] = [
     "Message", "MessageEdited", "MessageDeleted", "MessagesDeleted", "ReactionAdded", "ReactionRemoved", "ReactionsCleared",
 ];
 
-pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewMessage {
+pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -> Report {
     let (Some(guild_id), Some(channel_id)) = (interaction.guild_id, interaction.channel_id) else {
-        return NewMessage::text("This only works in a server.");
+        return Report::only_in_servers(NAME);
     };
-    let start = Instant::now();
+    let rest = &context.rest;
     let before = EVENTS.map(|name| state.times(name));
-    let mut report = Report::new();
+    let mut report = Report::new(NAME);
 
     // Reading.
     let me = report.check("me", rest.me());
@@ -231,8 +151,14 @@ pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewM
     let gone = rest.message(channel_id, 1);
     report.expect("a missing message gives a 404", matches!(gone, Err(Error::Discord { status: 404, .. })));
 
-    let long = NewMessage::new().embed(Embed::new().title("x".repeat(300).as_str()));
-    let names_field = match rest.send_message(channel_id, &long) {
+    let long = "x".repeat(300);
+    let message = NewMessage::new().embed(Embed::new().title(long.as_str()));
+    let is_named = matches!(rest.send_message(channel_id, &message), Err(Error::Limit(why)) if why.contains("title"));
+    report.expect("a title that is too long is named", is_named);
+    // Discord names it too, if the library doesn't look first.
+    let embeds = Value::Array(vec![Value::object().with("title", Value::from_text(long.as_str()))]);
+    let path = format!("/channels/{channel_id}/messages");
+    let names_field = match rest.call("POST", path.as_str(), Some(Value::object().with("embeds", embeds))) {
         Err(Error::Discord { status: 400, message, .. }) => message.contains("title"),
         _ => false,
     };
@@ -240,5 +166,5 @@ pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewM
 
     // Everything above also has to come in over the gateway.
     report.wait_for(state, &EVENTS, &before);
-    report.into_message("The self-test", start)
+    report.end()
 }

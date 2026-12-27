@@ -1,0 +1,29 @@
+use checksum::adler32;
+use inflate::inflate;
+
+/// Unpacks data in the zlib format (RFC 1950). It gives none if the data is broken, or longer than any message may be.
+pub(crate) fn unpack(stream: &[u8]) -> Option<Vec<u8>> {
+    let (method, check) = (*stream.first()?, *stream.get(1)?);
+    // Deflate, with a window of at most 32 KiB, and without words that both sides know beforehand.
+    let is_header = method & 15 == 8 && method >> 4 <= 7 && check & 32 == 0;
+    if !is_header || (method as u32 * 256 + check as u32) % 31 != 0 {
+        return None;
+    }
+    let body = stream.get(2..)?;
+    // The stream doesn't say how long the data is. A small one can stand for a huge one, so there is a limit.
+    let mut room = stream.len().saturating_mul(8).clamp(4096, websocket::MAX_MESSAGE);
+    loop {
+        let mut out = vec![0u8; room];
+        match inflate(body, out.as_mut_slice()) {
+            Ok((length, used)) => {
+                out.truncate(length);
+                let end: [u8; 4] = body.get(used..)?.try_into().ok()?;
+                return if adler32(out.as_slice()) == u32::from_be_bytes(end) { Some(out) } else { None };
+            }
+            Err(common::Error::TooSmall) if room < websocket::MAX_MESSAGE => {
+                room = room.saturating_mul(4).min(websocket::MAX_MESSAGE);
+            }
+            Err(_) => return None,
+        }
+    }
+}

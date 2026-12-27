@@ -75,47 +75,84 @@ pub(crate) fn pressed(what: &str) -> Reply {
     Reply::Message(NewMessage::new().block(Block::text(text)).hidden())
 }
 
-/// A form with every kind of field.
-pub(crate) fn survey() -> Modal {
-    let sizes = vec![Choice::new("small", "Small"), Choice::new("large", "Large").description("For everybody").chosen()];
-    let extras = vec![Choice::new("salt", "Salt"), Choice::new("sugar", "Sugar").chosen(), Choice::new("milk", "Milk")];
+/// Forms with every kind of field. One form holds up to 5 parts, so there are three of them.
+pub(crate) fn survey(number: &str) -> Modal {
     let days = Select::texts("day").option("sat", "Saturday").option("sun", "Sunday");
-    Modal::new("survey", "Every kind of field")
-        .text("Only the name and what is chosen already are needed. **The bot shows your answers to you alone.**")
-        .input(TextInput::line("name", "Name").description("Any will do").placeholder("Ann").length(1, 50))
-        .field(Field::choose_one("size", "Size", sizes))
-        .field(Field::choose_many("extras", "Extras", extras).optional().between(0, 3))
-        .field(Field::checkbox("news", "Send me news", true).description("It doesn't send any"))
-        .field(Field::select("Day", days).optional())
-        .field(Field::select("Friends", Select::users("users").between(0, 3)).optional())
-        .field(Field::select("Roles", Select::roles("roles")).optional())
-        .field(Field::select("Anyone", Select::mentionables("anyone")).optional())
-        .field(Field::select("Channel", Select::channels("channel").channel_kinds(&[ChannelKind::GuildText])).optional())
-        .field(Field::color("color", "Color", Some(0x5865f2)).optional())
-        .field(Field::files_of("files", "Pictures", &["image"]).optional().between(0, 2))
-}
-
-/// Shows what came back from that form.
-pub(crate) fn survey_result(interaction: &Interaction) -> NewMessage {
-    let mut text = format!("## Hello {}!", interaction.input("name").unwrap_or("you"));
-    text.push_str(format!("\n`size`: {}", interaction.input("size").unwrap_or("none")).as_str());
-    let has_news = interaction.field("news").as_bool() == Some(true);
-    text.push_str(if has_news { "\n`news`: yes" } else { "\n`news`: no" });
-    for (name, before, after) in
-        [("extras", "", ""), ("day", "", ""), ("users", "<@", ">"), ("roles", "<@&", ">"), ("channel", "<#", ">"), ("anyone", "", "")]
-    {
-        text.push_str(format!("\n`{name}`:").as_str());
-        for value in interaction.field(name).items().iter() {
-            text.push_str(format!(" {before}{}{after}", value.as_text().unwrap_or("?")).as_str());
+    match number {
+        "2" => Modal::new("survey 2", "Every kind of field, 2 of 3")
+            .field(Field::select("Day", days).optional())
+            .field(Field::select("Friends", Select::users("users").between(0, 3)).optional())
+            .field(Field::select("Roles", Select::roles("roles")).optional())
+            .field(Field::select("Anyone", Select::mentionables("anyone")).optional())
+            .field(Field::select("Channel", Select::channels("channel").channel_kinds(&[ChannelKind::GuildText])).optional()),
+        "3" => Modal::new("survey 3", "Every kind of field, 3 of 3")
+            .field(Field::color("color", "Color", Some(0x5865f2)).optional())
+            .field(Field::files_of("files", "Pictures", &["image"]).optional().between(0, 2)),
+        _ => {
+            let sizes =
+                vec![Choice::new("small", "Small"), Choice::new("large", "Large").description("For everybody").chosen()];
+            let extras =
+                vec![Choice::new("salt", "Salt"), Choice::new("sugar", "Sugar").chosen(), Choice::new("milk", "Milk")];
+            Modal::new("survey 1", "Every kind of field, 1 of 3")
+                .text("Only the name and what is chosen already are needed. **The bot shows your answers to you alone.**")
+                .input(TextInput::line("name", "Name").description("Any will do").placeholder("Ann").length(1, 50))
+                .field(Field::choose_one("size", "Size", sizes))
+                .field(Field::choose_many("extras", "Extras", extras).optional().between(0, 3))
+                .field(Field::checkbox("news", "Send me news", true).description("It doesn't send any"))
         }
     }
-    for file in interaction.files("files").iter() {
-        text.push_str(format!("\n`files`: {}, {} bytes", file.filename, file.size).as_str());
+}
+
+/// Shows what came back from one of those forms, with a button for the next.
+pub(crate) fn survey_result(interaction: &Interaction, number: &str) -> NewMessage {
+    let mut text = String::new();
+    let mut card = Container::new();
+    let mut next = None;
+    match number {
+        "2" => {
+            text.push_str("## Form 2 of 3");
+            for (name, before, after) in
+                [("day", "", ""), ("users", "<@", ">"), ("roles", "<@&", ">"), ("anyone", "", ""), ("channel", "<#", ">")]
+            {
+                text.push_str(chosen(interaction, name, before, after).as_str());
+            }
+            next = Some("survey 3");
+        }
+        "3" => {
+            text.push_str("## Form 3 of 3");
+            for file in interaction.files("files").iter() {
+                text.push_str(format!("\n`files`: {}, {} bytes", file.filename, file.size).as_str());
+            }
+            match interaction.field("color").as_u64() {
+                Some(color) => {
+                    text.push_str("\n`color`: see the edge of this box");
+                    card = card.color((color & 0xffffff) as u32);
+                }
+                None => text.push_str("\n`color`: none"),
+            }
+        }
+        _ => {
+            text.push_str(format!("## Hello {}!", interaction.input("name").unwrap_or("you")).as_str());
+            text.push_str(format!("\n`size`: {}", interaction.input("size").unwrap_or("none")).as_str());
+            let has_news = interaction.field("news").as_bool() == Some(true);
+            text.push_str(if has_news { "\n`news`: yes" } else { "\n`news`: no" });
+            text.push_str(chosen(interaction, "extras", "", "").as_str());
+            next = Some("survey 2");
+        }
     }
-    let card = Container::new().block(Block::text(text.as_str()));
-    let card = match interaction.field("color").as_u64() {
-        Some(color) => card.color((color & 0xffffff) as u32),
-        None => card,
-    };
+    card = card.block(Block::text(text.as_str()));
+    // Discord doesn't open a form as the answer to a form, but it does for a button.
+    if let Some(id) = next {
+        let button = Button::new(ButtonStyle::Primary, id, "Next form");
+        card = card.block(Block::section(Section::with_button("There is more to try.", button)));
+    }
     NewMessage::new().container(card).hidden()
+}
+
+fn chosen(interaction: &Interaction, name: &str, before: &str, after: &str) -> String {
+    let mut text = format!("\n`{name}`:");
+    for value in interaction.field(name).items().iter() {
+        text.push_str(format!(" {before}{}{after}", value.as_text().unwrap_or("?")).as_str());
+    }
+    text
 }

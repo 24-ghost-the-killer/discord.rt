@@ -1,0 +1,94 @@
+//! From the 8000, 12000 or 16000 samples a second of speech to 48000.
+
+use crate::filter::{near, times_low};
+use crate::int::{Cells, Int};
+use crate::speech_tables::BETWEEN;
+
+#[derive(Clone, Drop)]
+pub(crate) struct Resampler {
+    /// Thousands of samples a second.
+    rate: Int,
+    delay: Int,
+    /// How far it goes for each new sample, where 65536 is half of an old one.
+    step: Int,
+    doubling: Cells,
+    last: Cells,
+    waiting: Cells,
+}
+
+impl Resampler {
+    pub(crate) fn new(rate: Int) -> Resampler {
+        let (delay, step) = match rate.0 {
+            8 => (0, 21846),
+            12 => (4, 32768),
+            _ => (7, 43691),
+        };
+        let (doubling, last, waiting) = (Cells::new(6), Cells::new(8), Cells::new(16));
+        Resampler { rate, delay: Int(delay), step: Int(step), doubling, last, waiting }
+    }
+
+    /// `count` samples from `at` on.
+    pub(crate) fn run(&mut self, x: &Cells, at: Int, count: Int) -> Cells {
+        let mut out = Cells::new((count * 48 / self.rate).index());
+        let first = self.rate - self.delay;
+        let mut start = self.waiting.clone();
+        start.copy(self.delay, x, at, first);
+        self.part(&start, Int(0), self.rate, &mut out, Int(0));
+        let (mut done, mut to) = (first, Int(48));
+        let mut left = count - self.rate;
+        while left.0 > 0 {
+            let part = left.min(self.rate * 10);
+            self.part(x, at + done, part, &mut out, to);
+            done += part;
+            to += part * 48 / self.rate;
+            left = left - part;
+        }
+        self.waiting.copy(Int(0), x, at + count - self.delay, self.delay);
+        out
+    }
+
+    fn part(&mut self, x: &Cells, at: Int, count: Int, out: &mut Cells, to: Int) {
+        let mut double = Cells::new((count * 2 + 8).index());
+        double.copy(Int(0), &self.last, Int(0), Int(8));
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            let now = x[at + i] << 10;
+            double[i * 2 + 8] = self.double(now, Int(0), 1746, 14986, 39083 - 65536);
+            double[i * 2 + 9] = self.double(now, Int(3), 6854, 25769, 55542 - 65536);
+            i += 1;
+        }
+        let (mut place, mut to) = (Int(0), to);
+        while place.0 < (count << 17).0 {
+            let part = times_low(place & 0xffff, Int(12));
+            let from = place >> 16;
+            let mut sum = Int(0);
+            let mut j = Int(0);
+            while j.0 < 4 {
+                sum += double[from + j] * BETWEEN.at(part * 4 + j);
+                sum += double[from + 7 - j] * BETWEEN.at((Int(11) - part) * 4 + j);
+                j += 1;
+            }
+            out[to] = near(sum, 15).short();
+            to += 1;
+            place += self.step;
+        }
+        self.last.copy(Int(0), &double, count * 2, Int(8));
+    }
+
+    /// One of the two samples for each old one.
+    #[inline(always)]
+    fn double(&mut self, now: Int, at: Int, a: i32, b: i32, c: i32) -> Int {
+        let s = &mut self.doubling;
+        let x = times_low(now - s[at], Int(a));
+        let one = s[at] + x;
+        s[at] = now + x;
+        let x = times_low(one - s[at + 1], Int(b));
+        let two = s[at + 1] + x;
+        s[at + 1] = one + x;
+        let y = two - s[at + 2];
+        let x = y + times_low(y, Int(c));
+        let three = s[at + 2] + x;
+        s[at + 2] = two + x;
+        near(three, 10).short()
+    }
+}

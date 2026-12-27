@@ -1,0 +1,360 @@
+use crate::group::Group;
+use crate::leaf::{Application, KeyPackage, Leaf, Member};
+use crate::message::{Content, Message};
+use crate::schedule::{Ratchet, Secrets, joiner};
+use crate::suite::{SUITE, Sealed, array, check, derive, expand_label, hash, mac, open_with, reference, seal_to, sign};
+use crate::tree::{Node, Tree, left, level, parent, sibling};
+use crate::wire::{Invalid, Reader};
+use crypto::P256Key;
+use json::Value;
+
+fn unhex(text: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for pair in text.as_bytes().chunks(2) {
+        out.push(u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap());
+    }
+    out
+}
+
+fn bytes(value: &Value, name: &str) -> Vec<u8> {
+    unhex(value.get(name).as_text().unwrap())
+}
+
+fn number(value: &Value, name: &str) -> u64 {
+    value.get(name).as_u64().unwrap()
+}
+
+fn key(value: &Value, name: &str) -> P256Key {
+    P256Key::new(&array(bytes(value, name).as_slice())).unwrap()
+}
+
+/// The cases of a file for our cipher suite.
+fn cases(file: &str) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for case in json::parse(file).unwrap().items().iter() {
+        if case.get("cipher_suite").as_u64() == Some(SUITE as u64) {
+            out.push(case.clone());
+        }
+    }
+    assert!(!out.is_empty());
+    out
+}
+
+fn right<T: Drop>(result: Result<T, Invalid>) -> T {
+    match result {
+        Ok(it) => it,
+        Err(Invalid(why)) => {
+            println!("it was refused: {why}");
+            panic!("refused")
+        }
+    }
+}
+
+#[test]
+fn crypto_basics() {
+    for case in cases(cases::CRYPTO_BASICS).iter() {
+        let it = case.get("ref_hash");
+        assert_eq!(reference(it.get("label").as_text().unwrap(), bytes(it, "value").as_slice()), bytes(it, "out"));
+        let it = case.get("expand_with_label");
+        let label = it.get("label").as_text().unwrap();
+        let out = expand_label(bytes(it, "secret").as_slice(), label, bytes(it, "context").as_slice(), number(it, "length") as u16);
+        assert_eq!(out, bytes(it, "out"));
+        let it = case.get("derive_secret");
+        assert_eq!(derive(bytes(it, "secret").as_slice(), it.get("label").as_text().unwrap()), bytes(it, "out"));
+        let it = case.get("derive_tree_secret");
+        let generation = (number(it, "generation") as u32).to_be_bytes();
+        let label = it.get("label").as_text().unwrap();
+        assert_eq!(expand_label(bytes(it, "secret").as_slice(), label, &generation, number(it, "length") as u16), bytes(it, "out"));
+
+        let it = case.get("sign_with_label");
+        let (label, content, public) = (it.get("label").as_text().unwrap(), bytes(it, "content"), bytes(it, "pub"));
+        assert_eq!(key(it, "priv").public().to_vec(), public);
+        right(check(public.as_slice(), label, content.as_slice(), bytes(it, "signature").as_slice()));
+        let ours = sign(&key(it, "priv"), label, content.as_slice());
+        right(check(public.as_slice(), label, content.as_slice(), ours.as_slice()));
+        assert!(check(public.as_slice(), "Another", content.as_slice(), ours.as_slice()).is_err());
+
+        let it = case.get("encrypt_with_label");
+        let (label, context, plain) = (it.get("label").as_text().unwrap(), bytes(it, "context"), bytes(it, "plaintext"));
+        let sealed = Sealed { key: bytes(it, "kem_output"), text: bytes(it, "ciphertext") };
+        assert_eq!(right(open_with(&key(it, "priv"), label, context.as_slice(), &sealed)), plain);
+        let ours = right(seal_to(bytes(it, "pub").as_slice(), label, context.as_slice(), plain.as_slice()));
+        assert_eq!(right(open_with(&key(it, "priv"), label, context.as_slice(), &ours)), plain);
+    }
+}
+
+#[test]
+fn tree_math() {
+    for case in json::parse(cases::TREE_MATH).unwrap().items().iter() {
+        let leaves = number(case, "n_leaves") as u32;
+        let (root, nodes) = (number(case, "root") as u32, number(case, "n_nodes") as u32);
+        assert_eq!(root, leaves - 1);
+        let same = |name: &str, node: u32, ours: Option<u32>| {
+            assert_eq!(case.get(name).items().get(node as usize).unwrap().as_u64(), ours.map(|it| it as u64));
+        };
+        for node in 0..nodes {
+            let is_inner = level(node) > 0;
+            same("left", node, if is_inner { Some(left(node)) } else { None });
+            same("right", node, if is_inner { Some(right_of(node)) } else { None });
+            same("parent", node, if node == root { None } else { Some(parent(node)) });
+            same("sibling", node, if node == root { None } else { Some(sibling(node)) });
+        }
+    }
+}
+
+fn right_of(node: u32) -> u32 {
+    crate::tree::right(node)
+}
+
+#[test]
+fn key_schedule() {
+    for case in cases(cases::KEY_SCHEDULE).iter() {
+        let mut init = bytes(case, "initial_init_secret");
+        for epoch in case.get("epochs").items().iter() {
+            let context = bytes(epoch, "group_context");
+            let joiner = joiner(init.as_slice(), bytes(epoch, "commit_secret").as_slice(), context.as_slice());
+            assert_eq!(joiner, bytes(epoch, "joiner_secret"));
+            let secrets = Secrets::new(joiner.as_slice(), bytes(epoch, "psk_secret").as_slice(), context.as_slice());
+            assert_eq!(secrets.exporter, bytes(epoch, "exporter_secret"));
+            assert_eq!(secrets.confirmation, bytes(epoch, "confirmation_key"));
+            assert_eq!(secrets.membership, bytes(epoch, "membership_key"));
+            assert_eq!(secrets.authenticator, bytes(epoch, "epoch_authenticator"));
+            assert_eq!(secrets.init, bytes(epoch, "init_secret"));
+            let it = epoch.get("exporter");
+            let label = it.get("label").as_text().unwrap();
+            let out = secrets.export(label, bytes(it, "context").as_slice(), number(it, "length") as u16);
+            assert_eq!(out, bytes(it, "secret"));
+            init = secrets.init.clone();
+        }
+    }
+}
+
+/// DAVE's keys for sound follow each other as those of MLS do, but start at a secret that DAVE exports.
+#[test]
+fn ratchets() {
+    for case in cases(cases::SECRET_TREE).iter() {
+        let leaves = case.get("leaves").items();
+        // The secret of the only leaf is the tree's own.
+        if leaves.len() != 1 {
+            continue;
+        }
+        let secret = expand_label(bytes(case, "encryption_secret").as_slice(), "application", &[], 32);
+        let (mut ratchet, mut seen) = (Ratchet::new(secret.as_slice()), 0u32);
+        for step in leaves.first().unwrap().items().iter() {
+            while (ratchet.generation() as u64) < number(step, "generation") {
+                let _ = ratchet.next();
+            }
+            assert_eq!(ratchet.next().to_vec(), bytes(step, "application_key"));
+            seen += 1;
+        }
+        assert!(seen > 1);
+    }
+}
+
+#[test]
+fn transcript_hashes() {
+    for case in cases(cases::TRANSCRIPT_HASHES).iter() {
+        // This has only the kind of message in front, and no version.
+        let mut whole: Vec<u8> = vec![0, 1];
+        whole.append(&mut bytes(case, "authenticated_content"));
+        // It has no proof of membership either, so it gets an empty one.
+        whole.push(0);
+        let mut reader = Reader::new(whole.as_slice());
+        let message = right(Message::read(&mut reader));
+        let mut all = bytes(case, "interim_transcript_hash_before");
+        all.extend_from_slice(message.transcript().as_slice());
+        let confirmed = hash(all.as_slice());
+        assert_eq!(confirmed, bytes(case, "confirmed_transcript_hash_after"));
+        assert_eq!(mac(bytes(case, "confirmation_key").as_slice(), confirmed.as_slice()), message.confirmation);
+        let mut all = confirmed;
+        crate::wire::put_list(&mut all, message.confirmation.as_slice());
+        assert_eq!(hash(all.as_slice()), bytes(case, "interim_transcript_hash_after"));
+    }
+}
+
+#[test]
+fn message_protection() {
+    for case in cases(cases::MESSAGE_PROTECTION).iter() {
+        let mut context = vec![0, 1, 0, 2];
+        crate::wire::put_list(&mut context, bytes(case, "group_id").as_slice());
+        context.extend_from_slice(&number(case, "epoch").to_be_bytes());
+        for name in ["tree_hash", "confirmed_transcript_hash"] {
+            crate::wire::put_list(&mut context, bytes(case, name).as_slice());
+        }
+        context.push(0);
+        let (signer, membership) = (bytes(case, "signature_pub"), bytes(case, "membership_key"));
+        for name in ["proposal", "commit"] {
+            let sent = bytes(case, format!("{name}_pub").as_str());
+            let mut reader = Reader::new(sent.as_slice());
+            let message = right(Message::read(&mut reader));
+            assert!(reader.is_empty());
+            right(message.check(signer.as_slice(), context.as_slice(), membership.as_slice()));
+            assert!(message.check(signer.as_slice(), context.as_slice(), &[1; 32]).is_err());
+            assert!(message.check(signer.as_slice(), &[0; 32], membership.as_slice()).is_err());
+            if let Content::Proposal(proposal) = &message.content {
+                assert_eq!(proposal.write(), bytes(case, name));
+            }
+        }
+    }
+}
+
+fn read_tree(bytes: &Vec<u8>) -> Tree {
+    let mut reader = Reader::new(bytes.as_slice());
+    let tree = right(Tree::read(&mut reader));
+    assert!(reader.is_empty());
+    let mut again: Vec<u8> = Vec::new();
+    tree.write(&mut again);
+    assert_eq!(again, *bytes);
+    tree
+}
+
+/// These are for another cipher suite, but the tree itself is the same for all with SHA-256.
+#[test]
+fn tree_operations() {
+    let mut count = 0u32;
+    for case in json::parse(cases::TREE_OPERATIONS).unwrap().items().iter() {
+        let mut tree = read_tree(&bytes(case, "tree_before"));
+        assert_eq!(tree.hash(), bytes(case, "tree_hash_before"));
+        let proposal = bytes(case, "proposal");
+        let mut reader = Reader::new(proposal.as_slice());
+        match right(reader.u16()) {
+            // A key package of that suite, of which only the leaf counts here: it comes after the two numbers and a key.
+            1 => {
+                let _ = (right(reader.u32()), right(reader.list()));
+                let _ = right(tree.add(right(Leaf::read(&mut reader))));
+            }
+            2 => right(tree.update(number(case, "proposal_sender") as u32, right(Leaf::read(&mut reader)))),
+            3 => right(tree.remove(right(reader.u32()))),
+            _ => panic!("another proposal"),
+        }
+        let mut after: Vec<u8> = Vec::new();
+        tree.write(&mut after);
+        assert_eq!(after, bytes(case, "tree_after"));
+        assert_eq!(tree.hash(), bytes(case, "tree_hash_after"));
+        count += 1;
+    }
+    assert_eq!(count, 5);
+}
+
+#[test]
+fn tree_validation() {
+    let all = cases(cases::TREE_VALIDATION);
+    assert_eq!(all.len(), 14);
+    for case in all.iter() {
+        let tree = read_tree(&bytes(case, "tree"));
+        for (node, wanted) in case.get("tree_hashes").items().iter().enumerate() {
+            assert_eq!(tree.hash_of(node as u32, &[]), unhex(wanted.as_text().unwrap()));
+        }
+        for (node, wanted) in case.get("resolutions").items().iter().enumerate() {
+            let mut nodes: Vec<u32> = Vec::new();
+            for it in wanted.items().iter() {
+                nodes.push(it.as_u64().unwrap() as u32);
+            }
+            assert_eq!(tree.resolve(node as u32), nodes);
+        }
+        right(tree.check(bytes(case, "group_id").as_slice()));
+        assert!(tree.check(b"another group").is_err() || tree.members().iter().all(|it| it.1.source == crate::leaf::Source::KeyPackage));
+    }
+}
+
+/// Changes one key or one hash somewhere in a tree, which a new member has to notice.
+#[test]
+fn notices_changed_trees() {
+    let (mut tried, mut refused) = (0u32, 0u32);
+    for case in cases(cases::TREE_VALIDATION).iter() {
+        let tree = read_tree(&bytes(case, "tree"));
+        for node in 0..tree.leaves() * 2 - 1 {
+            let Node::Parent(parent) = tree.node(node) else { continue };
+            for part in 0..3 {
+                let mut parent = parent.clone();
+                match part {
+                    0 => parent.key = P256Key::new(&[7; 32]).unwrap().public().to_vec(),
+                    1 => parent.hash.push(1),
+                    _ if parent.unmerged.is_empty() => continue,
+                    _ => parent.unmerged.clear(),
+                }
+                let mut changed = tree.clone();
+                changed.set(node, Node::Parent(parent));
+                tried += 1;
+                if changed.check(bytes(case, "group_id").as_slice()).is_err() {
+                    refused += 1;
+                }
+            }
+        }
+    }
+    println!("{refused} of {tried} changed trees were refused");
+    assert!(tried > 20 && refused == tried);
+}
+
+/// The official cases for a member that only follows. Those with proposals that DAVE doesn't have are refused, and counted.
+fn passive(file: &str) -> (u32, u32, u32) {
+    let (mut joined, mut followed, mut foreign) = (0u32, 0u32, 0u32);
+    for case in cases(file).iter() {
+        let sent = bytes(case, "key_package");
+        let mut reader = Reader::new(sent.get(4..).unwrap());
+        let package = right(KeyPackage::read(&mut reader));
+        right(package.check());
+        let signer = key(case, "signature_priv");
+        let member = Member::with_key(package.leaf.identity.as_slice(), signer);
+        let application = Application { member, package, first_key: key(case, "init_priv"), key: key(case, "encryption_priv") };
+        assert_eq!(application.message(), sent);
+
+        let tree = case.get("ratchet_tree").as_text().map(unhex);
+        let welcome = bytes(case, "welcome");
+        let (welcome, tree) = (welcome.get(4..).unwrap(), tree.as_ref().map(|it| it.as_slice()));
+        let mut shared: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+        for it in case.get("external_psks").items().iter() {
+            shared.push((bytes(it, "psk_id"), bytes(it, "psk")));
+        }
+        if !shared.is_empty() {
+            assert!(Group::enter(&application, welcome, tree, &[]).is_err());
+        }
+        let mut group = right(Group::enter(&application, welcome, tree, shared.as_slice()));
+        assert_eq!(group.authenticator(), bytes(case, "initial_epoch_authenticator"));
+        joined += 1;
+        for epoch in case.get("epochs").items().iter() {
+            let is_foreign = |why: Invalid| {
+                let foreign = ["a proposal asks for something other than a member", "a group needs a secret from another group"];
+                foreign.contains(&why.0)
+            };
+            let mut problem: Option<Invalid> = None;
+            for proposal in epoch.get("proposals").items().iter() {
+                if let Err(why) = group.propose(unhex(proposal.as_text().unwrap()).as_slice()) {
+                    problem = Some(why);
+                }
+            }
+            let next = match problem {
+                Some(why) => Err(why),
+                None => group.follow(bytes(epoch, "commit").as_slice()),
+            };
+            match next {
+                Ok(next) => group = next,
+                Err(why) if is_foreign(why) => {
+                    foreign += 1;
+                    break;
+                }
+                Err(Invalid(why)) => {
+                    println!("a commit was refused: {why}");
+                    panic!("refused")
+                }
+            }
+            assert_eq!(group.authenticator(), bytes(epoch, "epoch_authenticator"));
+            followed += 1;
+        }
+    }
+    (joined, followed, foreign)
+}
+
+#[test]
+fn joins_groups() {
+    let (joined, _, foreign) = passive(cases::PASSIVE_CLIENT_WELCOME);
+    assert!(joined == 8 && foreign == 0);
+}
+
+#[test]
+fn follows_commits() {
+    let (joined, followed, foreign) = passive(cases::PASSIVE_CLIENT_HANDLING_COMMIT);
+    println!("{joined} joined, {followed} commits followed, {foreign} need something that DAVE doesn't have");
+    assert_eq!(joined, 13);
+    assert!(followed >= 13);
+}

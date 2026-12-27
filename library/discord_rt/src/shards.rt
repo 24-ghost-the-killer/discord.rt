@@ -1,15 +1,18 @@
 //! What all shards of a bot share. A shard is one connection, which gets the events of some of the servers.
 
+use crate::log::Log;
 use crate::presence::Presence;
-use crate::{Error, Rest};
+use crate::{Error, Rest, SharedLimits};
 use json::Value;
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Discord allows one Identify in 5 seconds, for each of `max_concurrency` groups of shards.
-const IDENTIFY_EVERY: Duration = Duration::from_secs(5);
+pub(crate) const IDENTIFY_EVERY: Duration = Duration::from_secs(5);
 /// No bot has this many. It only keeps a wrong answer from starting threads without end.
-const MAX_SHARDS: u64 = 10000;
+pub(crate) const MAX_SHARDS: u64 = 10000;
+const MAX_QUESTIONS: usize = 1000;
 
 /// What Discord says about starting sessions.
 #[derive(Clone, Copy, Debug)]
@@ -24,6 +27,11 @@ pub(crate) struct Start {
 }
 
 impl Start {
+    /// For a bot without the gateway.
+    pub(crate) fn alone() -> Start {
+        Start { shards: 0, max_concurrency: 1, remaining: 0, reset_after: 0 }
+    }
+
     pub(crate) fn ask(rest: &Rest) -> Result<Start, Error> {
         let answer = rest.call_once("GET", "/gateway/bot")?;
         let limit = answer.get("session_start_limit");
@@ -46,6 +54,17 @@ pub(crate) struct Shards {
     /// It counts up with each change.
     presence: Mutex<(u64, Option<Presence>)>,
     outboxes: Vec<Mutex<Vec<(Instant, Value)>>>,
+    /// How long Discord took to answer the last heartbeat of each shard.
+    latencies: Vec<Mutex<Option<Duration>>>,
+    /// Questions for some members that Discord hasn't answered yet, each with its number.
+    questions: Mutex<(u64, VecDeque<(u64, Value)>)>,
+    /// Whether questions for members ask for their presences too.
+    pub wants_presences: bool,
+    /// Whether Discord may compress what it sends.
+    pub is_compressed: bool,
+    /// Gives the turns, if other processes have shards of the same groups.
+    pub shared: Option<SharedLimits>,
+    pub log: Log,
 }
 
 impl Shards {
@@ -54,11 +73,13 @@ impl Shards {
         for _ in 0..max_concurrency.max(1) {
             free_at.push(Mutex::new(None));
         }
-        let mut outboxes = Vec::new();
+        let (mut outboxes, mut latencies) = (Vec::new(), Vec::new());
         for _ in 0..count {
             outboxes.push(Mutex::new(Vec::new()));
+            latencies.push(Mutex::new(None));
         }
-        Shards { first, total, free_at, presence: Mutex::new((0, presence)), outboxes }
+        let presence = Mutex::new((0, presence));
+        Shards { first, total, free_at, presence, outboxes, latencies, questions: Mutex::new((0, VecDeque::new())), wants_presences: false, is_compressed: false, shared: None, log: Log::usual() }
     }
 
     pub(crate) fn of_guild(&self, guild_id: u64) -> u64 {
@@ -77,12 +98,32 @@ impl Shards {
     }
 
     fn group(&self, shard: u64) -> Option<&Mutex<Option<Instant>>> {
-        self.free_at.get((shard % (self.free_at.len() as u64).max(1)) as usize)
+        self.free_at.get(self.group_number(shard) as usize)
     }
 
     /// When this shard could identify, if no other shard comes first.
     pub(crate) fn free_at(&self, shard: u64) -> Option<Instant> {
         *self.group(shard)?.lock()
+    }
+
+    /// When this shard may connect for a new session. With shared limits, this takes a turn, so ask only once.
+    pub(crate) fn dial_at(&self, shard: u64, now: Instant) -> Result<Instant, Error> {
+        match &self.shared {
+            Some(shared) => Ok(now + shared.turn(false, self.group_number(shard))?),
+            None => Ok(self.free_at(shard).unwrap_or(now)),
+        }
+    }
+
+    /// Takes the next turn to identify, also from the shards of other processes if they share their limits.
+    pub(crate) fn identify_at(&self, shard: u64, now: Instant) -> Result<Instant, Error> {
+        match &self.shared {
+            Some(shared) => Ok(now + shared.turn(true, self.group_number(shard))?),
+            None => Ok(self.take_turn(shard, now)),
+        }
+    }
+
+    fn group_number(&self, shard: u64) -> u64 {
+        shard % (self.free_at.len() as u64).max(1)
     }
 
     /// Takes the next turn, and gives its time. No two shards of a group get turns within 5 seconds.
@@ -95,6 +136,18 @@ impl Shards {
         };
         *free_at = Some(turn + IDENTIFY_EVERY);
         turn
+    }
+
+    pub(crate) fn latency(&self, shard: u64) -> Option<Duration> {
+        *self.latencies.get(shard.checked_sub(self.first)? as usize)?.lock()
+    }
+
+    pub(crate) fn set_latency(&self, shard: u64, latency: Option<Duration>) {
+        if let Some(index) = shard.checked_sub(self.first) {
+            if let Some(it) = self.latencies.get(index as usize) {
+                *it.lock() = latency;
+            }
+        }
     }
 
     pub(crate) fn set_presence(&self, new: &Presence) {
@@ -114,14 +167,61 @@ impl Shards {
 
     /// Asks for all members of a server, after this time. It gives `false` if another process has that shard.
     pub(crate) fn ask_for_members(&self, guild_id: u64, after: Instant) -> bool {
-        let Some(index) = self.of_guild(guild_id).checked_sub(self.first) else { return false };
+        let data = Value::object().with("query", Value::from_text("")).with("limit", Value::from_u64(0));
+        self.ask(self.of_guild(guild_id), 8, self.about_members(guild_id, data), after)
+    }
+
+    fn about_members(&self, guild_id: u64, data: Value) -> Value {
+        let presences = if self.wants_presences { Some(Value::Bool(true)) } else { None };
+        let mut all = Value::object().with("guild_id", Value::from_id(guild_id));
+        for (name, value) in data.fields().iter() {
+            all = all.with(name.as_str(), value.clone());
+        }
+        all.with_some("presences", presences)
+    }
+
+    /// Asks for some members of a server, and gives the number that comes back with the answer.
+    pub(crate) fn ask_for_some(&self, guild_id: u64, data: Value) -> Option<u64> {
+        let number = {
+            let mut questions = self.questions.lock();
+            questions.0 = questions.0.saturating_add(1);
+            questions.0
+        };
+        let data = self.about_members(guild_id, data).with("nonce", Value::Text(number.to_string()));
+        if !self.ask(self.of_guild(guild_id), 8, data.clone(), Instant::now()) {
+            return None;
+        }
+        let mut questions = self.questions.lock();
+        questions.1.push_back((number, data));
+        // An answer can get lost with the session, so these can't pile up.
+        if questions.1.len() > MAX_QUESTIONS {
+            let _ = questions.1.pop_front();
+        }
+        Some(number)
+    }
+
+    /// Asks one of those questions once more, after this time.
+    pub(crate) fn ask_once_more(&self, guild_id: u64, number: u64, after: Instant) {
+        let data = self.questions.lock().1.iter().find(|it| it.0 == number).map(|it| it.1.clone());
+        if let Some(data) = data {
+            let _ = self.ask(self.of_guild(guild_id), 8, data, after);
+        }
+    }
+
+    pub(crate) fn is_answered(&self, number: u64) {
+        self.questions.lock().1.retain(|it| it.0 != number);
+    }
+
+    /// Lets a shard ask Discord something. It gives `false` if another process has that shard.
+    pub(crate) fn ask(&self, shard: u64, opcode: u64, data: Value, after: Instant) -> bool {
+        let Some(index) = shard.checked_sub(self.first) else { return false };
         let Some(outbox) = self.outboxes.get(index as usize) else { return false };
-        let data = Value::object()
-            .with("guild_id", Value::from_id(guild_id))
-            .with("query", Value::from_text(""))
-            .with("limit", Value::from_u64(0));
-        outbox.lock().push((after, Value::object().with("op", Value::from_u64(8)).with("d", data)));
+        outbox.lock().push((after, Value::object().with("op", Value::from_u64(opcode)).with("d", data)));
         true
+    }
+
+    pub(crate) fn has(&self, shard: u64) -> bool {
+        shard >= self.first && shard - self.first < self.outboxes.len() as u64
     }
 
     /// The next payload that waits to be sent, if its time has come.

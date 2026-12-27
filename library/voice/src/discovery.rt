@@ -1,0 +1,33 @@
+//! Finding out which address the bot has on the internet, since a router usually changes it.
+
+/// The packet that asks for it.
+pub fn discover(ssrc: u32) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![0, 1, 0, 70];
+    out.extend_from_slice(&ssrc.to_be_bytes());
+    out.resize(74, 0);
+    out
+}
+
+/// Reads the address and the port from the answer. It is `None` if this isn't the answer.
+///
+/// ```rattle
+/// if let Some((address, port)) = discovered(packet, ssrc) { .. }
+/// ```
+pub fn discovered(packet: &[u8], ssrc: u32) -> Option<(String, u16)> {
+    let (head, rest) = packet.split_first_chunk::<4>()?;
+    let (number, rest) = rest.split_first_chunk::<4>()?;
+    let (text, port) = rest.split_first_chunk::<64>()?;
+    let port: &[u8; 2] = port.try_into().ok()?;
+    if head != &[0, 2, 0, 70] || u32::from_be_bytes(*number) != ssrc {
+        return None;
+    }
+    let mut address = String::new();
+    for byte in text.iter().take_while(|it| **it != 0) {
+        if !(byte.is_ascii_hexdigit() || *byte == b'.' || *byte == b':') {
+            return None;
+        }
+        address.push(char::from(*byte));
+    }
+    let port = u16::from_be_bytes(*port);
+    if address.is_empty() || port == 0 { None } else { Some((address, port)) }
+}

@@ -1,0 +1,117 @@
+//! Packs sound, and compares the packets with those of the reference. Then packs and unpacks.
+
+#![targets("x86_64-linux")]
+
+use opus::{Decoder, Encoder, int::Int};
+
+/// Noise and a hum, for which whole numbers are enough.
+fn made() -> Vec<i16> {
+    let mut x = 12345u32;
+    let mut all = Vec::new();
+    for i in 0..48000 {
+        x = x.wrapping_mul(1103515245).wrapping_add(12345) & 0x7fffffff;
+        let mut noise = (x >> 16) as i32 % 4001 - 2000;
+        let hum = if i / 109 % 2 == 1 { 6000 } else { -6000 };
+        if i / 7000 % 2 == 1 {
+            // As the script that made the sums does it, down and not to 0.
+            noise = noise.div_euclid(8);
+        }
+        all.push((noise + hum) as i16);
+        all.push((noise - hum.div_euclid(2)) as i16);
+    }
+    all
+}
+
+/// The length of a frame, the size of its packet, and the sum of all packets from the reference.
+const SUMS: [(i32, usize, u64); 12] = [
+    (0, 28, 0xde3aaee5823e5156),
+    (0, 160, 0x69bb165047eaf13b),
+    (0, 900, 0xd55bc092f43a6936),
+    (1, 28, 0x84edaa13ba23f4ae),
+    (1, 160, 0x39fec6d43768c680),
+    (1, 900, 0x85e88c5824c7dfe3),
+    (2, 28, 0x3669b1a55f551217),
+    (2, 160, 0x6721fdf1a15f38f0),
+    (2, 900, 0x77b92bb616dae6d8),
+    (3, 28, 0x585f62569967c653),
+    (3, 160, 0x3453e37be6e2ce40),
+    (3, 900, 0x70553f8168a6e6be),
+];
+
+#[test]
+fn as_the_reference() {
+    let sound = made();
+    for (length, size, wanted) in SUMS {
+        let mut encoder = Encoder::new(64000);
+        let mut sum = 0xcbf29ce484222325u64;
+        for part in sound.chunks_exact(240usize << length) {
+            for byte in encoder.frame(part, Int(length), size).unwrap().iter() {
+                sum = (sum ^ *byte as u64).wrapping_mul(0x100000001b3);
+            }
+        }
+        if sum != wanted {
+            eprintln!("length {length}, size {size}: the sum is {sum:016x}, not {wanted:016x}");
+            panic!("not as the reference");
+        }
+    }
+}
+
+/// Two tones, the second only on the right.
+fn tones(count: usize) -> Vec<i16> {
+    let tone = |hertz: f64, i: usize| (i as f64 / 48000.0 * hertz * std::f64::consts::TAU).sin() * 6000.0;
+    (0..count).flat_map(|i| [tone(440.0, i) as i16, (tone(440.0, i) + tone(1330.0, i)) as i16]).collect()
+}
+
+/// How much louder the sound is than the mistakes in it, in decibels.
+fn quality(sound: &[i16], out: &[i16]) -> f64 {
+    let (mut all, mut wrong) = (0.0f64, 0.0f64);
+    // It comes 120 samples later, and the first 20 ms are for getting started.
+    for (was, is) in sound.iter().zip(out.iter().skip(240)).skip(1920) {
+        all += (*was as f64).powi(2);
+        wrong += (*was as f64 - *is as f64).powi(2);
+    }
+    10.0 * (all / wrong.max(1.0)).log10()
+}
+
+#[test]
+fn there_and_back() {
+    let sound = tones(24000);
+    // The length of a packet as a count of numbers, the bits a second, and what has to come out. The packets are the same as
+    // those of the reference, so the last one is what Opus can do with these tones, and a little less.
+    for (length, rate, least) in [(1920, 510_000, 38.0), (1920, 128_000, 21.0), (1920, 32_000, 12.0), (960, 128_000, 23.0), (480, 128_000, 24.0)] {
+        let (mut encoder, mut decoder) = (Encoder::new(rate), Decoder::new());
+        let mut out = Vec::new();
+        let mut bytes = 0usize;
+        for part in sound.chunks_exact(length) {
+            let packet = encoder.encode(part).unwrap();
+            bytes += packet.len();
+            let back = decoder.decode(packet.as_slice()).unwrap();
+            assert_eq!(back.len(), length);
+            out.extend(back);
+        }
+        let found = quality(sound.as_slice(), out.as_slice());
+        eprintln!("{length} numbers at {rate} bits a second: {found} dB, {bytes} bytes");
+        assert!(found > least);
+        // Half a second.
+        assert!(bytes as u32 <= rate / 16 + 100);
+    }
+}
+
+#[test]
+fn only_what_can_be_packed() {
+    let mut encoder = Encoder::new(96_000);
+    for count in [0, 1, 2, 239, 1918, 1921, 3840 + 2, 100_000] {
+        assert!(encoder.encode(vec![0; count].as_slice()).is_none());
+    }
+    // Any rate is fine, and any sound.
+    for rate in [0, 1, 6000, 510_000, u32::MAX] {
+        let mut encoder = Encoder::new(rate);
+        let mut decoder = Decoder::new();
+        for loud in [0i16, 32767, -32768] {
+            let sound: Vec<i16> = (0..1920).map(|i| if i % 50 < 25 { loud } else { 0 }).collect();
+            let packet = encoder.encode(sound.as_slice()).unwrap();
+            assert!(!packet.is_empty() && packet.len() <= 1276);
+            assert_eq!(decoder.decode(packet.as_slice()).unwrap().len(), 1920);
+        }
+    }
+}

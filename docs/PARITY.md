@@ -1,6 +1,6 @@
 # What the library covers
 
-This compares version 1.0.1 with what Discord offers a bot. It was checked on 27 December 2026 against:
+This compares version 2.1.0 with what Discord offers a bot. It was checked on 27 December 2026 against:
 
 - Discord's [OpenAPI file](https://github.com/discord/discord-api-spec), which has the same 250 endpoints as our copy
 - Discord's [list of Gateway events](https://discord.com/developers/docs/events/gateway-events)
@@ -12,51 +12,45 @@ This compares version 1.0.1 with what Discord offers a bot. It was checked on 27
 
 | How many | What |
 |---|---|
-| 197 | Have a function |
-| 5 | Come in 1.1 |
-| 48 | Are left out |
-
-**In 1.1:**
-
-- Reading the answer to an interaction. Until then, `edit_answer` gives it back too
-- Reading one command, for all servers or for one. `commands` reads all of them
-- Reading who may use a command, for one command or all
+| 213 | Have a function |
+| 37 | Are left out |
 
 **Left out:**
 
 | How many | What | Why |
 |---|---|---|
 | 20 | Lobbies, the Social SDK and accounts from games | For games, not for bots |
-| 13 | Signing in users, linked roles, group messages, and changing who may use a command | They need a user's own sign-in, and not the bot's token. The code flow and linked roles are planned for 1.4 |
+| 2 | Adding users to a group message, and removing them | They need that user's own sign-in, and bots can't be in group messages. `rest.for_user(token).call` reaches them |
 | 3 | The old endpoints for pins | Discord replaced them, and the library has the new ones |
 | 2 | Webhooks in the format of GitHub and Slack | For those programs. `run_webhook` does the same |
 | 2 | The widget of a server | For websites |
 | 2 | Invites for certain users, as a CSV file | `add_invite_targets` takes a list |
 | 2 | Reading and changing the application by its id | The same as `application` and `update_application` |
 | 2 | The address of the gateway | The client asks for it by itself |
-| 2 | Activities | A bot doesn't run one. The answer that launches an Activity is planned for 1.3 |
+| 2 | Activities | A bot doesn't run one. `Reply::LaunchActivity` starts it |
 
 ## Events
 
-The library has a type for 46 events. These 33 come as `Event::Other` with all their data, and get types in 1.1:
+The library has a type for **all 79 events** that Discord documents, compared with its list on 27 December 2026. A new one, or one with a field missing, comes as `Event::Other` with all its data.
 
-- **AutoMod:** rules created, changed and deleted
-- **Servers:** emojis, stickers, integrations and webhooks changed
-- **Threads:** the list of threads, and who is in one
-- **Planned events:** somebody is interested, or not any more
-- **Sounds:** created, changed and deleted, and the list of them
-- **Voice:** effects, a channel's status and start time, and the address of a voice server
-- **People:** presence, and changes to the bot's own user
-- **Integrations and subscriptions:** created, changed and deleted
-- **The rest:** resumed, limited, channel info, and who may use a command
+Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to `context.load_channel_info` and `context.load_sounds`.
+
+## Without the gateway
+
+| Discord offers | Here |
+|---|---|
+| Commands, clicks and forms over HTTP | Yes, with the signature checked. [HTTP.md](HTTP.md) shows how |
+| Webhook events | `Event::AppAuthorized`, `AppDeauthorized` and those for entitlements. Others come as `Event::Other` |
+| Signing in users, and linked roles | Yes, with `Login` |
+| Signing in without a server, the implicit grant | No. It gives the token to the browser, and a bot has a server anyway |
 
 ## What a bot can ask over the gateway
 
 | Request | |
 |---|---|
 | Presence, and all members of a server | Yes |
-| Members by name or id, sounds, channel info | 1.3 |
-| Joining a voice channel | With voice, in 2.0 |
+| Members by name or id, sounds, channel info | Yes |
+| Joining a voice channel | Yes, with `context.set_voice_channel`, or with `discord_voice` |
 
 ## Next to discord.js
 
@@ -64,17 +58,24 @@ The library has a type for 46 events. These 33 come as `Event::Other` with all t
 |---|---|
 | Slash commands, menus, buttons, selects, forms, Components V2 | Yes |
 | A cache for servers, channels, roles, members, voice states and messages | Yes |
-| A cache for presences | 1.3 |
-| The old value of something that changed | 1.1 |
+| A cache for presences | Yes, if you turn it on |
+| The old value of something that changed | Yes, from the cache |
 | Permissions of a member in a channel | Yes |
 | Shards in one process or several | Yes, but the bot starts its processes itself |
-| Latency, events for each shard, and a way to replace the log | 1.1 |
-| Forwarding, stickers in messages, silent messages, voice messages | 1.1 |
-| Links to pictures, timestamps, markdown helpers | 1.1 |
-| Collectors for messages, reactions and components | 1.2 |
-| A check of limits before sending | In part. The rest comes in 1.3 |
-| Voice | 2.0 |
-| Commands in files that load themselves | No. discord.js only has a guide for it. A framework comes in 1.2 |
+| Latency of each shard, and a way to replace the log | Yes |
+| Events for each shard, such as when it connects | In the log, with `LogLevel::Debug` |
+| Forwarding, stickers in messages, silent messages, voice messages | Yes |
+| Links to pictures, timestamps, markdown helpers | Yes |
+| Compression | For single payloads. discord.js also has `zlib-stream` and `zstd-stream`, which need more than Rattle's zlib example offers |
+| Collectors for messages, reactions and components | Yes, and for forms |
+| A check of limits before sending | Yes, for messages, forms, polls and commands. The names of channels, roles and such are left to Discord |
+| Interactions over HTTP | Yes. discord.js leaves the server to others |
+| A cache outside of the bot, and limits for several processes | Yes. discord.js leaves both to other packages |
+| A pretend Discord for tests | Yes. discord.js has none |
+| Voice: joining, playing Opus files, coming back after a break, DAVE | Yes, with [`discord_voice`](VOICE.md). discord.js leaves it to another package |
+| Voice: volume, several sounds at once, listening to those who agree | Yes. Listening worked in a real call with one user, but Discord doesn't promise it |
+| Voice: kinds of files | MP3, and Opus in Ogg. For others, `ffmpeg` makes one of these |
+| Commands in files that load themselves | No. discord.js only has a guide for it. Here is [a framework](FRAMEWORK.md), which discord.js leaves to others |
 
 ## Never
 

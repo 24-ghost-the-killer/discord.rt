@@ -27,6 +27,7 @@ The first run takes a while. **No test needs a token or Discord.** A small Disco
 - Simple English, small functions, and comments that say why.
 - Each public function has a comment with an example. `//doctest:examples_test` compiles it.
 - Each change has a test that fails without it.
+- What a user can do belongs in `library/discord_mock` too, so that bots can test it.
 - Don't edit `library/discord_rt/src/generated`. Change `codegen` and run it, as [codegen's own comments](codegen/src/main.rt) say.
 - A line in `CHANGELOG.md` for what users of the library notice.
 

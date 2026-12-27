@@ -1,11 +1,15 @@
 //! Forms, which Discord calls modals.
 
+use crate::error::Error;
 use crate::interact::Select;
 use crate::layout::text;
+use crate::limits;
 use crate::model::Emoji;
 use json::Value;
 
-/// A form that opens over Discord, as an answer to a command or a button.
+/// A form that opens over Discord, as an answer to a command or a button. It holds 1 to 5 parts, and a text is one too.
+///
+/// Discord doesn't open a form as the answer to another form. For more parts, answer with a button that opens the next.
 ///
 /// ```rattle
 /// let form = Modal::new("signup", "Sign up")
@@ -61,6 +65,15 @@ impl Modal {
     pub fn text(mut self, content: &str) -> Modal {
         self.parts.push(text(content));
         self
+    }
+
+    // Discord's documentation says 5, and so does Discord. Its description for programs says 40, which is wrong.
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        match self.parts.len() {
+            0 => Err(Error::Invalid("a form needs at least one part")),
+            1..=5 => limits::form(&self.to_value()),
+            _ => Err(Error::Invalid("a form holds up to 5 parts, and each text counts as one")),
+        }
     }
 
     pub(crate) fn to_value(&self) -> Value {

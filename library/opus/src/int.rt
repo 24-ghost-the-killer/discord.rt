@@ -1,0 +1,229 @@
+//! Numbers and buffers for sound. Nothing that a packet says can make them panic: a number that gets too large starts again
+//! from below, as in the processor, and outside of a buffer everything is 0.
+
+use std::ops::{Add, AddAssign, BitAnd, BitOr, BitXor, Div, Index, IndexMut, Mul, Neg, Rem, Shl, Shr, Sub, SubAssign};
+
+/// A whole number of 32 bits.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Int(pub i32);
+
+macro_rules! operators {
+    ($($Trait:ident $method:ident |$a:ident, $b:ident| $result:expr;)*) => {$(
+        impl $Trait<Int> for Int {
+            type Output = Int;
+
+            #[inline(always)]
+            fn $method(self, other: Int) -> Int {
+                let ($a, $b) = (self.0, other.0);
+                Int($result)
+            }
+        }
+
+        impl $Trait<i32> for Int {
+            type Output = Int;
+
+            #[inline(always)]
+            fn $method(self, other: i32) -> Int {
+                let ($a, $b) = (self.0, other);
+                Int($result)
+            }
+        }
+    )*};
+}
+
+operators! {
+    Add add |a, b| a.wrapping_add(b);
+    Sub sub |a, b| a.wrapping_sub(b);
+    Mul mul |a, b| a.wrapping_mul(b);
+    BitAnd bitand |a, b| a & b;
+    BitOr bitor |a, b| a | b;
+    BitXor bitxor |a, b| a ^ b;
+    Shl shl |a, b| a.wrapping_shl((b & 31).cast_unsigned());
+    Shr shr |a, b| a.wrapping_shr((b & 31).cast_unsigned());
+    // By zero, it gives zero.
+    Div div |a, b| if b == 0 { 0 } else { a.wrapping_div(b) };
+    Rem rem |a, b| if b == 0 { 0 } else { a.wrapping_rem(b) };
+}
+
+impl Neg for Int {
+    type Output = Int;
+
+    #[inline(always)]
+    fn neg(self) -> Int {
+        Int(self.0.wrapping_neg())
+    }
+}
+
+impl<T> AddAssign<T> for Int where Int: Add<T, Output = Int> {
+    #[inline(always)]
+    fn add_assign(&mut self, other: T) {
+        *self = *self + other;
+    }
+}
+
+impl<T> SubAssign<T> for Int where Int: Sub<T, Output = Int> {
+    #[inline(always)]
+    fn sub_assign(&mut self, other: T) {
+        *self = *self - other;
+    }
+}
+
+impl Int {
+    #[inline(always)]
+    pub fn min(self, other: Int) -> Int {
+        if self.0 < other.0 { self } else { other }
+    }
+
+    #[inline(always)]
+    pub fn max(self, other: Int) -> Int {
+        if self.0 > other.0 { self } else { other }
+    }
+
+    #[inline(always)]
+    pub fn between(self, least: i32, most: i32) -> Int {
+        self.min(Int(most)).max(Int(least))
+    }
+
+    #[inline(always)]
+    pub fn abs(self) -> Int {
+        Int(self.0.wrapping_abs())
+    }
+
+    /// The lowest 16 bits, with a sign.
+    #[inline(always)]
+    pub fn low(self) -> Int {
+        (self << 16) >> 16
+    }
+
+    /// The nearest number of 16 bits.
+    #[inline(always)]
+    pub fn short(self) -> Int {
+        self.between(-32768, 32767)
+    }
+
+    /// Shifts to the right, and to the left if `by` is below zero.
+    #[inline(always)]
+    pub fn shift(self, by: Int) -> Int {
+        if by.0 > 0 { self >> by } else { self << -by }
+    }
+
+    /// Shifts to the right, and rounds.
+    #[inline(always)]
+    pub fn round(self, by: i32) -> Int {
+        (self + ((Int(1) << by) >> 1)) >> by
+    }
+
+    /// How many bits it takes. It counts as a number without a sign.
+    #[inline(always)]
+    pub fn bits(self) -> Int {
+        Int(32) - Int(self.0.leading_zeros().cast_signed())
+    }
+
+    #[inline(always)]
+    pub fn index(self) -> usize {
+        self.0.cast_unsigned() as usize
+    }
+
+    /// The nearest sample of 16 bits.
+    #[inline(always)]
+    pub fn sample(self) -> i16 {
+        ((self.short().raw() & 0xffff) as u16).cast_signed()
+    }
+
+    /// The number without a sign that has the same bits.
+    #[inline(always)]
+    pub fn raw(self) -> u32 {
+        self.0.cast_unsigned()
+    }
+
+    #[inline(always)]
+    pub fn of(raw: u32) -> Int {
+        Int(raw.cast_signed())
+    }
+}
+
+/// A row of numbers that never change.
+#[derive(Clone, Copy)]
+pub struct Table<T: 'static>(pub &'static [T]);
+
+macro_rules! tables {
+    ($($T:ident)*) => {$(
+        impl Table<$T> {
+            #[inline(always)]
+            pub fn at(self, place: Int) -> Int {
+                match self.0.get(place.index()) {
+                    Some(it) => Int(*it as i32),
+                    None => Int(0),
+                }
+            }
+        }
+    )*};
+}
+
+tables!(u8 i8 i16 u16 i32);
+
+/// Numbers in a row. What is read outside of it is 0, and what is written there is gone.
+#[derive(Clone, Drop)]
+pub struct Cells {
+    all: Vec<Int>,
+    spare: Int,
+}
+
+impl Cells {
+    pub fn new(count: usize) -> Cells {
+        Cells { all: vec![Int(0); count], spare: Int(0) }
+    }
+
+    pub fn len(&self) -> Int {
+        Int::of((self.all.len() & 0x7fffffff) as u32)
+    }
+
+    pub fn as_slice(&self) -> &[Int] {
+        self.all.as_slice()
+    }
+
+    /// Sets `count` numbers from `start` on to 0.
+    pub fn clear(&mut self, start: Int, count: Int) {
+        let mut i = start;
+        while i.0 < (start + count).0 {
+            self[i] = Int(0);
+            i += 1;
+        }
+    }
+
+    /// Copies `count` numbers from another place in it. The two may overlap.
+    pub fn shift(&mut self, to: Int, from: Int, count: Int) {
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            let k = if to.0 <= from.0 { i } else { count - i - 1 };
+            self[to + k] = self[from + k];
+            i += 1;
+        }
+    }
+
+    /// Copies `count` numbers from another row.
+    pub fn copy(&mut self, to: Int, other: &Cells, from: Int, count: Int) {
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            self[to + i] = other[from + i];
+            i += 1;
+        }
+    }
+}
+
+impl Index<Int> for Cells {
+    type Output = Int;
+
+    #[inline(always)]
+    fn index(&self, place: Int) -> &Int {
+        self.all.get(place.0.cast_unsigned() as usize).unwrap_or(&Int(0))
+    }
+}
+
+impl IndexMut<Int> for Cells {
+    #[inline(always)]
+    fn index_mut(&mut self, place: Int) -> &mut Int {
+        self.spare = Int(0);
+        self.all.get_mut(place.0.cast_unsigned() as usize).unwrap_or(&mut self.spare)
+    }
+}

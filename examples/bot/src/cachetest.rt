@@ -1,11 +1,13 @@
 //! Compares what the bot remembers with what Discord says.
 
-use crate::selftest::Report;
+use crate::report::Report;
 use crate::state::State;
 use discord_rt::permissions::{self, ADMINISTRATOR, ALL};
 use discord_rt::types::*;
 use discord_rt::{Context, Interaction, NewMessage};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+const NAME: &str = "The cache test";
 
 /// Whether two answers to what somebody may do are the same. An administrator may do everything, whatever else it says.
 fn is_same(ours: u64, theirs: u64) -> bool {
@@ -24,14 +26,13 @@ fn soon(is_there: impl Fn() -> bool + Drop) -> bool {
     false
 }
 
-pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -> NewMessage {
+pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -> Report {
     let (Some(guild_id), Some(channel_id)) = (interaction.guild_id, interaction.channel_id) else {
-        return NewMessage::text("This only works in a server.");
+        return Report::only_in_servers(NAME);
     };
-    let start = Instant::now();
     let (rest, cache) = (&context.rest, &context.cache);
-    let mut report = Report::new();
-    let Some(me) = report.check("me", rest.me()) else { return report.into_message("The cache test", start) };
+    let mut report = Report::new(NAME);
+    let Some(me) = report.check("me", rest.me()) else { return report.end() };
     report.expect("cache.me", cache.me().is_some_and(|it| it.id == me.id));
 
     if let Some(guild) = report.check("guild", rest.guild(guild_id)) {
@@ -86,5 +87,5 @@ pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -
         report.expect("cache.message: it is there", soon(|| cache.message(sent.id).is_some()));
         report.check("delete_message", rest.delete_message(channel_id, sent.id));
     }
-    report.into_message("The cache test", start)
+    report.end()
 }

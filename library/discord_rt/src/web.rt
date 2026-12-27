@@ -1,0 +1,200 @@
+//! What a browser asks the bot's own server for, and what it gets.
+
+use crate::route::encode;
+use http::Received;
+use std::time::Duration;
+
+/// Somebody opened one of the pages that `Endpoint::page` added. It has no `Debug`, since it may hold secrets.
+#[derive(Clone, Drop)]
+pub struct Visit {
+    /// Without the query.
+    pub path: String,
+    query: Vec<(String, String)>,
+    cookies: Vec<(String, String)>,
+}
+
+impl Visit {
+    /// For a bot that has another web server. It takes the path with its query, and the header `Cookie`.
+    ///
+    /// ```rattle
+    /// let visit = Visit::new("/callback?code=abc&state=def", "theme=dark");
+    /// ```
+    pub fn new(address: &str, cookies: &str) -> Visit {
+        let (path, text) = match address.split_once('?') {
+            Some((path, text)) => (path, text),
+            None => (address, ""),
+        };
+        let mut query = Vec::new();
+        for pair in text.split('&') {
+            let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+            if let (Some(name), Some(value)) = (decode(name, true), decode(value, true)) {
+                query.push((name, value));
+            }
+        }
+        let mut found = Vec::new();
+        for pair in cookies.split(';') {
+            if let Some((name, value)) = pair.trim().split_once('=') {
+                if let Some(value) = decode(value, false) {
+                    found.push((name.to_string(), value));
+                }
+            }
+        }
+        Visit { path: path.to_string(), query, cookies: found }
+    }
+
+    pub(crate) fn of(request: &Received) -> Visit {
+        Visit::new(request.path.as_str(), request.header("Cookie").unwrap_or(""))
+    }
+
+    /// A part of the address after its `?`. It is `None` if it is missing, or there twice.
+    ///
+    /// ```rattle
+    /// let visit = Visit::new("/hello?name=Ann", "");
+    /// println!("Hello {}", visit.query("name").unwrap_or("you"));
+    /// ```
+    pub fn query(&self, name: &str) -> Option<&str> {
+        single(self.query.as_slice(), name)
+    }
+
+    /// A cookie that `Page::cookie` set. It is `None` if it is missing, or there twice.
+    ///
+    /// ```rattle
+    /// let visit = Visit::new("/", "theme=dark");
+    /// let is_dark = visit.cookie("theme") == Some("dark");
+    /// ```
+    pub fn cookie(&self, name: &str) -> Option<&str> {
+        single(self.cookies.as_slice(), name)
+    }
+}
+
+fn single<'a>(all: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    let mut found: Option<&'a str> = None;
+    for (key, value) in all.iter() {
+        if key.as_str() == name {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(value.as_str());
+        }
+    }
+    found
+}
+
+/// Turns `%41` into `A`. In a query, `+` is a space too.
+fn decode(text: &str, has_plus: bool) -> Option<String> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut bytes = text.bytes();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'%' => {
+                let high = (bytes.next()? as char).to_digit(16)?;
+                let low = (bytes.next()? as char).to_digit(16)?;
+                out.push((high << 4 | low) as u8);
+            }
+            b'+' if has_plus => out.push(b' '),
+            _ => out.push(byte),
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// What a browser gets for a visit.
+#[derive(Clone, Drop)]
+pub struct Page {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Page {
+    fn new(status: u16, kind: Option<&str>, body: &str) -> Page {
+        let mut page = Page { status, headers: Vec::new(), body: body.as_bytes().to_vec() };
+        if let Some(kind) = kind {
+            page = page.header("Content-Type", kind);
+        }
+        // Pages of a bot are for one user, and their address may hold a secret.
+        page.header("Cache-Control", "no-store")
+            .header("Referrer-Policy", "no-referrer")
+            .header("X-Content-Type-Options", "nosniff")
+            .header("X-Frame-Options", "DENY")
+    }
+
+    /// Plain text.
+    ///
+    /// ```rattle
+    /// let page = Page::text("You can close this window.");
+    /// ```
+    pub fn text(text: &str) -> Page {
+        Page::new(200, Some("text/plain; charset=utf-8"), text)
+    }
+
+    /// A page in HTML. Text from anybody else has to go through `escape_html`, or they could run programs in it.
+    ///
+    /// ```rattle
+    /// let page = Page::html(format!("<h1>Hello {}</h1>", escape_html(user.username.as_str())).as_str());
+    /// ```
+    pub fn html(html: &str) -> Page {
+        Page::new(200, Some("text/html; charset=utf-8"), html)
+    }
+
+    /// Sends the browser on to another address.
+    ///
+    /// ```rattle
+    /// let page = Page::redirect("https://discord.com");
+    /// ```
+    pub fn redirect(address: &str) -> Page {
+        Page::new(303, None, "").header("Location", address)
+    }
+
+    /// Another status than 200, such as 404.
+    ///
+    /// ```rattle
+    /// let page = Page::text("Nobody has that name.").status(404);
+    /// ```
+    pub fn status(mut self, status: u16) -> Page {
+        self.status = status;
+        self
+    }
+
+    /// Adds a header. One with a line break makes the whole page an error, so nobody can smuggle in another.
+    ///
+    /// ```rattle
+    /// let page = Page::text("a,b").header("Content-Disposition", "attachment");
+    /// ```
+    pub fn header(mut self, name: &str, value: &str) -> Page {
+        self.headers.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    /// Lets the browser keep a text for this long, and send it with each visit. Other websites and scripts can't read
+    /// it, but the user can, and can change it.
+    ///
+    /// ```rattle
+    /// let page = Page::text("Saved.").cookie("theme", "dark", Duration::from_secs(86400));
+    /// ```
+    pub fn cookie(self, name: &str, value: &str, lasts: Duration) -> Page {
+        let value = encode(value);
+        let text = format!("{name}={value}; Max-Age={}; Path=/; Secure; HttpOnly; SameSite=Lax", lasts.as_secs());
+        self.header("Set-Cookie", text.as_str())
+    }
+}
+
+/// Makes text safe to put into HTML, also within quotes.
+///
+/// ```rattle
+/// assert!(escape_html("<b>").as_str() == "&lt;b&gt;");
+/// ```
+pub fn escape_html(text: &str) -> String {
+    let mut out = String::new();
+    for it in text.chars() {
+        match it {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(it),
+        }
+    }
+    out
+}

@@ -80,7 +80,7 @@ impl Request {
     }
 }
 
-fn is_token(text: &str) -> bool {
+pub(crate) fn is_token(text: &str) -> bool {
     !text.is_empty() && text.as_bytes().iter().all(|it| it.is_ascii_alphanumeric() || *it == b'-' || *it == b'_')
 }
 
@@ -88,6 +88,6 @@ fn is_path(text: &str) -> bool {
     text.as_bytes().first() == Some(&b'/') && text.as_bytes().iter().all(|it| *it > b' ' && *it < 0x7f)
 }
 
-fn is_header_value(text: &str) -> bool {
+pub(crate) fn is_header_value(text: &str) -> bool {
     text.as_bytes().iter().all(|it| *it >= b' ' && *it < 0x7f)
 }

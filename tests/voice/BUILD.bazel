@@ -1,0 +1,47 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# A real file as a constant, since Rattle has no `include_bytes!`.
+genrule(
+    name = "write_tones",
+    srcs = ["src/files/tones.ogg"],
+    outs = ["tones.rt"],
+    cmd = """
+{
+  echo '#![targets("x86_64-linux")]'
+  printf 'pub const TONES: &[u8] = b"'
+  od -An -v -tx1 $< | tr -d '\\n' | sed 's/ /\\\\x/g'
+  echo '";'
+} > $@
+""",
+)
+
+rattle_library(
+    name = "tones",
+    srcs = [":write_tones"],
+    proved = False,
+    root = ":write_tones",
+    visibility = [
+        "//examples:__subpackages__",
+        "//tests:__subpackages__",
+    ],
+    deps = ["@rattle//library/std"],
+)
+
+rattle_library(
+    name = "voice_cases",
+    srcs = glob(["src/*.rt"]),
+    root = "src/lib.rt",
+    test_deps = [":tones"],
+    proved = False,
+    deps = [
+        "//library/voice",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "voice_cases_test",
+    size = "small",
+    crate = ":voice_cases",
+    proved = False,
+)

@@ -15,6 +15,37 @@ pub fn time_after(duration: Duration) -> String {
     written(now.saturating_add(duration.as_secs()))
 }
 
+/// A time that Discord sent, such as `Message::sent_at`, in seconds since 1970. It is `None` if the text isn't one.
+///
+/// ```rattle
+/// if let Some(joined) = member.joined_at.as_deref().and_then(seconds_of) {
+///     println!("Here {}", timestamp(joined, TimeStyle::Relative));
+/// }
+/// ```
+pub fn seconds_of(time: &str) -> Option<u64> {
+    let part = |from: usize, to: usize| -> Option<u64> {
+        let digits = time.get(from..to)?;
+        if digits.bytes().all(|it| it.is_ascii_digit()) { digits.parse::<u64>().ok() } else { None }
+    };
+    let (year, month, day) = (part(0, 4)?, part(5, 7)?, part(8, 10)?);
+    let (hour, minute, second) = (part(11, 13)?, part(14, 16)?, part(17, 19)?);
+    let is_right = (1970..=9999).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day);
+    if !is_right || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    // Discord gives every time in UTC, maybe with parts of a second.
+    let zone = time.get(19..)?.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    if zone != "+00:00" && zone != "Z" {
+        return None;
+    }
+    // This counts years from March too, as `written` does.
+    let year = if month <= 2 { year - 1 } else { year };
+    let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let of_era = (year % 400) * 365 + year % 400 / 4 - year % 400 / 100 + day_of_year;
+    let days = (year / 400 * 146097 + of_era).checked_sub(719468)?;
+    Some(days * 86400 + hour * 3600 + minute * 60 + second)
+}
+
 /// Whether a time from Discord has yet to come. Discord gives all of them in UTC, so their texts sort like the times.
 pub(crate) fn is_ahead(time: &str) -> bool {
     let now = time_after(Duration::ZERO);

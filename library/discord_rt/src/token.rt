@@ -42,6 +42,28 @@ impl Token {
 pub struct Secret(String);
 
 impl Secret {
+    /// Takes a secret from elsewhere, such as a file. Never write one in code.
+    ///
+    /// ```rattle
+    /// let text = std::fs::read_to_string("/run/secrets/client_secret").unwrap();
+    /// let secret = Secret::new(text.trim());
+    /// ```
+    pub fn new(text: &str) -> Secret {
+        Secret(text.to_string())
+    }
+
+    /// Reads a variable of the environment.
+    ///
+    /// ```rattle
+    /// let secret = Secret::from_env("DISCORD_CLIENT_SECRET")?;
+    /// ```
+    pub fn from_env(name: &str) -> Result<Secret, Error> {
+        match std::env::var(name) {
+            Ok(text) if !text.trim().is_empty() => Ok(Secret(text.trim().to_string())),
+            _ => Err(Error::Invalid("the variable for a secret isn't set")),
+        }
+    }
+
     pub(crate) fn from_json(value: &Value) -> Option<Secret> {
         Some(Secret(value.as_text()?.to_string()))
     }

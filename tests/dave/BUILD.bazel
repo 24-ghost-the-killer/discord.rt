@@ -1,0 +1,43 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+_MODULES = [
+    "frame",
+    "keys",
+    "pretend",
+    "session",
+]
+
+# The modules of //library/dave again, next to the tests, since most of it isn't public there.
+genrule(
+    name = "write_crate",
+    srcs = [
+        "src/lib.rt",
+        "src/tests.rt",
+        "//library/dave:dave_files",
+    ],
+    outs = ["crate/%s.rt" % name for name in ["lib", "tests"] + _MODULES],
+    cmd = """
+for path in $(SRCS); do
+  case $$path in library/dave/src/lib.rt | library/dave/proofs/*) ;; *) cp $$path $(RULEDIR)/crate/ ;; esac
+done
+""",
+)
+
+rattle_library(
+    name = "dave_cases",
+    srcs = [":write_crate"],
+    proved = False,
+    root = "crate/lib.rt",
+    deps = [
+        "//library/crypto",
+        "//library/mls",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "dave_cases_test",
+    size = "small",
+    crate = ":dave_cases",
+    proved = False,
+)

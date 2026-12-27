@@ -1,0 +1,270 @@
+//! How the bits of a packet are shared out between the bands. Both sides work it out in the same way, so the packet only has
+//! to say where it differs. Counts of bits are in eighths.
+
+use crate::coder::Coder;
+use crate::int::{Cells, Int, Table};
+use crate::tables::{ALLOCATION, BANDS, EDGES, LOG_WIDTHS};
+
+/// What a number of so many bands takes.
+const FRACTION: Table<u8> = Table(&[0, 8, 13, 16, 19, 21, 23, 24, 26, 27, 28, 29, 30, 31, 32, 32, 33, 34, 34, 35, 36, 36, 37, 37]);
+const BIT: i32 = 8;
+
+#[derive(Drop)]
+pub(crate) struct Sharing {
+    /// For the shape of each band.
+    pub shape: Cells,
+    /// For how loud it is, in whole bits.
+    pub fine: Cells,
+    /// Whether it gets one of the last bits only after others.
+    pub is_later: Cells,
+    pub balance: Int,
+    /// Bands from here on get nothing for their shape.
+    pub coded: Int,
+    /// From this band on, both channels have the same shape.
+    pub intensity: Int,
+    pub is_dual: bool,
+}
+
+/// What it depends on.
+#[derive(Drop)]
+pub(crate) struct Wanted<'a> {
+    pub first: Int,
+    pub end: Int,
+    pub extra: &'a Cells,
+    pub most: &'a Cells,
+    pub trim: Int,
+    pub total: Int,
+    pub channels: Int,
+    pub length: Int,
+    /// Only for the encoder: what it would like, and what it had in the last packet.
+    pub intensity: Int,
+    pub is_dual: bool,
+    pub coded_before: Int,
+}
+
+fn width(band: Int) -> Int {
+    EDGES.at(band + 1) - EDGES.at(band)
+}
+
+pub(crate) fn share(wanted: &Wanted<'_>, coder: &mut Coder) -> Sharing {
+    let (first, end, channels, length) = (wanted.first, wanted.end, wanted.channels, wanted.length);
+    let most = wanted.most;
+    let floor = channels << 3;
+    let mut total = wanted.total.max(Int(0));
+    let for_skip = if total.0 >= BIT { Int(BIT) } else { Int(0) };
+    total = total - for_skip;
+    let (mut for_intensity, mut for_dual) = (Int(0), Int(0));
+    if channels.0 == 2 {
+        for_intensity = FRACTION.at(end - first);
+        if for_intensity.0 > total.0 {
+            for_intensity = Int(0);
+        } else {
+            total = total - for_intensity;
+            for_dual = if total.0 >= BIT { Int(BIT) } else { Int(0) };
+            total = total - for_dual;
+        }
+    }
+
+    let (mut least, mut trims) = (Cells::new(21), Cells::new(21));
+    let mut j = first;
+    while j.0 < end.0 {
+        least[j] = floor.max(((width(j) * 3) << length << 3) >> 4);
+        trims[j] = (channels * width(j) * (wanted.trim - 5 - length) * (end - j - 1) * (Int(1) << (length + 3))) >> 6;
+        if (width(j) << length).0 == 1 {
+            trims[j] = trims[j] - floor;
+        }
+        j += 1;
+    }
+    let row_of = |row: Int, j: Int| {
+        let bits = (channels * width(j) * ALLOCATION.at(row * BANDS + j)) << length >> 2;
+        if bits.0 > 0 { (bits + trims[j]).max(Int(0)) } else { bits }
+    };
+
+    // The two rows of the table between which it lies.
+    let (mut low, mut high) = (Int(1), Int(10));
+    while low.0 <= high.0 {
+        let middle = (low + high) >> 1;
+        let (mut sum, mut is_done) = (Int(0), false);
+        let mut j = end;
+        while j.0 > first.0 {
+            j = j - 1;
+            let bits = row_of(middle, j) + wanted.extra[j];
+            if bits.0 >= least[j].0 || is_done {
+                is_done = true;
+                sum += bits.min(most[j]);
+            } else if bits.0 >= floor.0 {
+                sum += floor;
+            }
+        }
+        if sum.0 > total.0 { high = middle - 1 } else { low = middle + 1 }
+    }
+    let high = low;
+    let low = low - 1;
+    let (mut from, mut step) = (Cells::new(21), Cells::new(21));
+    let mut skip_start = first;
+    let mut j = first;
+    while j.0 < end.0 {
+        let mut one = row_of(low, j);
+        let mut two = if high.0 >= 11 { most[j] } else { row_of(high, j) };
+        if high.0 >= 11 && two.0 > 0 {
+            two = (two + trims[j]).max(Int(0));
+        }
+        if low.0 > 0 {
+            one += wanted.extra[j];
+        }
+        two += wanted.extra[j];
+        if wanted.extra[j].0 > 0 {
+            skip_start = j;
+        }
+        from[j] = one;
+        step[j] = (two - one).max(Int(0));
+        j += 1;
+    }
+
+    // Then the place between them, in 64 steps.
+    let (mut low, mut high) = (Int(0), Int(64));
+    for _ in 0..6 {
+        let middle = (low + high) >> 1;
+        let (mut sum, mut is_done) = (Int(0), false);
+        let mut j = end;
+        while j.0 > first.0 {
+            j = j - 1;
+            let bits = from[j] + ((middle * step[j]) >> 6);
+            if bits.0 >= least[j].0 || is_done {
+                is_done = true;
+                sum += bits.min(most[j]);
+            } else if bits.0 >= floor.0 {
+                sum += floor;
+            }
+        }
+        if sum.0 > total.0 { high = middle } else { low = middle }
+    }
+    let mut bits = Cells::new(21);
+    let (mut sum, mut is_done) = (Int(0), false);
+    let mut j = end;
+    while j.0 > first.0 {
+        j = j - 1;
+        let mut it = from[j] + ((low * step[j]) >> 6);
+        if it.0 < least[j].0 && !is_done {
+            it = if it.0 >= floor.0 { floor } else { Int(0) };
+        } else {
+            is_done = true;
+        }
+        bits[j] = it.min(most[j]);
+        sum += bits[j];
+    }
+
+    // The highest bands may get nothing, one after the other.
+    let start = EDGES.at(first);
+    let mut coded = end;
+    loop {
+        let j = coded - 1;
+        if j.0 <= skip_start.0 {
+            total += for_skip;
+            break;
+        }
+        let left = total - sum;
+        let each = left / (EDGES.at(coded) - start);
+        let left = left - (EDGES.at(coded) - start) * each;
+        let rest = (left - (EDGES.at(j) - start)).max(Int(0));
+        let mut band_bits = bits[j] + each * width(j) + rest;
+        if band_bits.0 >= least[j].max(floor + BIT).0 {
+            let factor = if j.0 < wanted.coded_before.0 { 7 } else { 9 };
+            let is_wanted = band_bits.0 > ((width(j) * factor) << length << 3 >> 4).0;
+            if coder.flag(is_wanted, Int(1)) {
+                break;
+            }
+            sum += BIT;
+            band_bits = band_bits - BIT;
+        }
+        sum = sum - (bits[j] + for_intensity);
+        if for_intensity.0 > 0 {
+            for_intensity = FRACTION.at(j - first);
+        }
+        sum += for_intensity;
+        if band_bits.0 >= floor.0 {
+            sum += floor;
+            bits[j] = floor;
+        } else {
+            bits[j] = Int(0);
+        }
+        coded = coded - 1;
+    }
+
+    let mut intensity = Int(0);
+    if for_intensity.0 > 0 {
+        intensity = first + coder.uniform(wanted.intensity.min(coded) - first, coded + 1 - first);
+    }
+    if intensity.0 <= first.0 {
+        total += for_dual;
+        for_dual = Int(0);
+    }
+    let is_dual = for_dual.0 > 0 && coder.flag(wanted.is_dual, Int(1));
+
+    // What is left goes to all of them, by their width.
+    let left = total - sum;
+    let each = left / (EDGES.at(coded) - start);
+    let mut left = left - (EDGES.at(coded) - start) * each;
+    let mut j = first;
+    while j.0 < coded.0 {
+        let more = left.min(width(j));
+        bits[j] += each * width(j) + more;
+        left = left - more;
+        j += 1;
+    }
+
+    // Each band splits its bits between how loud it is and its shape.
+    let (mut fine, mut is_later) = (Cells::new(21), Cells::new(21));
+    let stereo = channels - 1;
+    let mut balance = Int(0);
+    let mut j = first;
+    while j.0 < coded.0 {
+        let n = width(j) << length;
+        bits[j] += balance;
+        let mut excess;
+        if n.0 > 1 {
+            excess = (bits[j] - most[j]).max(Int(0));
+            bits[j] = bits[j] - excess;
+            let is_joint = channels.0 == 2 && n.0 > 2 && !is_dual && j.0 < intensity.0;
+            let parts = channels * n + if is_joint { 1 } else { 0 };
+            let logs = parts * (LOG_WIDTHS.at(j) + (length << 3));
+            let mut offset = (logs >> 1) - parts * 21;
+            if n.0 == 2 {
+                offset += parts << 3 >> 2;
+            }
+            if (bits[j] + offset).0 < (parts * 2 << 3).0 {
+                offset += logs >> 2;
+            } else if (bits[j] + offset).0 < (parts * 3 << 3).0 {
+                offset += logs >> 3;
+            }
+            let mut it = ((bits[j] + offset + (parts << 2)) / (parts << 3)).max(Int(0));
+            if (channels * it).0 > (bits[j] >> 3).0 {
+                it = bits[j] >> stereo >> 3;
+            }
+            fine[j] = it.min(Int(8));
+            is_later[j] = Int(if (fine[j] * (parts << 3)).0 >= (bits[j] + offset).0 { 1 } else { 0 });
+            bits[j] = bits[j] - (channels * fine[j] << 3);
+        } else {
+            excess = (bits[j] - floor).max(Int(0));
+            bits[j] = bits[j] - excess;
+            fine[j] = Int(0);
+            is_later[j] = Int(1);
+        }
+        if excess.0 > 0 {
+            let more = (excess >> (stereo + 3)).min(Int(8) - fine[j]);
+            fine[j] += more;
+            let more = more * channels << 3;
+            is_later[j] = Int(if more.0 >= (excess - balance).0 { 1 } else { 0 });
+            excess = excess - more;
+        }
+        balance = excess;
+        j += 1;
+    }
+    while j.0 < end.0 {
+        fine[j] = bits[j] >> stereo >> 3;
+        bits[j] = Int(0);
+        is_later[j] = Int(if fine[j].0 < 1 { 1 } else { 0 });
+        j += 1;
+    }
+    Sharing { shape: bits, fine, is_later, balance, coded, intensity, is_dual }
+}

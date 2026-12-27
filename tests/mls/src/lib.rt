@@ -1,0 +1,18 @@
+//! Runs the [official test cases](https://github.com/mlswg/mls-implementations) of MLS against `library/mls`. Bazel fetches
+//! them, and copies the modules here. Only those for the cipher suite of DAVE count, and those where the suite makes no difference.
+
+#![targets("x86_64-linux")]
+
+mod group;
+mod leaf;
+mod message;
+mod outsider;
+mod schedule;
+mod suite;
+mod tree;
+mod wire;
+
+#[cfg(test)]
+mod groups;
+#[cfg(test)]
+mod tests;

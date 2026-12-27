@@ -1,0 +1,132 @@
+//! Tries every kind of message on the real Discord, and deletes them again.
+
+use crate::picture::PICTURE;
+use crate::report::Report;
+use crate::sound::SOUND;
+use crate::state::State;
+use discord_rt::{Context, Embed, Error, Interaction, Message, NewMessage, Reply, Rest, Value, time_after};
+use std::time::Duration;
+
+const NAME: &str = "The message test";
+const ICON: &str = "https://cdn.discordapp.com/embed/avatars/0.png";
+const LINK: &str = "https://example.com/";
+
+/// Whether Discord set this flag, by its number in the documentation.
+fn has_flag(message: &Message, bit: u32) -> bool {
+    message.raw.get("flags").as_u64().unwrap_or(0) >> bit & 1 == 1
+}
+
+fn mentions(message: &Message, user_id: u64) -> bool {
+    message.mentions.iter().any(|it| it.id == user_id)
+}
+
+pub(crate) fn run(context: &Context, _: &State, interaction: &Interaction) -> Report {
+    let (Some(guild_id), Some(channel_id)) = (interaction.guild_id, interaction.channel_id) else {
+        return Report::only_in_servers(NAME);
+    };
+    let rest = &context.rest;
+    let mut report = Report::new(NAME);
+    let mut left: Vec<u64> = Vec::new();
+
+    let first = NewMessage::text("Message test: the first one.");
+    if let Some(first) = report.check("a text", rest.send_message(channel_id, &first)) {
+        left.push(first.id);
+        around(rest, &mut report, &mut left, &first);
+    }
+    let quiet = NewMessage::text("Message test: a silent one, with no preview of https://example.com").silent().no_previews();
+    if let Some(sent) = report.check("silent and no_previews", rest.send_message(channel_id, &quiet)) {
+        left.push(sent.id);
+        report.expect("silent: Discord says so", has_flag(&sent, 12));
+        report.expect("no_previews: Discord says so", has_flag(&sent, 2));
+    }
+    let spoken = NewMessage::text("Message test").spoken();
+    if let Some(sent) = report.check("spoken", rest.send_message(channel_id, &spoken)) {
+        left.push(sent.id);
+        report.expect("spoken: Discord says so", sent.raw.get("tts").as_bool() == Some(true));
+    }
+    let voice = NewMessage::voice(SOUND.to_vec(), 1.0, &[0, 60, 120, 60, 0]);
+    if let Some(sent) = report.check("voice", rest.send_message(channel_id, &voice)) {
+        left.push(sent.id);
+        report.expect("voice: Discord says so", has_flag(&sent, 13));
+        let has_waveform = sent.raw.get("attachments").items().iter().any(|it| it.get("waveform").as_text().is_some());
+        report.expect("voice: the waveform comes back", has_waveform);
+    }
+    let sticker = rest.create_sticker(guild_id, "messagetest", "A test", "crab", "picture.png", &PICTURE);
+    if let Some(sticker) = report.check("create_sticker", sticker) {
+        let message = NewMessage::new().sticker(sticker.id);
+        if let Some(sent) = report.check("a sticker", rest.send_message(channel_id, &message)) {
+            left.push(sent.id);
+            let is_there = sent.raw.get("sticker_items").items().iter().any(|it| it.get("id").as_id() == Some(sticker.id));
+            report.expect("a sticker: it is in the message", is_there);
+        }
+        report.check("delete_sticker", rest.delete_sticker(guild_id, sticker.id));
+    }
+    embeds(rest, &mut report, &mut left, channel_id);
+    if left.len() >= 2 {
+        report.check("delete_messages", rest.delete_messages(channel_id, left.as_slice()));
+    }
+
+    // This interaction has its answer. The library counts on this code when it answers again after a lost connection.
+    let twice = rest.answer(interaction, &Reply::text("Message test: this must not show."));
+    report.expect("a second answer gives the code 40060", matches!(twice, Err(Error::Discord { code: 40060, .. })));
+    let forward = rest.follow_up(interaction, &NewMessage::forward(channel_id, 1));
+    report.expect("a forward as a follow-up isn't even sent", matches!(forward, Err(Error::Invalid(_))));
+    report.end()
+}
+
+/// Forwards a message, and replies to it.
+fn around(rest: &Rest, report: &mut Report, left: &mut Vec<u64>, first: &Message) {
+    let forward = NewMessage::forward(first.channel_id, first.id);
+    if let Some(sent) = report.check("forward", rest.send_message(first.channel_id, &forward)) {
+        left.push(sent.id);
+        let is_forward = sent.raw.get("message_reference").get("type").as_u64() == Some(1);
+        report.expect("forward: Discord says so", is_forward);
+        let has_text = sent.raw.get("message_snapshots").items().iter().any(|it| {
+            it.get("message").get("content").as_text() == Some(first.content.as_str())
+        });
+        report.expect("forward: the text is in it", has_text);
+    }
+    let author = match &first.author {
+        Some(author) => author.id,
+        None => 0,
+    };
+    let quiet = NewMessage::text("Message test: a reply.");
+    if let Some(sent) = report.check("reply", rest.reply(first, &quiet)) {
+        left.push(sent.id);
+        report.expect("reply: it pings nobody", !mentions(&sent, author));
+    }
+    let loud = NewMessage::text("Message test: a reply that pings.").ping_author();
+    if let Some(sent) = report.check("ping_author", rest.reply(first, &loud)) {
+        left.push(sent.id);
+        report.expect("ping_author: it pings the author", mentions(&sent, author));
+    }
+}
+
+fn embeds(rest: &Rest, report: &mut Report, left: &mut Vec<u64>, channel_id: u64) {
+    let now = time_after(Duration::ZERO);
+    let embed = Embed::new()
+        .title("Message test")
+        .author("Author")
+        .author_url(LINK)
+        .author_icon(ICON)
+        .footer("Footer")
+        .footer_icon(ICON)
+        .timestamp(now.as_str());
+    let message = NewMessage::text("Message test: an embed.").embed(embed);
+    let Some(sent) = report.check("an embed with every part", rest.send_message(channel_id, &message)) else { return };
+    left.push(sent.id);
+    let none = Value::Null;
+    let embed = sent.raw.get("embeds").items().first().unwrap_or(&none);
+    let is_link = embed.get("author").get("url").as_text().is_some_and(|it| it.starts_with("https://example.com"));
+    report.expect("embed: the author's link", is_link);
+    report.expect("embed: the author's icon", embed.get("author").get("icon_url").as_text() == Some(ICON));
+    report.expect("embed: the footer's icon", embed.get("footer").get("icon_url").as_text() == Some(ICON));
+    // Discord writes the same time with more digits.
+    let time = embed.get("timestamp").as_text().unwrap_or("");
+    report.expect("embed: the time", time.get(..19).is_some() && time.get(..19) == now.as_str().get(..19));
+
+    let without = NewMessage::text("Message test: the embed is gone.").no_embeds();
+    if let Some(edited) = report.check("no_embeds", rest.edit_message(channel_id, sent.id, &without)) {
+        report.expect("no_embeds: none are left", edited.raw.get("embeds").items().is_empty());
+    }
+}

@@ -1,0 +1,408 @@
+//! The tree with everybody's public keys (RFC 9420, section 7). Leaves have even numbers and parents odd ones, from left
+//! to right, and the tree always has 1, 2, 4, 8 ... leaves, of which some may be blank.
+
+use crate::leaf::{Leaf, Source};
+use crate::suite::hash;
+use crate::wire::{Invalid, Reader, put_list};
+
+/// Far more than a voice channel takes. A larger tree would only be there to use up our memory.
+const MAX_LEAVES: u32 = 4096;
+
+const NO_LEAF: Invalid = Invalid("there is no member with this number");
+
+#[derive(Clone, Debug, Drop)]
+pub(crate) struct Parent {
+    pub(crate) key: Vec<u8>,
+    pub(crate) hash: Vec<u8>,
+    /// The leaves below that don't know this node's secret key, by their numbers among the leaves.
+    pub(crate) unmerged: Vec<u32>,
+}
+
+#[derive(Clone, Debug, Drop)]
+pub(crate) enum Node {
+    Blank,
+    Leaf(Leaf),
+    Parent(Parent),
+}
+
+#[derive(Clone, Debug, Drop)]
+pub(crate) struct Tree {
+    nodes: Vec<Node>,
+}
+
+/// How far a node is above the leaves.
+pub(crate) fn level(node: u32) -> u32 {
+    node.trailing_ones()
+}
+
+pub(crate) fn left(node: u32) -> u32 {
+    let level = level(node);
+    if level == 0 { node } else { node ^ 1u32 << (level.wrapping_sub(1) & 31) }
+}
+
+pub(crate) fn right(node: u32) -> u32 {
+    let level = level(node);
+    if level == 0 { node } else { node ^ 3u32 << (level.wrapping_sub(1) & 31) }
+}
+
+/// The node above, in a tree without an end.
+pub(crate) fn parent(node: u32) -> u32 {
+    let level = level(node);
+    let bit = node >> (level.wrapping_add(1) & 31) & 1;
+    (node | 1u32 << (level & 31)) ^ bit << (level.wrapping_add(1) & 31)
+}
+
+/// The other node below the same parent.
+pub(crate) fn sibling(node: u32) -> u32 {
+    let parent = parent(node);
+    if node < parent { right(parent) } else { left(parent) }
+}
+
+/// Whether `node` is `top`, or below it.
+pub(crate) fn is_below(node: u32, top: u32) -> bool {
+    let shift = level(top).wrapping_add(1) & 31;
+    level(node) <= level(top) && node >> shift == top >> shift
+}
+
+fn read_leaves(reader: &mut Reader<'_>) -> Result<Vec<u32>, Invalid> {
+    let mut inner = reader.inner()?;
+    let mut out: Vec<u32> = Vec::new();
+    while !inner.is_empty() {
+        let next = inner.u32()?;
+        if out.last().is_some_and(|last| *last >= next) {
+            return Err(Invalid("the leaves of a node aren't in order"));
+        }
+        out.push(next);
+    }
+    Ok(out)
+}
+
+impl Parent {
+    fn read(reader: &mut Reader<'_>) -> Result<Parent, Invalid> {
+        Ok(Parent { key: reader.list()?.to_vec(), hash: reader.list()?.to_vec(), unmerged: read_leaves(reader)? })
+    }
+
+    /// `without` are leaves that shouldn't show.
+    fn write(&self, out: &mut Vec<u8>, without: &[u32]) {
+        put_list(out, self.key.as_slice());
+        put_list(out, self.hash.as_slice());
+        let mut leaves: Vec<u8> = Vec::new();
+        for leaf in self.unmerged.iter().filter(|it| !without.contains(*it)) {
+            leaves.extend_from_slice(&leaf.to_be_bytes());
+        }
+        put_list(out, leaves.as_slice());
+    }
+}
+
+impl Tree {
+    /// A tree with a single member.
+    pub(crate) fn new(leaf: Leaf) -> Tree {
+        Tree { nodes: vec![Node::Leaf(leaf)] }
+    }
+
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Tree, Invalid> {
+        let mut inner = reader.inner()?;
+        let mut nodes: Vec<Node> = Vec::new();
+        while !inner.is_empty() {
+            if nodes.len() >= (MAX_LEAVES as usize).saturating_mul(2) {
+                return Err(Invalid("a group has too many members"));
+            }
+            let is_leaf = nodes.len() & 1 == 0;
+            let node = if !inner.is_some()? {
+                Node::Blank
+            } else {
+                match (inner.u8()?, is_leaf) {
+                    (1, true) => Node::Leaf(Leaf::read(&mut inner)?),
+                    (2, false) => Node::Parent(Parent::read(&mut inner)?),
+                    _ => return Err(Invalid("a node of the tree is at the wrong place")),
+                }
+            };
+            nodes.push(node);
+        }
+        if nodes.is_empty() || matches!(nodes.last(), Some(Node::Blank)) {
+            return Err(Invalid("the tree has blank nodes at its end"));
+        }
+        let mut tree = Tree { nodes };
+        let mut leaves = 1u32;
+        while (leaves as usize).saturating_mul(2).saturating_sub(1) < tree.nodes.len() {
+            leaves = leaves.saturating_mul(2);
+        }
+        tree.resize(leaves);
+        Ok(tree)
+    }
+
+    /// Writes it without the blank nodes at the end.
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        let mut length = self.nodes.len();
+        while matches!(self.nodes.get(length.wrapping_sub(1)), Some(Node::Blank)) {
+            length = length.wrapping_sub(1);
+        }
+        let mut inner: Vec<u8> = Vec::new();
+        for node in self.nodes.iter().take(length) {
+            match node {
+                Node::Blank => inner.push(0),
+                Node::Leaf(leaf) => {
+                    inner.extend_from_slice(&[1, 1]);
+                    inner.extend_from_slice(leaf.bytes.as_slice());
+                }
+                Node::Parent(parent) => {
+                    inner.extend_from_slice(&[1, 2]);
+                    parent.write(&mut inner, &[]);
+                }
+            }
+        }
+        put_list(out, inner.as_slice());
+    }
+
+    fn resize(&mut self, leaves: u32) {
+        self.nodes.resize((leaves as usize).saturating_mul(2).saturating_sub(1), Node::Blank);
+    }
+
+    /// How many leaves it has, blank ones too.
+    pub(crate) fn leaves(&self) -> u32 {
+        ((self.nodes.len() & 0xffffff) as u32).wrapping_add(1) / 2
+    }
+
+    /// The node at the top.
+    pub(crate) fn root(&self) -> u32 {
+        self.leaves().saturating_sub(1)
+    }
+
+    pub(crate) fn node(&self, node: u32) -> &Node {
+        self.nodes.get(node as usize).unwrap_or(&Node::Blank)
+    }
+
+    pub(crate) fn set(&mut self, node: u32, value: Node) {
+        if let Some(place) = self.nodes.get_mut(node as usize) {
+            *place = value;
+        }
+    }
+
+    pub(crate) fn leaf(&self, index: u32) -> Result<&Leaf, Invalid> {
+        match self.node(index.saturating_mul(2)) {
+            Node::Leaf(leaf) => Ok(leaf),
+            _ => Err(NO_LEAF),
+        }
+    }
+
+    /// The members with their numbers.
+    pub(crate) fn members(&self) -> Vec<(u32, &Leaf)> {
+        let mut out = Vec::new();
+        for index in 0..self.leaves() {
+            if let Ok(leaf) = self.leaf(index) {
+                out.push((index, leaf));
+            }
+        }
+        out
+    }
+
+    /// The nodes above a leaf, up to the top.
+    pub(crate) fn path(&self, index: u32) -> Vec<u32> {
+        let (mut node, root) = (index.saturating_mul(2), self.root());
+        let mut out: Vec<u32> = Vec::new();
+        while node != root && level(node) < level(root) {
+            node = parent(node);
+            out.push(node);
+        }
+        out
+    }
+
+    /// The nodes above a leaf that get a new key with it, each with the node on its other side. One is left out if nobody
+    /// is on the other side.
+    pub(crate) fn short_path(&self, index: u32) -> Vec<(u32, u32)> {
+        let mut out: Vec<(u32, u32)> = Vec::new();
+        let mut below = index.saturating_mul(2);
+        for node in self.path(index) {
+            let other = sibling(below);
+            if !self.resolve(other).is_empty() {
+                out.push((node, other));
+            }
+            below = node;
+        }
+        out
+    }
+
+    /// The fewest nodes whose keys reach everybody below this one.
+    pub(crate) fn resolve(&self, node: u32) -> Vec<u32> {
+        let mut out: Vec<u32> = Vec::new();
+        // Nodes that are still to look at. The left one is on top.
+        let mut open = vec![node];
+        while let Some(node) = open.pop() {
+            match self.node(node) {
+                Node::Leaf(_) => out.push(node),
+                Node::Parent(parent) => {
+                    out.push(node);
+                    for leaf in parent.unmerged.iter() {
+                        out.push(leaf.saturating_mul(2));
+                    }
+                }
+                Node::Blank if level(node) > 0 => {
+                    open.push(right(node));
+                    open.push(left(node));
+                }
+                Node::Blank => {}
+            }
+        }
+        out
+    }
+
+    /// Gives the leaf the first free place, and says which.
+    pub(crate) fn add(&mut self, leaf: Leaf) -> Result<u32, Invalid> {
+        let leaves = self.leaves();
+        let free = (0..leaves).find(|it| self.leaf(*it).is_err());
+        let index = match free {
+            Some(index) => index,
+            None => {
+                if leaves >= MAX_LEAVES {
+                    return Err(Invalid("a group has too many members"));
+                }
+                self.resize(leaves.saturating_mul(2));
+                leaves
+            }
+        };
+        self.set(index.saturating_mul(2), Node::Leaf(leaf));
+        for node in self.path(index) {
+            if let Some(Node::Parent(parent)) = self.nodes.get_mut(node as usize) {
+                let place = parent.unmerged.iter().take_while(|it| **it < index).count();
+                parent.unmerged.insert(place.min(parent.unmerged.len()), index);
+            }
+        }
+        Ok(index)
+    }
+
+    /// Blanks what is above a leaf, since it knew those keys.
+    fn blank_path(&mut self, index: u32) {
+        for node in self.path(index) {
+            self.set(node, Node::Blank);
+        }
+    }
+
+    pub(crate) fn update(&mut self, index: u32, leaf: Leaf) -> Result<(), Invalid> {
+        let _ = self.leaf(index)?;
+        self.blank_path(index);
+        self.set(index.saturating_mul(2), Node::Leaf(leaf));
+        Ok(())
+    }
+
+    pub(crate) fn remove(&mut self, index: u32) -> Result<(), Invalid> {
+        let _ = self.leaf(index)?;
+        self.blank_path(index);
+        self.set(index.saturating_mul(2), Node::Blank);
+        // It gets smaller as long as nobody is in its right half.
+        loop {
+            let half = self.leaves() / 2;
+            if half == 0 || (half..self.leaves()).any(|it| self.leaf(it).is_ok()) {
+                return Ok(());
+            }
+            self.resize(half);
+        }
+    }
+
+    /// The hash of a node and all below it, as if the leaves in `without` were blank.
+    pub(crate) fn hash_of(&self, node: u32, without: &[u32]) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        if level(node) == 0 {
+            let index = node / 2;
+            out.push(1);
+            out.extend_from_slice(&index.to_be_bytes());
+            match self.leaf(index) {
+                Ok(leaf) if !without.contains(&index) => {
+                    out.push(1);
+                    out.extend_from_slice(leaf.bytes.as_slice());
+                }
+                _ => out.push(0),
+            }
+        } else {
+            out.push(2);
+            match self.node(node) {
+                Node::Parent(parent) => {
+                    out.push(1);
+                    parent.write(&mut out, without);
+                }
+                _ => out.push(0),
+            }
+            put_list(&mut out, self.hash_of(left(node), without).as_slice());
+            put_list(&mut out, self.hash_of(right(node), without).as_slice());
+        }
+        hash(out.as_slice())
+    }
+
+    pub(crate) fn hash(&self) -> Vec<u8> {
+        self.hash_of(self.root(), &[])
+    }
+
+    /// What the node below has to say about this parent. `other` is the parent's node on the other side, as it was when the
+    /// parent got its key.
+    pub(crate) fn parent_hash(&self, parent: &Parent, other: u32) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        put_list(&mut out, parent.key.as_slice());
+        put_list(&mut out, parent.hash.as_slice());
+        put_list(&mut out, self.hash_of(other, parent.unmerged.as_slice()).as_slice());
+        hash(out.as_slice())
+    }
+
+    /// Checks that each parent's key came from somebody below it, so that nobody can slip in a key of their own.
+    fn check_parents(&self) -> Result<(), Invalid> {
+        for node in 0..(self.nodes.len() & 0xffffff) as u32 {
+            let Node::Parent(parent) = self.node(node) else { continue };
+            let is_right = [(left(node), right(node)), (right(node), left(node))].iter().any(|(from, other)| {
+                let wanted = self.parent_hash(parent, *other);
+                let below = self.resolve(*from);
+                // Only members that came later may be there besides the one that made the key.
+                let mut later: Vec<u32> = Vec::new();
+                for leaf in parent.unmerged.iter() {
+                    if is_below(leaf.saturating_mul(2), *from) {
+                        later.push(leaf.saturating_mul(2));
+                    }
+                }
+                below.iter().any(|maker| {
+                    let has_hash = match self.node(*maker) {
+                        Node::Leaf(leaf) => leaf.source == Source::Commit(wanted.clone()),
+                        Node::Parent(it) => it.hash == wanted,
+                        Node::Blank => false,
+                    };
+                    has_hash && below.iter().filter(|it| *it != maker).eq(later.iter())
+                })
+            });
+            if !is_right {
+                return Err(Invalid("a node of the tree has a key from nobody below it"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks all that a new member has to check in the tree it gets.
+    pub(crate) fn check(&self, group: &[u8]) -> Result<(), Invalid> {
+        let members = self.members();
+        for (index, leaf) in members.iter() {
+            leaf.check(group, *index)?;
+        }
+        self.check_unique()?;
+        for (number, node) in self.nodes.iter().enumerate() {
+            let Node::Parent(parent) = node else { continue };
+            let number = (number & 0xffffff) as u32;
+            for leaf in parent.unmerged.iter() {
+                if self.leaf(*leaf).is_err() || !is_below(leaf.saturating_mul(2), number) {
+                    return Err(Invalid("a node of the tree names a leaf that isn't below it"));
+                }
+            }
+        }
+        self.check_parents()
+    }
+
+    /// Checks that no two nodes have the same key, and no two members the same signature key.
+    pub(crate) fn check_unique(&self) -> Result<(), Invalid> {
+        let mut seen: std::collections::BTreeSet<(u8, Vec<u8>)> = std::collections::BTreeSet::new();
+        for node in self.nodes.iter() {
+            let is_new = match node {
+                Node::Blank => true,
+                Node::Parent(parent) => seen.insert((0, parent.key.clone())),
+                Node::Leaf(leaf) => seen.insert((0, leaf.key.clone())) && seen.insert((1, leaf.signer.clone())),
+            };
+            if !is_new {
+                return Err(Invalid("two places in the group have the same key"));
+            }
+        }
+        Ok(())
+    }
+}

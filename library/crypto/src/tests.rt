@@ -1,4 +1,4 @@
-use crate::{Curve, Hash, Key, RsaKey, expand, extract, hmac, open, public_key, same, seal, shared_secret};
+use crate::{AesKey, Curve, Hash, Key, P256Key, RsaKey, SigningKey, sign_for_tests, expand, extract, hmac, open, public_key, same, seal, shared_secret};
 use data::{HASHES, MESSAGE, MODULUS, P256, P384, PKCS1, PSS, SEALED};
 
 mod data;
@@ -162,4 +162,185 @@ fn checks_rsa() {
     assert!(RsaKey::new(modulus.get(1..).unwrap(), &[1, 0, 1]).is_none());
     assert!(RsaKey::new(modulus.as_slice(), &[1]).is_none());
     assert!(RsaKey::new(modulus.as_slice(), &[]).is_none());
+}
+
+/// RFC 8032, section 7.1, cases 1 to 3.
+#[test]
+fn checks_ed25519() {
+    for (secret, key, message, signature) in [
+        (
+            "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+            "",
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+        ),
+        (
+            "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+            "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+            "72",
+            "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+        ),
+        (
+            "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7",
+            "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+            "af82",
+            "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a",
+        ),
+    ] {
+        let (secret, message, signature) = (array(unhex(secret).as_slice()), unhex(message), unhex(signature));
+        assert_eq!(sign_for_tests(&secret, message.as_slice()), (array(unhex(key).as_slice()), signature.clone()));
+        let key = SigningKey::new(&array(unhex(key).as_slice())).unwrap();
+        assert!(key.verify(message.as_slice(), signature.as_slice()));
+        for at in [0, 31, 32, 63] {
+            assert!(!key.verify(message.as_slice(), flipped(&signature, at).as_slice()));
+        }
+        assert!(!key.verify(b"other", signature.as_slice()));
+        assert!(!key.verify(message.as_slice(), signature.get(1..).unwrap()) && !key.verify(message.as_slice(), &[]));
+        let mut longer = signature.clone();
+        longer.push(0);
+        assert!(!key.verify(message.as_slice(), longer.as_slice()));
+    }
+}
+
+/// With these keys, a signature would say nothing about who made it. Others are no points, or written in a longer way.
+#[test]
+fn refuses_bad_ed25519_keys() {
+    for key in [
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000080",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "0200000000000000000000000000000000000000000000000000000000000000",
+        "f4ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    ] {
+        assert!(SigningKey::new(&array(unhex(key).as_slice())).is_none());
+    }
+}
+
+/// Cases 2 and 4 of the GCM paper by McGrew and Viega.
+#[test]
+fn aes_gives_known_answers() {
+    let key = AesKey::new(&[0; 16]);
+    let (body, tag) = key.seal(&[0; 12], &[], &[0; 16]);
+    assert_eq!(body, unhex("0388dace60b6a392f328c2b971b2fe78"));
+    assert_eq!(tag.to_vec(), unhex("ab6e47d42cec13bdf53a67b21257bddf"));
+
+    let key = AesKey::new(&array(unhex("feffe9928665731c6d6a8f9467308308").as_slice()));
+    let nonce = array(unhex("cafebabefacedbaddecaf888").as_slice());
+    let extra = unhex("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+    let plain = unhex(
+        "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
+    );
+    let (body, tag) = key.seal(&nonce, extra.as_slice(), plain.as_slice());
+    assert_eq!(
+        body,
+        unhex("42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091")
+    );
+    assert_eq!(tag.to_vec(), unhex("5bc94fbc3221a5db94fae95ae7121a47"));
+
+    // The whole tag or its first half opens it, and nothing else.
+    for length in [16usize, 8] {
+        assert_eq!(key.open(&nonce, extra.as_slice(), body.as_slice(), tag.get(..length).unwrap()), Some(plain.clone()));
+        let wrong = flipped(&tag.to_vec(), 7);
+        assert!(key.open(&nonce, extra.as_slice(), body.as_slice(), wrong.get(..length).unwrap()).is_none());
+    }
+    assert!(key.open(&nonce, extra.as_slice(), body.as_slice(), tag.get(..4).unwrap()).is_none());
+    assert!(key.open(&nonce, extra.as_slice(), body.as_slice(), &[]).is_none());
+    assert!(key.open(&nonce, extra.as_slice(), flipped(&body, 59).as_slice(), &tag).is_none());
+    assert!(key.open(&nonce, flipped(&extra, 0).as_slice(), body.as_slice(), &tag).is_none());
+}
+
+/// Bytes that `cryptography` for Python made in the same way.
+fn made(name: &str, number: usize, length: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for part in 0..3u32 {
+        out.append(&mut Hash::Sha256.digest(format!("{name}{number}{part}").as_bytes()));
+    }
+    out.truncate(length);
+    out
+}
+
+/// Every length from 0 to 69 bytes, against OpenSSL.
+#[test]
+fn aes_agrees_with_openssl() {
+    let mut all: Vec<u8> = Vec::new();
+    for number in 0..70usize {
+        let key = AesKey::new(&array(made("k", number, 16).as_slice()));
+        let nonce = array(made("n", number, 12).as_slice());
+        let extra = made("a", number, number.saturating_mul(7) % 40);
+        let (mut body, tag) = key.seal(&nonce, extra.as_slice(), made("p", number, number).as_slice());
+        all.append(&mut body);
+        all.extend_from_slice(&tag);
+    }
+    let answer = Hash::Sha256.digest(all.as_slice());
+    assert_eq!(answer, unhex("ca683f163ef393c925719dd12204c25690d9e3b401393cc94cd6e0334a20b69f"));
+}
+
+/// Public keys and shared secrets, against OpenSSL.
+#[test]
+fn p256_agrees_with_openssl() {
+    let mut all: Vec<u8> = Vec::new();
+    let mut last: Option<[u8; 65]> = None;
+    for number in 0..8usize {
+        let key = P256Key::new(&array(made("d", number, 32).as_slice())).unwrap();
+        let public = key.public();
+        all.extend_from_slice(&public);
+        if let Some(other) = &last {
+            all.extend_from_slice(&key.shared_secret(other).unwrap());
+        }
+        last = Some(public);
+    }
+    let answer = Hash::Sha256.digest(all.as_slice());
+    assert_eq!(answer, unhex("10acfbb52f26206694e7e61261c41482c8ebe2e995425981bef4504a7ed66e33"));
+}
+
+#[test]
+fn p256_refuses_wrong_keys() {
+    let order = unhex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+    assert!(P256Key::new(&[0; 32]).is_none());
+    assert!(P256Key::new(&[255; 32]).is_none());
+    assert!(P256Key::new(&array(order.as_slice())).is_none());
+    // One below the order is the largest key, and its public key is the base point upside down.
+    let largest = P256Key::new(&array(flipped(&order, 31).as_slice())).unwrap();
+    let smallest = P256Key::new(&array(made_one().as_slice())).unwrap();
+    assert_eq!(largest.public().get(..33), smallest.public().get(..33));
+    assert!(largest.public() != smallest.public());
+
+    let point = smallest.public().to_vec();
+    assert!(largest.shared_secret(&array(point.as_slice())).is_some());
+    for at in [0usize, 1, 32, 33, 64] {
+        assert!(largest.shared_secret(&array(flipped(&point, at).as_slice())).is_none());
+    }
+    assert!(largest.shared_secret(&[4; 65]).is_none());
+    assert!(largest.shared_secret(&[255; 65]).is_none());
+}
+
+fn made_one() -> Vec<u8> {
+    let mut one: Vec<u8> = vec![0; 31];
+    one.push(1);
+    one
+}
+
+/// RFC 6979, appendix A.2.5.
+#[test]
+fn p256_signs() {
+    let secret = unhex("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721");
+    let key = P256Key::new(&array(secret.as_slice())).unwrap();
+    let (r, s) = key.sign(b"sample");
+    assert_eq!(r.to_vec(), unhex("efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716"));
+    assert_eq!(s.to_vec(), unhex("f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8"));
+
+    // The part that checks signatures is other code, and has to agree.
+    let public = key.public();
+    let (x, y) = (public.get(1..33).unwrap(), public.get(33..).unwrap());
+    for message in [&b"sample"[..], b"", b"another one"] {
+        let (r, s) = key.sign(message);
+        let digest = Hash::Sha256.digest(message);
+        assert!(Curve::P256.verify(x, y, digest.as_slice(), &r, &s));
+        assert!(!Curve::P256.verify(x, y, flipped(&digest, 3).as_slice(), &r, &s));
+    }
 }

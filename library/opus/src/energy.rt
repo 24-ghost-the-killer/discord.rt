@@ -1,0 +1,187 @@
+//! How loud each band is. The values are logarithms with 10 bits behind the point.
+
+use crate::coder::Coder;
+use crate::int::{Cells, Int, Table};
+use crate::maths::{log2, mul, power2};
+use crate::tables::{BANDS, ENERGY_MODEL, MEANS};
+
+const SMALL: Table<u8> = Table(&[2, 1, 0]);
+/// How much of the last packet's energy the next one likely has, for each length of a packet.
+const LIKE_LAST: Table<i16> = Table(&[29440, 26112, 21248, 16384]);
+const LIKE_LOWER: Table<i16> = Table(&[30147, 22282, 12124, 6554]);
+const MOST_FINE: i32 = 8;
+
+/// Whole numbers first. If there is a target, it writes, and leaves what is missing in `error`.
+fn coarse(
+    first: Int, end: Int, old: &mut Cells, is_alone: bool, coder: &mut Coder, channels: Int, length: Int, budget: Int,
+    target: Option<&Cells>, error: &mut Cells, most_decay: Int,
+) -> Int {
+    let coefficient = if is_alone { Int(0) } else { LIKE_LAST.at(length) };
+    let beta = if is_alone { Int(4915) } else { LIKE_LOWER.at(length) };
+    let model = length * 84 + if is_alone { 42 } else { 0 };
+    let mut before = Cells::new(2);
+    let mut badness = Int(0);
+    let mut i = first;
+    while i.0 < end.0 {
+        let mut c = Int(0);
+        while c.0 < channels.0 {
+            let place = i + c * BANDS;
+            let old_energy = old[place].max(Int(-9 * 1024));
+            let expected = mul(coefficient, old_energy).round(8);
+            let (mut value, mut wanted, mut f) = (Int(0), Int(0), Int(0));
+            if let Some(target) = target {
+                let x = target[place];
+                f = (x << 7) - expected - before[c];
+                value = (f + 65536) >> 17;
+                // Not too quiet at once, or an error would last.
+                let bound = (old[place] - most_decay).max(Int(-28 * 1024)).low();
+                if value.0 < 0 && x.0 < bound.0 {
+                    value = (value + ((bound - x).low() >> 10)).min(Int(0));
+                }
+                wanted = value;
+                let left = budget - coder.tell() - channels * 3 * (end - i);
+                if i.0 != first.0 && left.0 < 30 {
+                    if left.0 < 24 {
+                        value = value.min(Int(1));
+                    }
+                    if left.0 < 16 {
+                        value = value.max(Int(-1));
+                    }
+                }
+            }
+            let left = budget - coder.tell();
+            if left.0 >= 15 {
+                let at = model + i.min(Int(20)) * 2;
+                value = coder.laplace(value, ENERGY_MODEL.at(at) << 7, ENERGY_MODEL.at(at + 1) << 6);
+            } else if left.0 >= 2 {
+                value = value.between(-1, 1);
+                let sign = if value.0 < 0 { Int(-1) } else { Int(0) };
+                let symbol = coder.symbol((value * 2) ^ sign, SMALL, Int(0), Int(2));
+                value = (symbol >> 1) ^ -(symbol & 1);
+            } else if left.0 >= 1 {
+                value = if coder.flag(value.0 < 0, Int(1)) { Int(-1) } else { Int(0) };
+            } else {
+                value = Int(-1);
+            }
+            if target.is_some() {
+                error[place] = (f.round(7) - (value << 10)).low();
+                badness += (wanted - value).abs();
+            }
+            let q = value << 10;
+            old[place] = (expected + before[c] + (q << 7)).max(Int(-28 * 131072)).round(7).low();
+            before[c] = before[c] + (q << 7) - mul(beta, q.round(8));
+            c += 1;
+        }
+        i += 1;
+    }
+    badness
+}
+
+pub(crate) fn read_coarse(first: Int, end: Int, old: &mut Cells, is_alone: bool, coder: &mut Coder, channels: Int, length: Int) {
+    let budget = Int::of((coder.size & 0xffff) as u32) * 8;
+    let _ = coarse(first, end, old, is_alone, coder, channels, length, budget, None, &mut Cells::new(0), Int(0));
+}
+
+/// Writes them in both ways, alone and as a change since the last packet, and keeps the one that takes less.
+pub(crate) fn write_coarse(
+    end: Int, energies: &Cells, old: &mut Cells, error: &mut Cells, coder: &mut Coder, channels: Int, length: Int, bytes: Int,
+    is_alone: bool,
+) {
+    let budget = bytes * 8;
+    let most_decay = Int(16 * 1024).min(bytes << 7);
+    let has_room = (coder.tell() + 3).0 <= budget.0;
+    let (mut other, mut other_old, mut other_error) = (coder.clone(), old.clone(), error.clone());
+    if has_room {
+        let _ = coder.flag(false, Int(3));
+    }
+    let badness = coarse(Int(0), end, old, false, coder, channels, length, budget, Some(energies), error, most_decay);
+    if !has_room {
+        return;
+    }
+    let _ = other.flag(true, Int(3));
+    let other_badness =
+        coarse(Int(0), end, &mut other_old, true, &mut other, channels, length, budget, Some(energies), &mut other_error, most_decay);
+    let is_shorter = other.tell_eighths().0 < coder.tell_eighths().0;
+    if is_alone || other_badness.0 < badness.0 || (other_badness.0 == badness.0 && is_shorter) {
+        *coder = other;
+        *old = other_old;
+        *error = other_error;
+    }
+}
+
+/// Then some bits behind the point.
+pub(crate) fn fine(
+    first: Int, end: Int, old: &mut Cells, bits: &Cells, coder: &mut Coder, channels: Int, error: &mut Cells,
+) {
+    let mut i = first;
+    while i.0 < end.0 {
+        if bits[i].0 > 0 {
+            let mut c = Int(0);
+            while c.0 < channels.0 {
+                let place = i + c * BANDS;
+                let value = (error[place] + 512) >> (Int(10) - bits[i]);
+                let value = value.min((Int(1) << bits[i]) - 1).max(Int(0));
+                let value = coder.raw(value, bits[i]);
+                let change = (((value << 10) + 512) >> bits[i]) - 512;
+                old[place] = (old[place] + change).low();
+                error[place] = (error[place] - change).low();
+                c += 1;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// What is left at the end goes into one more bit each, for as many as it is enough.
+pub(crate) fn last_bits(
+    first: Int, end: Int, old: &mut Cells, bits: &Cells, is_later: &Cells, left: Int, coder: &mut Coder, channels: Int, error: &Cells,
+) {
+    let mut left = left;
+    for turn in 0..2i32 {
+        let mut i = first;
+        while i.0 < end.0 && left.0 >= channels.0 {
+            if bits[i].0 < MOST_FINE && is_later[i].0 == turn {
+                let mut c = Int(0);
+                while c.0 < channels.0 {
+                    let place = i + c * BANDS;
+                    let value = coder.raw(Int(if error[place].0 < 0 { 0 } else { 1 }), Int(1));
+                    let change = ((value << 10) - 512) >> (bits[i] + 1);
+                    old[place] = (old[place] + change).low();
+                    left = left - 1;
+                    c += 1;
+                }
+            }
+            i += 1;
+        }
+    }
+}
+
+/// How loud the bands are as plain numbers, from their logarithms.
+pub(crate) fn from_log(first: Int, end: Int, logs: &Cells, channels: Int) -> Cells {
+    let mut all = Cells::new(42);
+    let mut c = Int(0);
+    while c.0 < channels.0 {
+        let mut i = first;
+        while i.0 < end.0 {
+            let log = (logs[i + c * BANDS] + (MEANS.at(i) << 6)).low();
+            all[i + c * BANDS] = power2(log).round(4);
+            i += 1;
+        }
+        c += 1;
+    }
+    all
+}
+
+pub(crate) fn to_log(end: Int, energies: &Cells, channels: Int) -> Cells {
+    let mut all = Cells::new(42);
+    let mut c = Int(0);
+    while c.0 < channels.0 {
+        let mut i = Int(0);
+        while i.0 < end.0 {
+            all[i + c * BANDS] = (log2(energies[i + c * BANDS] << 2) - (MEANS.at(i) << 6)).low();
+            i += 1;
+        }
+        c += 1;
+    }
+    all
+}

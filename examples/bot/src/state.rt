@@ -1,23 +1,129 @@
 //! What the bot remembers while it runs. Handlers run on several threads, so each part has a lock.
 
-use discord_rt::Event;
-use std::sync::Mutex;
+use discord_rt::{Context, Error, Event, LimitServer, Secret, SharedLimits};
+use discord_voice::Voice;
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::Read;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub(crate) const LIMITS_ADDRESS: &str = "127.0.0.1:7071";
 
 #[derive(Drop)]
 pub(crate) struct State {
     /// How often each kind of event came.
-    seen: Mutex<Vec<(&'static str, u64)>>,
+    seen: Mutex<Vec<(String, u64)>>,
     /// The servers that have the commands already.
     guilds: Mutex<Vec<u64>>,
+    /// The answers to questions for some members: the question's number, who was found, and who wasn't.
+    found: Mutex<Vec<(u64, Vec<u64>, Vec<u64>)>>,
+    /// Whether `/testall` runs. Two at once would count each other's events.
+    is_testing: Mutex<bool>,
+    /// How to reach the limit server of the tests, once it runs.
+    limits: Mutex<Option<SharedLimits>>,
+    pub(crate) voice: Voice,
+    /// What `/listentest` heard in each server, only while it runs.
+    said: Arc<Mutex<BTreeMap<u64, Vec<i16>>>>,
 }
 
 impl State {
     pub(crate) fn new() -> State {
-        State { seen: Mutex::new(Vec::new()), guilds: Mutex::new(Vec::new()) }
+        let said: Arc<Mutex<BTreeMap<u64, Vec<i16>>>> = Arc::new(Mutex::new(BTreeMap::new()));
+        let to = said.clone();
+        let voice = Voice::new().on_sound(move |call, heard| {
+            if let Some(all) = to.lock().get_mut(&call.guild_id()) {
+                all.extend_from_slice(heard.samples.as_slice());
+            }
+        });
+        State {
+            seen: Mutex::new(Vec::new()),
+            guilds: Mutex::new(Vec::new()),
+            found: Mutex::new(Vec::new()),
+            is_testing: Mutex::new(false),
+            limits: Mutex::new(None),
+            voice,
+            said,
+        }
     }
 
-    pub(crate) fn count(&self, event: &Event) {
-        let name = name_of(event);
+    /// Keeps what is heard in this server from now on.
+    pub(crate) fn start_keeping(&self, guild_id: u64) {
+        let _ = self.said.lock().insert(guild_id, Vec::new());
+    }
+
+    /// Gives what was heard, and keeps nothing any more.
+    pub(crate) fn stop_keeping(&self, guild_id: u64) -> Vec<i16> {
+        self.said.lock().remove(&guild_id).unwrap_or(Vec::new())
+    }
+
+    /// Whether the tests may start, which they may only once at a time.
+    pub(crate) fn start_testing(&self) -> bool {
+        let mut is_testing = self.is_testing.lock();
+        let may_start = !*is_testing;
+        *is_testing = true;
+        may_start
+    }
+
+    pub(crate) fn stop_testing(&self) {
+        *self.is_testing.lock() = false;
+    }
+
+    /// Starts a limit server the first time. It runs until the bot ends.
+    pub(crate) fn shared_limits(&self) -> Result<SharedLimits, Error> {
+        let mut limits = self.limits.lock();
+        if let Some(limits) = &*limits {
+            return Ok(limits.clone());
+        }
+        let mut bytes = [0u8; 16];
+        if File::open("/dev/urandom").and_then(|mut it| it.read_exact(&mut bytes)).is_err() {
+            return Err(Error::Invalid("there are no random numbers"));
+        }
+        let key = Secret::new(format!("{bytes:?}").as_str());
+        let server = LimitServer::new(LIMITS_ADDRESS, key.clone())?;
+        std::thread::spawn(move || {
+            if let Err(error) = server.run() {
+                eprintln!("The limit server: {error}");
+            }
+        });
+        // It needs a moment before it listens.
+        std::thread::sleep(Duration::from_millis(500));
+        let new = SharedLimits::new(LIMITS_ADDRESS, key)?;
+        *limits = Some(new.clone());
+        Ok(new)
+    }
+
+    /// Who was found for a question, and who wasn't, once the answer is there.
+    pub(crate) fn answer_to(&self, question: u64) -> Option<(Vec<u64>, Vec<u64>)> {
+        self.found.lock().iter().find(|it| it.0 == question).map(|it| (it.1.clone(), it.2.clone()))
+    }
+
+    pub(crate) fn count(&self, context: &Context, event: &Event) {
+        if let Event::MembersLoaded { request: Some(number), members, not_found, .. } = event {
+            let ids = members.iter().filter_map(|it| it.user.as_ref().map(|user| user.id)).collect::<Vec<u64>>();
+            self.found.lock().push((*number, ids, not_found.clone()));
+        }
+        let old = match event {
+            Event::MessageEdited(_) if context.old_message().is_some() => "MessageEdited, with the old text",
+            Event::MessageDeleted { .. } if context.old_message().is_some() => "MessageDeleted, with the old text",
+            Event::RoleChanged { .. } if context.old_role().is_some() => "RoleChanged, with the old role",
+            Event::RoleDeleted { .. } if context.old_role().is_some() => "RoleDeleted, with the old role",
+            Event::ChannelChanged(_) if context.old_channel().is_some() => "ChannelChanged, with the old channel",
+            Event::ChannelDeleted(_) if context.old_channel().is_some() => "ChannelDeleted, with the old channel",
+            _ => "",
+        };
+        if !old.is_empty() {
+            self.count_name(old.to_string());
+        }
+        // An event without a type counts under Discord's own name, to show that one is missing.
+        let name = match event {
+            Event::Other { name, .. } => format!("{name}, without a type"),
+            other => name_of(other).to_string(),
+        };
+        self.count_name(name);
+    }
+
+    fn count_name(&self, name: String) {
         let mut seen = self.seen.lock();
         for entry in seen.iter_mut() {
             if entry.0 == name {
@@ -28,13 +134,13 @@ impl State {
         seen.push((name, 1));
     }
 
-    pub(crate) fn seen(&self) -> Vec<(&'static str, u64)> {
+    pub(crate) fn seen(&self) -> Vec<(String, u64)> {
         self.seen.lock().clone()
     }
 
     pub(crate) fn times(&self, name: &str) -> u64 {
         for entry in self.seen().iter() {
-            if entry.0 == name {
+            if entry.0.as_str() == name {
                 return entry.1;
             }
         }
@@ -103,6 +209,39 @@ pub(crate) fn name_of(event: &Event) -> &'static str {
         Event::EntitlementCreated(_) => "EntitlementCreated",
         Event::EntitlementChanged(_) => "EntitlementChanged",
         Event::EntitlementDeleted(_) => "EntitlementDeleted",
+        Event::Resumed => "Resumed",
+        Event::MeChanged(_) => "MeChanged",
+        Event::EmojisChanged { .. } => "EmojisChanged",
+        Event::StickersChanged { .. } => "StickersChanged",
+        Event::PresenceChanged(_) => "PresenceChanged",
+        Event::ThreadsSynced { .. } => "ThreadsSynced",
+        Event::ThreadMemberChanged { .. } => "ThreadMemberChanged",
+        Event::ThreadMembersChanged { .. } => "ThreadMembersChanged",
+        Event::ScheduledEventUserAdded { .. } => "ScheduledEventUserAdded",
+        Event::ScheduledEventUserRemoved { .. } => "ScheduledEventUserRemoved",
+        Event::VoiceEffect(_) => "VoiceEffect",
+        Event::VoiceStatusChanged { .. } => "VoiceStatusChanged",
+        Event::VoiceStartChanged { .. } => "VoiceStartChanged",
+        Event::VoiceServer { .. } => "VoiceServer",
+        Event::ChannelInfo { .. } => "ChannelInfo",
+        Event::SoundCreated(_) => "SoundCreated",
+        Event::SoundChanged(_) => "SoundChanged",
+        Event::SoundDeleted { .. } => "SoundDeleted",
+        Event::SoundsChanged { .. } => "SoundsChanged",
+        Event::SoundsLoaded { .. } => "SoundsLoaded",
+        Event::AutoModRuleCreated(_) => "AutoModRuleCreated",
+        Event::AutoModRuleChanged(_) => "AutoModRuleChanged",
+        Event::AutoModRuleDeleted(_) => "AutoModRuleDeleted",
+        Event::WebhooksChanged { .. } => "WebhooksChanged",
+        Event::IntegrationsChanged { .. } => "IntegrationsChanged",
+        Event::IntegrationCreated { .. } => "IntegrationCreated",
+        Event::IntegrationChanged { .. } => "IntegrationChanged",
+        Event::IntegrationDeleted { .. } => "IntegrationDeleted",
+        Event::CommandPermissionsChanged(_) => "CommandPermissionsChanged",
+        Event::SubscriptionCreated(_) => "SubscriptionCreated",
+        Event::SubscriptionChanged(_) => "SubscriptionChanged",
+        Event::SubscriptionDeleted(_) => "SubscriptionDeleted",
+        Event::RateLimited { .. } => "RateLimited",
         Event::Lost { .. } => "Lost",
         _ => "Other",
     }

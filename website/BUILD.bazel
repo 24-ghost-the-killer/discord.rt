@@ -1,0 +1,27 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+# Writes the pages of the website. `toolchain/website.sh` runs it.
+rattle_library(
+    name = "pages",
+    srcs = glob(["src/**"], exclude = ["src/main.rt"]),
+    proved = False,
+    deps = ["@rattle//library/std"],
+)
+
+rattle_binary(
+    name = "website",
+    srcs = ["src/main.rt"],
+    proved = False,
+    root = "src/main.rt",
+    deps = [
+        ":pages",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "website_test",
+    size = "small",
+    crate = ":pages",
+    proved = False,
+)

@@ -41,11 +41,15 @@ pub(crate) struct Session {
     heartbeat: Duration,
     next_heartbeat: Option<Instant>,
     is_acknowledged: bool,
+    /// When the last heartbeat went out, until its answer comes.
+    heartbeat_sent: Option<Instant>,
     /// When Hello, or then READY or RESUMED, has to be here.
     greet_by: Option<Instant>,
     dial_at: Instant,
     /// Tests come back sooner than a bot does.
     longest_wait: u64,
+    /// Whether `dial_at` is a turn that this shard has for itself.
+    has_turn: bool,
     /// The client asked Discord just now whether the bot may start, so the first session needn't.
     may_skip_question: bool,
     /// When it is this shard's turn to identify, after Hello.
@@ -86,9 +90,11 @@ impl Session {
             heartbeat: Duration::from_secs(40),
             next_heartbeat: None,
             is_acknowledged: true,
+            heartbeat_sent: None,
             greet_by: None,
             dial_at,
             longest_wait,
+            has_turn: false,
             may_skip_question: true,
             identify_at: None,
             next_send: Instant::now(),
@@ -145,12 +151,22 @@ impl Session {
 
     fn dial(&mut self, now: Instant) -> Result<(), Error> {
         if self.id.is_none() {
-            if let Some(next) = self.shards.free_at(self.shard) {
-                if next > now {
-                    self.dial_at = next;
-                    return Ok(());
+            if !self.has_turn {
+                match self.shards.dial_at(self.shard, now) {
+                    Ok(next) if next > now => {
+                        self.has_turn = self.shards.shared.is_some();
+                        self.dial_at = next;
+                        return Ok(());
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        self.shards.log.warning(error.to_string().as_str());
+                        self.dial_later();
+                        return Ok(());
+                    }
                 }
             }
+            self.has_turn = false;
             if !self.may_skip_question && !self.may_start()? {
                 return Ok(());
             }
@@ -163,14 +179,14 @@ impl Session {
             Some(host) => host.clone(),
             None => GATEWAY.to_string(),
         };
-        match Socket::open(&self.way, host.as_str()) {
+        match Socket::open(&self.way, host.as_str(), self.shards.log.clone()) {
             Ok(socket) => {
                 self.socket = Some(socket);
                 self.advance(Step::Opened);
                 self.greet_by = Some(Instant::now() + GREETING);
             }
             Err(error) => {
-                eprintln!("discord.rt: {error}");
+                self.shards.log.warning(error.to_string().as_str());
                 self.lose();
             }
         }
@@ -185,13 +201,13 @@ impl Session {
                 if start.remaining >= self.shards.at_once() {
                     return Ok(true);
                 }
-                eprintln!("discord.rt: the bot started too often, and may start again in {} s", start.reset_after / 1000);
+                self.shards.log.error(started_too_often(&start).as_str());
                 self.dial_at = Instant::now() + Duration::from_millis(start.reset_after);
                 Ok(false)
             }
             Err(Error::Unauthorized) => Err(Error::Unauthorized),
             Err(error) => {
-                eprintln!("discord.rt: {error}");
+                self.shards.log.warning(error.to_string().as_str());
                 self.dial_later();
                 Ok(false)
             }
@@ -217,6 +233,12 @@ impl Session {
                 if name == "RATE_LIMITED" {
                     self.ask_again(data);
                 }
+                let is_last = data.get("chunk_index").as_u64().unwrap_or(0).saturating_add(1) >= data.get("chunk_count").as_u64().unwrap_or(0);
+                if name == "GUILD_MEMBERS_CHUNK" && is_last {
+                    if let Some(number) = data.get("nonce").as_id() {
+                        self.shards.is_answered(number);
+                    }
+                }
                 self.take_event(name, data);
                 return Some((name.to_string(), data.clone()));
             }
@@ -229,7 +251,14 @@ impl Session {
                 self.abandon("Discord ended the session");
             }
             Some(10) => self.take_hello(data),
-            Some(11) => self.is_acknowledged = true,
+            Some(11) => {
+                self.is_acknowledged = true;
+                if let Some(since) = self.heartbeat_sent.take() {
+                    let took = since.elapsed();
+                    self.shards.set_latency(self.shard, Some(took));
+                    self.shards.log.debug(format!("shard {} got its heartbeat back in {} ms", self.shard, took.as_millis()).as_str());
+                }
+            }
             _ => {}
         }
         None
@@ -249,6 +278,8 @@ impl Session {
             return;
         }
         if self.advance(Step::Accepted) {
+            let how = if name == "READY" { "is online" } else { "goes on with its session" };
+            self.shards.log.debug(format!("shard {} {how}", self.shard).as_str());
             self.failures = 0;
             self.is_resuming = false;
             self.failed_resumes = 0;
@@ -265,7 +296,17 @@ impl Session {
             return;
         }
         let now = Instant::now();
-        let turn = if known.is_some() { now } else { self.shards.take_turn(self.shard, now) };
+        let turn = match &known {
+            Some(_) => now,
+            None => match self.shards.identify_at(self.shard, now) {
+                Ok(turn) => turn,
+                Err(error) => {
+                    self.shards.log.warning(error.to_string().as_str());
+                    self.lose();
+                    return;
+                }
+            },
+        };
         self.greet_by = Some(turn + GREETING);
         // A wrong number can cause neither a busy loop nor an endless wait.
         let interval = data.get("heartbeat_interval").as_u64().unwrap_or(40000).clamp(100, 600000);
@@ -301,6 +342,7 @@ impl Session {
             .with("token", Value::from_text(self.token.secret()))
             .with("intents", Value::from_u64(self.intents))
             .with("properties", properties)
+            .with("compress", Value::Bool(self.shards.is_compressed))
             .with("shard", Value::Array(shard))
             .with_some("presence", presence);
         self.send(&Value::object().with("op", Value::from_u64(2)).with("d", data));
@@ -324,14 +366,20 @@ impl Session {
         self.send(&payload);
     }
 
-    /// Discord didn't answer a question for all members, and says when to ask again.
+    /// Discord didn't answer a question for members, and says when to ask again.
     fn ask_again(&mut self, data: &Value) {
         if let (Some(8), Some(guild_id)) = (data.get("opcode").as_u64(), data.get("meta").get("guild_id").as_id()) {
             let seconds = match data.get("retry_after") {
                 Value::Number(text) => text.as_str().parse::<f64>().unwrap_or(30.0).clamp(1.0, 3600.0),
                 _ => 30.0,
             };
-            let _ = self.shards.ask_for_members(guild_id, Instant::now() + Duration::from_secs(seconds as u64 + 1));
+            let after = Instant::now() + Duration::from_secs(seconds as u64 + 1);
+            match data.get("meta").get("nonce").as_id() {
+                Some(number) => self.shards.ask_once_more(guild_id, number, after),
+                None => {
+                    let _ = self.shards.ask_for_members(guild_id, after);
+                }
+            }
         }
     }
 
@@ -341,7 +389,7 @@ impl Session {
             None => return,
         };
         if let Err(error) = result {
-            eprintln!("discord.rt: {error}");
+            self.shards.log.warning(error.to_string().as_str());
             self.lose();
         }
     }
@@ -351,6 +399,7 @@ impl Session {
             Some(sequence) => Value::from_u64(sequence),
             None => Value::Null,
         };
+        self.heartbeat_sent = Some(Instant::now());
         self.send(&Value::object().with("op", Value::from_u64(1)).with("d", sequence));
     }
 
@@ -366,7 +415,7 @@ impl Session {
     /// Leaves this connection for a new one. This code keeps the session alive.
     fn abandon(&mut self, reason: &str) {
         if self.advance(Step::Abandon) {
-            eprintln!("discord.rt: {reason}");
+            self.shards.log.info(reason);
             if let Some(socket) = &mut self.socket {
                 socket.close(4000);
             }
@@ -391,6 +440,8 @@ impl Session {
         if self.advance(Step::Lost) {
             self.socket = None;
             self.next_heartbeat = None;
+            self.heartbeat_sent = None;
+            self.shards.set_latency(self.shard, None);
             self.greet_by = None;
             self.identify_at = None;
             self.dial_later();
@@ -446,6 +497,10 @@ impl Session {
         }
         wait
     }
+}
+
+pub(crate) fn started_too_often(start: &Start) -> String {
+    format!("the bot started too often, and may start again in {} s", start.reset_after / 1000)
 }
 
 fn is_due(timer: Option<Instant>, now: Instant) -> bool {

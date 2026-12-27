@@ -1,0 +1,102 @@
+//! What Discord does with a group: it proposes who comes and who goes, and passes on what members send. Here it is for tests
+//! without Discord.
+
+use crate::leaf::put_identity;
+use crate::message::{Content, Message, Sender, frame};
+use crate::suite::{new_key, sign};
+use crate::wire::{Invalid, Reader, between, put_list};
+use crypto::P256Key;
+
+/// Somebody outside of a group who may add and remove members.
+#[derive(Clone, Drop)]
+pub struct Outsider {
+    key: P256Key,
+    sender: Vec<u8>,
+}
+
+/// A signed proposal, and the name with which it can be taken back.
+#[derive(Clone, Debug, Drop)]
+pub struct Signed {
+    pub message: Vec<u8>,
+    pub name: Vec<u8>,
+}
+
+/// What a member sent: a commit for this epoch, and what new members need.
+#[derive(Clone, Debug, Drop)]
+pub struct Sent {
+    pub epoch: u64,
+    /// How many proposals it brings in.
+    pub count: usize,
+    pub commit: Vec<u8>,
+    pub welcome: Vec<u8>,
+}
+
+impl Outsider {
+    #[unconfined]
+    pub fn new() -> Result<Outsider, Invalid> {
+        let key = new_key()?;
+        let mut sender: Vec<u8> = Vec::new();
+        put_list(&mut sender, &key.public());
+        put_identity(&mut sender, b"discord");
+        Ok(Outsider { key, sender })
+    }
+
+    /// Its public key and name, as groups have them.
+    pub fn sender(&self) -> &[u8] {
+        self.sender.as_slice()
+    }
+
+    /// Proposes to add whoever has this key package.
+    pub fn add(&self, group: &[u8], epoch: u64, package: &[u8]) -> Result<Signed, Invalid> {
+        let mut proposal: Vec<u8> = vec![0, 1];
+        proposal.extend_from_slice(package);
+        self.propose(group, epoch, proposal.as_slice())
+    }
+
+    /// Proposes to remove the member at this place in the tree.
+    pub fn remove(&self, group: &[u8], epoch: u64, index: u32) -> Result<Signed, Invalid> {
+        let mut proposal: Vec<u8> = vec![0, 3];
+        proposal.extend_from_slice(&index.to_be_bytes());
+        self.propose(group, epoch, proposal.as_slice())
+    }
+
+    /// Signs a proposal as it is.
+    pub(crate) fn propose(&self, group: &[u8], epoch: u64, proposal: &[u8]) -> Result<Signed, Invalid> {
+        let mut message: Vec<u8> = vec![0, 1, 0, 1];
+        message.extend_from_slice(frame(group, epoch, Sender::External(0), 2).as_slice());
+        message.extend_from_slice(proposal);
+        let signature = sign(&self.key, "FramedContentTBS", message.as_slice());
+        put_list(&mut message, signature.as_slice());
+        let mut reader = Reader::new(message.as_slice());
+        let name = match Message::read(&mut reader) {
+            Ok(read) => read.name(),
+            // Tests also send proposals that nobody can read.
+            Err(_) => Vec::new(),
+        };
+        Ok(Signed { message, name })
+    }
+
+    /// Splits what a member sent. It doesn't check it.
+    pub fn read(sent: &[u8]) -> Result<Sent, Invalid> {
+        let mut reader = Reader::new(sent);
+        let start = reader;
+        let message = Message::read(&mut reader)?;
+        let Content::Commit(commit) = &message.content else { return Err(Invalid("this isn't a commit")) };
+        Ok(Sent { epoch: message.epoch, count: commit.proposals.len(), commit: between(start, reader).to_vec(), welcome: reader.rest().to_vec() })
+    }
+}
+
+/// Puts messages or names into a list, with its length in front.
+pub fn write_list(parts: &[Vec<u8>], with_lengths: bool) -> Vec<u8> {
+    let mut inner: Vec<u8> = Vec::new();
+    for part in parts.iter() {
+        if with_lengths {
+            put_list(&mut inner, part.as_slice());
+        } else {
+            inner.extend_from_slice(part.as_slice());
+        }
+    }
+    let mut out: Vec<u8> = Vec::new();
+    put_list(&mut out, inner.as_slice());
+    out
+}

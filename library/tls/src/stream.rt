@@ -94,6 +94,16 @@ impl<S: Read + Write + Drop> Stream<S> {
         }
     }
 
+    /// Tests start here with keys that they know, since no recorded server gives away its own.
+    #[cfg(test)]
+    pub(crate) fn already_open(inner: S, reading: Vec<u8>, writing: Vec<u8>) -> Stream<S> {
+        let mut records = Records::new(inner);
+        records.reading = Protection::new(reading);
+        records.writing = Protection::new(writing);
+        records.is_open = true;
+        Stream { records, messages: Vec::new(), data: Vec::new(), at: 0, has_ended: false, is_broken: false }
+    }
+
     fn greet(&mut self, host: &str, roots: &Roots, now: u64, secrets: &Secrets) -> Result<(), Error> {
         let hello = client_hello(host, &secrets.random, &secrets.session, &public_key(&secrets.key));
         // All messages so far, one after the other.

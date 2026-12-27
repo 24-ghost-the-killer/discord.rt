@@ -1,0 +1,21 @@
+//! Messaging Layer Security (RFC 9420), as much of it as DAVE uses for voice: one cipher suite, unencrypted messages, and
+//! an external sender that adds and removes members.
+//!
+//! No expert has reviewed it. Its tests are in `//tests/mls`, with the official cases of the MLS working group.
+
+#![targets("x86_64-linux")]
+
+mod group;
+mod leaf;
+mod message;
+mod outsider;
+mod schedule;
+mod suite;
+mod tree;
+mod wire;
+
+pub use group::{Group, Made};
+pub use leaf::{Application, Member};
+pub use outsider::{Outsider, Sent, Signed, write_list};
+pub use schedule::Ratchet;
+pub use wire::Invalid;

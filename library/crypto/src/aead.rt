@@ -1,4 +1,4 @@
-//! ChaCha20-Poly1305 (RFC 8439).
+//! ChaCha20-Poly1305 (RFC 8439), and what XChaCha20-Poly1305 needs more (draft-irtf-cfrg-xchacha-03).
 
 /// A key, which `{:?}` can't show since it has none.
 #[derive(Clone, Drop)]
@@ -15,6 +15,18 @@ impl Key {
             *word = little(part);
         }
         Some(Key(words))
+    }
+
+    /// The key and the nonce for XChaCha20-Poly1305, whose nonce has 24 bytes. `seal` and `open` do the rest.
+    pub fn extended(&self, nonce: &[u8; 24]) -> (Key, [u8; 12]) {
+        let mut words = [0u32; 6];
+        for (word, part) in words.iter_mut().zip(nonce.chunks(4)) {
+            *word = little(part);
+        }
+        let [n0, n1, n2, n3, n4, n5] = words;
+        let [a, b, c, d, _, _, _, _, _, _, _, _, e, f, g, h] = rounds(start(self, [n0, n1, n2, n3]));
+        let ([a0, a1, a2, a3], [b0, b1, b2, b3]) = (n4.to_le_bytes(), n5.to_le_bytes());
+        (Key([a, b, c, d, e, f, g, h]), [0, 0, 0, 0, a0, a1, a2, a3, b0, b1, b2, b3])
     }
 }
 
@@ -68,15 +80,12 @@ fn quarter(a: u32, b: u32, c: u32, d: u32) -> (u32, u32, u32, u32) {
     (a, b, c, d)
 }
 
-fn block(key: &Key, nonce: &[u8; 12], counter: u32) -> [u8; 64] {
-    let [k0, k1, k2, k3, k4, k5, k6, k7] = key.0;
-    let mut n = [0u32; 3];
-    for (word, part) in n.iter_mut().zip(nonce.chunks(4)) {
-        *word = little(part);
-    }
-    let [n0, n1, n2] = n;
-    let start =
-        [0x61707865u32, 0x3320646e, 0x79622d32, 0x6b206574, k0, k1, k2, k3, k4, k5, k6, k7, counter, n0, n1, n2];
+fn start(key: &Key, last: [u32; 4]) -> [u32; 16] {
+    let ([k0, k1, k2, k3, k4, k5, k6, k7], [n0, n1, n2, n3]) = (key.0, last);
+    [0x61707865, 0x3320646e, 0x79622d32, 0x6b206574, k0, k1, k2, k3, k4, k5, k6, k7, n0, n1, n2, n3]
+}
+
+fn rounds(start: [u32; 16]) -> [u32; 16] {
     let [mut a0, mut a1, mut a2, mut a3, mut b0, mut b1, mut b2, mut b3, mut c0, mut c1, mut c2, mut c3, mut d0, mut d1, mut d2, mut d3] =
         start;
     for _ in 0..10 {
@@ -89,7 +98,17 @@ fn block(key: &Key, nonce: &[u8; 12], counter: u32) -> [u8; 64] {
         (a2, b3, c0, d1) = quarter(a2, b3, c0, d1);
         (a3, b0, c1, d2) = quarter(a3, b0, c1, d2);
     }
-    let end = [a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3];
+    [a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3]
+}
+
+fn block(key: &Key, nonce: &[u8; 12], counter: u32) -> [u8; 64] {
+    let mut n = [0u32; 3];
+    for (word, part) in n.iter_mut().zip(nonce.chunks(4)) {
+        *word = little(part);
+    }
+    let [n0, n1, n2] = n;
+    let start = start(key, [counter, n0, n1, n2]);
+    let end = rounds(start);
     let mut out = [0u8; 64];
     for (place, (x, y)) in out.chunks_mut(4).zip(start.iter().zip(end.iter())) {
         for (byte, value) in place.iter_mut().zip(x.wrapping_add(*y).to_le_bytes().iter()) {

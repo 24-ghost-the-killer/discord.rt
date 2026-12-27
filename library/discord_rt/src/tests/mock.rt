@@ -180,6 +180,10 @@ impl Peer {
         self.frame(1, text.as_bytes());
     }
 
+    pub fn send_packed(&mut self, bytes: &[u8]) {
+        self.frame(2, bytes);
+    }
+
     pub fn hello(&mut self, interval: u64) {
         self.send(format!("{{\"op\":10,\"d\":{{\"heartbeat_interval\":{interval}}}}}").as_str());
     }

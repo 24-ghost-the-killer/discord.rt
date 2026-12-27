@@ -1,0 +1,11 @@
+module(name = "NAME")
+
+bazel_dep(name = "discord_rt")
+DISCORD_RT
+
+# Rattle has no package registry, so this names the place where the container has it.
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "/rattle/rattle",
+)

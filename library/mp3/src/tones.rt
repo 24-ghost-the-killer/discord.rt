@@ -1,0 +1,108 @@
+//! Unpacks the 576 tones of a channel.
+
+use crate::bits::Bits;
+use crate::numbers::{Num, Wave, at};
+use crate::part::Part;
+use crate::tables::{CODES, CODE_STARTS, FOURS, MORE_BITS, ROOTS};
+use opus::int::{Cells, Int, Table};
+use std::num::casts::FloatCast;
+
+/// How many tones a channel has in a part.
+pub(crate) const TONES: i32 = 576;
+
+/// A number to the power of 4/3.
+fn louder(number: Int) -> Num {
+    let x: Num = number.0.cast();
+    if number.0 < 128 {
+        return x * at(ROOTS, number);
+    }
+    // The root of a smaller number is nearly right, and each step doubles the digits.
+    let (part, by): (Int, Num) = if number.0 < 1024 { (number + 4 >> 3, 2.0) } else { (number + 32 >> 6, 4.0) };
+    let mut root = at(ROOTS, part) * by;
+    for _ in 0..2 {
+        root = (root * 2.0 + x / (root * root)) / 3.0;
+    }
+    x * root
+}
+
+/// Reads the numbers up to the bit `end`. What follows them is 0.
+fn numbers(bits: &mut Bits<'_>, part: &Part, end: Int) -> Cells {
+    let mut all = Cells::new(TONES as usize);
+    let mut place = Int(0);
+    let [second, third] = part.borders;
+    while place.0 < (part.pairs * 2).0 {
+        let [a, b, c] = part.tables;
+        let table = if place.0 < second.0 { a } else if place.0 < third.0 { b } else { c };
+        let more = Table(MORE_BITS).at(table).0;
+        let mut pair = bits.walk(Table(CODES), Table(CODE_STARTS).at(table), Int(5));
+        for i in 0..2 {
+            let mut number = pair & 15;
+            if number.0 == 15 && more > 0 {
+                number += bits.take(more);
+            }
+            if number.0 != 0 && bits.flag() {
+                number = -number;
+            }
+            all[place + i] = number;
+            pair = pair >> 4;
+        }
+        if bits.at.0 > end.0 {
+            // The file is broken, or somebody made it badly.
+            all[place] = Int(0);
+            all[place + 1] = Int(0);
+            return all;
+        }
+        place += 2;
+    }
+    while place.0 < TONES {
+        let mut which = Int(0);
+        if part.has_second_fours {
+            which = Table(FOURS).at(bits.peek(Int(4)) + 32);
+        } else {
+            which = Table(FOURS).at(bits.peek(Int(4)));
+            if (which & 8).0 == 0 {
+                let more = which & 3;
+                let low = bits.peek(more + 4) & ((Int(1) << more) - 1);
+                which = Table(FOURS).at((which >> 3) + low);
+            }
+        }
+        bits.at += which & 7;
+        let mut four = [Int(0); 4];
+        for (bit, number) in [Int(128), Int(64), Int(32), Int(16)].into_iter().zip(four.iter_mut()) {
+            if (which & bit).0 != 0 {
+                *number = if bits.flag() { Int(-1) } else { Int(1) };
+            }
+        }
+        if bits.at.0 > end.0 {
+            break;
+        }
+        for number in four.into_iter() {
+            all[place] = number;
+            place += 1;
+        }
+    }
+    all
+}
+
+/// The tones of a channel, as loud as they are.
+pub(crate) fn tones(bits: &mut Bits<'_>, part: &Part, factors: &Cells, end: Int) -> Wave {
+    let numbers = numbers(bits, part, end);
+    let mut all = Wave::new(TONES as usize);
+    let (long, short) = part.bands();
+    let widths = part.widths();
+    let (mut place, mut band) = (Int(0), Int(0));
+    while band.0 < (long + short).0 {
+        let scale = part.scale(band, factors[band]);
+        let border = place + widths.at(band);
+        while place.0 < border.0 {
+            let number = numbers[place];
+            if number.0 != 0 {
+                let size = louder(number.abs()) * scale;
+                all[place] = if number.0 < 0 { -size } else { size };
+            }
+            place += 1;
+        }
+        band += 1;
+    }
+    all
+}

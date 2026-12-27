@@ -3,7 +3,7 @@ use crate::explain::explain;
 use crate::multipart::{form, text_form};
 use crate::random::{random, random_thousandths};
 use crate::route::{encode, has_own_token, route_of};
-use crate::{Error, Token, Tunnel};
+use crate::{Error, SharedLimits, Token, Tunnel, UserToken};
 use http::{Request, Response, read_response};
 use json::Value;
 use rate_limit::{Limiter, Report};
@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub(crate) const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 1.0.1)";
+/// How the library calls itself in its requests.
+pub const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 2.1.0)";
 /// How often one request is tried.
 const TRIES: u32 = 4;
 /// How long Discord may take for its answer.
@@ -98,7 +99,8 @@ pub struct Rest {
 
 #[derive(Drop)]
 struct Shared {
-    token: Token,
+    /// The header that says who asks.
+    authorization: String,
     way: Way,
     started: Instant,
     state: Mutex<State>,
@@ -107,6 +109,8 @@ struct Shared {
 #[derive(Drop)]
 struct State {
     limiter: Limiter,
+    /// This one decides too, if there is one.
+    shared: Option<SharedLimits>,
     spare: Vec<(Link, Instant)>,
     /// Discord refused the token. Going on would get the bot's address banned.
     is_unauthorized: bool,
@@ -132,8 +136,24 @@ impl Rest {
     }
 
     pub(crate) fn over(token: Token, way: Way) -> Rest {
-        let state = State { limiter: Limiter::new(PER_SECOND), spare: Vec::new(), is_unauthorized: false };
-        let shared = Shared { token, way, started: Instant::now(), state: Mutex::new(state) };
+        Rest::with(format!("Bot {}", token.secret()), way)
+    }
+
+    /// The same API in the name of a user who signed in with `Login`. It can do what the user allowed, and has limits of its
+    /// own.
+    ///
+    /// ```rattle
+    /// fn greet(rest: &Rest, token: &UserToken) -> Result<String, Error> {
+    ///     Ok(format!("Hello {}", rest.for_user(token).me()?.username))
+    /// }
+    /// ```
+    pub fn for_user(&self, token: &UserToken) -> Rest {
+        Rest::with(format!("Bearer {}", token.access.as_str()), self.shared.way.clone())
+    }
+
+    fn with(authorization: String, way: Way) -> Rest {
+        let state = State { limiter: Limiter::new(PER_SECOND), shared: None, spare: Vec::new(), is_unauthorized: false };
+        let shared = Shared { authorization, way, started: Instant::now(), state: Mutex::new(state) };
         Rest { shared: Arc::new(shared), reason: None }
     }
 
@@ -150,6 +170,18 @@ impl Rest {
         let now = self.now();
         self.shared.state.lock().limiter.allow(count, now);
         Ok(self)
+    }
+
+    /// Counts requests together with other processes of the same bot. This also holds for the clones. A `Client` has a
+    /// function for it too.
+    ///
+    /// ```rattle
+    /// let limits = SharedLimits::new("127.0.0.1:7070", Secret::from_env("LIMITS_KEY")?)?;
+    /// let rest = Rest::new(Token::from_env()?)?.shared_limits(limits);
+    /// ```
+    pub fn shared_limits(self, limits: SharedLimits) -> Rest {
+        self.shared.state.lock().shared = Some(limits);
+        self
     }
 
     /// The same API, but servers show this reason in their audit log for what it changes. Up to 512 characters.
@@ -255,6 +287,14 @@ impl Rest {
         self.deliver("POST", path, Some(content), usual("POST", path))
     }
 
+    /// Asks for a user's token. The bot proves with its secret who it is, and not with its token.
+    pub(crate) fn call_for_login(&self, path: &str, form: String, authorization: &str) -> Result<Value, Error> {
+        let content = ("application/x-www-form-urlencoded".to_string(), form.into_bytes());
+        // A refused secret says nothing about the bot's token.
+        let plan = Plan { has_own_token: true, ..usual("POST", path) };
+        self.deliver_as(authorization, "POST", path, Some(content), plan)
+    }
+
     fn deliver(
         &self,
         method: &str,
@@ -262,13 +302,22 @@ impl Rest {
         content: Option<(String, Vec<u8>)>,
         plan: Plan,
     ) -> Result<Value, Error> {
+        self.deliver_as(self.shared.authorization.as_str(), method, path, content, plan)
+    }
+
+    fn deliver_as(
+        &self,
+        authorization: &str,
+        method: &str,
+        path: &str,
+        content: Option<(String, Vec<u8>)>,
+        plan: Plan,
+    ) -> Result<Value, Error> {
         let mut full = "/api/v10".to_string();
         full.push_str(path);
-        let mut authorization = "Bot ".to_string();
-        authorization.push_str(self.shared.token.secret());
         let mut request = Request::new(method, full.as_str(), HOST)
             .header("User-Agent", AGENT)
-            .header("Authorization", authorization.as_str());
+            .header("Authorization", authorization);
         if let Some(reason) = &self.reason {
             request = request.header("X-Audit-Log-Reason", reason.as_str());
         }
@@ -313,7 +362,7 @@ impl Rest {
                 self.keep(stream.0, Instant::now());
             }
             let body = read_body(&response);
-            self.learn(route, &response, &body);
+            self.learn(route, &response, &body, plan.is_for_interaction);
             match response.status {
                 // A search that Discord has to prepare first.
                 202 if body.get("code").as_u64() == Some(NOT_READY) => {
@@ -367,6 +416,11 @@ impl Rest {
                 Some(link) if link.1.elapsed() < MAX_REST => link,
                 _ => (self.shared.way.to_rest(plan.patience())?, Instant::now()),
             };
+            let shared = if plan.is_for_interaction { None } else { self.shared.state.lock().shared.clone() };
+            let common = match &shared {
+                Some(shared) => shared.take(route)?,
+                None => Ok(()),
+            };
             let (now, turn) = {
                 let mut state = self.shared.state.lock();
                 // Another request may have learned this meanwhile.
@@ -374,10 +428,10 @@ impl Rest {
                     return Err(Error::Unauthorized);
                 }
                 let now = self.now();
-                let turn = if plan.is_for_interaction {
-                    state.limiter.take_for_interaction(route, now)
-                } else {
-                    state.limiter.take(route, now)
+                let turn = match common {
+                    Err(wait) => Err(wait),
+                    Ok(()) if plan.is_for_interaction => state.limiter.take_for_interaction(route, now),
+                    Ok(()) => state.limiter.take(route, now),
                 };
                 (now, turn)
             };
@@ -413,7 +467,7 @@ impl Rest {
         None
     }
 
-    fn learn(&self, route: &str, response: &Response, body: &Value) {
+    fn learn(&self, route: &str, response: &Response, body: &Value, is_for_interaction: bool) {
         let is_refused = response.status == 429;
         let mut reset_after = match response.header("X-RateLimit-Reset-After") {
             Some(text) => millis(text),
@@ -444,6 +498,13 @@ impl Rest {
         let is_shared = response.header("X-RateLimit-Scope").as_deref() == Some("shared");
         let is_counted = matches!(response.status, 401 | 403) || (is_refused && !is_shared);
         let report = Report { bucket, remaining, reset_after, is_refused, is_global, is_ban, is_counted };
+        let shared = self.shared.state.lock().shared.clone();
+        if let Some(shared) = shared {
+            // Whatever comes of this, at least this process knows it.
+            if !is_for_interaction || is_counted {
+                let _ = shared.tell(route, &report);
+            }
+        }
         let now = self.now();
         self.shared.state.lock().limiter.update(route, report, now);
     }

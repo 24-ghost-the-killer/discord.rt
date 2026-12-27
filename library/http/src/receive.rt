@@ -1,0 +1,149 @@
+//! The server's side: from bytes to requests, and from answers to bytes.
+
+use crate::request::{is_header_value, is_token};
+use crate::response::{read_chunks, read_exactly, read_line};
+use crate::{Error, MAX_HEAD};
+use std::io::Read;
+
+/// How many headers a request may have.
+const MOST_HEADERS: usize = 200;
+
+/// A request that somebody sent. It has no `Debug`, since its headers may hold a secret.
+#[derive(Clone, Drop)]
+pub struct Received {
+    pub method: String,
+    /// With the query.
+    pub path: String,
+    headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+impl Received {
+    /// The value of a header that comes once. If it comes twice, nobody can say which one is right, so it is `None`.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        let mut found: Option<&str> = None;
+        for header in self.headers.iter() {
+            if header.0.eq_ignore_ascii_case(name) {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(header.1.as_str());
+            }
+        }
+        found
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.headers.iter().any(|it| it.0.eq_ignore_ascii_case(name))
+    }
+}
+
+/// Reads one request with a body of up to `most` bytes.
+///
+/// It takes less than the standard allows: lengths that come twice or in two ways, bare line breaks and spaces around a
+/// header's name are errors. Programs have read those in different ways, and so let requests hide in others.
+pub fn read_request<R: Read>(stream: &mut R, most: usize) -> Result<Received, Error> {
+    let first = whole_line(stream, MAX_HEAD)?;
+    let mut words = first.split(' ');
+    let (Some(method), Some(path), Some(version), None) = (words.next(), words.next(), words.next(), words.next()) else {
+        return Err(Error::BadRequest("its first line isn't one of HTTP"));
+    };
+    if !is_token(method) || !path.starts_with('/') || (version != "HTTP/1.1" && version != "HTTP/1.0") {
+        return Err(Error::BadRequest("its first line isn't one of HTTP"));
+    }
+    let mut request =
+        Received { method: method.to_string(), path: path.to_string(), headers: Vec::new(), body: Vec::new() };
+    let mut room = MAX_HEAD.saturating_sub(first.len());
+    loop {
+        let line = whole_line(stream, room)?;
+        if line.is_empty() {
+            break;
+        }
+        room = room.saturating_sub(line.len()).saturating_sub(2);
+        match line.split_once(':') {
+            Some((name, value)) if is_token(name) && request.headers.len() < MOST_HEADERS => {
+                request.headers.push((name.to_string(), value.trim().to_string()));
+            }
+            _ => return Err(Error::BadRequest("it has a broken header, or too many")),
+        }
+    }
+    if request.has("Transfer-Encoding") {
+        let is_chunked = request.header("Transfer-Encoding").is_some_and(|it| it.eq_ignore_ascii_case("chunked"));
+        if !is_chunked || request.has("Content-Length") || version != "HTTP/1.1" {
+            return Err(Error::BadRequest("its length is told in a way that isn't clear"));
+        }
+        request.body = read_chunks(stream, most)?;
+    } else if request.has("Content-Length") {
+        let length = match request.header("Content-Length") {
+            Some(text) if text.as_bytes().iter().all(|it| it.is_ascii_digit()) => text.parse::<usize>().ok(),
+            _ => None,
+        };
+        let Some(length) = length else { return Err(Error::BadRequest("its length isn't a number")) };
+        if length > most {
+            return Err(Error::TooLong);
+        }
+        read_exactly(stream, length, &mut request.body, most)?;
+    }
+    Ok(request)
+}
+
+fn whole_line<R: Read>(stream: &mut R, limit: usize) -> Result<String, Error> {
+    match read_line(stream, limit)? {
+        (_, false) => Err(Error::BadRequest("a line ends without a carriage return")),
+        (line, true) if line.contains('\r') => Err(Error::BadRequest("a line has a carriage return within")),
+        (line, true) => Ok(line),
+    }
+}
+
+/// The bytes of an answer, after which the connection ends. It refuses headers that could smuggle in another.
+pub fn answer(status: u16, headers: &[(String, String)], body: &[u8]) -> Result<Vec<u8>, Error> {
+    if status < 200 || status > 599 {
+        return Err(Error::BadRequest("the status isn't a number from 200 to 599"));
+    }
+    let mut out = String::from("HTTP/1.1 ");
+    out.push_str(status.to_string().as_str());
+    out.push(' ');
+    out.push_str(reason(status));
+    out.push_str("\r\nConnection: close\r\n");
+    for header in headers.iter() {
+        if !is_token(header.0.as_str()) || !is_header_value(header.1.as_str()) {
+            return Err(Error::BadRequest("a header has a character that it can't have"));
+        }
+        out.push_str(header.0.as_str());
+        out.push_str(": ");
+        out.push_str(header.1.as_str());
+        out.push_str("\r\n");
+    }
+    // These two never have a body, and so no length either.
+    if status != 204 && status != 304 {
+        out.push_str("Content-Length: ");
+        out.push_str(body.len().to_string().as_str());
+        out.push_str("\r\n");
+    }
+    out.push_str("\r\n");
+    let mut bytes = out.into_bytes();
+    if status != 204 && status != 304 {
+        bytes.extend_from_slice(body);
+    }
+    Ok(bytes)
+}
+
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        202 => "Accepted",
+        204 => "No Content",
+        302 => "Found",
+        303 => "See Other",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        413 => "Content Too Large",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        503 => "Service Unavailable",
+        _ => "Other",
+    }
+}

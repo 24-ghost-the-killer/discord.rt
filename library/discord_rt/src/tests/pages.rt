@@ -1,0 +1,120 @@
+//! Lists that come in pages.
+
+use super::mock::{Mock, Peer, start};
+use crate::types::{AuditLogAction, AuditLogQuery};
+use crate::*;
+
+fn nobody(_: usize, _: &mut Peer) {}
+
+fn rest(answer: fn(usize, &str) -> (u16, &'static str, &'static str)) -> (Mock, Rest) {
+    let mock = start(answer, nobody);
+    let rest = Rest::through(Token::new("mock-token").unwrap(), mock.tunnel).unwrap();
+    (mock, rest)
+}
+
+fn paths(mock: &Mock) -> Vec<String> {
+    let mut all = Vec::new();
+    for call in mock.calls_to("GET").iter() {
+        all.push(call.line.strip_prefix("GET /api/v10").unwrap().strip_suffix(" HTTP/1.1").unwrap().to_string());
+    }
+    all
+}
+
+fn is_same(all: Vec<String>, wanted: &[&str]) -> bool {
+    all.len() == wanted.len() && all.iter().zip(wanted.iter()).all(|(one, other)| one.as_str() == *other)
+}
+
+#[test]
+fn gets_messages_page_by_page() {
+    let (mock, rest) = rest(|number, _| match number % 4 {
+        0 => (200, "", "[{\"id\":\"9\",\"channel_id\":\"8\"},{\"id\":\"7\",\"channel_id\":\"8\"}]"),
+        // One without a channel can't be read, but the pages still go on after it.
+        1 => (200, "", "[{\"id\":\"5\",\"channel_id\":\"8\"},{\"id\":\"4\"}]"),
+        2 => (200, "", "[{\"id\":\"2\",\"channel_id\":\"8\"}]"),
+        _ => (200, "", "[]"),
+    });
+    let mut ids = Vec::new();
+    for message in rest.all_messages(8, 250).unwrap().iter() {
+        ids.push(message.id);
+    }
+    assert!(ids.as_slice() == [9, 7, 5, 2].as_slice());
+    assert!(is_same(paths(&mock), &[
+        "/channels/8/messages?limit=100",
+        "/channels/8/messages?limit=100&before=7",
+        "/channels/8/messages?limit=100&before=4",
+        "/channels/8/messages?limit=100&before=2",
+    ]));
+    // It stops as soon as it has enough, and asks for no more than that.
+    assert!(rest.all_messages(8, 3).unwrap().len() == 3 && rest.all_messages(8, 0).unwrap().is_empty());
+    assert!(is_same(paths(&mock).split_off(4), &["/channels/8/messages?limit=3", "/channels/8/messages?limit=1&before=7"]));
+}
+
+#[test]
+fn never_asks_for_the_same_page_forever() {
+    let (mock, rest) = rest(|_, line| {
+        if line.contains("threads") {
+            return (200, "", "{\"has_more\":true,\"threads\":[{\"id\":\"3\",\"type\":11,\"thread_metadata\":{\"archive_timestamp\":\"t\"}}]}");
+        }
+        (200, "", "[{\"id\":\"9\",\"username\":\"a\",\"channel_id\":\"8\"}]")
+    });
+    assert!(rest.all_messages(8, 1000).unwrap().len() == 2 && rest.all_reactions(8, 1, &Emoji::unicode("x"), 1000).unwrap().len() == 2);
+    assert!(rest.all_archived_threads(8, true, 1000).unwrap().len() == 2 && mock.calls_to("GET").len() == 6);
+}
+
+#[test]
+fn gets_members_bans_and_reactions_upwards() {
+    let (mock, rest) = rest(|_, line| {
+        let is_first = line.contains("after=0 ");
+        if line.contains("/reactions/") {
+            return if is_first { (200, "", "[{\"id\":\"4\",\"username\":\"a\"},{\"id\":\"6\",\"username\":\"b\"}]") } else { (200, "", "[]") };
+        }
+        if is_first { (200, "", "[{\"user\":{\"id\":\"4\",\"username\":\"a\"},\"roles\":[]}]") } else { (200, "", "[]") }
+    });
+    assert!(rest.all_members(1, 5000).unwrap()[0].roles.is_empty());
+    assert!(rest.all_bans(1, 5000).unwrap()[0].user.id == 4);
+    assert!(rest.all_reactions(8, 7, &Emoji::unicode("x"), 500).unwrap().len() == 2);
+    assert!(is_same(paths(&mock), &[
+        "/guilds/1/members?limit=1000&after=0",
+        "/guilds/1/members?limit=1000&after=4",
+        "/guilds/1/bans?limit=1000&after=0",
+        "/guilds/1/bans?limit=1000&after=4",
+        "/channels/8/messages/7/reactions/x?limit=100&after=0",
+        "/channels/8/messages/7/reactions/x?limit=100&after=6",
+    ]));
+}
+
+#[test]
+fn gets_the_audit_log_and_archived_threads() {
+    let (mock, rest) = rest(|_, line| {
+        if line.contains("audit-logs") {
+            return if line.contains("before=50") {
+                (200, "", "{\"audit_log_entries\":[{\"id\":\"40\",\"action_type\":22}]}")
+            } else {
+                (200, "", "{\"audit_log_entries\":[]}")
+            };
+        }
+        if line.contains("before") {
+            (200, "", "{\"has_more\":false,\"threads\":[{\"id\":\"2\",\"type\":11,\"thread_metadata\":{\"archive_timestamp\":\"b\"}}]}")
+        } else {
+            (200, "", "{\"has_more\":true,\"threads\":[{\"id\":\"3\",\"type\":11,\"thread_metadata\":{\"archive_timestamp\":\"2026-01-01T00:00:00+00:00\"}}]}")
+        }
+    });
+    let query = AuditLogQuery::new().action_type(AuditLogAction::MemberBanAdd).before(50).limit(5);
+    assert!(rest.all_audit_log(1, &query, 300).unwrap()[0].id == 40);
+    assert!(rest.all_archived_threads(8, false, 200).unwrap().len() == 2);
+    assert!(rest.all_archived_threads(8, true, 1).unwrap().len() == 1);
+    assert!(is_same(paths(&mock), &[
+        "/guilds/1/audit-logs?action_type=22&limit=100&before=50",
+        "/guilds/1/audit-logs?action_type=22&limit=100&before=40",
+        "/channels/8/threads/archived/public?limit=100",
+        "/channels/8/threads/archived/public?limit=100&before=2026-01-01T00%3A00%3A00%2B00%3A00",
+        "/channels/8/threads/archived/private?limit=2",
+    ]));
+}
+
+#[test]
+fn passes_a_wrong_page_on_as_an_error() {
+    let (_, rest) = rest(|_, line| if line.contains("bans") { (403, "", "{\"code\":50013,\"message\":\"no\"}") } else { (200, "", "{}") });
+    assert!(rest.all_bans(1, 5).is_err() && rest.all_messages(1, 5).is_err());
+    assert!(rest.all_audit_log(1, &AuditLogQuery::new(), 5).is_err() && rest.all_archived_threads(1, false, 5).unwrap().is_empty());
+}

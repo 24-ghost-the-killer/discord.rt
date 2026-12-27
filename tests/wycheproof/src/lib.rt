@@ -1,0 +1,10 @@
+//! Runs the cases of [Wycheproof](https://github.com/C2SP/wycheproof) against `library/crypto`. They are made to find
+//! known mistakes, such as signatures that a careless check lets through.
+//!
+//! The files in `vectors` are unchanged copies from its folder `testvectors_v1`, under the license there. To update them,
+//! copy them again.
+
+#![targets("x86_64-linux")]
+
+#[cfg(test)]
+mod tests;

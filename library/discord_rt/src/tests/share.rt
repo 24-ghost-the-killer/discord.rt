@@ -1,0 +1,393 @@
+//! What several processes of one bot share: the limits, and the cache outside of them.
+
+use super::mock::start;
+use crate::cache::Cache;
+use crate::log::Log;
+use crate::outside::Outside;
+use crate::{Error, Event, LimitServer, Rest, Secret, SharedLimits, Store, Token};
+use json::Value;
+use rate_limit::Report;
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const KEY: &str = "a long key that nobody knows";
+
+fn free_port() -> u16 {
+    TcpListener::bind(("127.0.0.1", 0u16)).unwrap().local_addr().unwrap().port()
+}
+
+fn serve(per_second: u32) -> String {
+    let address = format!("127.0.0.1:{}", free_port());
+    let server = LimitServer::new(address.as_str(), Secret::new(KEY)).unwrap().requests_per_second(per_second);
+    thread::spawn_detached(move || {
+        let _ = server.run();
+    });
+    while TcpStream::connect(address.as_str()).is_err() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    address
+}
+
+fn reach(address: &str) -> SharedLimits {
+    SharedLimits::new(address, Secret::new(KEY)).unwrap()
+}
+
+fn report(bucket: &str, remaining: u32, reset_after: u64) -> Report {
+    Report {
+        bucket: Some(bucket.to_string()),
+        remaining: Some(remaining),
+        reset_after: Some(reset_after),
+        is_refused: false,
+        is_global: false,
+        is_ban: false,
+        is_counted: false,
+    }
+}
+
+#[test]
+fn processes_count_together() {
+    let address = serve(5);
+    let (one, two) = (reach(address.as_str()), reach(address.as_str()));
+    for number in 0..5 {
+        let which = if number % 2 == 0 { &one } else { &two };
+        assert!(which.take("GET /users/id ").unwrap().is_ok());
+    }
+    let wait = two.take("GET /gateway ").unwrap().unwrap_err();
+    assert!(wait > 500 && wait <= 1050);
+    thread::sleep(Duration::from_millis(1100));
+    // What one learns about a route, the others know.
+    one.tell("GET /channels/major 5", &report("b", 0, 60000)).unwrap();
+    assert!(two.take("GET /channels/major 5").unwrap().unwrap_err() > 50000);
+    assert!(two.take("GET /channels/major 6").unwrap().is_ok());
+    // So also for a webhook, although its token isn't sent.
+    one.tell("POST /webhooks/major/token 5/secret", &report("c", 0, 60000)).unwrap();
+    assert!(two.take("POST /webhooks/major/token 5/secret").unwrap().is_err());
+    assert!(two.take("POST /webhooks/major/token 5/other").unwrap().is_ok());
+    let global = Report { is_refused: true, is_global: true, is_counted: true, ..report("d", 0, 30000) };
+    two.tell("GET /gateway ", &global).unwrap();
+    assert!(one.take("GET /users/id ").unwrap().unwrap_err() > 25000);
+
+    // Turns to connect and to identify count apart, for each group of shards.
+    let near = |wait: Duration, seconds: u64| {
+        let wait = wait.as_millis() as u64;
+        wait <= seconds * 1000 && wait + 400 >= seconds * 1000
+    };
+    assert!(near(one.turn(true, 0).unwrap(), 0) && near(two.turn(true, 0).unwrap(), 5) && near(one.turn(true, 0).unwrap(), 10));
+    assert!(near(one.turn(false, 0).unwrap(), 0) && near(two.turn(true, 1).unwrap(), 0));
+}
+
+#[test]
+fn the_limit_server_answers_only_with_its_key() {
+    let address = serve(50);
+    let stranger = SharedLimits::new(address.as_str(), Secret::new("another key that is long")).unwrap();
+    assert!(matches!(stranger.take("GET / "), Err(Error::Invalid(_))));
+    // Nonsense ends that connection, and nothing else.
+    let key = format!("{{\"key\":\"{KEY}\"}}\n");
+    let long = "x".repeat(6000);
+    for text in ["\n", "{}\n", "{\"take\":\"GET / \"}\n", "\u{0}\n", long.as_str()] {
+        for start in ["", key.as_str()] {
+            let mut stream = TcpStream::connect(address.as_str()).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let _ = stream.write_all(format!("{start}{text}").as_bytes());
+            let mut answer = [0u8; 100];
+            let count = stream.read(&mut answer).unwrap_or(0);
+            let is_question = text.starts_with("{\"take") && !start.is_empty();
+            assert_eq!(answer[..count].starts_with(b"{\"wait\":"), is_question);
+        }
+    }
+    assert!(reach(address.as_str()).take("GET / ").unwrap().is_ok());
+    assert!(SharedLimits::new(address.as_str(), Secret::new("short")).is_err());
+    assert!(LimitServer::new("limits.example:7070", Secret::new(KEY)).is_err());
+}
+
+#[test]
+fn sends_no_token_to_the_limit_server() {
+    let listener = TcpListener::bind(("127.0.0.1", 0u16)).unwrap();
+    let limits = reach(listener.local_addr().unwrap().to_string().as_str());
+    let server = thread::spawn(move || {
+        let mut all = String::new();
+        // The second connection comes after the first broke.
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut lines = 0;
+            while lines < 2 {
+                let mut buffer = [0u8; 1000];
+                let count = stream.read(&mut buffer).unwrap();
+                let text = std::str::from_utf8(&buffer[..count]).unwrap();
+                lines += text.matches('\n').count();
+                all.push_str(text);
+            }
+            stream.write_all(b"{\"wait\":0}\n").unwrap();
+        }
+        all
+    });
+    for _ in 0..2 {
+        assert!(limits.take("POST /webhooks/major/token 5/s3cret").unwrap().is_ok());
+    }
+    let all = server.join();
+    assert!(all.contains("POST /webhooks/major/token ") && !all.contains("s3cret"));
+}
+
+#[test]
+fn requests_wait_for_other_processes() {
+    let mock = start(|_, _| (200, "", "{\"id\":\"9\",\"username\":\"bot\"}"), |_, _| {});
+    let address = serve(10);
+    let mut threads = Vec::new();
+    for _ in 0..2 {
+        let rest = Rest::through(Token::new("mock-token").unwrap(), mock.tunnel).unwrap().shared_limits(reach(address.as_str()));
+        for _ in 0..3 {
+            let rest = rest.clone();
+            threads.push(thread::spawn(move || {
+                for _ in 0..5 {
+                    rest.me().unwrap();
+                }
+            }));
+        }
+    }
+    for thread in threads {
+        thread.join();
+    }
+    let mut times: Vec<Instant> = Vec::new();
+    for call in mock.calls.lock().iter() {
+        times.push(call.at);
+    }
+    times.sort();
+    assert_eq!(times.len(), 30);
+    // The eleventh from any one on comes at least a second later.
+    for (first, later) in times.iter().zip(times.iter().skip(10)) {
+        assert!(later.duration_since(*first) >= Duration::from_millis(990));
+    }
+}
+
+#[test]
+fn sends_nothing_without_the_limit_server() {
+    let mock = start(|_, _| (200, "", "{}"), |_, _| {});
+    let address = format!("127.0.0.1:{}", free_port());
+    let rest = Rest::through(Token::new("mock-token").unwrap(), mock.tunnel).unwrap().shared_limits(reach(address.as_str()));
+    assert!(matches!(rest.me(), Err(Error::Connection(_))));
+    assert!(mock.calls.lock().is_empty());
+}
+
+#[test]
+fn shards_of_two_processes_take_turns() {
+    let mock = start(
+        |_, _| (200, "", "{\"shards\":2,\"session_start_limit\":{\"remaining\":50,\"max_concurrency\":1}}"),
+        |_, peer| {
+            peer.hello(40000);
+            peer.expect(2);
+            peer.ready();
+            peer.stay();
+        },
+    );
+    let address = serve(50);
+    let online: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
+    let (mut bots, mut stoppers) = (Vec::new(), Vec::new());
+    for shard in 0..2 {
+        let client = mock.client().shards(shard..shard + 1, 2).shared_limits(reach(address.as_str()));
+        stoppers.push(client.stopper());
+        let online = online.clone();
+        bots.push(thread::spawn(move || {
+            client.run(move |_, event| {
+                if let Event::Ready(_) = event {
+                    online.lock().push(Instant::now());
+                }
+            })
+        }));
+    }
+    for _ in 0..1000 {
+        if online.lock().len() == 2 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    for stopper in stoppers.iter() {
+        stopper.stop();
+    }
+    for bot in bots {
+        assert!(bot.join().is_ok());
+    }
+    let online = online.lock().clone();
+    assert!(online.len() == 2 && online[1].duration_since(online[0]) >= Duration::from_millis(4500));
+}
+
+// ---- The outside cache
+
+#[derive(Clone, Drop)]
+struct Memory {
+    all: Arc<Mutex<BTreeMap<String, String>>>,
+    is_broken: Arc<AtomicBool>,
+    calls: Arc<AtomicUsize>,
+}
+
+impl Memory {
+    fn new() -> Memory {
+        let all = Arc::new(Mutex::new(BTreeMap::new()));
+        Memory { all, is_broken: Arc::new(AtomicBool::new(false)), calls: Arc::new(AtomicUsize::new(0)) }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        self.calls.fetch_add(1, Ordering::AcqRel);
+        if self.is_broken.load(Ordering::Acquire) { Err("no connection".to_string()) } else { Ok(()) }
+    }
+
+    fn keys(&self) -> Vec<String> {
+        let mut keys = Vec::new();
+        for key in self.all.lock().keys() {
+            keys.push(key.clone());
+        }
+        keys
+    }
+
+    fn get(&self, key: &str) -> Value {
+        json::parse(self.all.lock().get(&key.to_string()).unwrap().as_str()).unwrap()
+    }
+}
+
+impl Store for Memory {
+    fn save(&self, key: &str, value: &str) -> Result<(), String> {
+        self.check()?;
+        let _ = self.all.lock().insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+
+    fn remove(&self, key: &str) -> Result<(), String> {
+        self.check()?;
+        let below = format!("{key}/");
+        self.all.lock().retain(move |it, _| it.as_str() != key && !it.starts_with(below.as_str()));
+        Ok(())
+    }
+
+    fn load(&self, key: &str) -> Result<Option<String>, String> {
+        self.check()?;
+        Ok(self.all.lock().get(&key.to_string()).cloned())
+    }
+}
+
+fn hear(cache: &Cache, name: &str, data: &str) {
+    let data = json::parse(data).unwrap();
+    cache.learn(&Event::from_json(name, &data), &data, |_| true);
+}
+
+const GUILD: &str = r#"{"id":"1","name":"g","owner_id":"5","emojis":[],"member_count":3,
+    "roles":[{"id":"1","name":"everyone","permissions":"0"},{"id":"20","name":"r","permissions":"8"}],
+    "channels":[{"id":"80","type":0},{"id":"81","type":0}],"threads":[{"id":"90","type":11,"parent_id":"80"}],
+    "members":[{"user":{"id":"9","username":"bot"},"roles":[]},{"user":{"id":"6","username":"bob"},"roles":["20"]}]}"#;
+
+fn filled(memory: &Memory, hears_of_members: bool, max_members: usize) -> (Cache, Arc<Outside>) {
+    let outside = Arc::new(Outside::new(memory.clone()));
+    let cache = Cache::new(hears_of_members, max_members, 0, 0).with(Some(outside.clone()));
+    hear(&cache, "READY", r#"{"user":{"id":"9","username":"bot"},"guilds":[{"id":"1","unavailable":true}]}"#);
+    hear(&cache, "GUILD_CREATE", GUILD);
+    (cache, outside)
+}
+
+/// Writes all that waits, as the thread of a bot does.
+fn flush(outside: &Arc<Outside>) {
+    let writer = outside.clone();
+    let thread = thread::spawn(move || writer.write(&Log::usual()));
+    outside.close(&Log::usual());
+    thread.join();
+}
+
+#[test]
+fn copies_the_cache_outside() {
+    let memory = Memory::new();
+    // Something from before the bot was off. Nobody knows whether it is still true.
+    let _ = memory.all.lock().insert("guild/1/member/7".to_string(), "{\"user\":{\"id\":\"7\"},\"roles\":[\"20\"]}".to_string());
+    let _ = memory.all.lock().insert("guild/1/channel/70".to_string(), "{}".to_string());
+    let _ = memory.all.lock().insert("guild/12".to_string(), "{}".to_string());
+    let (cache, outside) = filled(&memory, true, 1);
+    // One member fits, and the other is only outside, even before the thread wrote it.
+    assert!(cache.members(1).len() == 1 && cache.member(1, 6).unwrap().roles == vec![20]);
+    assert!(cache.member(1, 7).is_none() && cache.member(1, 8).is_none());
+    let writer = outside.clone();
+    let thread = thread::spawn(move || writer.write(&Log::usual()));
+    hear(&cache, "GUILD_MEMBER_UPDATE", r#"{"guild_id":"1","user":{"id":"6","username":"bob"},"roles":[]}"#);
+    assert!(cache.member(1, 6).unwrap().roles.is_empty());
+    hear(&cache, "GUILD_ROLE_UPDATE", r#"{"guild_id":"1","role":{"id":"20","name":"new","permissions":"0"}}"#);
+    hear(&cache, "GUILD_ROLE_CREATE", r#"{"guild_id":"1","role":{"id":"21","name":"x","permissions":"0"}}"#);
+    hear(&cache, "GUILD_ROLE_DELETE", r#"{"guild_id":"1","role_id":"21"}"#);
+    hear(&cache, "CHANNEL_CREATE", r#"{"id":"82","type":0,"guild_id":"1"}"#);
+    hear(&cache, "CHANNEL_DELETE", r#"{"id":"80","type":0,"guild_id":"1"}"#);
+    outside.close(&Log::usual());
+    thread.join();
+    let keys = memory.keys();
+    let expected = [
+        "guild/1", "guild/1/channel/81", "guild/1/channel/82", "guild/1/member/6", "guild/1/member/9", "guild/1/role/1",
+        "guild/1/role/20", "guild/12",
+    ];
+    assert!(keys.len() == expected.len() && keys.iter().zip(expected.iter()).all(|(one, other)| one.as_str() == *other));
+    let guild = memory.get("guild/1");
+    assert!(guild.get("name").as_text() == Some("g") && guild.get("members").is_null() && guild.get("emojis").is_null());
+    assert!(memory.get("guild/1/channel/81").get("guild_id").as_id() == Some(1));
+    assert!(memory.get("guild/1/role/20").get("name").as_text() == Some("new"));
+
+    let (cache, outside) = filled(&memory, true, 1);
+    hear(&cache, "GUILD_MEMBER_REMOVE", r#"{"guild_id":"1","user":{"id":"6"}}"#);
+    assert!(cache.member(1, 6).is_none());
+    // An outage forgets nothing, and leaving does. The server 12 is another one.
+    hear(&cache, "GUILD_DELETE", r#"{"id":"1","unavailable":true}"#);
+    assert!(cache.guild(1).is_some());
+    hear(&cache, "GUILD_DELETE", r#"{"id":"1"}"#);
+    flush(&outside);
+    assert_eq!(memory.keys(), ["guild/12".to_string()]);
+
+    // Without the intent, the bot wouldn't hear of changes, so the outside has only itself.
+    let memory = Memory::new();
+    let (cache, outside) = filled(&memory, false, 10);
+    assert!(cache.member(1, 6).is_none() && cache.member(1, 9).is_some());
+    flush(&outside);
+    assert!(!memory.keys().contains(&"guild/1/member/6".to_string()));
+}
+
+#[test]
+fn an_outside_cache_may_break_for_a_while() {
+    let memory = Memory::new();
+    memory.is_broken.store(true, Ordering::Release);
+    let (cache, outside) = filled(&memory, true, 0);
+    let writer = outside.clone();
+    let thread = thread::spawn(move || writer.write(&Log::usual()));
+    while memory.calls.load(Ordering::Acquire) == 0 {
+        thread::sleep(Duration::from_millis(5));
+    }
+    // What couldn't be written isn't lost, and what is newer wins.
+    hear(&cache, "GUILD_MEMBER_UPDATE", r#"{"guild_id":"1","user":{"id":"6"},"roles":["20"],"nick":"B"}"#);
+    hear(&cache, "GUILD_MEMBER_REMOVE", r#"{"guild_id":"1","user":{"id":"9"}}"#);
+    thread::sleep(Duration::from_millis(50));
+    assert!(cache.member(1, 6).unwrap().nick.as_deref() == Some("B") && cache.member(1, 9).is_none());
+    assert!(cache.member(1, 77).is_none());
+    memory.is_broken.store(false, Ordering::Release);
+    outside.close(&Log::usual());
+    thread.join();
+    assert!(memory.get("guild/1/member/6").get("nick").as_text() == Some("B") && memory.get("guild/1").get("id").as_id() == Some(1));
+    assert!(!memory.keys().contains(&"guild/1/member/9".to_string()));
+}
+
+#[test]
+fn a_bot_writes_its_cache_outside() {
+    let mock = start(
+        |_, _| (200, "", "{\"shards\":1,\"session_start_limit\":{\"remaining\":50}}"),
+        |_, peer| {
+            peer.hello(40000);
+            peer.expect(2);
+            peer.ready();
+            peer.send(r#"{"op":0,"s":2,"t":"GUILD_CREATE","d":{"id":"1","name":"g","roles":[],"channels":[{"id":"80","type":0}]}}"#);
+            peer.stay();
+        },
+    );
+    let memory = Memory::new();
+    let client = mock.client().outside_cache(memory.clone());
+    client
+        .run(|context, event| {
+            if let Event::Guild(_) = event {
+                context.stopper.stop();
+            }
+        })
+        .unwrap();
+    assert_eq!(memory.keys(), ["guild/1".to_string(), "guild/1/channel/80".to_string()]);
+}

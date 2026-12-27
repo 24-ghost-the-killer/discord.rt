@@ -1,0 +1,40 @@
+//! Opus, which packs sound so that it needs few bytes. It is what Discord takes in voice channels.
+//!
+//! It follows the reference of RFC 6716 with the changes of RFC 8251, in the version that uses whole numbers only. For the same
+//! packets, it gives the same samples as that, and for the same music the same packets. `//tests/opus` compares them. It
+//! reads all kinds of packets, and writes the kind for music, which also does for speech.
+//!
+//! ```rattle
+//! // 20 ms of a tone, in both channels, there and back.
+//! let sound: Vec<i16> = (0..1920).map(|i| if i % 200 < 100 { 5000 } else { -5000 }).collect();
+//! let packet = Encoder::new(96_000).encode(sound.as_slice())?;
+//! let back = Decoder::new().decode(packet.as_slice())?;
+//! ```
+//!
+//! Much of it is a translation of the reference. LICENSE in this directory has its conditions.
+
+#![targets("x86_64-linux")]
+
+mod bands;
+mod celt;
+mod coder;
+mod decoder;
+mod encoder;
+mod energy;
+mod filter;
+mod fourier;
+mod guess;
+#[doc(hidden)]
+pub mod int;
+mod maths;
+mod packet;
+mod pulses;
+mod resampler;
+mod share;
+mod speech;
+mod speech_tables;
+mod tables;
+mod voice;
+
+pub use decoder::Decoder;
+pub use encoder::Encoder;

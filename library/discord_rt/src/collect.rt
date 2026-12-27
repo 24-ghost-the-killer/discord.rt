@@ -1,0 +1,516 @@
+//! Collectors wait for messages, reactions, clicks and forms. They call functions, so they hold no worker meanwhile.
+
+use crate::client::Context;
+use crate::event::Event;
+use crate::interact::{Interaction, InteractionKind};
+use crate::model::{Message, Reaction};
+use std::marker::Unconditional;
+use std::sync::{Arc, Mutex};
+use std::thread::{self, Thread};
+use std::time::{Duration, Instant};
+
+/// Why a collector ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndReason {
+    /// Its time was over.
+    Time,
+    /// It has as many as `Collector::most` said.
+    Enough,
+    /// `Collecting::stop` ended it.
+    Stopped,
+    /// The bot stops.
+    BotStops,
+}
+
+/// What a `Collector` can collect: a `Message`, a `Reaction` or an `Interaction`.
+pub trait Collect: Clone + Drop + Send + Sync + 'static {
+    /// The library finds it in an event with this.
+    fn in_event(event: &Event) -> Option<&Self>;
+    /// Who it is from.
+    fn from_user(&self) -> Option<u64>;
+}
+
+impl Collect for Message {
+    fn in_event(event: &Event) -> Option<&Message> {
+        match event {
+            Event::Message(message) => Some(message),
+            _ => None,
+        }
+    }
+
+    fn from_user(&self) -> Option<u64> {
+        match &self.author {
+            Some(author) => Some(author.id),
+            None => None,
+        }
+    }
+}
+
+impl Collect for Reaction {
+    fn in_event(event: &Event) -> Option<&Reaction> {
+        match event {
+            Event::ReactionAdded(reaction) => Some(reaction),
+            _ => None,
+        }
+    }
+
+    fn from_user(&self) -> Option<u64> {
+        Some(self.user_id)
+    }
+}
+
+impl Collect for Interaction {
+    fn in_event(event: &Event) -> Option<&Interaction> {
+        match event {
+            Event::Interaction(interaction) => Some(interaction),
+            _ => None,
+        }
+    }
+
+    fn from_user(&self) -> Option<u64> {
+        Some(self.user.id)
+    }
+}
+
+/// Where a collector looks.
+#[derive(Clone, Debug, Drop)]
+enum Source {
+    Messages { channel_id: u64 },
+    Reactions { message_id: u64 },
+    Components { message_id: u64 },
+    Form { id: String },
+}
+
+impl Source {
+    fn has(&self, context: &Context, event: &Event, with_bots: bool) -> bool {
+        match (self, event) {
+            (Source::Messages { channel_id }, Event::Message(it)) => {
+                it.channel_id == *channel_id && (with_bots || !it.is_from_bot())
+            }
+            (Source::Reactions { message_id }, Event::ReactionAdded(it)) => {
+                // Reactions don't say who is a bot, but the bot knows itself.
+                let is_mine = || context.cache.me().is_some_and(|me| me.id == it.user_id);
+                it.message_id == *message_id && (with_bots || !is_mine())
+            }
+            (Source::Components { message_id }, Event::Interaction(it)) => {
+                it.kind == InteractionKind::Component && it.message.as_ref().is_some_and(|it| it.id == *message_id)
+            }
+            (Source::Form { id }, Event::Interaction(it)) => it.kind == InteractionKind::Modal && it.name == *id,
+            _ => false,
+        }
+    }
+}
+
+type Filter<T> = Box<dyn Fn(&T) -> bool + Unconditional + Drop + Send + Sync>;
+
+/// What to wait for, and how long. `Context::collect` starts it.
+///
+/// ```rattle
+/// let asker = author.id;
+/// let answers = Collector::messages(channel_id, Duration::from_secs(60)).from(asker).most(1);
+/// context.collect(
+///     answers,
+///     |context, message| {
+///         let _ = context.rest.reply(message, &NewMessage::text("Thank you!"));
+///     },
+///     move |context, all, _| {
+///         if all.is_empty() {
+///             let _ = context.rest.send_message(channel_id, &NewMessage::text("Never mind, then."));
+///         }
+///     },
+/// );
+/// ```
+#[derive(Drop)]
+pub struct Collector<T: Collect> {
+    source: Source,
+    time: Duration,
+    most: usize,
+    user_id: Option<u64>,
+    with_bots: bool,
+    filter: Option<Filter<T>>,
+}
+
+impl Collector<Message> {
+    /// New messages in a channel. Those of bots are left out, so that two bots can't keep each other busy. It needs the
+    /// intent `GUILD_MESSAGES` or `DIRECT_MESSAGES`, and `MESSAGE_CONTENT` for the text.
+    ///
+    /// ```rattle
+    /// let collector = Collector::messages(channel_id, Duration::from_secs(60));
+    /// ```
+    pub fn messages(channel_id: u64, time: Duration) -> Collector<Message> {
+        Collector::new(Source::Messages { channel_id }, time)
+    }
+}
+
+impl Collector<Reaction> {
+    /// New reactions to a message, without the bot's own. It needs the intent `GUILD_MESSAGE_REACTIONS`.
+    ///
+    /// ```rattle
+    /// let votes = Collector::reactions(message_id, Duration::from_secs(300));
+    /// ```
+    pub fn reactions(message_id: u64, time: Duration) -> Collector<Reaction> {
+        Collector::new(Source::Reactions { message_id }, time)
+    }
+}
+
+impl Collector<Interaction> {
+    /// Clicks on the buttons and choices in the menus of a message. Each has to be answered within 3 seconds, as always.
+    ///
+    /// ```rattle
+    /// let sent = rest.read_answer(interaction)?;
+    /// let clicks = Collector::components(sent.id, Duration::from_secs(120)).from(interaction.user.id);
+    /// ```
+    pub fn components(message_id: u64, time: Duration) -> Collector<Interaction> {
+        Collector::new(Source::Components { message_id }, time)
+    }
+
+    /// Forms with this id that are sent back. Start it before the form is shown. If several users can have the same
+    /// form open, use `from`.
+    ///
+    /// ```rattle
+    /// let forms = Collector::form("feedback", Duration::from_secs(600)).from(interaction.user.id).most(1);
+    /// ```
+    pub fn form(id: &str, time: Duration) -> Collector<Interaction> {
+        Collector::new(Source::Form { id: id.to_string() }, time)
+    }
+}
+
+impl<T: Collect> Collector<T> {
+    fn new(source: Source, time: Duration) -> Collector<T> {
+        Collector { source, time, most: 1000, user_id: None, with_bots: false, filter: None }
+    }
+
+    /// Only takes what comes from this user.
+    ///
+    /// ```rattle
+    /// let collector = Collector::messages(channel_id, Duration::from_secs(60)).from(author.id);
+    /// ```
+    pub fn from(mut self, user_id: u64) -> Collector<T> {
+        self.user_id = Some(user_id);
+        self
+    }
+
+    /// Only takes what this gives `true` for.
+    ///
+    /// ```rattle
+    /// let numbers = Collector::messages(channel_id, Duration::from_secs(60))
+    ///     .filter(|message| message.content.parse::<u64>().is_ok());
+    /// ```
+    pub fn filter<F>(mut self, filter: F) -> Collector<T>
+    where
+        F: Fn(&T) -> bool + Send + Sync + Unconditional + Drop + 'static,
+    {
+        self.filter = Some(Box::new(filter));
+        self
+    }
+
+    /// Ends after this many. At first, that is 1000, since it keeps all of them until the end.
+    ///
+    /// ```rattle
+    /// let first = Collector::reactions(message_id, Duration::from_secs(300)).most(1);
+    /// ```
+    pub fn most(mut self, count: usize) -> Collector<T> {
+        self.most = count.max(1);
+        self
+    }
+
+    /// Also takes messages from bots, and the bot's own reactions.
+    ///
+    /// ```rattle
+    /// let collector = Collector::messages(channel_id, Duration::from_secs(60)).with_bots();
+    /// ```
+    pub fn with_bots(mut self) -> Collector<T> {
+        self.with_bots = true;
+        self
+    }
+
+    pub(crate) fn start<E, F>(self, context: &Context, each: E, end: F) -> Arc<One>
+    where
+        E: Fn(&Context, &T) + Send + Sync + Unconditional + Drop + 'static,
+        F: Fn(&Context, &[T], EndReason) + Send + Sync + Unconditional + Drop + 'static,
+    {
+        let Collector { source, time, most, user_id, with_bots, filter } = self;
+        let items: Arc<Mutex<Vec<T>>> = Arc::new(Mutex::new(Vec::new()));
+        let kept = items.clone();
+        let matches = move |context: &Context, event: &Event| {
+            let Some(item) = T::in_event(event) else { return false };
+            if !source.has(context, event, with_bots) || (user_id.is_some() && item.from_user() != user_id) {
+                return false;
+            }
+            match &filter {
+                Some(filter) => filter(item),
+                None => true,
+            }
+        };
+        let now = Instant::now();
+        let one = One {
+            // A time that is too long to count ends with the bot.
+            until: now.checked_add(time),
+            most,
+            matches: Box::new(matches),
+            keep: Box::new(move |event| {
+                if let Some(item) = T::in_event(event) {
+                    kept.lock().push(item.clone());
+                }
+            }),
+            each: Box::new(move |context, event| {
+                if let Some(item) = T::in_event(event) {
+                    each(context, item);
+                }
+            }),
+            end: Box::new(move |context, reason| {
+                let all = std::mem::take(&mut *items.lock());
+                end(context, all.as_slice(), reason);
+            }),
+            progress: Mutex::new(Progress { count: 0, running: 0, reason: None, is_done: false }),
+        };
+        let one = Arc::new(one);
+        context.collectors.start(context, &one);
+        one
+    }
+}
+
+/// A collector that runs.
+#[derive(Clone, Drop)]
+pub struct Collecting {
+    pub(crate) collectors: Arc<Collectors>,
+    pub(crate) one: Arc<One>,
+}
+
+impl Collecting {
+    /// Ends the collector. It takes nothing more, and its last function is called soon.
+    ///
+    /// ```rattle
+    /// let collector = Collector::messages(channel_id, Duration::from_secs(60));
+    /// let collecting = context.collect(collector, |_, _| {}, |_, all, _| println!("{} messages", all.len()));
+    /// collecting.stop();
+    /// ```
+    pub fn stop(&self) {
+        {
+            let mut progress = self.one.progress.lock();
+            if progress.reason.is_none() {
+                progress.reason = Some(EndReason::Stopped);
+            }
+        }
+        self.collectors.wake();
+    }
+
+    /// Whether it ended.
+    ///
+    /// ```rattle
+    /// let collecting = context.collect(Collector::reactions(message_id, Duration::from_secs(60)), |_, _| {}, |_, _, _| {});
+    /// if collecting.is_over() {
+    ///     return Ok(());
+    /// }
+    /// ```
+    pub fn is_over(&self) -> bool {
+        self.one.progress.lock().reason.is_some()
+    }
+}
+
+/// One collector, whatever it collects.
+#[derive(Drop)]
+pub(crate) struct One {
+    until: Option<Instant>,
+    most: usize,
+    matches: Box<dyn Fn(&Context, &Event) -> bool + Unconditional + Drop + Send + Sync>,
+    keep: Box<dyn Fn(&Event) + Unconditional + Drop + Send + Sync>,
+    each: Box<dyn Fn(&Context, &Event) + Unconditional + Drop + Send + Sync>,
+    end: Box<dyn Fn(&Context, EndReason) + Unconditional + Drop + Send + Sync>,
+    progress: Mutex<Progress>,
+}
+
+#[derive(Drop)]
+struct Progress {
+    count: usize,
+    /// How many workers are in `each` right now. The end waits for them.
+    running: usize,
+    reason: Option<EndReason>,
+    /// Whether somebody took on calling `end`, which happens once.
+    is_done: bool,
+}
+
+impl One {
+    /// Takes an event, unless it is over.
+    fn take(&self, event: &Event) -> bool {
+        let mut progress = self.progress.lock();
+        if progress.reason.is_some() {
+            return false;
+        }
+        (self.keep)(event);
+        progress.count += 1;
+        progress.running += 1;
+        if progress.count >= self.most {
+            progress.reason = Some(EndReason::Enough);
+        }
+        true
+    }
+
+    /// After `each`. It gives a reason if the caller has to end it now.
+    fn finish_one(&self) -> Option<EndReason> {
+        let mut progress = self.progress.lock();
+        progress.running -= 1;
+        progress.may_end()
+    }
+
+    /// Whether it has to end now, because of the time or since the bot stops.
+    fn is_due(&self, now: Instant, bot_stops: bool) -> Option<EndReason> {
+        let mut progress = self.progress.lock();
+        if progress.reason.is_none() {
+            if bot_stops {
+                progress.reason = Some(EndReason::BotStops);
+            } else if self.until.is_some_and(|until| until <= now) {
+                progress.reason = Some(EndReason::Time);
+            }
+        }
+        progress.may_end()
+    }
+}
+
+impl Progress {
+    fn may_end(&mut self) -> Option<EndReason> {
+        if self.running > 0 || self.is_done {
+            return None;
+        }
+        let reason = self.reason?;
+        self.is_done = true;
+        Some(reason)
+    }
+}
+
+/// The end of a collector, which waits for a worker.
+#[derive(Drop)]
+pub(crate) struct Ending {
+    one: Arc<One>,
+    reason: EndReason,
+}
+
+impl Ending {
+    pub(crate) fn run(&self, context: &Context) {
+        (self.one.end)(context, self.reason);
+    }
+}
+
+/// All collectors that run.
+#[derive(Drop)]
+pub(crate) struct Collectors {
+    state: Mutex<Running>,
+}
+
+#[derive(Drop)]
+struct Running {
+    all: Vec<Arc<One>>,
+    is_closed: bool,
+    /// The thread that is in `watch`.
+    watcher: Option<Thread>,
+}
+
+impl Running {
+    /// Lets `watch` look again. If it isn't asleep yet, it won't fall asleep.
+    fn wake(&self) {
+        if let Some(watcher) = &self.watcher {
+            watcher.unpark();
+        }
+    }
+}
+
+impl Collectors {
+    pub(crate) fn new() -> Collectors {
+        Collectors { state: Mutex::new(Running { all: Vec::new(), is_closed: false, watcher: None }) }
+    }
+
+    fn start(&self, context: &Context, one: &Arc<One>) {
+        {
+            let mut state = self.state.lock();
+            if !state.is_closed {
+                state.all.push(one.clone());
+                state.wake();
+                return;
+            }
+        }
+        // Nobody would end it any more.
+        if let Some(reason) = one.is_due(Instant::now(), true) {
+            (one.end)(context, reason);
+        }
+    }
+
+    /// Gives an event to each collector that wants it, and says whether one did.
+    pub(crate) fn offer(&self, context: &Context, event: &Event) -> bool {
+        if !matches!(event, Event::Message(_) | Event::ReactionAdded(_) | Event::Interaction(_)) {
+            return false;
+        }
+        let all = {
+            let state = self.state.lock();
+            if state.all.is_empty() {
+                return false;
+            }
+            // A filter may take long, or start another collector, so it can't run under the lock.
+            state.all.clone()
+        };
+        let mut is_collected = false;
+        for one in all.iter() {
+            if !(one.matches)(context, event) || !one.take(event) {
+                continue;
+            }
+            is_collected = true;
+            (one.each)(context, event);
+            if let Some(reason) = one.finish_one() {
+                self.state.lock().all.retain(|it| !Arc::ptr_eq(it, one));
+                (one.end)(context, reason);
+            }
+        }
+        is_collected
+    }
+
+    fn wake(&self) {
+        self.state.lock().wake();
+    }
+
+    /// Ends all of them, since the bot stops.
+    pub(crate) fn close(&self) {
+        let mut state = self.state.lock();
+        state.is_closed = true;
+        state.wake();
+    }
+
+    /// Finds those whose time is over until `close`, and gives each to a worker. One thread does this for all.
+    pub(crate) fn watch(&self, send: impl Fn(Ending) + Drop) {
+        self.state.lock().watcher = Some(thread::current());
+        loop {
+            let mut state = self.state.lock();
+            let now = Instant::now();
+            let is_closed = state.is_closed;
+            let (mut stay, mut next): (Vec<Arc<One>>, Option<Instant>) = (Vec::new(), None);
+            for one in std::mem::take(&mut state.all) {
+                if let Some(reason) = one.is_due(now, is_closed) {
+                    send(Ending { one, reason });
+                    continue;
+                }
+                // One whose time is over, but that a worker still works on, is ended by that worker.
+                if let Some(until) = one.until {
+                    if until > now {
+                        next = Some(match next {
+                            Some(next) => next.min(until),
+                            None => until,
+                        });
+                    }
+                }
+                stay.push(one);
+            }
+            state.all = stay;
+            if is_closed {
+                return;
+            }
+            drop(state);
+            match next {
+                Some(next) => thread::park_timeout(next.saturating_duration_since(now)),
+                None => thread::park(),
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.state.lock().all.len()
+    }
+}

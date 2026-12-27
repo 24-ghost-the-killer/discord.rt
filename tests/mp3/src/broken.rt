@@ -1,0 +1,116 @@
+//! Files from somebody who means harm, or that broke on their way. None may stop the program, or give more than its size allows.
+
+#![targets("x86_64-linux")]
+
+use files::{FILES, TUNE};
+use mp3::{Broken, Mp3};
+
+/// Numbers that look random, but are the same each time.
+#[derive(Drop)]
+struct Dice(u64);
+
+impl Dice {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, most: usize) -> usize {
+        (self.next() >> 20) as usize % most
+    }
+}
+
+/// How many frames come out, and what stopped it.
+fn count(file: &[u8]) -> (usize, Option<Broken>) {
+    let mut mp3 = Mp3::new();
+    mp3.push(file);
+    mp3.finish();
+    let mut frames = 0usize;
+    loop {
+        match mp3.next() {
+            Ok(Some(sound)) => {
+                frames += 1;
+                assert!(sound.samples.len() == 2304 || sound.samples.len() == 1152);
+                assert!(sound.rate >= 8000 && sound.rate <= 48000);
+                // The smallest frame has 24 bytes.
+                assert!(frames * 24 <= file.len());
+                assert!(sound.samples.iter().all(|it| it.is_finite()));
+            }
+            Ok(None) => return (frames, None),
+            Err(broken) => return (frames, Some(broken)),
+        }
+    }
+}
+
+#[test]
+fn changed_bytes() {
+    let mut dice = Dice(77);
+    let mut all = 0usize;
+    for round in 0..6 {
+        for (_, file, _) in FILES.iter() {
+            let mut file = file.to_vec();
+            for _ in 0..1 + round * 8 {
+                let at = dice.below(file.len());
+                file[at] = dice.next() as u8;
+            }
+            all += count(file.as_slice()).0;
+        }
+    }
+    eprintln!("{all} of {} frames were left", 6 * 5 * FILES.len());
+    assert!(all > 500);
+}
+
+#[test]
+fn random_frames() {
+    // Real headers, so that everything after them is read.
+    let mut dice = Dice(0x1234_5678_9abc_def1);
+    let mut all = 0usize;
+    for (_, file, _) in FILES.iter() {
+        for _ in 0..4 {
+            let mut file = file.to_vec();
+            let header = [file[0], file[1], file[2] & 0xfd, file[3]];
+            let size = file.len() / 5;
+            for it in file.iter_mut() {
+                *it = dice.next() as u8 & 0x7f;
+            }
+            // The size of a frame can be one more or less than this, so not every one is found.
+            for i in 0..5 {
+                for d in 0..3 {
+                    if d == dice.below(3) {
+                        file[i * size + d..i * size + d + 4].copy_from_slice(&header);
+                    }
+                }
+            }
+            all += count(file.as_slice()).0;
+        }
+    }
+    eprintln!("{all} frames were found");
+    assert!(all > 20);
+}
+
+#[test]
+fn cut_anywhere() {
+    for (i, (_, file, _)) in FILES.iter().enumerate() {
+        for k in 0..12 {
+            let _ = count(&file[..(i * 31 + k * 197) % file.len()]);
+            let _ = count(&file[(i * 17 + k * 131) % file.len()..]);
+        }
+    }
+}
+
+#[test]
+fn something_else() {
+    let nothing = Some(Broken("the file has no MP3 in it"));
+    assert!(count(b"") == (0, nothing));
+    assert!(count(b"RIFF is no MP3") == (0, nothing));
+    assert!(count(&[0xff; 5000]) == (0, nothing));
+    assert!(count(vec![0u8; 3 << 20].as_slice()) == (0, nothing));
+    // A title that goes on for longer than the file.
+    assert!(count(b"ID3\x04\x00\x00\x7f\x7f\x7f\x7f and then") == (0, nothing));
+    // After a megabyte of something else, it gives up.
+    let mut file = TUNE.to_vec();
+    file.extend_from_slice(vec![0u8; 3 << 20].as_slice());
+    assert!(count(file.as_slice()) == (70, Some(Broken("the file is broken"))));
+}

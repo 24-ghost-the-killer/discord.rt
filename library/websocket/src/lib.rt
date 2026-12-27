@@ -8,7 +8,7 @@ mod handshake;
 mod sha1;
 
 pub use base64::encode as to_base64;
-pub use frame::{Decoder, Error, Message, close_frame, pong_frame, text_frame};
+pub use frame::{MAX_MESSAGE, Decoder, Error, Message, binary_frame, close_frame, pong_frame, text_frame};
 pub use handshake::{accept_key, accepts, handshake};
 
 #[cfg(test)]

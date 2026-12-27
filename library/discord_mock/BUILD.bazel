@@ -1,0 +1,31 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "discord_mock",
+    # It is only for tests, and nothing here is proved.
+    proved = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//library/dave",
+        "//library/discord_rt",
+        "//library/http",
+        "//library/json",
+        "//library/voice",
+        "//library/websocket",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "discord_mock_test",
+    size = "medium",
+    crate = ":discord_mock",
+    proved = False,
+)
+
+# For `//doctest`, which compiles the examples.
+filegroup(
+    name = "discord_mock_sources",
+    srcs = glob(["src/*.rt"]),
+    visibility = ["//doctest:__pkg__"],
+)

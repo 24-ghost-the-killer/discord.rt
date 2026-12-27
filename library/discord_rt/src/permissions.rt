@@ -13,7 +13,6 @@ pub use ::permissions::*;
 
 use crate::generated::enums::ChannelKind;
 use crate::model::{Channel, Member};
-use crate::time::is_ahead;
 use json::Value;
 
 /// Discord hides the name and the permissions of a channel that the bot can't see, and sets this flag.
@@ -36,11 +35,7 @@ pub(crate) fn work_out(server: u64, channel: &Channel, guild_id: u64, user_id: u
         }
     }
     let have = in_channel(server, special.as_slice(), guild_id, user_id, member.roles.as_slice());
-    let is_out = match member.raw.get("communication_disabled_until").as_text() {
-        Some(until) => is_ahead(until),
-        None => false,
-    };
-    usable(if is_out { in_timeout(have) } else { have }, in_a_thread)
+    usable(if member.is_in_timeout() { in_timeout(have) } else { have }, in_a_thread)
 }
 
 fn overwrite(value: &Value) -> Option<Overwrite> {

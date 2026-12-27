@@ -1,0 +1,280 @@
+use json::Value;
+use websocket::{Decoder, Message};
+
+/// Marsaglia's xorshift. It is only for tests, since anybody can guess it.
+#[derive(Drop)]
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        let mut it = self.0;
+        it = it ^ it << 13;
+        it = it ^ it >> 7;
+        it = it ^ it << 17;
+        self.0 = it;
+        it
+    }
+
+    fn below(&mut self, limit: usize) -> usize {
+        (self.next() % limit.max(1) as u64) as usize
+    }
+
+    fn byte(&mut self) -> u8 {
+        (self.next() & 0xff) as u8
+    }
+
+    fn pick<'a>(&mut self, from: &[&'a [u8]]) -> &'a [u8] {
+        from[self.below(from.len())]
+    }
+}
+
+/// Changes a few places: other bytes, cuts, repeats, and pieces that matter to the format.
+fn broken(random: &mut Random, whole: &[u8], pieces: &[&[u8]]) -> Vec<u8> {
+    let mut out = whole.to_vec();
+    for _ in 0..random.below(4) + 1 {
+        let at = random.below(out.len() + 1);
+        let (before, after) = out.split_at(at);
+        let (mut next, after) = (before.to_vec(), after.to_vec());
+        let some = random.below(9).min(after.len());
+        match random.below(6) {
+            0 => {
+                next.push(random.byte());
+                next.extend_from_slice(after.get(some.min(1)..).unwrap());
+            }
+            1 => next.extend_from_slice(after.get(some..).unwrap()),
+            2 => {
+                next.extend_from_slice(after.get(..some).unwrap());
+                next.extend_from_slice(after.as_slice());
+            }
+            3 => {}
+            _ => {
+                next.extend_from_slice(random.pick(pieces));
+                next.extend_from_slice(after.get(some.min(2)..).unwrap());
+            }
+        }
+        out = next;
+    }
+    out
+}
+
+/// A value like Discord could send one.
+fn value(random: &mut Random, depth: usize) -> Value {
+    match random.below(if depth == 0 { 4 } else { 6 }) {
+        0 => Value::Null,
+        1 => Value::Bool(random.below(2) == 0),
+        2 => {
+            // A few bits or many.
+            let shift = random.below(64) as u32;
+            Value::from_u64(random.next() >> shift)
+        }
+        3 => {
+            let mut text = String::new();
+            for _ in 0..random.below(12) {
+                // Control characters, quotes, and the far end of Unicode.
+                let limit = [0x30, 0x80, 0x800, 0x110000][random.below(4)];
+                text.push(char::from_u32(random.below(limit) as u32).unwrap_or('\\'));
+            }
+            Value::Text(text)
+        }
+        4 => {
+            let mut items: Vec<Value> = Vec::new();
+            for _ in 0..random.below(5) {
+                items.push(value(random, depth - 1));
+            }
+            Value::Array(items)
+        }
+        _ => {
+            let mut object = Value::object();
+            for name in ["id", "t", "d", "\u{1f980}\n"].iter().take(random.below(5)) {
+                object = object.with(*name, value(random, depth - 1));
+            }
+            object
+        }
+    }
+}
+
+#[test]
+fn json_comes_back_whole() {
+    let mut random = Random(1);
+    for _ in 0..20000 {
+        let text = value(&mut random, 4).to_json();
+        assert_eq!(json::parse(text.as_str()).unwrap().to_json(), text);
+    }
+}
+
+#[test]
+fn json_survives_broken_text() {
+    let mut random = Random(2);
+    let pieces: [&[u8]; 14] = [
+        b"\"", b"\\", b"\\u", b"\\ud83e", b"[", b"]", b"{", b"}", b",", b":", b"-", b"1e99999", b"0", b"null",
+    ];
+    let mut taken = 0;
+    for _ in 0..60000 {
+        let whole = value(&mut random, 3).to_json();
+        let bytes = broken(&mut random, whole.as_bytes(), &pieces);
+        let text = String::from_utf8_lossy(bytes.as_slice()).to_string();
+        let Ok(value) = json::parse(text.as_str()) else { continue };
+        taken += 1;
+        // What it took, it reads the same way again.
+        let printed = value.to_json();
+        assert_eq!(json::parse(printed.as_str()).unwrap().to_json(), printed);
+        let _ = (value.get("id").as_id(), value.get("d").as_i64(), value.to_log());
+    }
+    assert!(taken > 5000 && taken < 55000);
+}
+
+#[test]
+fn http_survives_broken_responses() {
+    let mut random = Random(3);
+    let wholes: [&[u8]; 4] = [
+        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nX-RateLimit-Reset-After: 1.5\r\n\r\n{\"id\":\"12\"}",
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nabc\r\nA;x=y\r\n0123456789\r\n0\r\nT: u\r\n\r\n",
+        b"HTTP/1.1 204 No Content\r\nVia: 1.1 google\r\n\r\n",
+        b"HTTP/1.0 429 Too Many Requests\r\nRetry-After: 3\r\n\r\nslow down",
+    ];
+    let pieces: [&[u8]; 12] = [
+        b"\r\n", b"\n", b"\r", b"\r\n\r\n", b":", b" ", b"0", b"ffffffffffffffff", b"-1", b"99999999999999999999",
+        b"Content-Length: 4\r\n", b"Transfer-Encoding: chunked\r\n",
+    ];
+    let mut taken = 0;
+    for _ in 0..60000 {
+        let whole = random.pick(&wholes);
+        let bytes = broken(&mut random, whole, &pieces);
+        let mut stream = bytes.as_slice();
+        if let Ok(response) = http::read_response(&mut stream) {
+            taken += 1;
+            assert!(response.status >= 100 && response.status < 600);
+            assert!(response.body.len() <= bytes.len());
+        }
+        let mut stream = bytes.as_slice();
+        let _ = http::read_head(&mut stream);
+    }
+    assert!(taken > 5000 && taken < 55000);
+}
+
+/// The bot's own server gets requests from anybody.
+#[test]
+fn http_survives_broken_requests() {
+    let mut random = Random(6);
+    let wholes: [&[u8]; 2] = [
+        b"POST /discord HTTP/1.1\r\nHost: bot\r\nX-Signature-Ed25519: 00ff\r\nContent-Length: 10\r\n\r\n{\"type\":1}",
+        b"GET /callback?code=a&state=b HTTP/1.1\r\nHost: bot\r\nCookie: __Host-login=c\r\n\r\n",
+    ];
+    let pieces: [&[u8]; 9] = [
+        b"\r\n", b"\n", b"\r", b":", b" ", b"-1", b"99999999999999999999", b"Content-Length: 4\r\n",
+        b"Transfer-Encoding: chunked\r\n",
+    ];
+    let mut taken = 0;
+    for _ in 0..40000 {
+        let whole = random.pick(&wholes);
+        let bytes = broken(&mut random, whole, &pieces);
+        let mut stream = bytes.as_slice();
+        if let Ok(request) = http::read_request(&mut stream, 1000) {
+            taken += 1;
+            // Every byte is either read or left, so no second request can hide.
+            match request.header("Content-Length") {
+                Some(length) => assert_eq!(request.body.len(), length.parse::<usize>().unwrap()),
+                None => assert!(request.body.is_empty() || request.header("Transfer-Encoding").is_some()),
+            }
+            assert!(!request.path.contains(' ') && !request.path.contains('\r'));
+        }
+    }
+    assert!(taken > 3000 && taken < 37000);
+}
+
+/// What the decoder says when the bytes come in pieces of these sizes, up to the first error.
+fn decode(bytes: &[u8], mut size: impl FnMut() -> usize + Drop) -> Vec<String> {
+    let (mut decoder, mut out, mut rest) = (Decoder::new(), Vec::new(), bytes);
+    while !rest.is_empty() {
+        let (part, after) = rest.split_at(size().max(1).min(rest.len()));
+        rest = after;
+        decoder.push(part);
+        loop {
+            match decoder.next() {
+                Ok(Some(message)) => out.push(format!("{message:?}")),
+                Ok(None) => break,
+                Err(error) => {
+                    out.push(error.message.to_string());
+                    return out;
+                }
+            }
+        }
+    }
+    out
+}
+
+fn frame(random: &mut Random) -> Vec<u8> {
+    // Mostly texts, and the parts of one.
+    let kind = [0x81, 0x01, 0x00, 0x80, 0x82, 0x88, 0x89, 0x8a][random.below(8)];
+    let length = [0, 2, 125, 126, 300, 66000][random.below(if kind < 0x88 { 6 } else { 3 })];
+    let mut out: Vec<u8> = vec![kind];
+    if length < 126 {
+        out.push(length as u8);
+    } else if length < 65536 {
+        out.push(126);
+        out.extend_from_slice(&(length as u16).to_be_bytes());
+    } else {
+        out.push(127);
+        out.extend_from_slice(&(length as u64).to_be_bytes());
+    }
+    for _ in 0..length {
+        out.push(b'a');
+    }
+    out
+}
+
+/// However the network cuts the bytes, broken or not, the same comes out.
+#[test]
+fn websocket_survives_broken_frames() {
+    let mut random = Random(4);
+    let pieces: [&[u8]; 9] =
+        [&[0x81], &[0x01], &[0x80], &[0x88, 2], &[126, 0, 3], &[127], &[0xff; 9], &[0, 0, 0, 0], &[0xf0, 0x9f]];
+    let (mut whole, mut broke) = (0, 0);
+    for _ in 0..4000 {
+        let mut bytes: Vec<u8> = Vec::new();
+        for _ in 0..random.below(4) + 1 {
+            bytes.append(&mut frame(&mut random));
+        }
+        if random.below(4) > 0 {
+            bytes = broken(&mut random, bytes.as_slice(), &pieces);
+        }
+        let at_once = decode(bytes.as_slice(), || usize::MAX);
+        let seed = random.next();
+        let mut sizes = Random(seed);
+        let limit = bytes.len() / 8 + 2;
+        assert_eq!(decode(bytes.as_slice(), move || sizes.below(limit)), at_once);
+        if at_once.last().is_some_and(|it| it.starts_with("a ")) { broke += 1 } else { whole += 1 }
+    }
+    assert!(whole > 500 && broke > 500);
+}
+
+/// Only control frames are taken between the parts of a message, whatever the parts are.
+#[test]
+fn websocket_joins_parts() {
+    let mut random = Random(5);
+    for _ in 0..2000 {
+        let (mut text, mut bytes) = (String::new(), Vec::new());
+        let count = random.below(6) + 1;
+        for number in 0..count {
+            let part = "x\u{e9}".repeat(random.below(40));
+            text.push_str(part.as_str());
+            let last = if number + 1 == count { 0x80 } else { 0 };
+            bytes.extend_from_slice(&[last | if number == 0 { 1 } else { 0 }, part.len() as u8]);
+            bytes.extend_from_slice(part.as_bytes());
+            if last == 0 && random.below(2) == 0 {
+                bytes.extend_from_slice(&[0x89, 1, b'p']);
+            }
+        }
+        let mut decoder = Decoder::new();
+        decoder.push(bytes.as_slice());
+        let mut got = None;
+        while let Some(message) = decoder.next().unwrap() {
+            match message {
+                Message::Text(it) => got = Some(it),
+                Message::Ping(it) => assert_eq!(it.as_slice(), b"p"),
+                _ => panic!(),
+            }
+        }
+        assert_eq!(got, Some(text));
+    }
+}

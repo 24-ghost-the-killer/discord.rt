@@ -1,9 +1,12 @@
 //! Commands, buttons and menus, and what comes back from them and from forms.
 
-use crate::{Error, Token};
-use crate::build::NewMessage;
+use crate::{Error, Token, limits};
+use crate::build::{Goal, NewMessage};
 use crate::form::{Choice, Modal};
 use crate::generated::enums::ChannelKind;
+use crate::generated::models::Entitlement;
+use crate::generated::read::items;
+use crate::generated::write::from_decimal;
 use crate::layout::OverflowMenu;
 use crate::model::{Attachment, Channel, Emoji, Member, Message, Role, User};
 use json::Value;
@@ -50,6 +53,20 @@ impl Command {
         Command { value: Command::of_kind(3, name), options: Vec::new() }
     }
 
+    /// The command that starts the bot's Activity, for a bot that has one. A bot has only one of these, for all servers.
+    /// Discord makes one itself, and it has to be among the commands of `Rest::set_commands`. If the bot answers, it
+    /// gets an `Event::Interaction`, and `Reply::LaunchActivity` starts the Activity. Otherwise Discord does that.
+    ///
+    /// ```rattle
+    /// let bot_answers = true;
+    /// let command = Command::activity("launch", "Starts the game", bot_answers);
+    /// ```
+    pub fn activity(name: &str, description: &str, bot_answers: bool) -> Command {
+        let value = Command::of_kind(4, name).with("description", Value::from_text(description));
+        let handler = Value::from_u64(if bot_answers { 1 } else { 2 });
+        Command { value: value.with("handler", handler), options: Vec::new() }
+    }
+
     fn of_kind(kind: u64, name: &str) -> Value {
         Value::object().with("type", Value::from_u64(kind)).with("name", Value::from_text(name))
     }
@@ -91,6 +108,26 @@ impl Command {
         self.set("contexts", Value::Array(all))
     }
 
+    /// Who can have it: servers that added the bot, users who installed it for themselves, or both. A user has it
+    /// everywhere, also in servers without the bot. Commands of one server ignore this, and at first it is what the
+    /// developer portal says.
+    ///
+    /// ```rattle
+    /// let command = Command::slash("remind", "Reminds you")
+    ///     .installed_on(&[InstalledOn::Server, InstalledOn::User])
+    ///     .only_in(&[Place::Server, Place::DirectMessage, Place::OtherDirectMessage]);
+    /// ```
+    pub fn installed_on(self, owners: &[InstalledOn]) -> Command {
+        let mut all = Vec::new();
+        for owner in owners.iter() {
+            all.push(Value::from_u64(match owner {
+                InstalledOn::Server => 0,
+                InstalledOn::User => 1,
+            }));
+        }
+        self.set("integration_types", Value::Array(all))
+    }
+
     /// Only offers it in channels with an age limit.
     ///
     /// ```rattle
@@ -126,10 +163,22 @@ impl Command {
         let options = if self.options.is_empty() { None } else { Some(options_value(&self.options)) };
         self.value.clone().with_some("options", options)
     }
+
+    pub(crate) fn name(&self) -> &str {
+        self.value.get("name").as_text().unwrap_or("")
+    }
+
+    pub(crate) fn kind(&self) -> u64 {
+        self.value.get("type").as_u64().unwrap_or(1)
+    }
+
+    pub(crate) fn description(&self, language: Option<&str>) -> String {
+        description(&self.value, language)
+    }
 }
 
-/// Where a command can be used.
-#[derive(Clone, Copy, Debug)]
+/// Where a command can be used, or where one was.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Server,
     /// The direct messages with the bot.
@@ -138,8 +187,21 @@ pub enum Place {
     OtherDirectMessage,
 }
 
+/// Who can install a bot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstalledOn {
+    Server,
+    /// A user, for themselves.
+    User,
+}
+
 fn object_or_new(value: &Value) -> Value {
     if value.is_null() { Value::object() } else { value.clone() }
+}
+
+fn description(value: &Value, language: Option<&str>) -> String {
+    let translated = value.get("description_localizations").get(language.unwrap_or("")).as_text();
+    translated.or(value.get("description").as_text()).unwrap_or("").to_string()
 }
 
 /// Adds a language to those that a command or an option has.
@@ -257,6 +319,25 @@ impl CommandOption {
         self
     }
 
+    /// The same with a decimal number, for `OptionKind::Number`.
+    ///
+    /// ```rattle
+    /// let option = CommandOption::new(OptionKind::Number, "size", "Which size").decimal_choice("Half", 0.5);
+    /// ```
+    pub fn decimal_choice(mut self, name: &str, value: f64) -> CommandOption {
+        self.choices.push(Value::object().with("name", Value::from_text(name)).with("value", from_decimal(value)));
+        self
+    }
+
+    /// The least and the most that a decimal number can be, for `OptionKind::Number`.
+    ///
+    /// ```rattle
+    /// let share = CommandOption::new(OptionKind::Number, "share", "From nothing to all").between_decimals(0.0, 1.0);
+    /// ```
+    pub fn between_decimals(self, least: f64, most: f64) -> CommandOption {
+        self.set("min_value", from_decimal(least)).set("max_value", from_decimal(most))
+    }
+
     /// The least and the most that a number can be.
     ///
     /// ```rattle
@@ -329,6 +410,14 @@ impl CommandOption {
         let choices = if self.choices.is_empty() { None } else { Some(Value::Array(self.choices.clone())) };
         let options = if self.options.is_empty() { None } else { Some(options_value(&self.options)) };
         self.value.clone().with_some("choices", choices).with_some("options", options)
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        self.value.get("name").as_text().unwrap_or("")
+    }
+
+    pub(crate) fn description(&self, language: Option<&str>) -> String {
+        description(&self.value, language)
     }
 }
 
@@ -623,6 +712,10 @@ pub enum Reply {
     Suggestions(Vec<(String, String)>),
     /// The same for `OptionKind::Integer` and `OptionKind::Number`.
     NumberSuggestions(Vec<(String, i64)>),
+    /// The same with decimal numbers, for `OptionKind::Number`.
+    DecimalSuggestions(Vec<(String, f64)>),
+    /// Starts the bot's Activity for the user. The bot needs to have one.
+    LaunchActivity,
 }
 
 impl Reply {
@@ -658,15 +751,31 @@ impl Reply {
                 }
                 (8, Value::object().with("choices", Value::Array(choices)))
             }
+            Reply::DecimalSuggestions(all) => {
+                let mut choices = Vec::new();
+                for it in all.iter() {
+                    let name = Value::from_text(it.0.as_str());
+                    choices.push(Value::object().with("name", name).with("value", from_decimal(it.1)));
+                }
+                (8, Value::object().with("choices", Value::Array(choices)))
+            }
             Reply::Modal(modal) => (9, modal.to_value()),
+            Reply::LaunchActivity => return Value::object().with("type", Value::from_u64(12)),
         };
         Value::object().with("type", Value::from_u64(kind)).with("data", data)
     }
 
     pub(crate) fn check(&self) -> Result<(), Error> {
         match self {
-            Reply::Message(message) => message.check(),
-            Reply::Update(message) => message.check(),
+            Reply::Message(message) => message.check(Goal::Answer),
+            Reply::Modal(modal) => modal.check(),
+            Reply::Update(message) => message.check(Goal::Edit),
+            Reply::DecimalSuggestions(all) if all.iter().any(|it| !it.1.is_finite()) => {
+                Err(Error::Invalid("a number has to be finite"))
+            }
+            Reply::Suggestions(_) | Reply::NumberSuggestions(_) | Reply::DecimalSuggestions(_) => {
+                limits::choices(self.to_value().get("data").get("choices").items(), "the answer")
+            }
             _ => Ok(()),
         }
     }
@@ -688,6 +797,16 @@ pub enum InteractionKind {
     Autocomplete,
     /// A form was sent.
     Modal,
+}
+
+fn without_token(value: &Value) -> Value {
+    let mut fields = Vec::new();
+    for (name, field) in value.fields().iter() {
+        if name.as_str() != "token" {
+            fields.push((name.clone(), field.clone()));
+        }
+    }
+    Value::Object(fields)
 }
 
 /// What a user did with a command, a button, a menu or a form.
@@ -713,7 +832,23 @@ pub struct Interaction {
     pub bot_permissions: Option<u64>,
     /// The language that the user has Discord in, such as `da` or `en-US`.
     pub language: Option<String>,
+    /// The server's language.
+    pub server_language: Option<String>,
+    /// The channel where it happened, with the parts that Discord sends.
+    pub channel: Option<Channel>,
+    /// Where it happened. It is `None` for a place that this library doesn't know.
+    pub place: Option<Place>,
+    /// The server that added the bot, if it did. In a direct message with the bot, it is 0.
+    pub installed_by_server: Option<u64>,
+    /// The user who installed the bot for themselves, if that is why the command is there.
+    pub installed_by_user: Option<u64>,
+    /// What the user or the server bought from the bot.
+    pub entitlements: Vec<Entitlement>,
+    /// How large the files in an answer may be together, in bytes.
+    pub max_file_size: Option<u64>,
     pub data: Value,
+    /// All that Discord sent, without the token.
+    pub raw: Value,
     /// Lets anyone answer in the bot's name for 15 minutes, so `{:?}` hides it.
     token: Token,
     /// When the bot got it.
@@ -762,7 +897,23 @@ impl Interaction {
                 Some(language) => Some(language.to_string()),
                 None => None,
             },
+            server_language: match value.get("guild_locale").as_text() {
+                Some(language) => Some(language.to_string()),
+                None => None,
+            },
+            channel: Channel::from_json(value.get("channel")),
+            place: match value.get("context").as_u64() {
+                Some(0) => Some(Place::Server),
+                Some(1) => Some(Place::DirectMessage),
+                Some(2) => Some(Place::OtherDirectMessage),
+                _ => None,
+            },
+            installed_by_server: value.get("authorizing_integration_owners").get("0").as_id(),
+            installed_by_user: value.get("authorizing_integration_owners").get("1").as_id(),
+            entitlements: items(value.get("entitlements"), Entitlement::from_json),
+            max_file_size: value.get("attachment_size_limit").as_u64(),
             data: data.clone(),
+            raw: without_token(value),
             token: Token::new(value.get("token").as_text()?).ok()?,
             arrived: Instant::now(),
         })

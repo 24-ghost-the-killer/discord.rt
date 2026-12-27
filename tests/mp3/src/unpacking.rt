@@ -1,0 +1,152 @@
+//! Compares what comes out of files with Apple's decoder, and looks for the right pitches in a real sound.
+
+#![targets("x86_64-linux")]
+
+use files::{FILES, TUNE};
+use mp3::Mp3;
+
+/// All samples of a file, which comes in pieces of this size, and how many there are in a second.
+fn unpack(file: &[u8], piece: usize) -> (u32, Vec<f32>) {
+    let mut mp3 = Mp3::new();
+    let (mut rate, mut all) = (0u32, Vec::new());
+    for bytes in file.chunks(piece) {
+        mp3.push(bytes);
+        while let Some(sound) = mp3.next().unwrap() {
+            rate = sound.rate;
+            all.extend(sound.samples);
+        }
+    }
+    mp3.finish();
+    while let Some(sound) = mp3.next().unwrap() {
+        rate = sound.rate;
+        all.extend(sound.samples);
+    }
+    assert!(mp3.next().unwrap().is_none());
+    (rate, all)
+}
+
+/// Apple leaves out the first samples, which every decoder is late by.
+const LATE: usize = 529 * 2;
+
+#[test]
+fn like_another_decoder() {
+    assert_eq!(FILES.len(), 34);
+    for (name, file, near) in FILES.iter() {
+        let (_, all) = unpack(file, file.len());
+        let mut worst = 0i32;
+        let mut count = 0usize;
+        for (i, pair) in near.chunks_exact(2).enumerate() {
+            let wanted = i16::from_le_bytes([pair[0], pair[1]]) as i32;
+            // At the end, Apple's has more.
+            let Some(found) = all.get(LATE + i * 31) else { break };
+            let found = (*found * 32768.0).round().clamp(-32768.0, 32767.0) as i32;
+            worst = worst.max((wanted - found).abs());
+            count += 1;
+        }
+        assert!(count > 150);
+        if worst > 2 {
+            eprintln!("{name}: a sample is off by {worst}");
+            panic!("not as the other decoder");
+        }
+    }
+}
+
+#[test]
+fn all_rates() {
+    for rate in [8000u32, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000] {
+        let name = format!("short-{rate}");
+        let (_, file, _) = FILES.iter().find(|it| it.0 == name.as_str()).unwrap();
+        let (found, all) = unpack(file, 1000);
+        assert_eq!(found, rate);
+        assert_eq!(all.len(), 5 * 2 * if rate >= 32000 { 1152 } else { 576 });
+    }
+}
+
+#[test]
+fn in_pieces() {
+    for (_, file, _) in FILES.iter().step_by(5) {
+        let whole = unpack(file, file.len());
+        for piece in [1usize, 7, 417, 1000] {
+            assert!(unpack(file, piece) == whole);
+        }
+    }
+}
+
+/// How loud a pitch is in some samples of the left channel.
+fn loudness(samples: &[f32], hertz: f64) -> f64 {
+    let (mut a, mut b) = (0.0f64, 0.0f64);
+    for (i, pair) in samples.chunks_exact(2).enumerate() {
+        let angle = i as f64 / 44100.0 * hertz * std::f64::consts::TAU;
+        a += pair[0] as f64 * angle.cos();
+        b += pair[0] as f64 * angle.sin();
+    }
+    (a * a + b * b).sqrt() * 4.0 / samples.len() as f64
+}
+
+const NOTES: [f64; 4] = [523.25, 659.26, 783.99, 1046.5];
+
+#[test]
+fn a_tune() {
+    let (rate, all) = unpack(TUNE, 4096);
+    assert!(rate == 44100 && all.len() == 70 * 2304);
+    // Each note takes 350 ms.
+    for i in 0..4 {
+        let start = 2 * (1057 + 15435 * i + 3000);
+        let some = &all[start..start + 16000];
+        for (k, hertz) in NOTES.iter().enumerate() {
+            let found = loudness(some, *hertz);
+            // The last one is also the first overtone of the first.
+            assert!(if k == i { found > 0.2 } else { found < 0.02 || (i, k) == (0, 3) });
+        }
+    }
+}
+
+#[test]
+fn with_other_things_around() {
+    let wanted = unpack(TUNE, 5000);
+    // A title and a picture, which has bytes in it that look like a frame.
+    let mut picture = vec![0u8; 3000];
+    picture[1000..1004].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+    let mut file = b"ID3\x04\x00\x00\x00\x00\x17\x38".to_vec();
+    file.extend_from_slice(picture.as_slice());
+    file.extend_from_slice(TUNE);
+    // The old kind of title stands at the end.
+    file.extend_from_slice(b"TAG");
+    file.extend_from_slice(&[b' '; 125]);
+    assert!(unpack(file.as_slice(), 333) == wanted);
+
+    // Bytes that mean nothing, with one that looks like a frame.
+    let mut file = vec![7u8; 500];
+    file[300..304].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+    file.extend_from_slice(TUNE);
+    assert!(unpack(file.as_slice(), 100) == wanted);
+
+    // Many files begin with a frame that only has numbers about the file in it. It isn't played.
+    let mut first = vec![0u8; 417];
+    first[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0xc0]);
+    first[21..25].copy_from_slice(b"Info");
+    first.extend_from_slice(TUNE);
+    assert!(unpack(first.as_slice(), 4096) == wanted);
+}
+
+#[test]
+fn a_hole_in_the_middle() {
+    let mut file = TUNE[..6000].to_vec();
+    file.extend_from_slice(&[0u8; 700]);
+    file.extend_from_slice(&TUNE[6300..]);
+    let (_, all) = unpack(file.as_slice(), 4096);
+    let (_, wanted) = unpack(TUNE, 4096);
+    // Two or three frames are gone. The end is the same again.
+    let gone = wanted.len() - all.len();
+    assert!(gone >= 2304 && gone <= 4 * 2304 && gone % 2304 == 0);
+    assert!(all[all.len() - 20 * 2304..] == wanted[wanted.len() - 20 * 2304..]);
+}
+
+#[test]
+fn only_the_start() {
+    // The last frame is cut off, and doesn't count.
+    let (_, all) = unpack(&TUNE[..3000], 4096);
+    let (_, wanted) = unpack(TUNE, 4096);
+    assert!(all.len() == 16 * 2304);
+    assert!(all[..] == wanted[..all.len()]);
+}

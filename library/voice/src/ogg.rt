@@ -1,0 +1,167 @@
+//! Files with Opus in them: Ogg (RFC 3533), as `ffmpeg` writes it with `-c:a libopus` (RFC 7845).
+
+use std::collections::VecDeque;
+
+/// A packet of 120 ms has at most this many bytes, from the 48 frames that it can have.
+const MAX_PACKET: usize = 61_298;
+
+/// The file isn't what it should be. There is nothing more to get from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Broken(pub &'static str);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// The next packet says what kind of sound it is.
+    Head,
+    /// The next one has the title and so on, which nobody needs here.
+    Tags,
+    Sound,
+}
+
+/// Takes the packets of Opus out of a file, however it is cut into parts.
+///
+/// ```rattle
+/// ogg.push(&buffer[..count]);
+/// while let Some(packet) = ogg.next()? { .. }
+/// ```
+#[derive(Drop)]
+pub struct Ogg {
+    buffer: Vec<u8>,
+    /// The number of the stream with the sound. A file can have others beside it.
+    serial: Option<u32>,
+    stage: Stage,
+    /// The start of a packet that goes on in the next page.
+    part: Vec<u8>,
+    packets: VecDeque<Vec<u8>>,
+}
+
+fn number(bytes: &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(bytes.try_into().ok()?))
+}
+
+/// The checksum of a page, with zeros in its own place.
+fn checksum(page: &[u8]) -> u32 {
+    let mut sum = 0u32;
+    for (place, byte) in page.iter().enumerate() {
+        let byte = if place >= 22 && place < 26 { 0 } else { *byte };
+        sum ^= (byte as u32) << 24;
+        for _ in 0..8 {
+            sum = if sum >> 31 == 1 { (sum << 1) ^ 0x04c11db7 } else { sum << 1 };
+        }
+    }
+    sum
+}
+
+impl Ogg {
+    pub fn new() -> Ogg {
+        Ogg { buffer: Vec::new(), serial: None, stage: Stage::Head, part: Vec::new(), packets: VecDeque::new() }
+    }
+
+    /// Adds the next part of the file.
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.buffer.extend_from_slice(bytes);
+    }
+
+    /// The next packet. It is `None` if there has to be more of the file first, or if it is over.
+    pub fn next(&mut self) -> Result<Option<Vec<u8>>, Broken> {
+        loop {
+            if let Some(packet) = self.packets.pop_front() {
+                return Ok(Some(packet));
+            }
+            let Some(length) = self.page_length()? else { return Ok(None) };
+            let rest = self.buffer.split_off(length.min(self.buffer.len()));
+            let page = std::mem::replace(&mut self.buffer, rest);
+            self.take_page(page.as_slice())?;
+        }
+    }
+
+    /// How long the page is that comes next, once all of it is there.
+    fn page_length(&self) -> Result<Option<usize>, Broken> {
+        let bytes = self.buffer.as_slice();
+        if !bytes.iter().zip(b"OggS\0".iter()).all(|(a, b)| a == b) {
+            return Err(Broken("the file isn't Ogg, or is broken"));
+        }
+        let Some(count) = bytes.get(26) else { return Ok(None) };
+        let end = 27usize.saturating_add(*count as usize);
+        let Some(sizes) = bytes.get(27..end) else { return Ok(None) };
+        let mut length = end;
+        for size in sizes.iter() {
+            length = length.saturating_add(*size as usize);
+        }
+        Ok(if bytes.len() < length { None } else { Some(length) })
+    }
+
+    fn take_page(&mut self, page: &[u8]) -> Result<(), Broken> {
+        let broken = Broken("a page of the file is broken");
+        let flags = *page.get(5).ok_or(broken)?;
+        let serial = page.get(14..18).and_then(number).ok_or(broken)?;
+        if page.get(22..26).and_then(number) != Some(checksum(page)) {
+            return Err(broken);
+        }
+        let count = *page.get(26).ok_or(broken)? as usize;
+        let sizes = page.get(27..).and_then(|it| it.get(..count)).ok_or(broken)?;
+        let mut rest = page.get(27usize.saturating_add(count)..).ok_or(broken)?;
+
+        let (goes_on, is_first, is_last) = (flags & 1 != 0, flags & 2 != 0, flags & 4 != 0);
+        if is_first && self.serial.is_none() && rest.starts_with(b"OpusHead") {
+            self.serial = Some(serial);
+            self.stage = Stage::Head;
+        }
+        if self.serial != Some(serial) {
+            // Only a file without Opus gets past its first pages like this.
+            return if self.serial.is_none() && !is_first { Err(Broken("the file has no Opus in it")) } else { Ok(()) };
+        }
+        // Without its start, the rest of a packet is of no use.
+        let mut is_lost = goes_on && self.part.is_empty();
+        if !goes_on {
+            self.part.clear();
+        }
+        for size in sizes.iter() {
+            let (piece, after) = rest.split_at_checked(*size as usize).ok_or(broken)?;
+            rest = after;
+            // Tags can have a whole picture in them.
+            if self.stage != Stage::Tags || self.part.is_empty() {
+                self.part.extend_from_slice(piece);
+            }
+            if self.part.len() > MAX_PACKET {
+                return Err(Broken("a packet in the file is too long"));
+            }
+            // A piece of 255 bytes means that the packet goes on.
+            if *size < 255 {
+                let packet = std::mem::take(&mut self.part);
+                if !is_lost {
+                    self.take_packet(packet)?;
+                }
+                is_lost = false;
+            }
+        }
+        if is_lost {
+            self.part.clear();
+        }
+        if is_last {
+            // Another one can follow, as when files are put together.
+            self.serial = None;
+        }
+        Ok(())
+    }
+
+    fn take_packet(&mut self, packet: Vec<u8>) -> Result<(), Broken> {
+        match self.stage {
+            Stage::Head => {
+                // After the name: the version, the channels, and at the end how they are mapped.
+                let is_known = packet.get(8).is_some_and(|it| *it < 16)
+                    && packet.get(9).is_some_and(|it| *it == 1 || *it == 2)
+                    && packet.get(18) == Some(&0);
+                if !is_known {
+                    return Err(Broken("the file has more than two channels, or a new kind of Opus"));
+                }
+                self.stage = Stage::Tags;
+            }
+            Stage::Tags => self.stage = Stage::Sound,
+            // An empty one stands for sound that got lost.
+            Stage::Sound if packet.is_empty() => {}
+            Stage::Sound => self.packets.push_back(packet),
+        }
+        Ok(())
+    }
+}

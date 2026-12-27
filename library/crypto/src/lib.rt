@@ -1,22 +1,29 @@
-//! The cryptography that a TLS 1.3 client needs, and no more.
+//! The cryptography that a TLS 1.3 client and DAVE need, and the check of the signatures that Discord makes.
 //!
-//! No expert has reviewed it. What touches secrets (`x25519`, `aead`, `hmac` and the hashes) has no branch and no
-//! index that depends on them. But Rattle promises nothing about timing, so the compiler could still add one.
-//! `ecdsa`, `rsa` and `number` do have such branches, and are only for checking signatures, where all is public.
+//! No expert has reviewed it. What touches secrets (`x25519`, `p256`, `aead`, `aes`, `hmac` and the hashes) has no
+//! branch and no index that depends on them. But Rattle promises nothing about timing, so the compiler could still add one.
+//! `ecdsa`, `ed25519`, `rsa` and `number` do have such branches, and are only for checking signatures, where all is
+//! public.
 
 #![targets("x86_64-linux")]
 
 mod aead;
+mod aes;
 mod ecdsa;
+mod ed25519;
 mod hmac;
 mod number;
+mod p256;
 mod rsa;
 mod sha2;
 mod x25519;
 
 pub use aead::{Key, open, same, seal};
+pub use aes::AesKey;
 pub use ecdsa::Curve;
+pub use ed25519::{SigningKey, sign_for_tests};
 pub use hmac::{expand, extract, hmac};
+pub use p256::P256Key;
 pub use rsa::RsaKey;
 pub use sha2::Hash;
 pub use x25519::{public_key, shared_secret};

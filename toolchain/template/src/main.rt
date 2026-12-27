@@ -1,0 +1,19 @@
+//! Starts the bot. What it does is in `lib.rt`.
+
+#![targets("x86_64-linux")]
+
+use discord_rt::{Client, Error, Token};
+
+fn run() -> Result<(), Error> {
+    Client::new(Token::from_env()?, bot::INTENTS).stops_on_signals()?.run_framework(bot::framework())
+}
+
+fn main() -> u8 {
+    match run() {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    }
+}

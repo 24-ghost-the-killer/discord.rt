@@ -1,0 +1,476 @@
+//! The shape of a mouth, as a filter: a sample is mostly a sum of the 10 or 16 before it. A packet has it as places in the
+//! spectrum. This is also where the arithmetic for speech is.
+
+use crate::int::{Cells, Int, Table};
+use crate::speech_tables::{
+    COSINES, NARROW_CHANGES, NARROW_CHOICES, NARROW_GAPS, NARROW_KINDS, NARROW_SHAPES, NARROW_WEIGHTS, WIDE_CHANGES, WIDE_CHOICES,
+    WIDE_GAPS, WIDE_KINDS, WIDE_SHAPES, WIDE_WEIGHTS,
+};
+
+/// The product, shifted to the right.
+#[inline(always)]
+fn product(a: Int, b: Int, by: u32) -> i64 {
+    (a.0 as i64).wrapping_mul(b.0 as i64).wrapping_shr(by)
+}
+
+#[inline(always)]
+fn lowest(x: i64) -> Int {
+    Int::of((x.cast_unsigned() & 0xffff_ffff) as u32)
+}
+
+/// `a` times `b` in `Q16`.
+#[inline(always)]
+pub(crate) fn times(a: Int, b: Int) -> Int {
+    lowest(product(a, b, 16))
+}
+
+/// The same, with only the lowest 16 bits of `b`.
+#[inline(always)]
+pub(crate) fn times_low(a: Int, b: Int) -> Int {
+    times(a, b.low())
+}
+
+/// The upper half of the product.
+#[inline(always)]
+fn upper(a: Int, b: Int) -> Int {
+    lowest(product(a, b, 32))
+}
+
+/// The product, shifted to the right and rounded, with all its bits.
+#[inline(always)]
+fn rounded(a: Int, b: Int, by: Int) -> i64 {
+    product(a, b, (by - 1).raw() & 63).wrapping_add(1).wrapping_shr(1)
+}
+
+/// Shifts to the right and rounds, also if it is near the end of the range.
+#[inline(always)]
+pub(crate) fn near(x: Int, by: i32) -> Int {
+    ((x >> (Int(by) - 1)) + 1) >> 1
+}
+
+fn shift_up(x: Int, by: Int) -> Int {
+    x.between((Int(i32::MIN) >> by).0, (Int(i32::MAX) >> by).0) << by
+}
+
+fn move_down(x: Int, by: Int) -> Int {
+    if by.0 <= 0 {
+        shift_up(x, -by)
+    } else if by.0 < 32 {
+        x >> by
+    } else {
+        Int(0)
+    }
+}
+
+/// How many bits are free above a number, without its sign.
+fn free_bits(x: Int) -> Int {
+    Int(31) - x.abs().bits()
+}
+
+/// 1 by `x`, where the result has `places` bits behind the point.
+pub(crate) fn inverse(x: Int, places: Int) -> Int {
+    let free = free_bits(x);
+    let normal = x << free;
+    let rough = Int(i32::MAX >> 2) / (normal >> 16);
+    let error = (Int(1 << 29) - times_low(normal, rough)) << 3;
+    move_down((rough << 16) + times(error, rough), Int(61) - free - places)
+}
+
+/// `a` by `b`, where the result has `places` more bits behind the point.
+pub(crate) fn divide(a: Int, b: Int, places: Int) -> Int {
+    let (free_a, free_b) = (free_bits(a), free_bits(b));
+    let (a, b) = (a << free_a, b << free_b);
+    let rough = Int(i32::MAX >> 2) / (b >> 16);
+    let result = times_low(a, rough);
+    let error = a - (upper(b, result) << 3);
+    move_down(result + times_low(error, rough), Int(29) + free_a - free_b - places)
+}
+
+/// About the square root.
+pub(crate) fn square_root(x: Int) -> Int {
+    if x.0 <= 0 {
+        return Int(0);
+    }
+    let zeros = Int(32) - x.bits();
+    let by = Int(24) - zeros;
+    let part = (if by.0 >= 0 { x >> by } else { x << -by }) & 0x7f;
+    let result = Int(if (zeros & 1).0 != 0 { 32768 } else { 46214 }) >> (zeros >> 1);
+    result + times_low(result, part * 213)
+}
+
+/// 2 to the power of `x`, which has 7 bits behind the point.
+pub(crate) fn power2(x: Int) -> Int {
+    if x.0 < 0 {
+        return Int(0);
+    }
+    let whole = Int(1) << (x >> 7);
+    let part = x & 0x7f;
+    let part = part + times_low(part * (Int(128) - part), Int(-174));
+    if x.0 < 2048 { whole + ((whole * part) >> 7) } else { whole + (whole >> 7) * part }
+}
+
+/// The next number of a row that looks random.
+#[inline(always)]
+pub(crate) fn random(seed: Int) -> Int {
+    Int(907633515) + seed * 196314165
+}
+
+/// How much is in some samples, and by how much that is shifted to the right so that it fits.
+pub(crate) fn energy(x: &Cells, at: Int, count: Int) -> (Int, Int) {
+    let down = |x: Int, by: Int| Int::of(x.raw().wrapping_shr(by.raw() & 31));
+    let square = |i: Int| x[at + i] * x[at + i];
+    let last = count - 1;
+    let (mut sum, mut by, mut i) = (Int(0), Int(0), Int(0));
+    while i.0 < last.0 {
+        sum += square(i) + square(i + 1);
+        if sum.0 < 0 {
+            (sum, by) = (down(sum, Int(2)), Int(2));
+            break;
+        }
+        i += 2;
+    }
+    while i.0 < last.0 {
+        sum += down(square(i) + square(i + 1), by);
+        if sum.0 < 0 {
+            sum = down(sum, Int(2));
+            by += 2;
+        }
+        i += 2;
+    }
+    if i.0 == last.0 {
+        sum += down(square(i), by);
+    }
+    if (sum.raw() & 0xc000_0000) != 0 {
+        sum = down(sum, Int(2));
+        by += 2;
+    }
+    (sum, by)
+}
+
+/// The tables for one size of filter.
+#[derive(Clone, Copy)]
+pub(crate) struct Shapes {
+    pub order: Int,
+    step: Int,
+    shapes: Table<u8>,
+    pub choices: Table<u8>,
+    kinds: Table<u8>,
+    pub changes: Table<u8>,
+    weights: Table<u8>,
+    gaps: Table<i16>,
+}
+
+fn narrow() -> Shapes {
+    Shapes {
+        order: Int(10),
+        step: Int(11796),
+        shapes: NARROW_SHAPES,
+        choices: NARROW_CHOICES,
+        kinds: NARROW_KINDS,
+        changes: NARROW_CHANGES,
+        weights: NARROW_WEIGHTS,
+        gaps: NARROW_GAPS,
+    }
+}
+
+fn wide() -> Shapes {
+    Shapes {
+        order: Int(16),
+        step: Int(9830),
+        shapes: WIDE_SHAPES,
+        choices: WIDE_CHOICES,
+        kinds: WIDE_KINDS,
+        changes: WIDE_CHANGES,
+        weights: WIDE_WEIGHTS,
+        gaps: WIDE_GAPS,
+    }
+}
+
+impl Shapes {
+    /// `rate` is in thousands of samples a second.
+    pub(crate) fn of(rate: Int) -> Shapes {
+        if rate.0 == 16 { wide() } else { narrow() }
+    }
+
+    /// For place `i` of a shape: where its changes are in the table, and how much of them the next place gets.
+    pub(crate) fn kind(&self, shape: Int, i: Int) -> (Int, Int) {
+        let kinds = self.kinds.at((shape * self.order + i) / 2) >> ((i & 1) << 2);
+        (((kinds >> 1) & 7) * 9, self.weights.at(i + (kinds & 1) * (self.order - 1)))
+    }
+
+    /// The places in the spectrum for what a packet says: which shape, and then a change for each place.
+    pub(crate) fn places(&self, numbers: &Cells) -> Cells {
+        let shape = numbers[Int(0)];
+        let mut places = Cells::new(17);
+        let mut changes = Cells::new(16);
+        let mut i = Int(0);
+        while i.0 < self.order.0 {
+            places[i] = self.shapes.at(shape * self.order + i) << 7;
+            i += 1;
+        }
+        let mut change = Int(0);
+        let mut i = self.order - 1;
+        while i.0 >= 0 {
+            let before = (change.low() * self.kind(shape, i).1) >> 8;
+            change = numbers[i + 1] << 10;
+            if change.0 > 0 {
+                change = change - 102;
+            } else if change.0 < 0 {
+                change += 102;
+            }
+            change = before + times_low(change, self.step);
+            changes[i] = change.low();
+            i = i - 1;
+        }
+        let one = |gap: Int| Int(1 << 17) / gap.max(Int(1));
+        let mut below = one(places[Int(0)]);
+        let mut result = Cells::new(16);
+        let mut i = Int(0);
+        while i.0 < self.order.0 {
+            let next = if (i + 1).0 < self.order.0 { places[i + 1] } else { Int(1 << 15) };
+            let above = one(next - places[i]);
+            let weight = square_root((above + below).min(Int(32767)) << 16);
+            result[i] = (places[i] + (changes[i] << 14) / weight).between(0, 32767);
+            below = above;
+            i += 1;
+        }
+        self.keep_apart(&mut result);
+        result
+    }
+
+    /// Places that are too close would make the filter whistle.
+    fn keep_apart(&self, x: &mut Cells) {
+        let last = self.order;
+        let gap = |i: Int| self.gaps.at(i);
+        for _ in 0..20 {
+            let (mut least, mut at) = (x[Int(0)] - gap(Int(0)), Int(0));
+            let mut i = Int(1);
+            while i.0 <= last.0 {
+                let above = if i.0 == last.0 { Int(1 << 15) } else { x[i] };
+                let rest = above - (x[i - 1] + gap(i));
+                if rest.0 < least.0 {
+                    (least, at) = (rest, i);
+                }
+                i += 1;
+            }
+            if least.0 >= 0 {
+                return;
+            }
+            if at.0 == 0 {
+                x[Int(0)] = gap(Int(0));
+            } else if at.0 == last.0 {
+                x[last - 1] = Int(1 << 15) - gap(last);
+            } else {
+                let half = gap(at) >> 1;
+                let (mut low, mut high) = (half, Int(1 << 15) - half);
+                let mut k = Int(0);
+                while k.0 < at.0 {
+                    low += gap(k);
+                    k += 1;
+                }
+                let mut k = last;
+                while k.0 > at.0 {
+                    high = high - gap(k);
+                    k = k - 1;
+                }
+                let middle = near(x[at - 1] + x[at], 1).between(low.0, high.0);
+                x[at - 1] = middle - half;
+                x[at] = x[at - 1] + gap(at);
+            }
+        }
+        let mut i = Int(1);
+        while i.0 < last.0 {
+            let value = x[i];
+            let mut k = i;
+            while k.0 > 0 && value.0 < x[k - 1].0 {
+                x[k] = x[k - 1];
+                k = k - 1;
+            }
+            x[k] = value;
+            i += 1;
+        }
+        x[Int(0)] = x[Int(0)].max(gap(Int(0)));
+        let mut i = Int(1);
+        while i.0 < last.0 {
+            x[i] = x[i].max((x[i - 1] + gap(i)).short());
+            i += 1;
+        }
+        x[last - 1] = x[last - 1].min(Int(1 << 15) - gap(last));
+        let mut i = last - 2;
+        while i.0 >= 0 {
+            x[i] = x[i].min(x[i + 1] - gap(i + 1));
+            i = i - 1;
+        }
+    }
+}
+
+const ORDER_16: Table<u8> = Table(&[0, 15, 8, 7, 4, 11, 12, 3, 2, 13, 10, 5, 6, 9, 14, 1]);
+const ORDER_10: Table<u8> = Table(&[0, 9, 6, 3, 4, 5, 8, 1, 2, 7]);
+
+/// Multiplies out every second of the `cosines`, from `first` on.
+fn multiply_out(cosines: &Cells, first: Int, half: Int) -> Cells {
+    let mut out = Cells::new(9);
+    out[Int(0)] = Int(1 << 16);
+    out[Int(1)] = -cosines[first];
+    let mut k = Int(1);
+    while k.0 < half.0 {
+        let it = cosines[first + k * 2];
+        out[k + 1] = (out[k - 1] << 1) - lowest(rounded(it, out[k], Int(16)));
+        let mut n = k;
+        while n.0 > 1 {
+            out[n] = out[n] + out[n - 2] - lowest(rounded(it, out[n - 1], Int(16)));
+            n = n - 1;
+        }
+        out[Int(1)] = out[Int(1)] - it;
+        k += 1;
+    }
+    out
+}
+
+/// The filter for places in the spectrum.
+pub(crate) fn to_filter(places: &Cells, order: Int) -> Cells {
+    let ordering = if order.0 == 16 { ORDER_16 } else { ORDER_10 };
+    let mut cosines = Cells::new(16);
+    let mut k = Int(0);
+    while k.0 < order.0 {
+        let (whole, part) = (places[k] >> 8, places[k] & 255);
+        let value = COSINES.at(whole);
+        cosines[ordering.at(k)] = near((value << 8) + (COSINES.at(whole + 1) - value) * part, 4);
+        k += 1;
+    }
+    let half = order >> 1;
+    let (p, q) = (multiply_out(&cosines, Int(0), half), multiply_out(&cosines, Int(1), half));
+    let mut exact = Cells::new(16);
+    let mut k = Int(0);
+    while k.0 < half.0 {
+        let (a, b) = (p[k + 1] + p[k], q[k + 1] - q[k]);
+        exact[k] = -b - a;
+        exact[order - k - 1] = b - a;
+        k += 1;
+    }
+    let mut result = Cells::new(16);
+    let mut is_small = false;
+    for _ in 0..10 {
+        let (mut most, mut at) = (Int(0), Int(0));
+        let mut k = Int(0);
+        while k.0 < order.0 {
+            let it = exact[k].abs();
+            if it.0 > most.0 {
+                (most, at) = (it, k);
+            }
+            k += 1;
+        }
+        most = near(most, 5);
+        if most.0 <= 32767 {
+            is_small = true;
+            break;
+        }
+        most = most.min(Int(163838));
+        let weaker = Int(65470) - ((most - 32767) << 14) / ((most * (at + 1)) >> 2);
+        weaken(&mut exact, order, weaker, false);
+    }
+    let mut k = Int(0);
+    while k.0 < order.0 {
+        result[k] = if is_small { near(exact[k], 5).low() } else { near(exact[k], 5).short() };
+        if !is_small {
+            exact[k] = result[k] << 5;
+        }
+        k += 1;
+    }
+    let mut i = Int(0);
+    while i.0 < 16 && rest_after(&result, order).0 < 107374 {
+        weaken(&mut exact, order, Int(65536) - (Int(2) << i), false);
+        let mut k = Int(0);
+        while k.0 < order.0 {
+            result[k] = near(exact[k], 5).low();
+            k += 1;
+        }
+        i += 1;
+    }
+    result
+}
+
+/// Makes a filter weaker, and more so for samples that are longer ago. A filter that is ready has only 16 bits.
+pub(crate) fn weaken(filter: &mut Cells, order: Int, by: Int, is_ready: bool) {
+    let less = by - 65536;
+    let mut by = by;
+    let mut i = Int(0);
+    while i.0 < order.0 {
+        filter[i] = if is_ready { near(by * filter[i], 16).low() } else { times(by, filter[i]) };
+        by += near(by * less, 16);
+        i += 1;
+    }
+}
+
+/// How much of the energy the filter leaves over, in `Q30`. It is 0 for one that isn't stable.
+pub(crate) fn rest_after(filter: &Cells, order: Int) -> Int {
+    const MOST: i32 = 16773022;
+    let mut now = Cells::new(16);
+    let mut sum = Int(0);
+    let mut k = Int(0);
+    while k.0 < order.0 {
+        sum += filter[k];
+        now[k] = filter[k] << 12;
+        k += 1;
+    }
+    if sum.0 >= 4096 {
+        return Int(0);
+    }
+    let mut rest = Int(1 << 30);
+    let mut k = order - 1;
+    while k.0 >= 0 {
+        if now[k].0 > MOST || now[k].0 < -MOST {
+            return Int(0);
+        }
+        let reflected = -(now[k] << 7);
+        let part = Int(1 << 30) - upper(reflected, reflected);
+        rest = upper(rest, part) << 2;
+        if k.0 > 0 {
+            let bits = part.abs().bits();
+            let gain = inverse(part, bits + 30);
+            let mut new = Cells::new(16);
+            let mut n = Int(0);
+            while n.0 < k.0 {
+                let less = lowest(rounded(now[k - n - 1], reflected, Int(31)));
+                let it = Int(now[n].0.saturating_sub(less.0));
+                let it = rounded(it, gain, bits);
+                if it > i32::MAX as i64 || it < i32::MIN as i64 {
+                    return Int(0);
+                }
+                new[n] = lowest(it);
+                n += 1;
+            }
+            now = new;
+        }
+        k = k - 1;
+    }
+    rest
+}
+
+/// What is left of samples if the filter takes away what it can tell from those before.
+pub(crate) fn take_away(out: &mut Cells, out_at: Int, x: &Cells, at: Int, filter: &Cells, count: Int, order: Int) {
+    out.clear(out_at, order);
+    let mut i = order;
+    while i.0 < count.0 {
+        let mut sum = Int(0);
+        let mut j = Int(0);
+        while j.0 < order.0 {
+            sum += x[at + i - 1 - j] * filter[j];
+            j += 1;
+        }
+        out[out_at + i] = near((x[at + i] << 12) - sum, 12).short();
+        i += 1;
+    }
+}
+
+/// The sum of the samples before place `at`, each times its number in the filter.
+#[inline(always)]
+pub(crate) fn from_before(x: &Cells, at: Int, filter: &Cells, order: Int) -> Int {
+    let mut sum = order >> 1;
+    let mut j = Int(0);
+    while j.0 < order.0 {
+        sum += times_low(x[at - 1 - j], filter[j]);
+        j += 1;
+    }
+    sum
+}

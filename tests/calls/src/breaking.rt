@@ -1,0 +1,43 @@
+//! Connections that break.
+
+#![targets("x86_64-linux")]
+#![allow(dead_code)]
+
+mod support;
+
+use discord_voice::{TrackEnd, VoiceEvent};
+use std::thread;
+use std::time::Duration;
+use support::*;
+
+#[test]
+fn comes_back() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    let number = call.play(numbers(150)).unwrap();
+    wait_for("it plays", || bot.heard().len() > 10);
+    for code in [None, Some(4015)] {
+        bot.discord.break_voice(bot.channel_id, code);
+        // Somebody joins in the meantime, so the group changes without the bot.
+        let user = bot.user("somebody");
+        bot.discord.enter_voice(bot.channel_id, user);
+        wait_for("it is back", || bot.discord.is_in_voice(bot.channel_id));
+        thread::sleep(Duration::from_millis(300));
+    }
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
+    check_all(bot.heard().as_slice(), 150);
+
+    // Here the session is gone, so the bot joins anew. The sound waits for that.
+    let before = bot.heard().len();
+    let number = call.play(numbers(100)).unwrap();
+    wait_for("it plays", || bot.heard().len() > before + 10);
+    bot.discord.break_voice(bot.channel_id, Some(4006));
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
+    let after = bot.heard();
+    check_all(&after[before..], 100);
+    let events = bot.events.lock();
+    assert_eq!(events.iter().filter(|it| matches!(it, VoiceEvent::Interrupted)).count(), 3);
+    assert_eq!(events.iter().filter(|it| matches!(it, VoiceEvent::Connected { .. })).count(), 4);
+}

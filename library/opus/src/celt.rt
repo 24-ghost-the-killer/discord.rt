@@ -1,0 +1,458 @@
+//! CELT, the part of Opus for music: everything that it reads out of a packet, in order.
+
+use crate::bands::{Settings, all_shapes, fill_holes, most_bits, scale};
+use crate::coder::Coder;
+use crate::energy::{fine, from_log, last_bits, read_coarse};
+use crate::fourier::{OVERLAP, to_sound};
+use crate::guess::{find_pitch, go_on};
+use crate::int::{Cells, Int, Table};
+use crate::maths::{long15, q15, random};
+use crate::pulses::normalize;
+use crate::share::{Wanted, share};
+use crate::tables::{BANDS, EDGES, SPREAD_NORMAL, WINDOW};
+
+pub(crate) const TRIMS: Table<u8> = Table(&[126, 124, 119, 109, 87, 41, 19, 9, 4, 2, 0]);
+pub(crate) const SPREADS: Table<u8> = Table(&[25, 23, 2, 0]);
+const ECHO_SHAPES: Table<u8> = Table(&[2, 1, 0]);
+const ECHOES: Table<i16> = Table(&[10048, 7112, 4248, 15200, 8784, 0, 26208, 3280, 0]);
+const CHANGES: Table<i8> = Table(&[
+    0, -1, 0, -1, 0, -1, 0, -1, 0, -1, 0, -2, 1, 0, 1, -1, 0, -2, 0, -3, 2, 0, 1, -1, 0, -2, 0, -3, 3, 0, 1, -1,
+]);
+
+/// How much of the sound before is kept, for echoes.
+pub(crate) const HISTORY: i32 = 2048;
+pub(crate) const SILENT: Int = Int(-28 * 1024);
+
+/// Adds an echo of the sound itself, which makes tones clearer. It fades over from the old one to the new.
+#[derive(Clone, Copy)]
+pub(crate) struct Echo {
+    pub delay: Int,
+    pub gain: Int,
+    pub shape: Int,
+}
+
+impl Echo {
+    pub(crate) const NONE: Echo = Echo { delay: Int(0), gain: Int(0), shape: Int(0) };
+
+    /// What it adds to the sample at a place.
+    pub(crate) fn at(&self, x: &Cells, place: Int) -> Int {
+        let t = place - self.delay;
+        let gain = |i: i32| q15(self.gain, ECHOES.at(self.shape * 3 + i));
+        let near = long15(gain(0), x[t]) + long15(gain(1), x[t - 1]) + long15(gain(1), x[t + 1]);
+        near + long15(gain(2), x[t - 2]) + long15(gain(2), x[t + 2])
+    }
+}
+
+fn add_echo(x: &mut Cells, at: Int, count: Int, old: Echo, new: Echo, fades: bool) {
+    if old.gain.0 == 0 && new.gain.0 == 0 {
+        return;
+    }
+    let gain = |echo: &Echo, i: i32| q15(echo.gain, ECHOES.at(echo.shape * 3 + i));
+    let (a, b) = ([gain(&old, 0), gain(&old, 1), gain(&old, 2)], [gain(&new, 0), gain(&new, 1), gain(&new, 2)]);
+    let ([a0, a1, a2], [b0, b1, b2]) = (a, b);
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        let place = at + i;
+        let (s, t) = (place - old.delay, place - new.delay);
+        let mut sum = x[place];
+        if fades && i.0 < OVERLAP {
+            let w = WINDOW.at(i);
+            let f = q15(w, w);
+            let g = Int(32767) - f;
+            sum += long15(q15(g, a0), x[s]) + long15(q15(g, a1), x[s - 1]) + long15(q15(g, a1), x[s + 1]);
+            sum += long15(q15(g, a2), x[s - 2]) + long15(q15(g, a2), x[s + 2]);
+            sum += long15(q15(f, b0), x[t]) + long15(q15(f, b1), x[t - 1]) + long15(q15(f, b1), x[t + 1]);
+            sum += long15(q15(f, b2), x[t - 2]) + long15(q15(f, b2), x[t + 2]);
+        } else {
+            sum += long15(b0, x[t]) + long15(b1, x[t - 1]) + long15(b1, x[t + 1]);
+            sum += long15(b2, x[t - 2]) + long15(b2, x[t + 2]);
+        }
+        x[place] = sum;
+        i += 1;
+    }
+}
+
+/// The filter for `x`, with what it reads from `from`.
+fn subtract_echo(x: &mut Cells, from: &Cells, at: Int, echo: Echo) {
+    if echo.gain.0 == 0 {
+        return;
+    }
+    let mut i = Int(0);
+    while i.0 < OVERLAP {
+        let place = at + i;
+        x[place] = from[place] + echo.at(from, place);
+        i += 1;
+    }
+}
+
+/// Whether each band trades detail in time for detail in pitch, or the other way.
+pub(crate) fn code_changes(wanted: &Cells, choice: Int, first: Int, end: Int, is_sudden: bool, length: Int, coder: &mut Coder) -> Cells {
+    let budget = Int::of((coder.size & 0xffff) as u32) * 8;
+    let mut rare = Int(if is_sudden { 2 } else { 4 });
+    let has_choice = length.0 > 0 && (coder.tell() + rare + 1).0 <= budget.0;
+    let budget = if has_choice { budget - 1 } else { budget };
+    let mut changes = Cells::new(21);
+    let (mut now, mut any) = (Int(0), Int(0));
+    let mut i = first;
+    while i.0 < end.0 {
+        if (coder.tell() + rare).0 <= budget.0 {
+            if coder.flag(wanted[i].0 != now.0, rare) {
+                now = now ^ 1;
+            }
+            any = any | now;
+        }
+        changes[i] = now;
+        rare = Int(if is_sudden { 4 } else { 5 });
+        i += 1;
+    }
+    let row = length * 8 + if is_sudden { 4 } else { 0 };
+    let mut chosen = Int(0);
+    if has_choice && CHANGES.at(row + any).0 != CHANGES.at(row + 2 + any).0 && coder.flag(choice.0 != 0, Int(1)) {
+        chosen = Int(2);
+    }
+    let mut i = first;
+    while i.0 < end.0 {
+        changes[i] = CHANGES.at(row + chosen + changes[i]);
+        i += 1;
+    }
+    changes
+}
+
+/// Which change `code_changes` would make of a choice.
+pub(crate) fn change_for(length: Int, is_sudden: bool, choice: Int, value: Int) -> Int {
+    CHANGES.at(length * 8 + if is_sudden { 4 } else { 0 } + choice * 2 + value)
+}
+
+/// Keeps what one packet needs of those before. It always gives two channels.
+#[derive(Clone, Drop)]
+pub(crate) struct Celt {
+    left: Cells,
+    right: Cells,
+    /// What the filter at the end remembers, for each channel.
+    level: Cells,
+    logs: Cells,
+    last: Cells,
+    before_last: Cells,
+    background: Cells,
+    old_echo: Echo,
+    echo: Echo,
+    seed: Int,
+    lost: Int,
+    /// How the sound goes on without packets.
+    pitch: Int,
+    left_filter: Cells,
+    right_filter: Cells,
+}
+
+impl Celt {
+    pub(crate) fn new() -> Celt {
+        let mut silent = Cells::new(42);
+        let mut i = Int(0);
+        while i.0 < 42 {
+            silent[i] = SILENT;
+            i += 1;
+        }
+        Celt {
+            left: Cells::new((HISTORY + OVERLAP).cast_unsigned() as usize),
+            right: Cells::new((HISTORY + OVERLAP).cast_unsigned() as usize),
+            level: Cells::new(2),
+            logs: Cells::new(42),
+            last: silent.clone(),
+            before_last: silent,
+            background: Cells::new(42),
+            old_echo: Echo::NONE,
+            echo: Echo::NONE,
+            seed: Int(0),
+            lost: Int(0),
+            pitch: Int(0),
+            left_filter: Cells::new(24),
+            right_filter: Cells::new(24),
+        }
+    }
+
+    /// The sound until now, of both channels, before the last filter. Then what that remembers, and the echo.
+    pub(crate) fn past(&self) -> ([&Cells; 2], &Cells, Echo) {
+        ([&self.left, &self.right], &self.level, self.echo)
+    }
+
+    /// Reads a block of 120 samples for each channel, times 2 to the power of `length`. `first` and `end` say which bands are
+    /// in it. The result has the samples of both channels in turn.
+    pub(crate) fn read(&mut self, coder: &mut Coder, channels: Int, length: Int, first: Int, end: Int) -> Cells {
+        let size = Int(120) << length;
+        let bytes = Int::of((coder.size & 0xffff) as u32);
+        if channels.0 == 1 {
+            let mut i = Int(0);
+            while i.0 < BANDS {
+                self.logs[i] = self.logs[i].max(self.logs[i + BANDS]);
+                i += 1;
+            }
+        }
+        let mut total = bytes * 8;
+        let mut is_silent = coder.tell().0 >= total.0;
+        if coder.tell().0 == 1 {
+            is_silent = coder.flag(false, Int(15));
+        }
+        if is_silent {
+            let rest = total - coder.tell();
+            coder.skip(rest);
+        }
+        let mut echo = Echo::NONE;
+        if first.0 == 0 && (coder.tell() + 16).0 <= total.0 && coder.flag(false, Int(1)) {
+            let octave = coder.uniform(Int(0), Int(6));
+            echo.delay = (Int(16) << octave) + coder.raw(Int(0), octave + 4) - 1;
+            echo.gain = (coder.raw(Int(0), Int(3)) + 1) * 3072;
+            if (coder.tell() + 2).0 <= total.0 {
+                echo.shape = coder.symbol(Int(0), ECHO_SHAPES, Int(0), Int(2));
+            }
+        }
+        let is_sudden = length.0 > 0 && (coder.tell() + 3).0 <= total.0 && coder.flag(false, Int(3));
+        let is_alone = (coder.tell() + 3).0 <= total.0 && coder.flag(false, Int(3));
+        read_coarse(first, end, &mut self.logs, is_alone, coder, channels, length);
+        let changes = code_changes(&Cells::new(0), Int(0), first, end, is_sudden, length, coder);
+        let mut spread = Int(SPREAD_NORMAL);
+        if (coder.tell() + 4).0 <= total.0 {
+            spread = coder.symbol(Int(0), SPREADS, Int(0), Int(5));
+        }
+        let most = most_bits(length, channels);
+        let mut extra = Cells::new(21);
+        total = total << 3;
+        let mut rare = Int(6);
+        let mut i = first;
+        while i.0 < end.0 {
+            let width = (channels * (EDGES.at(i + 1) - EDGES.at(i))) << length;
+            let step = (width << 3).min(width.max(Int(48)));
+            let mut now = rare;
+            while (coder.tell_eighths() + (now << 3)).0 < total.0 && extra[i].0 < most[i].0 && coder.flag(false, now) {
+                extra[i] += step;
+                total = total - step;
+                now = Int(1);
+            }
+            if extra[i].0 > 0 {
+                rare = (rare - 1).max(Int(2));
+            }
+            i += 1;
+        }
+        let mut trim = Int(5);
+        if (coder.tell_eighths() + 48).0 <= total.0 {
+            trim = coder.symbol(Int(0), TRIMS, Int(0), Int(7));
+        }
+        let mut bits = (bytes << 6) - coder.tell_eighths() - 1;
+        let for_holes = Int(if is_sudden && length.0 >= 2 && bits.0 >= ((length + 2) << 3).0 { 8 } else { 0 });
+        bits = bits - for_holes;
+        let wanted = Wanted {
+            first,
+            end,
+            extra: &extra,
+            most: &most,
+            trim,
+            total: bits,
+            channels,
+            length,
+            intensity: Int(0),
+            is_dual: false,
+            coded_before: Int(0),
+        };
+        let shared = share(&wanted, coder);
+        let mut nothing = Cells::new(42);
+        fine(first, end, &mut self.logs, &shared.fine, coder, channels, &mut nothing);
+        let mut x = Cells::new((size * 2).index());
+        let settings = Settings {
+            first,
+            end,
+            channels,
+            length,
+            is_short: is_sudden,
+            spread,
+            is_dual: shared.is_dual,
+            intensity: shared.intensity,
+            changes: &changes,
+            bits: &shared.shape,
+            total: (bytes << 6) - for_holes,
+            balance: shared.balance,
+            coded: shared.coded,
+            energies: &nothing,
+        };
+        let masks = all_shapes(&settings, &mut x, coder, &mut self.seed);
+        let has_holes = for_holes.0 > 0 && coder.raw(Int(0), Int(1)).0 != 0;
+        let left = bytes * 8 - coder.tell();
+        last_bits(first, end, &mut self.logs, &shared.fine, &shared.is_later, left, coder, channels, &nothing);
+        if has_holes {
+            let bits = &shared.shape;
+            fill_holes(&mut x, &masks, first, end, channels, length, &self.logs, &self.last, &self.before_last, bits, self.seed);
+        }
+        let mut energies = from_log(first, end, &self.logs, channels);
+        if is_silent {
+            energies.clear(Int(0), Int(42));
+            let mut i = Int(0);
+            while i.0 < (channels * BANDS).0 {
+                self.logs[i] = SILENT;
+                i += 1;
+            }
+        }
+        let mut pitches = scale(&x, &energies, first, end, channels, length);
+        if channels.0 == 1 {
+            pitches.shift(size, Int(0), size);
+        }
+        self.add_sound(&pitches, length, is_sudden, true);
+        self.add_echoes(size, length, echo);
+        self.remember(first, end, channels, length, is_sudden);
+        self.seed = Int::of(coder.range);
+        self.lost = Int(0);
+        self.finish(size)
+    }
+
+    /// Something for a packet that got lost. It goes on with the pitch that the sound had. After five of them, or if this is
+    /// only for the high tones, it is noise.
+    pub(crate) fn guess(&mut self, length: Int, first: Int, end: Int) -> Cells {
+        let size = Int(120) << length;
+        if self.lost.0 < 5 && first.0 == 0 {
+            self.go_on(size);
+        } else {
+            self.add_noise(size, length, first, end);
+        }
+        self.lost += 1;
+        self.finish(size)
+    }
+
+    fn go_on(&mut self, size: Int) {
+        let is_first = self.lost.0 == 0;
+        if is_first {
+            self.pitch = find_pitch(&self.left, &self.right);
+        }
+        let echo = self.echo;
+        let less = Echo { gain: -echo.gain, ..echo };
+        let history = Int(HISTORY);
+        for (sound, filter) in [(&mut self.left, &mut self.left_filter), (&mut self.right, &mut self.right_filter)] {
+            let new = go_on(sound, filter, self.pitch, is_first, size + OVERLAP * 2);
+            add_echo(sound, history, Int(OVERLAP), echo, echo, false);
+            sound.shift(Int(HISTORY / 2), Int(HISTORY / 2) + size, Int(HISTORY / 2 + OVERLAP) - size);
+            // The end is as a block would leave it, so that the next one fits.
+            let mut i = Int(0);
+            while i.0 < OVERLAP / 2 {
+                let (rise, fall) = (WINDOW.at(i), WINDOW.at(Int(OVERLAP - 1) - i));
+                let both = long15(rise, new[size + OVERLAP - 1 - i]) + long15(fall, new[size + i]);
+                sound[history + i] = long15(fall, both);
+                sound[history + OVERLAP - 1 - i] = long15(rise, both);
+                i += 1;
+            }
+            sound.copy(history - size, &new, Int(0), size);
+            let mut end = sound.clone();
+            subtract_echo(&mut end, sound, history, less);
+            sound.copy(history, &end, history, Int(OVERLAP));
+        }
+    }
+
+    fn add_noise(&mut self, size: Int, length: Int, first: Int, end: Int) {
+        let is_old = self.lost.0 >= 5;
+        let mut i = first;
+        while !is_old && i.0 < end.0 {
+            let less = if self.lost.0 == 0 { 1536 } else { 512 };
+            self.logs[i] = (self.logs[i] - less).low();
+            self.logs[i + BANDS] = (self.logs[i + BANDS] - less).low();
+            i += 1;
+        }
+        let energies = from_log(first, end, if is_old { &self.background } else { &self.logs }, Int(2));
+        let mut x = Cells::new((size * 2).index());
+        let mut c = Int(0);
+        while c.0 < 2 {
+            let mut i = first;
+            while i.0 < BANDS {
+                let start = c * size + (EDGES.at(i) << length);
+                let count = (EDGES.at(i + 1) - EDGES.at(i)) << length;
+                let mut j = Int(0);
+                while j.0 < count.0 {
+                    self.seed = random(self.seed);
+                    x[start + j] = (self.seed >> 20).low();
+                    j += 1;
+                }
+                normalize(&mut x, start, count, Int(32767));
+                i += 1;
+            }
+            c += 1;
+        }
+        let pitches = scale(&x, &energies, first, end, Int(2), length);
+        self.add_sound(&pitches, length, false, false);
+    }
+
+    fn add_sound(&mut self, pitches: &Cells, length: Int, is_short: bool, moves: bool) {
+        let size = Int(120) << length;
+        for (c, sound) in [(Int(0), &mut self.left), (Int(1), &mut self.right)] {
+            if moves {
+                sound.shift(Int(0), size, Int(HISTORY) - size);
+            }
+            let mut new = Cells::new((size + OVERLAP).index());
+            if is_short {
+                let blocks = Int(1) << length;
+                let mut b = Int(0);
+                while b.0 < blocks.0 {
+                    to_sound(pitches, c * size + b, blocks, &mut new, b * 120, Int(3));
+                    b += 1;
+                }
+            } else {
+                to_sound(pitches, c * size, Int(1), &mut new, Int(0), Int(3) - length);
+            }
+            let start = Int(HISTORY) - size;
+            let mut j = Int(0);
+            while j.0 < OVERLAP {
+                new[j] += sound[Int(HISTORY) + j];
+                j += 1;
+            }
+            sound.copy(start, &new, Int(0), size + OVERLAP);
+        }
+    }
+
+    fn add_echoes(&mut self, size: Int, length: Int, new: Echo) {
+        self.echo.delay = self.echo.delay.max(Int(15));
+        self.old_echo.delay = self.old_echo.delay.max(Int(15));
+        let start = Int(HISTORY) - size;
+        for sound in [&mut self.left, &mut self.right] {
+            add_echo(sound, start, Int(120), self.old_echo, self.echo, true);
+            if length.0 != 0 {
+                add_echo(sound, start + 120, size - 120, self.echo, new, true);
+            }
+        }
+        self.old_echo = if length.0 != 0 { new } else { self.echo };
+        self.echo = new;
+    }
+
+    fn remember(&mut self, first: Int, end: Int, channels: Int, length: Int, is_sudden: bool) {
+        if channels.0 == 1 {
+            self.logs.shift(Int(BANDS), Int(0), Int(BANDS));
+        }
+        let mut i = Int(0);
+        while i.0 < 42 {
+            let now = self.logs[i];
+            if is_sudden {
+                self.last[i] = self.last[i].min(now);
+            } else {
+                self.before_last[i] = self.last[i];
+                self.last[i] = now;
+                self.background[i] = (self.background[i] + (Int(1) << length)).min(now);
+            }
+            let band = i % BANDS;
+            if band.0 < first.0 || band.0 >= end.0 {
+                self.logs[i] = Int(0);
+                self.last[i] = SILENT;
+                self.before_last[i] = SILENT;
+            }
+            i += 1;
+        }
+    }
+
+    /// Takes back that the encoder made high tones louder.
+    fn finish(&mut self, size: Int) -> Cells {
+        let mut result = Cells::new((size * 2).index());
+        for (c, sound) in [(Int(0), &self.left), (Int(1), &self.right)] {
+            let mut level = self.level[c];
+            let mut i = Int(0);
+            while i.0 < size.0 {
+                let now = sound[Int(HISTORY) - size + i] + level;
+                level = long15(Int(27853), now);
+                result[i * 2 + c] = (long15(Int(8192), now) << 2).round(12).short();
+                i += 1;
+            }
+            self.level[c] = level;
+        }
+        result
+    }
+}

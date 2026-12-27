@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Its tests are in //tests/mls.
+rattle_library(
+    name = "mls",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//library/crypto",
+        "@rattle//library/std",
+    ],
+)

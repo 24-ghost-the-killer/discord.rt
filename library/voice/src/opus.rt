@@ -1,0 +1,26 @@
+//! How long a packet of Opus is, from its first bytes (RFC 6716, 3.1).
+
+/// How many samples a packet of Opus has, of 48000 in a second. So 20 ms are 960. It is `None` if this is no packet of Opus.
+///
+/// ```rattle
+/// let count = samples(&[0xf8, 0xff, 0xfe]); // Some(960)
+/// ```
+pub fn samples(packet: &[u8]) -> Option<u32> {
+    let first = *packet.first()?;
+    let one: u32 = match first >> 3 {
+        0 | 4 | 8 | 12 | 14 | 18 | 22 | 26 | 30 => 480,
+        1 | 5 | 9 | 13 | 15 | 19 | 23 | 27 | 31 => 960,
+        2 | 6 | 10 => 1920,
+        3 | 7 | 11 => 2880,
+        16 | 20 | 24 | 28 => 120,
+        _ => 240,
+    };
+    let count: u32 = match first & 3 {
+        0 => 1,
+        1 | 2 => 2,
+        _ => (*packet.get(1)? & 0x3f) as u32,
+    };
+    let all = one.saturating_mul(count);
+    // No packet may be longer than 120 ms.
+    if all == 0 || all > 5760 { None } else { Some(all) }
+}

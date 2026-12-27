@@ -1,0 +1,22 @@
+//! The bot on a pretend Discord, without a token and without the internet.
+
+use crate::{INTENTS, framework};
+use discord_mock::Discord;
+use discord_rt::Value;
+use std::thread;
+
+#[test]
+fn greets() {
+    let discord = Discord::start();
+    let guild_id = discord.add_guild("Home");
+    let channel_id = discord.add_channel(guild_id, "general");
+    let (ann, bob) = (discord.add_user("ann"), discord.add_user("bob"));
+    discord.join(guild_id, ann);
+    discord.join(guild_id, bob);
+    let client = discord.client(INTENTS);
+    thread::spawn(move || client.run_framework(framework()));
+
+    assert!(discord.use_command(channel_id, ann, "ping", &[]).text() == "Pong!");
+    assert!(discord.use_command(channel_id, ann, "greet", &[]).text() == "Hello ann!");
+    assert!(discord.use_command(channel_id, ann, "greet", &[("whom", Value::from_id(bob))]).text() == "Hello bob!");
+}

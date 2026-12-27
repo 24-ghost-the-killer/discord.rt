@@ -1,0 +1,296 @@
+//! The messages of a group (RFC 9420, sections 6 and 12): proposals from Discord, and commits from members. DAVE has no
+//! others, and sends all of them unencrypted, since they have no secrets.
+
+use crate::leaf::{KeyPackage, Leaf};
+use crate::suite::{Sealed, VERSION, check, mac, reference};
+use crate::wire::{Invalid, Reader, between, put_length, put_list};
+
+const PUBLIC: u16 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sender {
+    /// A member, by the number of the leaf.
+    Member(u32),
+    /// Somebody that the group lists as an external sender, by the number there.
+    External(u32),
+}
+
+#[derive(Clone, Debug, Drop)]
+pub(crate) enum Proposal {
+    Add(KeyPackage),
+    Update(Leaf),
+    Remove(u32),
+    /// Mixes in a secret that members shared beforehand. DAVE has none, so its groups refuse this.
+    Shared(SharedName),
+}
+
+impl Proposal {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Proposal, Invalid> {
+        match reader.u16()? {
+            1 => Ok(Proposal::Add(KeyPackage::read(reader)?)),
+            2 => Ok(Proposal::Update(Leaf::read(reader)?)),
+            3 => Ok(Proposal::Remove(reader.u32()?)),
+            4 => Ok(Proposal::Shared(SharedName::read(reader)?)),
+            _ => Err(Invalid("a proposal asks for something other than a member")),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn write(&self) -> Vec<u8> {
+        let (kind, content) = match self {
+            Proposal::Add(package) => (1u16, package.bytes.clone()),
+            Proposal::Update(leaf) => (2, leaf.bytes.clone()),
+            Proposal::Remove(index) => (3, index.to_be_bytes().to_vec()),
+            Proposal::Shared(name) => (4, name.bytes.clone()),
+        };
+        let mut out = kind.to_be_bytes().to_vec();
+        out.extend_from_slice(content.as_slice());
+        out
+    }
+}
+
+/// Which secret somebody means.
+#[derive(Clone, Debug, Drop)]
+pub(crate) struct SharedName {
+    /// With what makes it different each time.
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) id: Vec<u8>,
+}
+
+impl SharedName {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<SharedName, Invalid> {
+        let start = *reader;
+        if reader.u8()? != 1 {
+            return Err(Invalid("a group needs a secret from another group"));
+        }
+        let id = reader.list()?.to_vec();
+        let _ = reader.list()?;
+        Ok(SharedName { bytes: between(start, *reader).to_vec(), id })
+    }
+}
+
+/// A proposal in a commit.
+#[derive(Clone, Debug, Drop)]
+pub(crate) enum Named {
+    Whole(Proposal),
+    /// The hash of one that was sent before.
+    Reference(Vec<u8>),
+}
+
+/// The new keys of the one who commits, each for those on the other side of the path.
+#[derive(Clone, Debug, Drop)]
+pub(crate) struct UpdatePath {
+    pub(crate) leaf: Leaf,
+    pub(crate) nodes: Vec<(Vec<u8>, Vec<Sealed>)>,
+}
+
+impl UpdatePath {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<UpdatePath, Invalid> {
+        let leaf = Leaf::read(reader)?;
+        let mut nodes = Vec::new();
+        let mut inner = reader.inner()?;
+        while !inner.is_empty() {
+            let key = inner.list()?.to_vec();
+            let mut secrets = Vec::new();
+            let mut sealed = inner.inner()?;
+            while !sealed.is_empty() {
+                secrets.push(Sealed::read(&mut sealed)?);
+            }
+            nodes.push((key, secrets));
+        }
+        Ok(UpdatePath { leaf, nodes })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(self.leaf.bytes.as_slice());
+        let mut inner: Vec<u8> = Vec::new();
+        for (key, secrets) in self.nodes.iter() {
+            put_list(&mut inner, key.as_slice());
+            let mut sealed: Vec<u8> = Vec::new();
+            for secret in secrets.iter() {
+                secret.write(&mut sealed);
+            }
+            put_list(&mut inner, sealed.as_slice());
+        }
+        put_list(out, inner.as_slice());
+    }
+}
+
+#[derive(Clone, Debug, Drop)]
+pub(crate) struct Commit {
+    pub(crate) proposals: Vec<Named>,
+    pub(crate) path: Option<UpdatePath>,
+}
+
+impl Commit {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Commit, Invalid> {
+        let mut proposals = Vec::new();
+        let mut inner = reader.inner()?;
+        while !inner.is_empty() {
+            proposals.push(match inner.u8()? {
+                1 => Named::Whole(Proposal::read(&mut inner)?),
+                2 => Named::Reference(inner.list()?.to_vec()),
+                _ => return Err(Invalid("a commit names a proposal in no known way")),
+            });
+        }
+        let path = if reader.is_some()? { Some(UpdatePath::read(reader)?) } else { None };
+        Ok(Commit { proposals, path })
+    }
+}
+
+/// Writes a commit that names its proposals by their hashes.
+pub(crate) fn write_commit(references: &[Vec<u8>], path: &UpdatePath) -> Vec<u8> {
+    let mut inner: Vec<u8> = Vec::new();
+    for reference in references.iter() {
+        inner.push(2);
+        put_list(&mut inner, reference.as_slice());
+    }
+    let mut out: Vec<u8> = Vec::new();
+    put_list(&mut out, inner.as_slice());
+    out.push(1);
+    path.write(&mut out);
+    out
+}
+
+#[derive(Clone, Debug, Drop)]
+pub(crate) enum Content {
+    Proposal(Proposal),
+    Commit(Commit),
+}
+
+/// A message that is signed but not encrypted.
+#[derive(Clone, Debug, Drop)]
+pub(crate) struct Message {
+    pub(crate) group: Vec<u8>,
+    pub(crate) epoch: u64,
+    pub(crate) sender: Sender,
+    pub(crate) content: Content,
+    /// The content as it came, from the group's name on.
+    framed: Vec<u8>,
+    signature: Vec<u8>,
+    /// Only a commit has one.
+    pub(crate) confirmation: Vec<u8>,
+    /// Only a member's message has one.
+    membership: Vec<u8>,
+}
+
+/// Writes what stands in front of a proposal or a commit.
+pub(crate) fn frame(group: &[u8], epoch: u64, sender: Sender, kind: u8) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put_list(&mut out, group);
+    out.extend_from_slice(&epoch.to_be_bytes());
+    let (number, index) = match sender {
+        Sender::Member(index) => (1u8, index),
+        Sender::External(index) => (2, index),
+    };
+    out.push(number);
+    out.extend_from_slice(&index.to_be_bytes());
+    put_length(&mut out, 0);
+    out.push(kind);
+    out
+}
+
+impl Message {
+    /// Reads a whole message, with its version and kind in front.
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Message, Invalid> {
+        if reader.u16()? != VERSION || reader.u16()? != PUBLIC {
+            return Err(Invalid("a message isn't one that DAVE has"));
+        }
+        let start = *reader;
+        let (group, epoch) = (reader.list()?.to_vec(), reader.u64()?);
+        let sender = match reader.u8()? {
+            1 => Sender::Member(reader.u32()?),
+            2 => Sender::External(reader.u32()?),
+            _ => return Err(Invalid("a message comes from somebody outside of the group")),
+        };
+        let _ = reader.list()?;
+        let content = match reader.u8()? {
+            2 => Content::Proposal(Proposal::read(reader)?),
+            3 => Content::Commit(Commit::read(reader)?),
+            _ => return Err(Invalid("a message is neither a proposal nor a commit")),
+        };
+        let framed = between(start, *reader).to_vec();
+        let signature = reader.list()?.to_vec();
+        let confirmation = match &content {
+            Content::Commit(_) => reader.list()?.to_vec(),
+            Content::Proposal(_) => Vec::new(),
+        };
+        let membership = match sender {
+            Sender::Member(_) => reader.list()?.to_vec(),
+            Sender::External(_) => Vec::new(),
+        };
+        Ok(Message { group, epoch, sender, content, framed, signature, confirmation, membership })
+    }
+
+    /// What the sender signed. A member signs the group's state too.
+    fn signed(framed: &[u8], sender: Sender, context: &[u8]) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        out.extend_from_slice(&VERSION.to_be_bytes());
+        out.extend_from_slice(&PUBLIC.to_be_bytes());
+        out.extend_from_slice(framed);
+        if let Sender::Member(_) = sender {
+            out.extend_from_slice(context);
+        }
+        out
+    }
+
+    fn put_proof(&self, out: &mut Vec<u8>) {
+        put_list(out, self.signature.as_slice());
+        if let Content::Commit(_) = &self.content {
+            put_list(out, self.confirmation.as_slice());
+        }
+    }
+
+    pub(crate) fn check(&self, key: &[u8], context: &[u8], membership: &[u8]) -> Result<(), Invalid> {
+        let mut signed = Message::signed(self.framed.as_slice(), self.sender, context);
+        check(key, "FramedContentTBS", signed.as_slice(), self.signature.as_slice())?;
+        if let Sender::Member(_) = self.sender {
+            self.put_proof(&mut signed);
+            if !crypto::same(mac(membership, signed.as_slice()).as_slice(), self.membership.as_slice()) {
+                return Err(Invalid("a message isn't from a member"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The name of a proposal, for the commit that takes it.
+    pub(crate) fn name(&self) -> Vec<u8> {
+        let mut out = PUBLIC.to_be_bytes().to_vec();
+        out.extend_from_slice(self.framed.as_slice());
+        self.put_proof(&mut out);
+        reference("MLS 1.0 Proposal Reference", out.as_slice())
+    }
+
+    /// What a commit adds to the hash of all that happened.
+    pub(crate) fn transcript(&self) -> Vec<u8> {
+        transcript(self.framed.as_slice(), self.signature.as_slice())
+    }
+}
+
+pub(crate) fn transcript(framed: &[u8], signature: &[u8]) -> Vec<u8> {
+    let mut out = PUBLIC.to_be_bytes().to_vec();
+    out.extend_from_slice(framed);
+    put_list(&mut out, signature);
+    out
+}
+
+/// What a member signs to send this content.
+pub(crate) fn to_sign(framed: &[u8], context: &[u8]) -> Vec<u8> {
+    Message::signed(framed, Sender::Member(0), context)
+}
+
+/// Writes a member's commit whole.
+pub(crate) fn write_message(framed: &[u8], context: &[u8], signature: &[u8], confirmation: &[u8], key: &[u8]) -> Vec<u8> {
+    let mut proof: Vec<u8> = Vec::new();
+    put_list(&mut proof, signature);
+    put_list(&mut proof, confirmation);
+    let mut signed = to_sign(framed, context);
+    signed.extend_from_slice(proof.as_slice());
+
+    let mut out = VERSION.to_be_bytes().to_vec();
+    out.extend_from_slice(&PUBLIC.to_be_bytes());
+    out.extend_from_slice(framed);
+    out.extend_from_slice(proof.as_slice());
+    put_list(&mut out, mac(key, signed.as_slice()).as_slice());
+    out
+}

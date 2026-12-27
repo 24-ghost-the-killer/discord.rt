@@ -1,0 +1,77 @@
+//! For comparing with the reference. It unpacks a file as the reference's `opus_demo` writes it, from the standard input to
+//! the standard output, and tells on the error output how many packets ended at another place than the encoder's. With `pack`,
+//! it goes the other way, with so many bytes for each frame.
+
+#![targets("x86_64-linux")]
+
+use opus::{Decoder, Encoder, int::Int};
+use std::io::{Read, Write, stdin, stdout};
+use std::time::Instant;
+
+fn number(bytes: &[u8], at: usize) -> usize {
+    bytes[at..at + 4].iter().fold(0, |all, it| all * 256 + *it as usize)
+}
+
+/// `pack LENGTH SIZE`, where a frame has 120 samples times 2 to the power of `LENGTH`.
+fn pack(file: &[u8]) {
+    let mut words = std::env::args().skip(2).map(|it| it.parse::<usize>().unwrap());
+    let (length, size) = (words.next().unwrap(), words.next().unwrap());
+    let mut encoder = Encoder::new(64000);
+    let mut out = Vec::new();
+    let start = Instant::now();
+    let mut count = 0u32;
+    for part in file.chunks_exact(480usize << length) {
+        let samples: Vec<i16> = part.chunks_exact(2).map(|it| i16::from_le_bytes([it[0], it[1]])).collect();
+        let frame = encoder.frame(samples.as_slice(), Int(length as i32), size).unwrap();
+        out.extend_from_slice(frame.as_slice());
+        count += 1;
+    }
+    eprintln!("{count} packets, {} ms", start.elapsed().as_millis());
+    stdout().write_all(out.as_slice()).unwrap();
+}
+
+fn main() {
+    let mut file = Vec::new();
+    stdin().read_to_end(&mut file).unwrap();
+    if std::env::args().nth(1).is_some_and(|it| it == "pack") {
+        return pack(file.as_slice());
+    }
+    let mut decoder = Decoder::new();
+    let (mut at, mut count, mut wrong, mut broken) = (0usize, 0u32, 0u32, 0u32);
+    let mut out = Vec::new();
+    // How packets get lost: 1 some, 2 the same but with the copy in the next, 3 many in a row.
+    let how = std::env::args().nth(1).map(|it| it.parse::<u32>().unwrap()).unwrap_or(0);
+    let mut last = 960usize;
+    let start = Instant::now();
+    while at + 8 <= file.len() {
+        let size = number(file.as_slice(), at);
+        let range = number(file.as_slice(), at + 4);
+        let packet = &file.as_slice()[at + 8..at + 8 + size];
+        let next = at + 8 + size;
+        let is_lost = if how == 3 { count % 40 >= 28 } else { how != 0 && (count * 7 + 3) % 11 == 0 };
+        let sound = if !is_lost {
+            decoder.decode(packet)
+        } else if how == 2 && next + 8 <= file.len() {
+            let size = number(file.as_slice(), next);
+            decoder.recover(&file.as_slice()[next + 8..next + 8 + size])
+        } else {
+            Some(decoder.guess(last))
+        };
+        match sound {
+            Some(sound) => {
+                last = sound.len() / 2;
+                for sample in sound.iter() {
+                    out.extend_from_slice(&sample.to_le_bytes());
+                }
+            }
+            None => broken += 1,
+        }
+        if decoder.range() as usize != range {
+            wrong += 1;
+        }
+        count += 1;
+        at += 8 + size;
+    }
+    eprintln!("{count} packets, {wrong} with another end, {broken} broken, {} ms", start.elapsed().as_millis());
+    stdout().write_all(out.as_slice()).unwrap();
+}

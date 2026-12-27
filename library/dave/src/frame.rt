@@ -1,0 +1,75 @@
+//! How an encrypted frame looks: the text, 8 bytes of its tag, the counter, how long all but the text is, and a mark.
+
+/// Opus for 20 ms of silence. Discord's servers send it on their own, so it may come unencrypted.
+pub const SILENCE: [u8; 3] = [0xf8, 0xff, 0xfe];
+
+const MARK: [u8; 2] = [0xfa, 0xfa];
+const TAG: usize = 8;
+
+/// What an encrypted frame has in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Parts<'a> {
+    pub(crate) text: &'a [u8],
+    pub(crate) tag: &'a [u8],
+    pub(crate) counter: u32,
+}
+
+/// Splits a frame. It is `None` if the frame isn't encrypted. Frames of Opus have no unencrypted part, so one that says it
+/// has isn't taken either.
+pub(crate) fn read(frame: &[u8]) -> Option<Parts<'_>> {
+    let (rest, mark) = split_end(frame, 2)?;
+    let (rest, size) = split_end(rest, 1)?;
+    if mark != &MARK[..] {
+        return None;
+    }
+    let size = *size.first()? as usize;
+    let (text, more) = split_end(rest, size.checked_sub(3)?)?;
+    let (tag, number) = (more.get(..TAG)?, more.get(TAG..)?);
+    Some(Parts { text, tag, counter: read_number(number)? })
+}
+
+/// Whether a frame looks like one that DAVE encrypted.
+pub fn is_sealed(frame: &[u8]) -> bool {
+    read(frame).is_some()
+}
+
+fn split_end(bytes: &[u8], length: usize) -> Option<(&[u8], &[u8])> {
+    let middle = bytes.len().checked_sub(length)?;
+    Some((bytes.get(..middle)?, bytes.get(middle..)?))
+}
+
+/// Reads a number in groups of 7 bits, the lowest first. It has to take up all the bytes.
+fn read_number(bytes: &[u8]) -> Option<u32> {
+    let (mut out, mut shift, mut is_done) = (0u64, 0u32, false);
+    for byte in bytes.iter() {
+        if is_done || shift > 28 {
+            return None;
+        }
+        out |= (*byte as u64 & 0x7f) << (shift & 63);
+        shift = shift.saturating_add(7);
+        is_done = *byte < 0x80;
+    }
+    if is_done { u32::try_from(out).ok() } else { None }
+}
+
+/// Puts an encrypted frame together.
+pub(crate) fn write(text: &[u8], tag: &[u8; 16], counter: u32) -> Vec<u8> {
+    let mut out = text.to_vec();
+    out.extend(tag.iter().take(TAG).copied());
+    let (mut left, mut size) = (counter, 12u8);
+    while left >= 0x80 {
+        out.push((left & 0x7f) as u8 | 0x80);
+        left >>= 7;
+        size = size.saturating_add(1);
+    }
+    out.push((left & 0x7f) as u8);
+    out.push(size);
+    out.extend_from_slice(&MARK);
+    out
+}
+
+/// The number that a frame is encrypted with. A key takes each only once.
+pub(crate) fn nonce(counter: u32) -> [u8; 12] {
+    let [a, b, c, d] = counter.to_le_bytes();
+    [0, 0, 0, 0, 0, 0, 0, 0, a, b, c, d]
+}

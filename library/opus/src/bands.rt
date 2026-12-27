@@ -1,0 +1,855 @@
+//! The shapes of all bands, one after the other. A band can be split into halves, or into what two channels share and what
+//! they don't. A band with no bits gets something like a lower one.
+
+use crate::coder::Coder;
+use crate::int::{Cells, Int, Table};
+use crate::maths::{
+    angle, exact_cosine, exact_log2_tangent, inverse, inverse_root, long15, mul, p15, power2, q15, random, root, square_root, whole_log2,
+};
+use crate::pulses::{normalize, read_shape, write_shape};
+use crate::tables::{BANDS, EDGES, LOG_WIDTHS, MOST_BITS, PULSE_BITS, PULSE_PLACES, SPREAD_MOST};
+
+const ONE: Int = Int(32767);
+/// Half of the square root of 2.
+const DIAGONAL: Int = Int(23170);
+const POWERS: Table<i16> = Table(&[16384, 17866, 19483, 21247, 23170, 25267, 27554, 30048]);
+const ORDER: Table<u8> = Table(&[1, 0, 3, 0, 2, 1, 7, 0, 4, 3, 6, 1, 5, 2, 15, 0, 8, 7, 12, 3, 11, 4, 14, 1, 9, 6, 13, 2, 10, 5]);
+const JOINED: Table<u8> = Table(&[0, 1, 1, 1, 2, 3, 3, 3, 2, 3, 3, 3, 2, 3, 3, 3]);
+const PARTED: Table<u8> = Table(&[0x00, 0x03, 0x0c, 0x0f, 0x30, 0x33, 0x3c, 0x3f, 0xc0, 0xc3, 0xcc, 0xcf, 0xf0, 0xf3, 0xfc, 0xff]);
+
+/// How many bits a band can use at most.
+pub(crate) fn most_bits(length: Int, channels: Int) -> Cells {
+    let mut most = Cells::new(21);
+    let mut i = Int(0);
+    while i.0 < BANDS {
+        let n = (EDGES.at(i + 1) - EDGES.at(i)) << length;
+        most[i] = ((MOST_BITS.at((length * 2 + channels - 1) * BANDS + i) + 64) * channels * n) >> 2;
+        i += 1;
+    }
+    most
+}
+
+/// Puts numbers of several short blocks next to each other, or takes them apart again.
+fn reorder(x: &mut Cells, at: Int, length: Int, step: Int, is_shuffled: bool, is_back: bool) {
+    let mut new = Cells::new((length * step).index());
+    let mut i = Int(0);
+    while i.0 < step.0 {
+        let place = if is_shuffled { ORDER.at(step - 2 + i) } else { i };
+        let mut j = Int(0);
+        while j.0 < length.0 {
+            let (together, apart) = (place * length + j, j * step + i);
+            if is_back {
+                new[apart] = x[at + together];
+            } else {
+                new[together] = x[at + apart];
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    x.copy(at, &new, Int(0), length * step);
+}
+
+/// Sums and differences of neighbors, which trades detail in time for detail in pitch.
+pub(crate) fn pair_up(x: &mut Cells, at: Int, count: Int, step: Int) {
+    let mut i = Int(0);
+    while i.0 < step.0 {
+        let mut j = Int(0);
+        while j.0 < (count >> 1).0 {
+            let (one, two) = (at + step * 2 * j + i, at + step * (j * 2 + 1) + i);
+            let (a, b) = (q15(DIAGONAL, x[one]), q15(DIAGONAL, x[two]));
+            x[one] = (a + b).low();
+            x[two] = (a - b).low();
+            j += 1;
+        }
+        i += 1;
+    }
+}
+
+/// How finely the angle between two halves is told.
+fn steps_of_angle(n: Int, bits: Int, offset: Int, most: Int, is_stereo: bool) -> Int {
+    let parts = n * 2 - if is_stereo && n.0 == 2 { 2 } else { 1 };
+    let bits = (bits - most - 32).min((bits + parts * offset) / parts).min(Int(64));
+    if bits.0 < 4 {
+        return Int(1);
+    }
+    let steps = POWERS.at(bits & 7) >> (Int(14) - (bits >> 3));
+    ((steps + 1) >> 1) << 1
+}
+
+#[derive(Drop)]
+struct Cost(Int);
+
+impl Cost {
+    fn of(band: Int, length: Int) -> Cost {
+        Cost(PULSE_PLACES.at((length + 1) * BANDS + band))
+    }
+
+    fn most(&self) -> Int {
+        PULSE_BITS.at(self.0 + PULSE_BITS.at(self.0))
+    }
+
+    fn of_pulses(&self, step: Int) -> Int {
+        if step.0 == 0 { Int(0) } else { PULSE_BITS.at(self.0 + step) + 1 }
+    }
+
+    fn steps_for(&self, bits: Int) -> Int {
+        let bits = bits - 1;
+        let (mut low, mut high) = (Int(0), PULSE_BITS.at(self.0));
+        for _ in 0..6 {
+            let middle = (low + high + 1) >> 1;
+            if PULSE_BITS.at(self.0 + middle).0 >= bits.0 { high = middle } else { low = middle }
+        }
+        let below = if low.0 == 0 { Int(-1) } else { PULSE_BITS.at(self.0 + low) };
+        if (bits - below).0 <= (PULSE_BITS.at(self.0 + high) - bits).0 { low } else { high }
+    }
+}
+
+fn pulses_of(step: Int) -> Int {
+    if step.0 < 8 { step } else { ((step & 7) + 8) << ((step >> 3) - 1) }
+}
+
+#[derive(Drop)]
+struct Shapes<'a> {
+    coder: &'a mut Coder,
+    x: &'a mut Cells,
+    /// What the bands above can take from, for each channel, and then some space.
+    done: Cells,
+    energies: &'a Cells,
+    band: Int,
+    spread: Int,
+    intensity: Int,
+    left: Int,
+    seed: Int,
+}
+
+/// Places in `done`.
+const SECOND: i32 = 800;
+const SPACE: i32 = 1600;
+
+#[derive(Clone, Copy)]
+struct Part {
+    x: Int,
+    /// The other channel, if this is for both.
+    y: Option<Int>,
+    count: Int,
+    bits: Int,
+    blocks: Int,
+    change: Int,
+    /// Where something is in `done` that it can use.
+    lower: Option<Int>,
+    length: Int,
+    /// Where to put the result in `done`.
+    result: Option<Int>,
+    level: Int,
+    gain: Int,
+    fill: Int,
+}
+
+impl<'a> Shapes<'a> {
+    /// Both channels become one, since they are nearly the same or it doesn't matter.
+    fn merge(&mut self, x: Int, y: Int, count: Int) {
+        let (one, two) = (self.energies[self.band], self.energies[self.band + BANDS]);
+        let most = one.max(two);
+        let by = if most.0 <= 0 { Int(-13) } else { whole_log2(most) - 13 };
+        let (one, two) = (one.shift(by).low(), two.shift(by).low());
+        let norm = (square_root(mul(one, one) + mul(two, two) + 1) + 1).low();
+        let (a, b) = (((one << 14) / norm).low(), ((two << 14) / norm).low());
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            self.x[x + i] = ((mul(a, self.x[x + i]) >> 14) + (mul(b, self.x[y + i]) >> 14)).low();
+            i += 1;
+        }
+    }
+
+    /// Sum and difference of the channels.
+    fn split_channels(&mut self, x: Int, y: Int, count: Int) {
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            let (a, b) = (q15(DIAGONAL, self.x[x + i]), q15(DIAGONAL, self.x[y + i]));
+            self.x[x + i] = (a + b).low();
+            self.x[y + i] = (b - a).low();
+            i += 1;
+        }
+    }
+
+    fn join_channels(&mut self, x: Int, y: Int, middle: Int, count: Int) {
+        let (mut both, mut side) = (Int(0), Int(0));
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            both += mul(self.x[x + i], self.x[y + i]);
+            side += mul(self.x[y + i], self.x[y + i]);
+            i += 1;
+        }
+        let both = long15(middle, both);
+        let half = middle >> 1;
+        let left = mul(half, half) + side - both * 2;
+        let right = mul(half, half) + side + both * 2;
+        if right.0 < 161061 || left.0 < 161061 {
+            self.x.shift(y, x, count);
+            return;
+        }
+        let (kl, kr) = (whole_log2(left) >> 1, whole_log2(right) >> 1);
+        let left_gain = inverse_root(left.shift((kl - 7) << 1));
+        let right_gain = inverse_root(right.shift((kr - 7) << 1));
+        let (kl, kr) = (kl.max(Int(7)), kr.max(Int(7)));
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            let (a, b) = (q15(middle, self.x[x + i]), self.x[y + i]);
+            self.x[x + i] = mul(left_gain, a - b).round((kl + 1).0).low();
+            self.x[y + i] = mul(right_gain, a + b).round((kr + 1).0).low();
+            i += 1;
+        }
+    }
+
+    /// The angle that says how a band's energy is split between two halves.
+    fn angle_between(&self, x: Int, y: Int, is_stereo: bool, count: Int) -> Int {
+        let (mut middle, mut side) = (Int(1), Int(1));
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            let (mut a, mut b) = (self.x[x + i], self.x[y + i]);
+            if is_stereo {
+                (a, b) = ((a >> 1) + (b >> 1), (a >> 1) - (b >> 1));
+            }
+            middle += mul(a, a);
+            side += mul(b, b);
+            i += 1;
+        }
+        q15(Int(20861), angle(square_root(side).low(), square_root(middle).low()))
+    }
+
+    fn one_number(&mut self, part: &Part) -> Int {
+        for place in [Some(part.x), part.y] {
+            let Some(place) = place else { continue };
+            let mut sign = Int(0);
+            if self.left.0 >= 8 {
+                sign = self.coder.raw(Int(if self.x[place].0 < 0 { 1 } else { 0 }), Int(1));
+                self.left = self.left - 8;
+            }
+            if !self.coder.is_encoder {
+                self.x[place] = Int(if sign.0 != 0 { -16384 } else { 16384 });
+            }
+        }
+        if let Some(result) = part.result {
+            self.done[result] = self.x[part.x] >> 4;
+        }
+        Int(1)
+    }
+
+    /// The angle as it is in the packet, from 0 to `steps`.
+    fn code_angle(&mut self, angle: Int, steps: Int, count: Int, is_stereo: bool, blocks: Int) -> Int {
+        let half = steps >> 1;
+        if is_stereo && count.0 > 2 {
+            // The lower half is three times as likely.
+            let total = (half + 1) * 3 + half;
+            let mut found = angle;
+            if !self.coder.is_encoder {
+                let place = self.coder.find(total);
+                found = if place.0 < ((half + 1) * 3).0 { place / 3 } else { half + 1 + (place - (half + 1) * 3) };
+            }
+            let (low, high) = if found.0 <= half.0 {
+                (found * 3, (found + 1) * 3)
+            } else {
+                (found - 1 - half + (half + 1) * 3, found - half + (half + 1) * 3)
+            };
+            if self.coder.is_encoder { self.coder.encode(low, high, total) } else { self.coder.found(low, high, total) }
+            return found;
+        }
+        if blocks.0 > 1 || is_stereo {
+            return self.coder.uniform(angle, steps + 1);
+        }
+        // The middle is the most likely, and it goes down to both sides.
+        let total = (half + 1) * (half + 1);
+        let mut found = angle;
+        if !self.coder.is_encoder {
+            let place = self.coder.find(total);
+            found = if place.0 < ((half * (half + 1)) >> 1).0 {
+                (root((place * 8 + 1).raw()) - 1) >> 1
+            } else {
+                ((steps + 1) * 2 - root(((total - place - 1) * 8 + 1).raw())) >> 1
+            };
+        }
+        let (low, size) = if found.0 <= half.0 {
+            ((found * (found + 1)) >> 1, found + 1)
+        } else {
+            (total - (((steps + 1 - found) * (steps + 2 - found)) >> 1), steps + 1 - found)
+        };
+        if self.coder.is_encoder { self.coder.encode(low, low + size, total) } else { self.coder.found(low, low + size, total) }
+        found
+    }
+
+    fn read_or_write(&mut self, part: Part) -> Int {
+        let is_encoder = self.coder.is_encoder;
+        let is_stereo = part.y.is_some();
+        if part.count.0 == 1 {
+            return self.one_number(&part);
+        }
+        let (whole, x, gain, level) = (part.count, part.x, part.gain, part.level);
+        let is_long = part.blocks.0 == 1;
+        let mut blocks = part.blocks;
+        let mut width = whole / blocks;
+        let mut change = part.change;
+        let mut fill = part.fill;
+        let mut lower = part.lower;
+        let (mut joins, mut divides) = (Int(0), Int(0));
+        if !is_stereo && level.0 == 0 {
+            joins = change.max(Int(0));
+            if let Some(from) = lower {
+                if joins.0 != 0 || ((width & 1).0 == 0 && change.0 < 0) || blocks.0 > 1 {
+                    self.done.shift(Int(SPACE), from, whole);
+                    lower = Some(Int(SPACE));
+                }
+            }
+            let mut k = Int(0);
+            while k.0 < joins.0 {
+                if is_encoder {
+                    pair_up(self.x, x, whole >> k, Int(1) << k);
+                }
+                if let Some(from) = lower {
+                    pair_up(&mut self.done, from, whole >> k, Int(1) << k);
+                }
+                fill = JOINED.at(fill & 15) | (JOINED.at(fill >> 4) << 2);
+                k += 1;
+            }
+            blocks = blocks >> joins;
+            width = width << joins;
+            while (width & 1).0 == 0 && change.0 < 0 {
+                if is_encoder {
+                    pair_up(self.x, x, width, blocks);
+                }
+                if let Some(from) = lower {
+                    pair_up(&mut self.done, from, width, blocks);
+                }
+                fill = fill | (fill << blocks);
+                blocks = blocks << 1;
+                width = width >> 1;
+                divides += 1;
+                change += 1;
+            }
+            if blocks.0 > 1 {
+                if is_encoder {
+                    reorder(self.x, x, width >> joins, blocks << joins, is_long, false);
+                }
+                if let Some(from) = lower {
+                    reorder(&mut self.done, from, width >> joins, blocks << joins, is_long, false);
+                }
+            }
+        }
+        let first_blocks = blocks;
+
+        // Too many bits for one part, so it becomes two.
+        let mut count = whole;
+        let mut length = part.length;
+        let mut other = part.y;
+        if !is_stereo && length.0 != -1 && part.bits.0 > (Cost::of(self.band, length).most() + 12).0 && count.0 > 2 {
+            count = count >> 1;
+            other = Some(x + count);
+            length = length - 1;
+            if blocks.0 == 1 {
+                fill = (fill & 1) | (fill << 1);
+            }
+            blocks = (blocks + 1) >> 1;
+        }
+        let now = Part { count, blocks, change, lower, length, fill, ..part };
+        let mut mask = match other {
+            Some(y) => self.two_parts(&now, y, is_stereo, first_blocks),
+            None => self.one_part(&now),
+        };
+        if is_encoder || is_stereo || level.0 != 0 {
+            return mask;
+        }
+
+        if first_blocks.0 > 1 {
+            reorder(self.x, x, width >> joins, first_blocks << joins, is_long, true);
+        }
+        blocks = first_blocks;
+        let mut k = Int(0);
+        while k.0 < divides.0 {
+            blocks = blocks >> 1;
+            width = width << 1;
+            mask = mask | (mask >> blocks);
+            pair_up(self.x, x, width, blocks);
+            k += 1;
+        }
+        let mut k = Int(0);
+        while k.0 < joins.0 {
+            mask = PARTED.at(mask);
+            pair_up(self.x, x, whole >> k, Int(1) << k);
+            k += 1;
+        }
+        blocks = blocks << joins;
+        if let Some(result) = part.result {
+            let n = square_root(whole << 22);
+            let mut j = Int(0);
+            while j.0 < whole.0 {
+                self.done[result + j] = q15(n, self.x[x + j]);
+                j += 1;
+            }
+        }
+        let _ = gain;
+        mask & ((Int(1) << blocks) - 1)
+    }
+
+    fn two_parts(&mut self, part: &Part, y: Int, is_stereo: bool, first_blocks: Int) -> Int {
+        let is_encoder = self.coder.is_encoder;
+        let Part { x, count, blocks, length, .. } = *part;
+        let mut fill = part.fill;
+        let most = LOG_WIDTHS.at(self.band) + (length << 3);
+        let offset = (most >> 1) - if is_stereo && count.0 == 2 { 16 } else { 4 };
+        let mut steps = steps_of_angle(count, part.bits, offset, most, is_stereo);
+        if is_stereo && self.band.0 >= self.intensity.0 {
+            steps = Int(1);
+        }
+        let mut angle = if is_encoder { self.angle_between(x, y, is_stereo, count) } else { Int(0) };
+        let mut is_inverted = false;
+        let before = self.coder.tell_eighths();
+        if steps.0 != 1 {
+            angle = self.code_angle((angle * steps + 8192) >> 14, steps, count, is_stereo, first_blocks);
+            angle = (angle * 16384) / steps;
+            if is_encoder && is_stereo {
+                if angle.0 == 0 { self.merge(x, y, count) } else { self.split_channels(x, y, count) }
+            }
+        } else if is_stereo {
+            if is_encoder {
+                is_inverted = angle.0 > 8192;
+                if is_inverted {
+                    self.invert(y, count);
+                }
+                self.merge(x, y, count);
+            }
+            is_inverted = part.bits.0 > 16 && self.left.0 > 16 && self.coder.flag(is_inverted, Int(2));
+            angle = Int(0);
+        }
+        let for_angle = self.coder.tell_eighths() - before;
+        let bits = part.bits - for_angle;
+        let first_fill = fill;
+        let ones = (Int(1) << blocks) - 1;
+        let (middle, side, mut delta);
+        if angle.0 == 0 {
+            (middle, side, delta) = (ONE, Int(0), Int(-16384));
+            fill = fill & ones;
+        } else if angle.0 == 16384 {
+            (middle, side, delta) = (Int(0), ONE, Int(16384));
+            fill = fill & (ones << blocks);
+        } else {
+            middle = exact_cosine(angle);
+            side = exact_cosine(Int(16384) - angle);
+            delta = p15((count - 1) << 7, exact_log2_tangent(side, middle));
+        }
+        let is_plain = angle.0 == 0 || angle.0 == 16384;
+
+        if count.0 == 2 && is_stereo {
+            // The second channel is at a right angle to the first, so only its sign is missing.
+            let for_sign = Int(if is_plain { 0 } else { 8 });
+            self.left = self.left - (for_angle + for_sign);
+            let (a, b) = if angle.0 > 8192 { (y, x) } else { (x, y) };
+            let mut sign = Int(0);
+            if !is_plain {
+                let is_negative = (self.x[a] * self.x[b + 1] - self.x[a + 1] * self.x[b]).0 < 0;
+                sign = self.coder.raw(Int(if is_negative { 1 } else { 0 }), Int(1));
+            }
+            let sign = Int(1) - sign * 2;
+            let mask = self.read_or_write(Part { x: a, y: None, bits: bits - for_sign, fill: first_fill, ..*part });
+            self.x[b] = -sign * self.x[a + 1];
+            self.x[b + 1] = sign * self.x[a];
+            if !is_encoder {
+                let mut i = Int(0);
+                while i.0 < 2 {
+                    let (one, two) = (q15(middle, self.x[x + i]), q15(side, self.x[y + i]));
+                    self.x[x + i] = (one - two).low();
+                    self.x[y + i] = (one + two).low();
+                    i += 1;
+                }
+                if is_inverted {
+                    self.invert(y, count);
+                }
+            }
+            return mask;
+        }
+
+        if first_blocks.0 > 1 && !is_stereo && (angle & 0x3fff).0 != 0 {
+            delta = if angle.0 > 8192 {
+                delta - (delta >> (Int(4) - length))
+            } else {
+                (delta + ((count << 3) >> (Int(5) - length))).min(Int(0))
+            };
+        }
+        let mut for_middle = bits.min((bits - delta) / 2).max(Int(0));
+        let mut for_side = bits - for_middle;
+        self.left = self.left - for_angle;
+        let level = if is_stereo { Int(0) } else { part.level + 1 };
+        let first = Part {
+            y: None,
+            result: if is_stereo { part.result } else { None },
+            level,
+            gain: if is_stereo { ONE } else { p15(part.gain, middle) },
+            fill,
+            ..*part
+        };
+        let second = Part {
+            x: y,
+            y: None,
+            lower: if is_stereo { None } else { part.lower.map(|it| it + count) },
+            result: None,
+            level,
+            gain: p15(part.gain, side),
+            fill: fill >> blocks,
+            ..*part
+        };
+        let by = if is_stereo { Int(0) } else { first_blocks >> 1 };
+        let before = self.left;
+        // The larger one goes first, and the other gets what that didn't need.
+        let mask = if for_middle.0 >= for_side.0 {
+            let one = self.read_or_write(Part { bits: for_middle, ..first });
+            let rest = for_middle - (before - self.left);
+            if rest.0 > 24 && angle.0 != 0 {
+                for_side += rest - 24;
+            }
+            one | (self.read_or_write(Part { bits: for_side, ..second }) << by)
+        } else {
+            let two = self.read_or_write(Part { bits: for_side, ..second }) << by;
+            let rest = for_side - (before - self.left);
+            if rest.0 > 24 && angle.0 != 16384 {
+                for_middle += rest - 24;
+            }
+            two | self.read_or_write(Part { bits: for_middle, ..first })
+        };
+        if !is_encoder && is_stereo {
+            self.join_channels(x, y, middle, count);
+            if is_inverted {
+                self.invert(y, count);
+            }
+        }
+        mask
+    }
+
+    fn invert(&mut self, at: Int, count: Int) {
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            self.x[at + i] = -self.x[at + i];
+            i += 1;
+        }
+    }
+
+    fn one_part(&mut self, part: &Part) -> Int {
+        let Part { x, count, blocks, .. } = *part;
+        let cost = Cost::of(self.band, part.length);
+        let mut step = cost.steps_for(part.bits);
+        let mut bits = cost.of_pulses(step);
+        self.left = self.left - bits;
+        while self.left.0 < 0 && step.0 > 0 {
+            self.left += bits;
+            step = step - 1;
+            bits = cost.of_pulses(step);
+            self.left = self.left - bits;
+        }
+        if step.0 != 0 {
+            let pulses = pulses_of(step);
+            return if self.coder.is_encoder {
+                write_shape(self.x, x, count, pulses, self.spread, blocks, self.coder)
+            } else {
+                read_shape(self.x, x, count, pulses, self.spread, blocks, self.coder, part.gain)
+            };
+        }
+        if self.coder.is_encoder {
+            return Int(0);
+        }
+        let ones = (Int(1) << blocks) - 1;
+        let fill = part.fill & ones;
+        if fill.0 == 0 {
+            self.x.clear(x, count);
+            return Int(0);
+        }
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            self.seed = random(self.seed);
+            self.x[x + i] = match part.lower {
+                None => (self.seed >> 20).low(),
+                Some(lower) => (self.done[lower + i] + if (self.seed & 0x8000).0 != 0 { 4 } else { -4 }).low(),
+            };
+            i += 1;
+        }
+        normalize(self.x, x, count, part.gain);
+        if part.lower.is_some() { fill } else { ones }
+    }
+}
+
+/// What `all_shapes` needs to know.
+#[derive(Drop)]
+pub(crate) struct Settings<'a> {
+    pub first: Int,
+    pub end: Int,
+    pub channels: Int,
+    pub length: Int,
+    pub is_short: bool,
+    pub spread: Int,
+    pub is_dual: bool,
+    pub intensity: Int,
+    pub changes: &'a Cells,
+    pub bits: &'a Cells,
+    pub total: Int,
+    pub balance: Int,
+    pub coded: Int,
+    pub energies: &'a Cells,
+}
+
+/// Reads or writes all shapes. `x` has the first channel, and the second one behind it. It gives which blocks of each band
+/// aren't empty.
+pub(crate) fn all_shapes(settings: &Settings<'_>, x: &mut Cells, coder: &mut Coder, seed: &mut Int) -> Cells {
+    let Settings { first, end, channels, length, spread, .. } = *settings;
+    let is_encoder = coder.is_encoder;
+    let edge = |band: Int| EDGES.at(band) << length;
+    let size = Int(120) << length;
+    let blocks = if settings.is_short { Int(1) << length } else { Int(1) };
+    let is_stereo = channels.0 == 2;
+    let mut masks = Cells::new(42);
+    let mut shapes = Shapes {
+        coder,
+        x,
+        done: Cells::new(1800),
+        energies: settings.energies,
+        band: first,
+        spread,
+        intensity: settings.intensity,
+        left: Int(0),
+        seed: *seed,
+    };
+    let mut is_dual = settings.is_dual;
+    let mut balance = settings.balance;
+    let (mut lower_band, mut is_new) = (Int(0), true);
+    let start = edge(first);
+    let mut i = first;
+    while i.0 < end.0 {
+        shapes.band = i;
+        let count = edge(i + 1) - edge(i);
+        let tell = shapes.coder.tell_eighths();
+        if i.0 != first.0 {
+            balance = balance - tell;
+        }
+        shapes.left = settings.total - tell - 1;
+        let mut bits = Int(0);
+        if i.0 < settings.coded.0 {
+            let share = balance / (settings.coded - i).min(Int(3));
+            bits = (shapes.left + 1).min(settings.bits[i] + share).between(0, 16383);
+        }
+        if !is_encoder && ((edge(i) - count).0 >= start.0 || i.0 == (first + 1).0) && (is_new || lower_band.0 == 0) {
+            lower_band = i;
+        }
+        if i.0 == (first + 1).0 && !is_encoder {
+            // The second band can be wider than the first, and then takes a part of it twice.
+            let (one, two) = (edge(first + 1) - start, edge(first + 2) - edge(first + 1));
+            let more = two - one;
+            shapes.done.shift(start + one, start + one * 2 - two, more);
+            if is_stereo {
+                shapes.done.shift(start + one + SECOND, start + one * 2 - two + SECOND, more);
+            }
+        }
+        let change = settings.changes[i];
+        let ones = (Int(1) << blocks) - 1;
+        let (mut one, mut two) = (ones, ones);
+        let mut lower = None;
+        if lower_band.0 != 0 && (spread.0 != SPREAD_MOST || blocks.0 > 1 || change.0 < 0) {
+            let from = start.max(edge(lower_band) - count);
+            lower = Some(from);
+            let mut low = lower_band - 1;
+            while edge(low).0 > from.0 {
+                low = low - 1;
+            }
+            let mut high = lower_band;
+            while high.0 < i.0 && edge(high).0 < (from + count).0 {
+                high += 1;
+            }
+            (one, two) = (Int(0), Int(0));
+            loop {
+                one = one | masks[low * channels];
+                two = two | masks[low * channels + channels - 1];
+                low += 1;
+                if low.0 >= high.0 {
+                    break;
+                }
+            }
+        }
+        if is_dual && i.0 == settings.intensity.0 {
+            is_dual = false;
+            let mut j = start;
+            while j.0 < edge(i).0 {
+                shapes.done[j] = (shapes.done[j] + shapes.done[j + SECOND]) >> 1;
+                j += 1;
+            }
+        }
+        let part = Part {
+            x: edge(i),
+            y: None,
+            count,
+            bits,
+            blocks,
+            change,
+            lower,
+            length,
+            result: if is_encoder { None } else { Some(edge(i)) },
+            level: Int(0),
+            gain: ONE,
+            fill: one,
+        };
+        if is_dual {
+            let half = Part { bits: bits / 2, ..part };
+            one = shapes.read_or_write(half);
+            two = shapes.read_or_write(Part {
+                x: edge(i) + size,
+                lower: lower.map(|it| it + SECOND),
+                result: part.result.map(|it| it + SECOND),
+                fill: two,
+                ..half
+            });
+        } else {
+            let y = if is_stereo { Some(edge(i) + size) } else { None };
+            one = shapes.read_or_write(Part { y, fill: one | two, ..part });
+            two = one;
+        }
+        masks[i * channels] = one & 255;
+        masks[i * channels + channels - 1] = two & 255;
+        balance += settings.bits[i] + tell;
+        is_new = bits.0 > (count << 3).0;
+        i += 1;
+    }
+    *seed = shapes.seed;
+    masks
+}
+
+/// Gives blocks some noise that got nothing, or a sudden sound would leave a hole.
+pub(crate) fn fill_holes(
+    x: &mut Cells, masks: &Cells, first: Int, end: Int, channels: Int, length: Int, logs: &Cells, last: &Cells, before_last: &Cells,
+    bits: &Cells, seed: Int,
+) {
+    let mut seed = seed;
+    let size = Int(120) << length;
+    let mut i = first;
+    while i.0 < end.0 {
+        let width = EDGES.at(i + 1) - EDGES.at(i);
+        let depth = (bits[i] + 1) / (width << length);
+        let most = long15(Int(16384), (power2(-(depth << 7).low()) >> 1).min(Int(32767)));
+        let total = width << length;
+        let by = whole_log2(total) >> 1;
+        let share = inverse_root(total << ((Int(7) - by) << 1));
+        let mut c = Int(0);
+        while c.0 < channels.0 {
+            let place = c * BANDS + i;
+            let (mut one, mut two) = (last[place], before_last[place]);
+            if channels.0 == 1 {
+                one = one.max(last[i + BANDS]);
+                two = two.max(before_last[i + BANDS]);
+            }
+            let fall = (logs[place] - one.min(two)).max(Int(0));
+            let mut r = Int(0);
+            if fall.0 < 16384 {
+                r = (power2(-fall) >> 1).min(Int(16383)) * 2;
+            }
+            if length.0 == 3 {
+                r = mul(Int(23170), r.min(Int(23169))) >> 14;
+            }
+            r = most.min(r) >> 1;
+            r = q15(share, r) >> by;
+            let at = c * size + (EDGES.at(i) << length);
+            let mut is_changed = false;
+            let mut k = Int(0);
+            while k.0 < (Int(1) << length).0 {
+                if (masks[i * channels + c] & (Int(1) << k)).0 == 0 {
+                    let mut j = Int(0);
+                    while j.0 < width.0 {
+                        seed = random(seed);
+                        x[at + (j << length) + k] = if (seed & 0x8000).0 != 0 { r } else { -r };
+                        j += 1;
+                    }
+                    is_changed = true;
+                }
+                k += 1;
+            }
+            if is_changed {
+                normalize(x, at, total, ONE);
+            }
+            c += 1;
+        }
+        i += 1;
+    }
+}
+
+/// Makes the bands as loud as they are to be. What isn't in any band becomes 0.
+pub(crate) fn scale(x: &Cells, energies: &Cells, first: Int, end: Int, channels: Int, length: Int) -> Cells {
+    let size = Int(120) << length;
+    let mut result = Cells::new((size * 2).index());
+    let mut c = Int(0);
+    while c.0 < channels.0 {
+        let mut i = first;
+        while i.0 < end.0 {
+            let gain = energies[i + c * BANDS] >> 1;
+            let mut j = c * size + (EDGES.at(i) << length);
+            let last = c * size + (EDGES.at(i + 1) << length);
+            while j.0 < last.0 {
+                result[j] = long15(x[j], gain) << 2;
+                j += 1;
+            }
+            i += 1;
+        }
+        c += 1;
+    }
+    result
+}
+
+/// How loud each band is.
+pub(crate) fn measure(sound: &Cells, end: Int, channels: Int, length: Int) -> Cells {
+    let size = Int(120) << length;
+    let mut result = Cells::new(42);
+    let mut c = Int(0);
+    while c.0 < channels.0 {
+        let mut i = Int(0);
+        while i.0 < end.0 {
+            let (start, last) = (c * size + (EDGES.at(i) << length), c * size + (EDGES.at(i + 1) << length));
+            let mut most = Int(0);
+            let mut j = start;
+            while j.0 < last.0 {
+                most = most.max(sound[j].abs());
+                j += 1;
+            }
+            let mut energy = Int(1);
+            if most.0 > 0 {
+                let by = whole_log2(most) - 10;
+                let mut sum = Int(0);
+                let mut j = start;
+                while j.0 < last.0 {
+                    let it = sound[j].shift(by);
+                    sum += mul(it, it);
+                    j += 1;
+                }
+                energy = square_root(sum).shift(-by) + 1;
+            }
+            result[i + c * BANDS] = energy;
+            i += 1;
+        }
+        c += 1;
+    }
+    result
+}
+
+/// Leaves only the shape of each band.
+pub(crate) fn unscale(sound: &Cells, energies: &Cells, end: Int, channels: Int, length: Int) -> Cells {
+    let size = Int(120) << length;
+    let mut result = Cells::new((size * channels).index());
+    let mut c = Int(0);
+    while c.0 < channels.0 {
+        let mut i = Int(0);
+        while i.0 < end.0 {
+            let energy = energies[i + c * BANDS];
+            let by = if energy.0 <= 0 { Int(-13) } else { whole_log2(energy) - 13 };
+            let gain = inverse(energy.shift(by).low() << 3).low();
+            let mut j = c * size + (EDGES.at(i) << length);
+            let last = c * size + (EDGES.at(i + 1) << length);
+            while j.0 < last.0 {
+                result[j] = q15(sound[j].shift(by - 1), gain);
+                j += 1;
+            }
+            i += 1;
+        }
+        c += 1;
+    }
+    result
+}

@@ -1,28 +1,29 @@
 //! Tries the functions that manage a server. It makes everything it needs, and deletes it again.
 
 use crate::picture::PICTURE;
-use crate::selftest::Report;
+use crate::report::Report;
 use crate::state::State;
 use discord_rt::types::*;
-use discord_rt::{Error, Interaction, NewMessage, NewPoll, Rest, Sender, data_uri, time_after};
-use std::time::{Duration, Instant};
+use discord_rt::{Context, Error, Interaction, NewMessage, NewPoll, Rest, Sender, data_uri, time_after};
+use std::time::Duration;
 
-const EVENTS: [&str; 9] = [
+const NAME: &str = "The server test";
+const EVENTS: [&str; 15] = [
     "ChannelCreated", "ChannelDeleted", "RoleCreated", "RoleChanged", "RoleDeleted", "ThreadCreated", "InviteCreated",
-    "ScheduledEventCreated", "PinsChanged",
+    "ScheduledEventCreated", "PinsChanged", "WebhooksChanged", "AutoModRuleCreated", "AutoModRuleChanged",
+    "AutoModRuleDeleted", "EmojisChanged", "StickersChanged",
 ];
 
 const VIEW_CHANNEL: u64 = 1 << 10;
 const ADD_REACTIONS: u64 = 1 << 6;
 
-pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewMessage {
+pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -> Report {
     let Some(guild_id) = interaction.guild_id else {
-        return NewMessage::text("This only works in a server.");
+        return Report::only_in_servers(NAME);
     };
-    let start = Instant::now();
     let before = EVENTS.map(|name| state.times(name));
-    let mut report = Report::new();
-    let rest = &rest.because("Self-test: \u{1f980}");
+    let mut report = Report::new(NAME);
+    let rest = &context.rest.because("Self-test: \u{1f980}");
 
     let mut role_id = None;
     let settings = CreateRole::new().name("selftest").colors(&NewRoleColors::new().primary_color(0x57f287));
@@ -53,7 +54,7 @@ pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewM
         }
     }
     report.wait_for(state, &EVENTS, &before);
-    report.into_message("The server test", start)
+    report.end()
 }
 
 /// A channel with a thread, a poll, a pin, an invite and a webhook, and a forum with a post.

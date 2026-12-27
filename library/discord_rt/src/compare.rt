@@ -1,0 +1,122 @@
+//! Finds out whether Discord has the bot's commands as they should be.
+
+use crate::api::commands_path;
+use crate::generated::read::read_list;
+use crate::interact::Command;
+use crate::model::RegisteredCommand;
+use crate::{Error, Rest, limits};
+use json::Value;
+
+/// What Discord may send as empty when it was never set. Fields that aren't here never cause a difference, so a new one
+/// from Discord can't make the bot write its commands again at each start.
+const KNOWN: [&str; 19] = [
+    "description", "options", "default_member_permissions", "nsfw", "contexts", "name_localizations",
+    "description_localizations", "required", "choices", "channel_types", "min_value", "max_value", "min_length",
+    "max_length", "autocomplete", "file_types", "name", "type", "value",
+];
+/// Discord ignores these for the commands of one server.
+const ONLY_GLOBAL: [&str; 2] = ["contexts", "integration_types"];
+
+fn is_empty(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Bool(is_set) => !is_set,
+        Value::Text(text) => text.is_empty(),
+        Value::Array(items) => items.is_empty(),
+        Value::Object(fields) => fields.is_empty(),
+        Value::Number(_) => false,
+    }
+}
+
+fn number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(text) => text.parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+/// Whether both mean the same to Discord.
+fn is_same(ours: &Value, theirs: &Value) -> bool {
+    if is_empty(ours) && is_empty(theirs) {
+        return true;
+    }
+    match (ours, theirs) {
+        (Value::Object(all), Value::Object(others)) => {
+            all.iter().all(|(name, value)| {
+                let other = theirs.get(name.as_str());
+                // Languages aren't in the list above, so one that is gone shows by the count.
+                let is_whole = !name.ends_with("_localizations") || value.fields().len() == other.fields().len();
+                is_whole && is_same(value, other)
+            }) && others.iter().all(|(name, value)| {
+                !KNOWN.contains(&name.as_str()) || is_empty(value) || !is_empty(ours.get(name.as_str()))
+            })
+        }
+        (Value::Array(all), Value::Array(others)) => {
+            // Lists of kinds and places have no order, but options and choices do.
+            let is_set = all.iter().all(|it| number(it).is_some());
+            all.len() == others.len()
+                && if is_set {
+                    all.iter().all(|one| others.iter().any(|other| is_same(one, other)))
+                } else {
+                    all.iter().zip(others.iter()).all(|(one, other)| is_same(one, other))
+                }
+        }
+        // 1 and 1.0 are the same.
+        (Value::Number(_), Value::Number(_)) => number(ours).is_some() && number(ours) == number(theirs),
+        (Value::Text(one), Value::Text(other)) => one == other,
+        (Value::Bool(one), Value::Bool(other)) => one == other,
+        _ => false,
+    }
+}
+
+fn without(value: &Value, names: &[&str]) -> Value {
+    let mut fields = Vec::new();
+    for (name, field) in value.fields().iter() {
+        if !names.contains(&name.as_str()) {
+            fields.push((name.clone(), field.clone()));
+        }
+    }
+    Value::Object(fields)
+}
+
+/// Whether Discord has exactly these commands. Their order doesn't matter.
+pub(crate) fn has_all(ours: &[Value], theirs: &[Value], is_for_one_server: bool) -> bool {
+    let left_out: &[&str] = if is_for_one_server { &ONLY_GLOBAL } else { &[] };
+    ours.len() == theirs.len()
+        && ours.iter().all(|one| {
+            let one = without(one, left_out);
+            theirs.iter().any(|other| is_same(&one, &without(other, left_out)))
+        })
+}
+
+impl Rest {
+    /// Makes these the bot's only commands, in one server or for all of them, like `set_commands`. It asks Discord
+    /// first, and only writes if something is different. It gives the commands with their ids, and whether it wrote.
+    ///
+    /// ```rattle
+    /// let commands = [Command::slash("ping", "Says pong")];
+    /// let (registered, has_changed) = rest.update_commands(rest.me()?.id, None, &commands)?;
+    /// println!("{} commands, changed: {has_changed}", registered.len());
+    /// ```
+    ///
+    /// If `Command::installed_on` is taken out of a command, it doesn't notice that.
+    pub fn update_commands(
+        &self,
+        application_id: u64,
+        guild_id: Option<u64>,
+        commands: &[Command],
+    ) -> Result<(Vec<RegisteredCommand>, bool), Error> {
+        let path = commands_path(application_id, guild_id);
+        let mut ours = Vec::new();
+        for command in commands.iter() {
+            ours.push(command.to_value());
+        }
+        limits::commands(ours.as_slice())?;
+        let theirs = self.call("GET", format!("{path}?with_localizations=true").as_str(), None)?;
+        if has_all(ours.as_slice(), theirs.items(), guild_id.is_some()) {
+            return Ok((read_list(theirs, RegisteredCommand::from_json)?, false));
+        }
+        let written = self.call("PUT", path.as_str(), Some(Value::Array(ours)))?;
+        Ok((read_list(written, RegisteredCommand::from_json)?, true))
+    }
+}

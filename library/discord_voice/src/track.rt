@@ -1,0 +1,126 @@
+use discord_rt::Error;
+use std::collections::VecDeque;
+use std::fs::File;
+use std::io::{Cursor, Read};
+use std::marker::Unconditional;
+
+pub(crate) type Next<T> = Box<dyn FnMut() -> Result<Option<Vec<T>>, Error> + Unconditional + Drop + Send>;
+
+#[derive(Drop)]
+pub(crate) enum Source {
+    /// A file that nobody has looked into yet.
+    File(Next<u8>),
+    /// Packets of Opus, which can go out as they are.
+    Packets(Next<u8>),
+    /// Samples, 48000 a second, for the left and the right channel in turn.
+    Samples(Next<i16>),
+}
+
+/// The next piece of a file.
+fn piece<R: Read>(source: &mut R) -> Result<Option<Vec<u8>>, Error> {
+    let mut buffer = vec![0u8; 8192];
+    match source.read(buffer.as_mut_slice()) {
+        Ok(0) => Ok(None),
+        Ok(count) => {
+            buffer.truncate(count);
+            Ok(Some(buffer))
+        }
+        Err(error) => Err(Error::Connection(error.to_string())),
+    }
+}
+
+/// Something to play. It is read while it plays, so a long file takes no memory.
+#[derive(Drop)]
+pub struct Track {
+    pub(crate) source: Source,
+    /// In percent.
+    pub(crate) volume: u32,
+}
+
+impl Track {
+    /// An MP3 file, or one with Opus in it, such as `.opus` and some `.ogg`. What is in the file counts, not its name. It
+    /// gives an error if the file isn't there. If something else is in it, that comes out when it is played, as
+    /// `TrackEnd::Failed`.
+    ///
+    /// ```rattle
+    /// let track = Track::file("music/song.mp3")?;
+    /// ```
+    pub fn file(path: &str) -> Result<Track, Error> {
+        match File::open(path) {
+            Ok(file) => Ok(Track::read(file)),
+            Err(_) => Err(Error::Invalid("the file with the sound can't be opened")),
+        }
+    }
+
+    /// The same from memory.
+    ///
+    /// ```rattle
+    /// let bytes = std::fs::read("bell.ogg").unwrap();
+    /// let track = Track::bytes(bytes);
+    /// ```
+    pub fn bytes(file: Vec<u8>) -> Track {
+        Track::read(Cursor::new(file))
+    }
+
+    /// The same from anything that can be read. The sound stops for a moment if it has to wait for more.
+    ///
+    /// ```rattle
+    /// let track = Track::read(std::fs::File::open("bell.ogg").unwrap());
+    /// ```
+    pub fn read<R: Read + Unconditional + Drop + Send + 'static>(mut source: R) -> Track {
+        Track::new(Source::File(Box::new(move || piece(&mut source))))
+    }
+
+    /// Packets of Opus from your own code, one at each call, until it gives `None`. Discord wants 48000 samples a second and
+    /// two channels. A packet has up to 120 ms, and most have 20.
+    ///
+    /// ```rattle
+    /// // Two seconds of silence.
+    /// let mut left = 100;
+    /// let track = Track::packets(move || {
+    ///     left -= 1;
+    ///     if left >= 0 { Some(vec![0xf8, 0xff, 0xfe]) } else { None }
+    /// });
+    /// ```
+    pub fn packets<F>(mut next: F) -> Track
+    where
+        F: FnMut() -> Option<Vec<u8>> + Unconditional + Drop + Send + 'static,
+    {
+        Track::new(Source::Packets(Box::new(move || Ok(next()))))
+    }
+
+    /// Samples from your own code, until it gives `None`: 48000 a second, the left and the right channel in turn. It can give
+    /// as many at once as it likes. Nothing in a vector ends the sound too.
+    ///
+    /// ```rattle
+    /// // A second of a deep buzz.
+    /// let mut left = 50;
+    /// let track = Track::samples(move || {
+    ///     left -= 1;
+    ///     if left < 0 { return None; }
+    ///     Some((0..1920).map(|i| if i % 960 < 480 { 2000 } else { -2000 }).collect())
+    /// });
+    /// ```
+    pub fn samples<F>(mut next: F) -> Track
+    where
+        F: FnMut() -> Option<Vec<i16>> + Unconditional + Drop + Send + 'static,
+    {
+        Track::new(Source::Samples(Box::new(move || Ok(next()))))
+    }
+
+    /// Makes this sound louder or quieter. 100 is as it is in the file, 50 is half of that, and 200 is the most.
+    ///
+    /// ```rattle
+    /// let track = Track::file("song.ogg")?.volume(30);
+    /// ```
+    pub fn volume(self, percent: u32) -> Track {
+        Track { volume: percent.min(200), ..self }
+    }
+
+    fn new(source: Source) -> Track {
+        Track { source, volume: 100 }
+    }
+}
+
+/// Sounds that wait, each with its number.
+pub(crate) type Waiting = VecDeque<(u64, Track)>;

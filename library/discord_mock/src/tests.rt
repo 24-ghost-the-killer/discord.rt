@@ -1,0 +1,284 @@
+//! A bot with a bit of everything, and what somebody would test about it.
+
+use crate::Discord;
+use discord_rt::{
+    Action, Button, ButtonStyle, Command, CommandOption, Component, Context, Error, Event, Framework, Member, Modal, NewMessage,
+    Emoji, OptionKind, Presence, Reply, Rest, Select, TextInput, Token, User, Value, intents, permissions,
+};
+use std::thread;
+use std::time::Duration;
+
+const ALL: u64 = intents::GUILDS | intents::GUILD_MEMBERS | intents::GUILD_MESSAGES | intents::MESSAGE_CONTENT
+    | intents::DIRECT_MESSAGES | intents::GUILD_MESSAGE_REACTIONS | intents::GUILD_MODERATION;
+
+#[derive(Drop)]
+struct Home {
+    discord: Discord,
+    guild_id: u64,
+    channel_id: u64,
+    ann: u64,
+    bob: u64,
+}
+
+fn home() -> Home {
+    let discord = Discord::start();
+    let guild_id = discord.add_guild("Home");
+    let channel_id = discord.add_channel(guild_id, "general");
+    let (ann, bob) = (discord.add_user("ann"), discord.add_user("bob"));
+    discord.join(guild_id, ann);
+    discord.join(guild_id, bob);
+    Home { discord, guild_id, channel_id, ann, bob }
+}
+
+fn framework() -> Framework {
+    let who = CommandOption::new(OptionKind::User, "who", "Who").required();
+    let set = CommandOption::new(OptionKind::Subcommand, "set", "Sets one")
+        .option(CommandOption::new(OptionKind::Text, "name", "Which").required().choice("Color", "color"))
+        .option(CommandOption::new(OptionKind::Integer, "to", "What"));
+    let fruit = CommandOption::new(OptionKind::Text, "name", "Which").autocomplete();
+    Framework::new()
+        .add(Action::new(Command::slash("hello", "Says hello"), |call| {
+            call.whisper(format!("Hello {}", call.interaction.user.username).as_str())
+        }))
+        .add(Action::new(Command::slash("ban", "Bans somebody").option(who), |call| {
+            let who: User = call.get("who")?;
+            call.rest().because("Asked").ban(call.guild_id()?, who.id, 0)?;
+            call.say(format!("{} is gone.", who.username).as_str())
+        }).needs(permissions::BAN_MEMBERS))
+        .add(Action::group(Command::slash("config", "Settings")).sub(set, |call| {
+            let (name, to): (String, Option<i64>) = (call.get("name")?, call.get("to")?);
+            call.say(format!("{name} is {to:?}").as_str())
+        }))
+        .add(Action::new(Command::slash("fruit", "Shows a fruit").option(fruit), |call| {
+            call.later(true)?;
+            thread::sleep(Duration::from_millis(50));
+            call.say("Here.")?;
+            call.say("And another.")
+        }).suggest("name", |_, typed| {
+            let all = ["apple", "pear"].iter().filter(|it| it.starts_with(typed));
+            Ok(Reply::Suggestions(all.map(|it| (it.to_string(), it.to_string())).collect::<Vec<(String, String)>>()))
+        }))
+        .add(Action::new(Command::slash("vote", "Asks"), |call| {
+            let yes = Button::new(ButtonStyle::Success, "vote:yes", "Yes");
+            let no = Button::new(ButtonStyle::Danger, "vote:no", "No");
+            let colors = Select::texts("color").option("red", "Red").option("blue", "Blue");
+            call.send(
+                &NewMessage::text("Well?")
+                    .row(vec![Component::Button(yes), Component::Button(no)])
+                    .row(vec![Component::Select(colors)]),
+            )
+        }))
+        .component("vote", |call| call.answer(&Reply::Update(NewMessage::text(format!("They said {}.", call.argument).as_str()))))
+        .component("color", |call| call.whisper(call.interaction.values.join(",").as_str()))
+        .add(Action::new(Command::slash("feedback", "Opens a form"), |call| {
+            call.answer(&Reply::Modal(Modal::new("feedback", "Feedback").input(TextInput::line("what", "What?"))))
+        }))
+        .form("feedback", |call| call.whisper(format!("You wrote {:?}.", call.interaction.input("what")).as_str()))
+        .add(Action::new(Command::on_message("Repeat"), |call| {
+            let id = call.interaction.target_id.unwrap_or(0);
+            call.say(call.interaction.resolved_message(id).map(|it| it.content).unwrap_or(String::new()).as_str())
+        }))
+        .add(Action::new(Command::on_user("Who"), |call| {
+            let id = call.interaction.target_id.unwrap_or(0);
+            call.say(call.interaction.resolved_user(id).map(|it| it.username).unwrap_or(String::new()).as_str())
+        }))
+        .add(Action::new(Command::slash("silent", "Says nothing"), |_| Ok(())))
+}
+
+fn runs_framework(home: &Home) {
+    let client = home.discord.client(ALL);
+    thread::spawn_detached(move || {
+        let _ = client.run_framework(framework());
+    });
+}
+
+/// A bot that listens to messages.
+fn runs(home: &Home, wanted: u64, handler: fn(&Context, &Event) -> Result<(), Error>) {
+    let client = home.discord.client(wanted).presence(Presence::idle());
+    thread::spawn_detached(move || {
+        let _ = client.run(move |context, event| {
+            if let Err(error) = handler(context, event) {
+                eprintln!("{error}");
+            }
+        });
+    });
+}
+
+fn answers(context: &Context, event: &Event) -> Result<(), Error> {
+    let rest = &context.rest;
+    match event {
+        Event::Message(message) if !message.is_from_bot() => match message.content.as_str() {
+            "!ping" => drop(rest.reply(message, &NewMessage::text("Pong!"))?),
+            "!all" => drop(rest.send_message(message.channel_id, &NewMessage::text("Hello <@1> @everyone").file("a.txt", b"hello".to_vec()))?),
+            "!edit" => {
+                let sent = rest.send_message(message.channel_id, &NewMessage::text("One"))?;
+                rest.edit_message(sent.channel_id, sent.id, &NewMessage::text("Two"))?;
+            }
+            "!clean" => rest.delete_message(message.channel_id, message.id)?,
+            "" => drop(rest.send_message(message.channel_id, &NewMessage::text("I can't read that."))?),
+            _ => {}
+        },
+        Event::ReactionAdded(reaction) if reaction.user_id != context.cache.me().map(|it| it.id).unwrap_or(0) => {
+            rest.react(reaction.channel_id, reaction.message_id, &Emoji::unicode("\u{1f44d}"))?;
+        }
+        Event::MemberJoined { guild_id, member } => {
+            let user = member.user.as_ref().ok_or(Error::Invalid("user"))?;
+            let channel = rest.direct_channel(user.id)?;
+            rest.send_message(channel.id, &NewMessage::text(format!("Welcome to {}", rest.guild(*guild_id)?.name).as_str()))?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[test]
+fn messages_go_back_and_forth() {
+    let home = home();
+    let (discord, channel_id, ann) = (&home.discord, home.channel_id, home.ann);
+    runs(&home, ALL, answers);
+    let asked = discord.say(channel_id, ann, "!ping");
+    let pong = discord.next_message(channel_id);
+    assert!(pong.content.as_str() == "Pong!" && pong.replied_to.as_ref().unwrap().id == asked && pong.mentions.is_empty());
+    assert!(discord.presence().get("status").as_text() == Some("idle"));
+
+    discord.say(channel_id, ann, "!all");
+    let sent = discord.next_message(channel_id);
+    assert!(sent.attachments.first().unwrap().size == 5 && sent.mentions.is_empty());
+    assert!(discord.requests().last().unwrap().files == vec!["a.txt".to_string()]);
+    discord.say(channel_id, ann, "!edit");
+    let sent = discord.next_message(channel_id);
+    discord.wait_until(|it| it.message(sent.id).unwrap().content.as_str() == "Two");
+    let theirs = discord.say(channel_id, ann, "!clean");
+    discord.wait_until(|it| it.message(theirs).is_none());
+    discord.say(channel_id, ann, "nothing");
+    assert!(discord.is_silent(channel_id, Duration::from_millis(200)));
+    assert!(discord.messages(channel_id).len() == 7);
+
+    discord.react(asked, ann, "\u{1f44d}");
+    discord.wait_until(|it| it.message(asked).unwrap().reactions.first().is_some_and(|it| it.count == 2 && it.is_mine));
+
+    // A new member gets a direct message.
+    let carl = discord.add_user("carl");
+    discord.join(home.guild_id, carl);
+    assert!(discord.next_message(discord.private_channel(carl)).content.as_str() == "Welcome to Home");
+
+    // The bot comes back, and hears what it missed.
+    discord.break_connection();
+    let private = discord.private_channel(ann);
+    discord.wait_until_online();
+    discord.say(private, ann, "!ping");
+    assert!(discord.next_message(private).content.as_str() == "Pong!");
+}
+
+#[test]
+fn a_bot_gets_only_what_it_asked_for() {
+    let home = home();
+    let (discord, channel_id, ann) = (&home.discord, home.channel_id, home.ann);
+    runs(&home, intents::GUILD_MESSAGES, answers);
+    // Without MESSAGE_CONTENT, there is no text.
+    discord.say(channel_id, ann, "!ping");
+    assert!(discord.next_message(channel_id).content.as_str() == "I can't read that.");
+    discord.say(channel_id, ann, format!("<@{}> hello", discord.bot_id()).as_str());
+    discord.say(discord.private_channel(ann), ann, "!ping");
+    let carl = discord.add_user("carl");
+    discord.join(home.guild_id, carl);
+    assert!(discord.is_silent(channel_id, Duration::from_millis(300)));
+    assert!(discord.requests().iter().all(|it| it.path.as_str() != "/users/@me/channels"));
+    let mut own = Value::object().with("id", Value::from_id(5)).with("channel_id", Value::from_id(channel_id));
+    own = own.with("content", Value::from_text("!ping")).with("author", Value::object().with("id", Value::from_id(ann)).with("username", Value::from_text("ann")));
+    discord.send_event("MESSAGE_CREATE", &own);
+    discord.wait_until(|it| it.requests().iter().any(|it| it.body.get("content").as_text() == Some("Pong!")));
+}
+
+#[test]
+fn commands_buttons_and_forms_work() {
+    let home = home();
+    let (discord, channel_id, ann, bob) = (&home.discord, home.channel_id, home.ann, home.bob);
+    runs_framework(&home);
+    let answer = discord.use_command(channel_id, ann, "hello", &[]);
+    assert!(answer.text() == "Hello ann" && answer.is_hidden);
+    assert!(discord.messages(channel_id).is_empty());
+    let answer = discord.use_command(channel_id, ann, "config set", &[("name", Value::from_text("color")), ("to", Value::from_i64(-3))]);
+    assert!(answer.text() == "color is Some(-3)" && !answer.is_hidden);
+
+    let moderator = discord.add_role(home.guild_id, "mod", permissions::BAN_MEMBERS);
+    discord.give_role(home.guild_id, ann, moderator);
+    let member = Member::from_json(&discord.member(home.guild_id, ann).unwrap()).unwrap();
+    assert!(member.roles == vec![moderator]);
+    let answer = discord.use_command(channel_id, ann, "ban", &[("who", Value::from_id(bob))]);
+    assert!(answer.text() == "bob is gone." && discord.is_banned(home.guild_id, bob) && discord.member(home.guild_id, bob).is_none());
+    // An error of Discord comes to the bot as one.
+    let path = format!("/guilds/{}/bans/{ann}", home.guild_id);
+    let body = Value::object().with("code", Value::from_u64(50013)).with("message", Value::from_text("Missing Permissions"));
+    discord.answer_once("PUT", path.as_str(), 403, body);
+    let answer = discord.use_command(channel_id, ann, "ban", &[("who", Value::from_id(ann))]);
+    assert!(!answer.text().contains("is gone") && !discord.is_banned(home.guild_id, ann));
+
+    let found = discord.suggestions(channel_id, ann, "fruit", "name", "ap");
+    assert!(found.len() == 1 && found[0].0.as_str() == "apple" && found[0].1.as_text() == Some("apple"));
+    let answer = discord.use_command(channel_id, ann, "fruit", &[]);
+    assert!(answer.text() == "Here." && answer.is_hidden);
+    discord.wait_until(|it| it.later(&answer).first().is_some_and(|it| it.content.as_str() == "And another."));
+
+    let vote = discord.use_command(channel_id, ann, "vote", &[]).message.unwrap();
+    assert!(discord.choose(vote.id, ann, "color", &["blue"]).text() == "blue");
+    assert!(discord.click(vote.id, ann, "vote:yes").text() == "They said yes.");
+    assert!(discord.message(vote.id).unwrap().content.as_str() == "They said yes.");
+    // Answers aren't messages of their own.
+    assert!(discord.is_silent(channel_id, Duration::from_millis(10)));
+
+    let form = discord.use_command(channel_id, ann, "feedback", &[]);
+    assert!(form.message.is_none() && form.form.as_ref().unwrap().get("title").as_text() == Some("Feedback"));
+    assert!(discord.submit(&form, ann, &[("what", Value::from_text("Nice"))]).text() == "You wrote Some(\"Nice\").");
+
+    let message = discord.say(channel_id, ann, "Say it");
+    assert!(discord.use_on_message(message, ann, "Repeat").text() == "Say it");
+    assert!(discord.use_on_user(channel_id, ann, ann, "Who").text() == "ann");
+    // Alone with the bot too.
+    assert!(discord.use_command(discord.private_channel(ann), ann, "hello", &[]).text() == "Hello ann");
+}
+
+#[test]
+fn endpoints_answer_like_discord() {
+    let home = home();
+    let (discord, channel_id, guild_id) = (&home.discord, home.channel_id, home.guild_id);
+    let rest = Rest::through(Token::new(crate::TOKEN).unwrap(), discord.tunnel()).unwrap();
+    let code = |result: Result<(), Error>| match result {
+        Err(Error::Discord { code, .. }) => code,
+        _ => 0,
+    };
+    assert!(rest.me().unwrap().id == discord.bot_id() && rest.user(home.ann).unwrap().username.as_str() == "ann");
+    assert!(code(rest.user(1).map(|_| ())) == 10013 && code(rest.channel(1).map(|_| ())) == 10003);
+    assert!(code(rest.message(channel_id, 1).map(|_| ())) == 10008 && code(rest.member(guild_id, 1).map(|_| ())) == 10007);
+    assert!(code(rest.unban(guild_id, home.bob)) == 10026 && code(rest.add_role(guild_id, home.bob, 1)) == 10011);
+    let theirs = discord.world.lock().write(channel_id, home.ann, &Value::object().with("content", Value::from_text("x")), &[]);
+    assert!(code(rest.edit_message(channel_id, theirs.get("id").as_id().unwrap(), &NewMessage::text("y")).map(|_| ())) == 50005);
+    // The library's own check comes first, so this one goes around it.
+    assert!(code(rest.call("POST", format!("/channels/{channel_id}/messages").as_str(), Some(Value::object())).map(|_| ())) == 50006);
+
+    let mut ids = vec![theirs.get("id").as_id().unwrap()];
+    for number in 0..5 {
+        ids.push(rest.send_message(channel_id, &NewMessage::text(number.to_string().as_str())).unwrap().id);
+    }
+    let newest = rest.messages(channel_id, 2).unwrap();
+    assert!(newest.len() == 2 && newest[0].id == ids[5] && newest[1].id == ids[4]);
+    let before = rest.messages_before(channel_id, ids[2], 50).unwrap();
+    assert!(before.len() == 2 && before[0].id == ids[1]);
+    let after = rest.messages_after(channel_id, ids[2], 2).unwrap();
+    assert!(after.len() == 2 && after[0].id == ids[4] && after[1].id == ids[3]);
+    assert!(rest.all_members(guild_id, 100).unwrap().len() == 3 && rest.guild_roles(guild_id).unwrap().len() == 2);
+    rest.ban(guild_id, home.bob, 0).unwrap();
+    assert!(discord.is_banned(guild_id, home.bob));
+    rest.unban(guild_id, home.bob).unwrap();
+    assert!(!discord.is_banned(guild_id, home.bob));
+
+    // What it doesn't know is an error, and shows.
+    assert!(matches!(rest.call("GET", "/something/new", None), Err(Error::Discord { status: 404, .. })));
+    assert!(!discord.requests().last().unwrap().is_known);
+    discord.answer_with("GET", "/something/new", 200, Value::from_text("yes"));
+    for _ in 0..2 {
+        assert!(rest.call("GET", "/something/new", None).unwrap().as_text() == Some("yes"));
+    }
+    let stranger = Rest::through(Token::new("another").unwrap(), discord.tunnel()).unwrap();
+    assert!(matches!(stranger.me(), Err(Error::Unauthorized)));
+}

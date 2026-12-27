@@ -4,10 +4,10 @@ use discord_rt::permissions::{ADMINISTRATOR, MANAGE_MESSAGES};
 use discord_rt::{Command, CommandOption, Embed, NewMessage, OptionKind};
 
 /// The names of all commands below.
-pub(crate) const NAMES: [&str; 32] = [
-    "info", "options", "help", "selftest", "servertest", "cachetest", "permissions", "status", "ping", "events", "echo", "roll", "color", "fruit", "buttons", "menus",
+pub(crate) const NAMES: [&str; 40] = [
+    "info", "options", "help", "testall", "selftest", "messagetest", "servertest", "cachetest", "datatest", "voicetest", "listentest", "permissions", "status", "ping", "events", "echo", "roll", "color", "fruit", "buttons", "menus",
     "layout", "survey", "form", "slow", "file", "mention", "dm", "raw", "purge", "role", "kick", "ban", "unban", "stop", "Show user",
-    "Quote message",
+    "Quote message", "cookie", "owner", "vote",
 ];
 
 fn user(description: &str) -> CommandOption {
@@ -21,6 +21,13 @@ fn role(name: &str, description: &str) -> CommandOption {
 }
 
 pub(crate) fn all() -> Vec<Command> {
+    let mut all = own();
+    all.append(&mut crate::actions::framework().commands());
+    all
+}
+
+/// Those that don't use the framework.
+fn own() -> Vec<Command> {
     let info = Command::slash("info", "Shows what Discord knows")
         .option(CommandOption::new(OptionKind::Subcommand, "server", "About this server"))
         .option(CommandOption::new(OptionKind::Subcommand, "channel", "About this channel"))
@@ -34,6 +41,7 @@ pub(crate) fn all() -> Vec<Command> {
         .option(CommandOption::new(OptionKind::Text, "text", "Any text"))
         .option(CommandOption::new(OptionKind::Integer, "integer", "A whole number"))
         .option(CommandOption::new(OptionKind::Number, "number", "Any number"))
+        .option(CommandOption::new(OptionKind::Number, "size", "A number to choose").decimal_choice("Half", 0.5).number_choice("Two", 2))
         .option(CommandOption::new(OptionKind::Boolean, "boolean", "Yes or no"))
         .option(CommandOption::new(OptionKind::User, "user", "A user"))
         .option(CommandOption::new(OptionKind::Channel, "channel", "A channel"))
@@ -55,11 +63,20 @@ pub(crate) fn all() -> Vec<Command> {
     let purge = CommandOption::new(OptionKind::Integer, "count", "How many of the newest messages, from 2 to 100");
     vec![
         Command::slash("help", "Lists what this bot can do").translated("da", "hjælp", "Viser, hvad botten kan"),
+        Command::slash("testall", "Runs all the tests, and writes a report as a file").needs_permissions(ADMINISTRATOR),
+        Command::slash("messagetest", "Tries every kind of message. It deletes them again")
+            .needs_permissions(ADMINISTRATOR),
         Command::slash("selftest", "Tries the library's functions one by one, and shows which work")
             .needs_permissions(ADMINISTRATOR),
         Command::slash("servertest", "Tries what manages a server. It deletes all it makes")
             .needs_permissions(ADMINISTRATOR),
         Command::slash("cachetest", "Compares what the bot remembers with what Discord says")
+            .needs_permissions(ADMINISTRATOR),
+        Command::slash("datatest", "Tries the fields of what Discord sends, long lists, and old values")
+            .needs_permissions(ADMINISTRATOR),
+        Command::slash("voicetest", "Joins your voice channel, and plays a tune three times")
+            .needs_permissions(ADMINISTRATOR),
+        Command::slash("listentest", "You agree that the bot listens to you for 5 seconds. It plays that back, and keeps nothing")
             .needs_permissions(ADMINISTRATOR),
         Command::slash("permissions", "Shows what a member may do in this channel").option(user("Who")),
         Command::slash("status", "Changes what the bot is doing, in the list of members")
@@ -77,14 +94,15 @@ pub(crate) fn all() -> Vec<Command> {
         Command::slash("color", "Shows an embed in a color").option(color),
         Command::slash("fruit", "Suggests fruits while you type").option(
             CommandOption::new(OptionKind::Text, "name", "Start typing").required().autocomplete(),
-        ).option(CommandOption::new(OptionKind::Integer, "count", "How many. It suggests numbers too").autocomplete()),
+        ).option(CommandOption::new(OptionKind::Integer, "count", "How many. It suggests numbers too").autocomplete())
+        .option(CommandOption::new(OptionKind::Number, "weight", "How heavy, in kilos").between_decimals(0.1, 99.5).autocomplete()),
         options,
         info,
         Command::slash("buttons", "Shows every kind of button"),
         Command::slash("menus", "Shows every kind of menu"),
         Command::slash("form", "Opens a form"),
         Command::slash("layout", "Shows a message made of blocks, with every kind of them"),
-        Command::slash("survey", "Opens a form with every kind of field"),
+        Command::slash("survey", "Opens three forms, with every kind of field"),
         Command::slash("slow", "Thinks for a while, answers, and follows up"),
         Command::slash("file", "Sends a picture and a text file"),
         Command::slash("mention", "Pings somebody, which has to be allowed for each message").option(user("Whom")),
@@ -116,10 +134,12 @@ pub(crate) fn help() -> NewMessage {
     let embed = Embed::new()
         .title("What this bot can do")
         .color(0x5865f2)
-        .field("Start here", "`/selftest`, `/servertest` and `/cachetest` try most of the library by themselves", false)
+        .field("Start here", "`/testall` tries most of the library by itself, and writes a report. Its parts are `/selftest`, `/messagetest`, `/servertest`, `/cachetest` and `/datatest`", false)
+        .field("Voice", "`/voicetest` joins the voice channel that you are in, and plays a tune. `/listentest` listens to you for 5 seconds, plays that back, and forgets it", false)
         .field("Answers", "`/ping` `/echo` `/roll` `/color` `/file` `/mention` `/dm` `/slow` `/raw` `/events`", false)
         .field("Input", "`/options` `/fruit` `/buttons` `/menus` `/form`", false)
         .field("Components V2", "`/layout` `/survey`", false)
+        .field("The framework and collectors", "`/cookie give` `/cookie count` `/owner` `/vote`", false)
         .field("Server", "`/permissions` `/status` `/info server` `/info channel` `/info user` `/info list roles` `/info list channels`", false)
         .field("Moderation", "`/purge` `/role add` `/role remove` `/kick` `/ban` `/unban` `/stop`", false)
         .field("Right click, then Apps", "`Show user` on a user, `Quote message` on a message", false)

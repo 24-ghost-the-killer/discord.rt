@@ -1,0 +1,19 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "wycheproof",
+    # It only has tests.
+    proved = False,
+    test_deps = [
+        "//library/crypto",
+        "//library/json",
+    ],
+    deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "wycheproof_test",
+    size = "medium",
+    crate = ":wycheproof",
+    proved = False,
+)

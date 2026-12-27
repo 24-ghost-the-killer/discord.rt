@@ -39,6 +39,17 @@ An interaction needs none of this: Discord sends what its user may do, as `membe
 
 Before a bot kicks or bans, `cache.is_above(guild_id, bot_id, user_id)` tells whether Discord will let it.
 
+## Asking for more
+
+`context.load_members(guild_id)` gets all members of a server. For fewer, there are two others, which don't need the intent `GUILD_MEMBERS`:
+
+```rattle
+let request = context.find_members(guild_id, "ann", 10)?;
+println!("The answer to {request} comes as Event::MembersLoaded");
+```
+
+`context.ask_for_members(guild_id, &ids)` takes up to 100 ids. The events have the same `request`, and `not_found` has the ids that aren't in the server. `context.load_sounds(&[guild_id])` and `context.load_channel_info(guild_id)` bring an `Event::SoundsLoaded` and an `Event::ChannelInfo`.
+
 ## Shards
 
 A shard is one connection, which gets the events of some of the servers. Discord wants more than one from a bot in more than 2500 servers. The bot asks Discord how many it should have, and starts them by itself, no faster than Discord allows. A small bot has one.
@@ -58,3 +69,18 @@ let client = Client::new(token, intents::GUILDS).presence(Presence::online().wat
 ```
 
 `context.set_presence(&Presence::idle().saying("Back at noon"))` changes it later.
+
+What others do comes as `Event::PresenceChanged`. The cache only keeps it if you say how much, since presences change all the time:
+
+```rattle
+let wanted = intents::GUILDS | intents::GUILD_PRESENCES;
+Client::new(token, wanted).cached_presences(5000).run(|context, event| {
+    if let Event::PresenceChanged(new) = event {
+        let was_online = context.old_presence().is_some();
+        let count = context.cache.presences(new.guild_id.unwrap_or(0)).len();
+        println!("{} was online before: {was_online}. Now {count} are.", new.user_id);
+    }
+})?;
+```
+
+`GUILD_PRESENCES` has to be turned on in the developer portal. Only those who are online are kept, so `None` means that somebody is offline, or that the bot doesn't know.

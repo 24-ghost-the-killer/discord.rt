@@ -1,0 +1,208 @@
+//! What the tests found, for Discord and for `report.md`.
+
+use crate::state::State;
+use crate::{cachetest, datatest, messagetest, selftest, servertest};
+use discord_rt::{Context, Embed, Error, Interaction, NewMessage, time_after};
+use std::time::{Duration, Instant};
+
+/// `examples/run.sh` makes this folder, and tells where it is outside of the container.
+const FILE: &str = "/report/report.md";
+
+#[derive(Drop)]
+pub(crate) struct Report {
+    name: &'static str,
+    start: Instant,
+    took: Duration,
+    /// Each check, with the problem if it has one.
+    checks: Vec<(String, Option<String>)>,
+}
+
+impl Report {
+    pub(crate) fn new(name: &'static str) -> Report {
+        Report { name, start: Instant::now(), took: Duration::ZERO, checks: Vec::new() }
+    }
+
+    /// For a command that came from a direct message.
+    pub(crate) fn only_in_servers(name: &'static str) -> Report {
+        let mut report = Report::new(name);
+        report.expect("this only works in a server", false);
+        report
+    }
+
+    pub(crate) fn end(mut self) -> Report {
+        self.took = self.start.elapsed();
+        println!("{}: {} of {} passed.", self.name, self.passed(), self.checks.len());
+        self
+    }
+
+    fn passed(&self) -> usize {
+        self.checks.iter().filter(|it| it.1.is_none()).count()
+    }
+
+    fn has_failed(&self) -> bool {
+        self.passed() < self.checks.len()
+    }
+
+    fn note(&mut self, name: &str, problem: Option<String>) {
+        if let Some(problem) = &problem {
+            println!("{}: {name} failed: {problem}", self.name);
+        }
+        self.checks.push((name.to_string(), problem));
+    }
+
+    /// Notes whether it worked, and gives what came.
+    pub(crate) fn check<T: Drop>(&mut self, name: &str, result: Result<T, Error>) -> Option<T> {
+        match result {
+            Ok(it) => {
+                self.note(name, None);
+                Some(it)
+            }
+            Err(error) => {
+                self.note(name, Some(error.to_string()));
+                None
+            }
+        }
+    }
+
+    pub(crate) fn expect(&mut self, name: &str, is_right: bool) {
+        self.note(name, if is_right { None } else { Some("it isn't as expected".to_string()) });
+    }
+
+    /// Waits for these events, up to 5 seconds, and notes which of them came since the counts in `before`.
+    pub(crate) fn wait_for(&mut self, state: &State, events: &[&str], before: &[u64]) {
+        let mut wait = 0u32;
+        while wait < 25 && events.iter().zip(before.iter()).any(|(name, old)| state.times(*name) <= *old) {
+            std::thread::sleep(Duration::from_millis(200));
+            wait = wait.saturating_add(1);
+        }
+        for (name, old) in events.iter().zip(before.iter()) {
+            self.expect(format!("event {name}").as_str(), state.times(*name) > *old);
+        }
+    }
+
+    pub(crate) fn into_message(self) -> NewMessage {
+        let (mut all, mut failed) = (String::new(), String::new());
+        for (name, problem) in self.checks.iter() {
+            match problem {
+                None => all.push_str(format!("\u{2705} {name}\n").as_str()),
+                Some(problem) => {
+                    let line = format!("\u{274c} {name}: {}\n", problem.chars().take(120).collect::<String>());
+                    all.push_str(line.as_str());
+                    failed.push_str(line.as_str());
+                }
+            }
+        }
+        // An embed holds 4096 characters. What failed matters most.
+        let text = if all.chars().count() <= 4000 {
+            all
+        } else {
+            format!("{}The list is too long to show what worked.", failed.chars().take(3900).collect::<String>())
+        };
+        let embed = Embed::new()
+            .author(self.name)
+            .title(format!("{} of {} passed", self.passed(), self.checks.len()).as_str())
+            .description(text.as_str())
+            .color(if self.has_failed() { 0xed4245 } else { 0x57f287 })
+            .footer(format!("It took {} s. The other commands need you: see /help.", self.took.as_secs()).as_str());
+        NewMessage::new().embed(embed)
+    }
+}
+
+/// Runs every test, answers with a summary, and writes `report.md`.
+pub(crate) fn run_all(context: &Context, state: &State, interaction: &Interaction) -> Result<(), Error> {
+    let tests: [(&str, fn(&Context, &State, &Interaction) -> Report); 5] = [
+        ("the self-test", selftest::run),
+        ("the message test", messagetest::run),
+        ("the server test", servertest::run),
+        ("the cache test", cachetest::run),
+        ("the data test", datatest::run),
+    ];
+    let mut reports: Vec<Report> = Vec::new();
+    for (name, run) in tests.iter() {
+        let text = format!("Test {} of {}: {name}...", reports.len() + 1, tests.len());
+        // The tests matter more than this line.
+        let _ = context.rest.edit_answer(interaction, &NewMessage::text(text.as_str()));
+        reports.push(run(context, state, interaction));
+    }
+    let text = to_markdown(&reports, state);
+    let place = match std::fs::write(FILE, text.as_bytes()) {
+        Ok(()) => {
+            let place = std::env::var("REPORT_FILE").unwrap_or(FILE.to_string());
+            println!("Wrote {place}");
+            "It is also on the computer that runs the bot, in `build/report/report.md`."
+        }
+        Err(error) => {
+            println!("The report is only in Discord, since {FILE} can't be written: {error}");
+            "It is attached here."
+        }
+    };
+    let mut summary = String::new();
+    for report in reports.iter() {
+        let sign = if report.has_failed() { "\u{274c}" } else { "\u{2705}" };
+        summary.push_str(format!("{sign} {}: {} of {}\n", report.name, report.passed(), report.checks.len()).as_str());
+    }
+    let has_failed = reports.iter().any(Report::has_failed);
+    let embed = Embed::new()
+        .author("All tests")
+        .title(if has_failed { "Something failed" } else { "Everything passed" })
+        .description(format!("{summary}\nThe file `report.md` has the details. {place}").as_str())
+        .color(if has_failed { 0xed4245 } else { 0x57f287 });
+    let message = NewMessage::new().embed(embed).file("report.md", text.into_bytes());
+    let Err(error) = context.rest.edit_answer(interaction, &message) else { return Ok(()) };
+    // An answer can only be changed for 15 minutes.
+    let Some(channel_id) = interaction.channel_id else { return Err(error) };
+    context.rest.send_message(channel_id, &message)?;
+    Ok(())
+}
+
+fn to_markdown(reports: &[Report], state: &State) -> String {
+    let (mut passed, mut all, mut took) = (0, 0, 0);
+    for report in reports.iter() {
+        passed += report.passed();
+        all += report.checks.len();
+        took += report.took.as_secs();
+    }
+    let version = std::env::var("LIBRARY_VERSION").unwrap_or("unknown".to_string());
+    let mut out = format!(
+        "# Test report of discord.rt\n\n\
+        - **Result:** {passed} of {all} checks passed\n\
+        - **Library:** {version}\n\
+        - **When:** {}, and it took {took} s\n\
+        - **Encryption:** the library's own, with no tunnel\n\n\
+        ## What failed\n\n",
+        time_after(Duration::ZERO)
+    );
+    if passed == all {
+        out.push_str("Nothing.\n");
+    }
+    for report in reports.iter() {
+        for (name, problem) in report.checks.iter() {
+            if let Some(problem) = problem {
+                out.push_str(format!("- **{}, {}:** {}\n", report.name, one_line(name), one_line(problem)).as_str());
+            }
+        }
+    }
+    for report in reports.iter() {
+        let count = report.checks.len();
+        out.push_str(format!("\n## {}: {} of {count}\n\n", report.name, report.passed()).as_str());
+        out.push_str(format!("It took {} s.\n\n", report.took.as_secs()).as_str());
+        for (name, problem) in report.checks.iter() {
+            let sign = if problem.is_none() { "\u{2705}" } else { "\u{274c}" };
+            out.push_str(format!("- {sign} {}\n", one_line(name)).as_str());
+        }
+    }
+    out.push_str("\n## Events since the bot started\n\n");
+    for (name, count) in state.seen().iter() {
+        out.push_str(format!("- {name}: {count}\n").as_str());
+    }
+    out.push_str(
+        "\n## What this can't test\n\n\
+        These need a person, so try them by hand: `/buttons`, `/menus`, `/form`, `/layout`, `/survey`, `/fruit`, \
+        `/options`, `/status`, `/dm`, `/purge`, `/role`, `/kick`, `/ban`, `/unban`, `/cookie`, `/owner`, `/vote`, `/voicetest` and `/listentest`.\n",
+    );
+    out
+}
+
+fn one_line(text: &str) -> String {
+    text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>()
+}

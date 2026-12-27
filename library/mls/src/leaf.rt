@@ -1,0 +1,221 @@
+//! A member's place in the tree, and the package that asks to be added (RFC 9420, sections 7.2 and 10).
+
+use crate::suite::{SUITE, VERSION, check, new_key, reference, sign};
+use crate::wire::{Invalid, Reader, between, put_length, put_list};
+use crypto::P256Key;
+
+/// Where a leaf comes from.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub(crate) enum Source {
+    KeyPackage,
+    Update,
+    /// With the hash of the nodes above.
+    Commit(Vec<u8>),
+}
+
+#[derive(Clone, Debug, Drop)]
+pub(crate) struct Leaf {
+    /// As it came, since signatures and hashes are about these bytes.
+    pub(crate) bytes: Vec<u8>,
+    /// How many of them are signed.
+    signed: usize,
+    pub(crate) key: Vec<u8>,
+    pub(crate) signer: Vec<u8>,
+    pub(crate) identity: Vec<u8>,
+    pub(crate) source: Source,
+    signature: Vec<u8>,
+}
+
+/// Reads the name of a member. DAVE only knows plain ones, without certificates.
+pub(crate) fn read_identity(reader: &mut Reader<'_>) -> Result<Vec<u8>, Invalid> {
+    if reader.u16()? != 1 {
+        return Err(Invalid("a member has a credential of another kind"));
+    }
+    Ok(reader.list()?.to_vec())
+}
+
+pub(crate) fn put_identity(out: &mut Vec<u8>, identity: &[u8]) {
+    out.extend_from_slice(&1u16.to_be_bytes());
+    put_list(out, identity);
+}
+
+impl Leaf {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Leaf, Invalid> {
+        let start = *reader;
+        let (key, signer) = (reader.list()?.to_vec(), reader.list()?.to_vec());
+        let identity = read_identity(reader)?;
+        // What the member can do: versions, suites, extensions, proposals and credentials.
+        for _ in 0..5 {
+            let _ = reader.list()?;
+        }
+        let source = match reader.u8()? {
+            1 => {
+                // From when to when it counts. DAVE says that nobody checks it.
+                let _ = reader.take(16)?;
+                Source::KeyPackage
+            }
+            2 => Source::Update,
+            3 => Source::Commit(reader.list()?.to_vec()),
+            _ => return Err(Invalid("a leaf comes from nowhere known")),
+        };
+        let _ = reader.list()?;
+        let signed = between(start, *reader).len();
+        let signature = reader.list()?.to_vec();
+        Ok(Leaf { bytes: between(start, *reader).to_vec(), signed, key, signer, identity, source, signature })
+    }
+
+    /// What is signed. A leaf that is in a group is signed for its place there.
+    fn content(&self, group: &[u8], index: u32) -> Vec<u8> {
+        let mut out = self.bytes.clone();
+        out.truncate(self.signed);
+        if self.source != Source::KeyPackage {
+            put_list(&mut out, group);
+            out.extend_from_slice(&index.to_be_bytes());
+        }
+        out
+    }
+
+    pub(crate) fn check(&self, group: &[u8], index: u32) -> Result<(), Invalid> {
+        let content = self.content(group, index);
+        check(self.signer.as_slice(), "LeafNodeTBS", content.as_slice(), self.signature.as_slice())
+    }
+
+    /// Makes one for ourselves. The group and the place only count for a leaf that comes with a commit.
+    pub(crate) fn new(me: &Member, key: &P256Key, source: Source, group: &[u8], index: u32) -> Leaf {
+        let mut bytes: Vec<u8> = Vec::new();
+        let public = key.public().to_vec();
+        put_list(&mut bytes, public.as_slice());
+        put_list(&mut bytes, me.public.as_slice());
+        put_identity(&mut bytes, me.identity.as_slice());
+        // The version, the suite, and credentials without certificates. Members can do the rest anyway.
+        put_list(&mut bytes, &VERSION.to_be_bytes());
+        put_list(&mut bytes, &SUITE.to_be_bytes());
+        put_length(&mut bytes, 0);
+        put_length(&mut bytes, 0);
+        put_list(&mut bytes, &1u16.to_be_bytes());
+        match &source {
+            Source::KeyPackage => {
+                bytes.push(1);
+                // Discord wants the longest time there is.
+                bytes.extend_from_slice(&0u64.to_be_bytes());
+                bytes.extend_from_slice(&u64::MAX.to_be_bytes());
+            }
+            Source::Update => bytes.push(2),
+            Source::Commit(hash) => {
+                bytes.push(3);
+                put_list(&mut bytes, hash.as_slice());
+            }
+        }
+        put_length(&mut bytes, 0);
+        let (signer, identity) = (me.public.clone(), me.identity.clone());
+        let signed = bytes.len();
+        let mut leaf = Leaf { bytes, signed, key: public, signer, identity, source, signature: Vec::new() };
+        leaf.signature = sign(&me.signer, "LeafNodeTBS", leaf.content(group, index).as_slice());
+        put_list(&mut leaf.bytes, leaf.signature.as_slice());
+        leaf
+    }
+}
+
+/// Who we are in a group, with the key that signs for us.
+#[derive(Clone, Drop)]
+pub struct Member {
+    pub(crate) identity: Vec<u8>,
+    pub(crate) signer: P256Key,
+    pub(crate) public: Vec<u8>,
+}
+
+impl Member {
+    /// Somebody with a new key.
+    #[unconfined]
+    pub fn new(identity: &[u8]) -> Result<Member, Invalid> {
+        Ok(Member::with_key(identity, new_key()?))
+    }
+
+    pub(crate) fn with_key(identity: &[u8], signer: P256Key) -> Member {
+        Member { identity: identity.to_vec(), public: signer.public().to_vec(), signer }
+    }
+}
+
+/// What asks for a place in a group.
+#[derive(Clone, Debug, Drop)]
+pub(crate) struct KeyPackage {
+    pub(crate) bytes: Vec<u8>,
+    signed: usize,
+    /// The key for the welcome.
+    pub(crate) first_key: Vec<u8>,
+    pub(crate) leaf: Leaf,
+    signature: Vec<u8>,
+}
+
+impl KeyPackage {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<KeyPackage, Invalid> {
+        let start = *reader;
+        if reader.u16()? != VERSION || reader.u16()? != SUITE {
+            return Err(Invalid("a key package is for another version or cipher suite"));
+        }
+        let first_key = reader.list()?.to_vec();
+        let leaf = Leaf::read(reader)?;
+        let _ = reader.list()?;
+        let signed = between(start, *reader).len();
+        let signature = reader.list()?.to_vec();
+        Ok(KeyPackage { bytes: between(start, *reader).to_vec(), signed, first_key, leaf, signature })
+    }
+
+    pub(crate) fn check(&self) -> Result<(), Invalid> {
+        if self.leaf.source != Source::KeyPackage {
+            return Err(Invalid("a key package has a leaf from a group"));
+        }
+        if self.first_key == self.leaf.key {
+            return Err(Invalid("a key package has the same key twice"));
+        }
+        self.leaf.check(&[], 0)?;
+        let content = self.bytes.get(..self.signed).unwrap_or(&[]);
+        check(self.leaf.signer.as_slice(), "KeyPackageTBS", content, self.signature.as_slice())
+    }
+
+    pub(crate) fn name(&self) -> Vec<u8> {
+        reference("MLS 1.0 KeyPackage Reference", self.bytes.as_slice())
+    }
+}
+
+/// Our own key package, with its secret keys. It is good for one welcome.
+#[derive(Clone, Drop)]
+pub struct Application {
+    pub(crate) member: Member,
+    pub(crate) package: KeyPackage,
+    pub(crate) first_key: P256Key,
+    pub(crate) key: P256Key,
+}
+
+impl Application {
+    #[unconfined]
+    pub fn new(member: &Member) -> Result<Application, Invalid> {
+        let (first_key, key) = (new_key()?, new_key()?);
+        let leaf = Leaf::new(member, &key, Source::KeyPackage, &[], 0);
+        let mut bytes: Vec<u8> = Vec::new();
+        bytes.extend_from_slice(&VERSION.to_be_bytes());
+        bytes.extend_from_slice(&SUITE.to_be_bytes());
+        put_list(&mut bytes, &first_key.public());
+        bytes.extend_from_slice(leaf.bytes.as_slice());
+        put_length(&mut bytes, 0);
+        let signed = bytes.len();
+        let signature = sign(&member.signer, "KeyPackageTBS", bytes.as_slice());
+        put_list(&mut bytes, signature.as_slice());
+        let package = KeyPackage { bytes, signed, first_key: first_key.public().to_vec(), leaf, signature };
+        Ok(Application { member: member.clone(), package, first_key, key })
+    }
+
+    /// The key package on its own, without the two numbers of a message in front.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.package.bytes.clone()
+    }
+
+    /// The message for the others.
+    pub fn message(&self) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        out.extend_from_slice(&VERSION.to_be_bytes());
+        out.extend_from_slice(&5u16.to_be_bytes());
+        out.extend_from_slice(self.package.bytes.as_slice());
+        out
+    }
+}

@@ -2,7 +2,9 @@
 
 use crate::event::Event;
 use crate::generated::models::VoiceState;
+use crate::outside::{Outside, member_key};
 use crate::model::{Channel, Guild, Member, Message, Role, User};
+use crate::presence::{OnlineStatus, UserPresence};
 use crate::permissions::{self, is_hidden, is_thread, work_out};
 use json::Value;
 use std::collections::BTreeMap;
@@ -22,6 +24,29 @@ const LISTS: [&str; 10] = [
     "member_count",
 ];
 
+/// What the cache had before an event changed it.
+#[derive(Clone, Debug, Drop)]
+pub(crate) enum Old {
+    Nothing,
+    Message(Message),
+    Messages(Vec<Message>),
+    Member(Member),
+    Role(Role),
+    Channel(Channel),
+    Guild(Guild),
+    Voice(VoiceState),
+    Presence(UserPresence),
+}
+
+impl Old {
+    fn of<T: Drop>(value: Option<T>, wrap: fn(T) -> Old) -> Old {
+        match value {
+            Some(value) => wrap(value),
+            None => Old::Nothing,
+        }
+    }
+}
+
 /// The servers, channels, roles and members that the bot has heard of. It needs no requests, so it is fast and has no
 /// rate limit. What it doesn't know is `None`: then ask `Rest`.
 ///
@@ -34,7 +59,7 @@ const LISTS: [&str; 10] = [
 /// }
 /// ```
 #[derive(Clone, Drop)]
-pub struct Cache(Arc<Mutex<State>>);
+pub struct Cache(Arc<Mutex<State>>, Option<Arc<Outside>>);
 
 #[derive(Drop)]
 struct State {
@@ -47,6 +72,10 @@ struct State {
     hears_of_members: bool,
     max_members: usize,
     max_messages: usize,
+    presences: usize,
+    max_presences: usize,
+    /// It hears of each change here.
+    outside: Option<Arc<Outside>>,
 }
 
 #[derive(Drop)]
@@ -59,10 +88,12 @@ struct Server {
     /// As Discord sent them, which takes half the memory of a `Member`.
     members: BTreeMap<u64, Value>,
     voices: BTreeMap<u64, VoiceState>,
+    /// Those who are online, as Discord sent them, which is smaller.
+    presences: BTreeMap<u64, Value>,
 }
 
 impl Cache {
-    pub(crate) fn new(hears_of_members: bool, max_members: usize, max_messages: usize) -> Cache {
+    pub(crate) fn new(hears_of_members: bool, max_members: usize, max_messages: usize, max_presences: usize) -> Cache {
         Cache(Arc::new(Mutex::new(State {
             me: None,
             servers: BTreeMap::new(),
@@ -72,7 +103,15 @@ impl Cache {
             hears_of_members,
             max_members,
             max_messages,
-        })))
+            presences: 0,
+            max_presences,
+            outside: None,
+        })), None)
+    }
+
+    pub(crate) fn with(self, outside: Option<Arc<Outside>>) -> Cache {
+        self.0.lock().outside = outside.clone();
+        Cache(self.0, outside)
     }
 
     /// The bot itself.
@@ -105,18 +144,7 @@ impl Cache {
     /// }
     /// ```
     pub fn guild(&self, id: u64) -> Option<Guild> {
-        let state = self.0.lock();
-        let server = state.servers.get(&id)?;
-        let mut guild = server.guild.clone();
-        for role in server.roles.values() {
-            guild.roles.push(role.clone());
-        }
-        for channel in server.channels.values() {
-            if !is_thread(channel) {
-                guild.channels.push(channel.clone());
-            }
-        }
-        Some(guild)
+        self.0.lock().guild(id)
     }
 
     /// A channel, or a thread that isn't archived. Of a channel that the bot can't see, only the id, the kind and the
@@ -155,10 +183,11 @@ impl Cache {
     /// let everyone = cache.role(guild_id, guild_id);
     /// ```
     pub fn role(&self, guild_id: u64, role_id: u64) -> Option<Role> {
-        self.0.lock().servers.get(&guild_id)?.roles.get(&role_id).cloned()
+        self.0.lock().role(guild_id, role_id)
     }
 
-    /// A member that the bot has heard of. `None` doesn't mean that they aren't in the server.
+    /// A member that the bot has heard of. `None` doesn't mean that they aren't in the server. It asks the outside cache too,
+    /// if there is one, which may take a moment.
     ///
     /// ```rattle
     /// let member = match cache.member(guild_id, user_id) {
@@ -167,7 +196,16 @@ impl Cache {
     /// };
     /// ```
     pub fn member(&self, guild_id: u64, user_id: u64) -> Option<Member> {
-        Member::from_json(self.0.lock().servers.get(&guild_id)?.members.get(&user_id)?)
+        let (known, hears_of_members) = {
+            let state = self.0.lock();
+            (state.member(guild_id, user_id), state.hears_of_members)
+        };
+        match &self.1 {
+            Some(outside) if known.is_none() && hears_of_members => {
+                Member::from_json(&outside.load(member_key(guild_id, user_id).as_str())?)
+            }
+            _ => known,
+        }
     }
 
     /// The members that the bot has heard of, which may not be all.
@@ -196,7 +234,37 @@ impl Cache {
     /// }
     /// ```
     pub fn voice(&self, guild_id: u64, user_id: u64) -> Option<VoiceState> {
-        self.0.lock().servers.get(&guild_id)?.voices.get(&user_id).cloned()
+        self.0.lock().voice(guild_id, user_id)
+    }
+
+    /// What a member does, if they are online. It needs `Client::cached_presences`, and is `None` for those who are offline
+    /// and those that the bot doesn't know about.
+    ///
+    /// ```rattle
+    /// if let Some(presence) = context.cache.presence(guild_id, user_id) {
+    ///     println!("{:?}, with {} activities", presence.status, presence.activities.len());
+    /// }
+    /// ```
+    pub fn presence(&self, guild_id: u64, user_id: u64) -> Option<UserPresence> {
+        self.0.lock().presence(guild_id, user_id)
+    }
+
+    /// Everyone in a server who is online, as far as the bot knows. It needs `Client::cached_presences`.
+    ///
+    /// ```rattle
+    /// println!("{} are online", context.cache.presences(guild_id).len());
+    /// ```
+    pub fn presences(&self, guild_id: u64) -> Vec<UserPresence> {
+        let state = self.0.lock();
+        let mut all = Vec::new();
+        if let Some(server) = state.servers.get(&guild_id) {
+            for it in server.presences.values() {
+                if let Some(it) = UserPresence::from_json(it) {
+                    all.push(it);
+                }
+            }
+        }
+        all
     }
 
     /// One of the newest messages, if `Client::cached_messages` turned that on. A deleted message stays until newer
@@ -273,9 +341,11 @@ impl Cache {
         Some(user_id == owner || server.rank(&member) > server.rank(&other))
     }
 
-    /// Takes in what an event says. `is_ours` tells which servers belong to the shard that got it.
-    pub(crate) fn learn(&self, event: &Event, data: &Value, is_ours: impl Fn(u64) -> bool + Drop) {
+    /// Takes in what an event says, and gives what was there before. `is_ours` tells which servers belong to the shard
+    /// that got it.
+    pub(crate) fn learn(&self, event: &Event, data: &Value, is_ours: impl Fn(u64) -> bool + Drop) -> Old {
         let mut state = self.0.lock();
+        let old = state.before(event);
         match event {
             Event::Ready(me) => {
                 state.me = Some(me.clone());
@@ -284,6 +354,7 @@ impl Cache {
                 for guild in data.get("guilds").items().iter() {
                     if let Some(id) = guild.get("id").as_id() {
                         here.push(id);
+                        state.outside_forgets(id, "member");
                     }
                 }
                 let mut gone = Vec::new();
@@ -296,14 +367,17 @@ impl Cache {
                     state.forget(*id);
                 }
                 // Nor does it know what changed about members. The bot itself comes again with each server.
-                let mut lost = 0;
+                let (mut lost, mut lost_presences) = (0, 0);
                 for (id, server) in state.servers.iter_mut() {
                     if is_ours(*id) {
                         lost += server.members.len();
                         server.members = BTreeMap::new();
+                        lost_presences += server.presences.len();
+                        server.presences = BTreeMap::new();
                     }
                 }
                 state.members = state.members.saturating_sub(lost);
+                state.presences = state.presences.saturating_sub(lost_presences);
             }
             Event::Guild(guild) => state.meet(guild, data),
             Event::GuildChanged(guild) => {
@@ -311,6 +385,7 @@ impl Cache {
                     server.guild = without_lists(guild);
                     server.roles = by_id(&guild.roles);
                 }
+                state.save_guild(guild.id, data);
             }
             Event::GuildGone { id, is_outage: false } => state.forget(*id),
             Event::ChannelCreated(channel) | Event::ChannelChanged(channel) => state.keep_channel(channel, None),
@@ -324,9 +399,12 @@ impl Cache {
                 for member in data.get("members").items().iter() {
                     state.keep_member(*guild_id, member);
                 }
+                state.keep_presences(*guild_id, data);
             }
+            Event::PresenceChanged(presence) => state.keep_presence(presence.guild_id.unwrap_or(0), data),
             Event::MemberLeft { guild_id, user } => {
                 let mut had = false;
+                state.outside_forgets(*guild_id, format!("member/{}", user.id).as_str());
                 if let Some(server) = state.servers.get_mut(guild_id) {
                     had = server.members.remove(&user.id).is_some();
                     let _ = server.voices.remove(&user.id);
@@ -334,13 +412,16 @@ impl Cache {
                 if had {
                     state.members = state.members.saturating_sub(1);
                 }
+                state.drop_presence(*guild_id, user.id);
             }
             Event::RoleCreated { guild_id, role } | Event::RoleChanged { guild_id, role } => {
                 if let Some(server) = state.servers.get_mut(guild_id) {
                     let _ = server.roles.insert(role.id, role.clone());
                 }
+                state.save_role(*guild_id, data.get("role"));
             }
             Event::RoleDeleted { guild_id, role_id } => {
+                state.outside_forgets(*guild_id, format!("role/{role_id}").as_str());
                 if let Some(server) = state.servers.get_mut(guild_id) {
                     let _ = server.roles.remove(role_id);
                 }
@@ -355,13 +436,83 @@ impl Cache {
                 }
             }
             Event::Message(message) | Event::MessageEdited(message) => state.keep_message(message),
-            Event::Other { name, data } => state.learn_more(name.as_str(), data),
+            Event::ThreadsSynced { guild_id, channel_ids, threads, .. } => state.sync_threads(*guild_id, channel_ids, threads),
+            Event::EmojisChanged { guild_id, .. } => state.update_raw(*guild_id, "emojis", data),
+            Event::StickersChanged { guild_id, .. } => state.update_raw(*guild_id, "stickers", data),
+            Event::MeChanged(me) => state.me = Some(me.clone()),
             _ => {}
         }
+        old
     }
 }
 
 impl State {
+    /// What this event is about to change or remove.
+    fn before(&self, event: &Event) -> Old {
+        match event {
+            Event::MessageEdited(message) => Old::of(self.messages.get(&message.id).cloned(), Old::Message),
+            Event::MessageDeleted { id, .. } => Old::of(self.messages.get(id).cloned(), Old::Message),
+            Event::MessagesDeleted { ids, .. } => {
+                let mut known = Vec::new();
+                for id in ids.iter() {
+                    if let Some(message) = self.messages.get(id) {
+                        known.push(message.clone());
+                    }
+                }
+                Old::Messages(known)
+            }
+            Event::MemberChanged { guild_id, member } => match &member.user {
+                Some(user) => Old::of(self.member(*guild_id, user.id), Old::Member),
+                None => Old::Nothing,
+            },
+            Event::MemberLeft { guild_id, user } => Old::of(self.member(*guild_id, user.id), Old::Member),
+            Event::RoleChanged { guild_id, role } => Old::of(self.role(*guild_id, role.id), Old::Role),
+            Event::RoleDeleted { guild_id, role_id } => Old::of(self.role(*guild_id, *role_id), Old::Role),
+            Event::ChannelChanged(channel) | Event::ThreadChanged(channel) | Event::ChannelDeleted(channel) => {
+                Old::of(self.channel(channel.id).cloned(), Old::Channel)
+            }
+            Event::ThreadDeleted { id, .. } => Old::of(self.channel(*id).cloned(), Old::Channel),
+            Event::GuildChanged(guild) => Old::of(self.guild(guild.id), Old::Guild),
+            Event::GuildGone { id, is_outage: false } => Old::of(self.guild(*id), Old::Guild),
+            Event::EmojisChanged { guild_id, .. } | Event::StickersChanged { guild_id, .. } => {
+                Old::of(self.guild(*guild_id), Old::Guild)
+            }
+            Event::PresenceChanged(it) => Old::of(self.presence(it.guild_id.unwrap_or(0), it.user_id), Old::Presence),
+            Event::VoiceChanged(voice) => Old::of(self.voice(voice.guild_id.unwrap_or(0), voice.user_id), Old::Voice),
+            _ => Old::Nothing,
+        }
+    }
+
+    fn guild(&self, id: u64) -> Option<Guild> {
+        let server = self.servers.get(&id)?;
+        let mut guild = server.guild.clone();
+        for role in server.roles.values() {
+            guild.roles.push(role.clone());
+        }
+        for channel in server.channels.values() {
+            if !is_thread(channel) {
+                guild.channels.push(channel.clone());
+            }
+        }
+        Some(guild)
+    }
+
+    fn role(&self, guild_id: u64, role_id: u64) -> Option<Role> {
+        self.servers.get(&guild_id)?.roles.get(&role_id).cloned()
+    }
+
+    fn member(&self, guild_id: u64, user_id: u64) -> Option<Member> {
+        Member::from_json(self.servers.get(&guild_id)?.members.get(&user_id)?)
+    }
+
+    fn voice(&self, guild_id: u64, user_id: u64) -> Option<VoiceState> {
+        self.servers.get(&guild_id)?.voices.get(&user_id).cloned()
+    }
+
+    fn presence(&self, guild_id: u64, user_id: u64) -> Option<UserPresence> {
+        UserPresence::from_json(self.servers.get(&guild_id)?.presences.get(&user_id)?)
+    }
+
     fn server_of(&self, channel_id: u64) -> Option<&Server> {
         self.servers.get(self.places.get(&channel_id)?)
     }
@@ -370,8 +521,39 @@ impl State {
         self.server_of(id)?.channels.get(&id)
     }
 
+    /// Removes something of a server from the outside cache, with everything below it.
+    fn outside_forgets(&self, guild_id: u64, what: &str) {
+        if let Some(outside) = &self.outside {
+            outside.remove(format!("guild/{guild_id}/{what}").as_str());
+        }
+    }
+
+    fn save_role(&self, guild_id: u64, role: &Value) {
+        if let (Some(outside), Some(id)) = (&self.outside, role.get("id").as_id()) {
+            outside.save(format!("guild/{guild_id}/role/{id}"), role);
+        }
+    }
+
+    fn save_guild(&self, guild_id: u64, data: &Value) {
+        let Some(outside) = &self.outside else { return };
+        let mut left = Vec::new();
+        for (name, value) in data.fields().iter() {
+            // Emojis and stickers have events of their own, which would leave these behind.
+            if !LISTS.contains(&name.as_str()) && name.as_str() != "emojis" && name.as_str() != "stickers" {
+                left.push((name.clone(), value.clone()));
+            }
+        }
+        outside.save(format!("guild/{guild_id}"), &Value::Object(left));
+        self.outside_forgets(guild_id, "role");
+        for role in data.get("roles").items().iter() {
+            self.save_role(guild_id, role);
+        }
+    }
+
     /// A server is new, or came back with everything that changed meanwhile.
     fn meet(&mut self, guild: &Guild, data: &Value) {
+        self.outside_forgets(guild.id, "channel");
+        self.save_guild(guild.id, data);
         let known = self.servers.remove(&guild.id);
         let mut members = BTreeMap::new();
         if let Some(known) = known {
@@ -379,6 +561,7 @@ impl State {
                 let _ = self.places.remove(id);
             }
             members = known.members;
+            self.presences = self.presences.saturating_sub(known.presences.len());
         }
         let mut voices = BTreeMap::new();
         for voice in data.get("voice_states").items().iter() {
@@ -388,7 +571,7 @@ impl State {
             }
         }
         let server =
-            Server { guild: without_lists(guild), roles: by_id(&guild.roles), channels: BTreeMap::new(), members, voices };
+            Server { guild: without_lists(guild), roles: by_id(&guild.roles), channels: BTreeMap::new(), members, voices, presences: BTreeMap::new() };
         let _ = self.servers.insert(guild.id, server);
         for list in ["channels", "threads"] {
             for channel in data.get(list).items().iter() {
@@ -400,14 +583,54 @@ impl State {
         for member in data.get("members").items().iter() {
             self.keep_member(guild.id, member);
         }
+        self.keep_presences(guild.id, data);
+    }
+
+    fn keep_presences(&mut self, guild_id: u64, data: &Value) {
+        if self.max_presences > 0 {
+            for it in data.get("presences").items().iter() {
+                self.keep_presence(guild_id, it);
+            }
+        }
+    }
+
+    fn keep_presence(&mut self, guild_id: u64, presence: &Value) {
+        let Some(user_id) = presence.get("user").get("id").as_id() else { return };
+        if OnlineStatus::from_json(presence.get("status")) == Some(OnlineStatus::Offline) {
+            self.drop_presence(guild_id, user_id);
+            return;
+        }
+        let Some(server) = self.servers.get_mut(&guild_id) else { return };
+        let is_known = server.presences.contains_key(&user_id);
+        if !is_known && self.presences >= self.max_presences {
+            return;
+        }
+        // Those that come with a server don't say which one it is.
+        let presence = presence.clone().with("guild_id", Value::from_id(guild_id));
+        let _ = server.presences.insert(user_id, presence);
+        if !is_known {
+            self.presences = self.presences.saturating_add(1);
+        }
+    }
+
+    fn drop_presence(&mut self, guild_id: u64, user_id: u64) {
+        if let Some(server) = self.servers.get_mut(&guild_id) {
+            if server.presences.remove(&user_id).is_some() {
+                self.presences = self.presences.saturating_sub(1);
+            }
+        }
     }
 
     fn forget(&mut self, guild_id: u64) {
+        if let Some(outside) = &self.outside {
+            outside.remove(format!("guild/{guild_id}").as_str());
+        }
         if let Some(server) = self.servers.remove(&guild_id) {
             for id in server.channels.keys() {
                 let _ = self.places.remove(id);
             }
             self.members = self.members.saturating_sub(server.members.len());
+            self.presences = self.presences.saturating_sub(server.presences.len());
         }
     }
 
@@ -421,6 +644,10 @@ impl State {
         if let Some(server) = self.servers.get_mut(&guild_id) {
             let mut channel = channel.clone();
             channel.guild_id = Some(guild_id);
+            if let Some(outside) = &self.outside {
+                let raw = channel.raw.clone().with("guild_id", Value::from_id(guild_id));
+                outside.save(format!("guild/{guild_id}/channel/{}", channel.id), &raw);
+            }
             let _ = self.places.insert(channel.id, guild_id);
             let _ = server.channels.insert(channel.id, channel);
         }
@@ -429,6 +656,7 @@ impl State {
     /// Its threads go with it.
     fn drop_channel(&mut self, id: u64) {
         let Some(guild_id) = self.places.remove(&id) else { return };
+        self.outside_forgets(guild_id, format!("channel/{id}").as_str());
         let Some(server) = self.servers.get_mut(&guild_id) else { return };
         let _ = server.channels.remove(&id);
         let mut threads = Vec::new();
@@ -441,6 +669,9 @@ impl State {
             let _ = server.channels.remove(thread);
             let _ = self.places.remove(thread);
         }
+        for thread in threads.iter() {
+            self.outside_forgets(guild_id, format!("channel/{thread}").as_str());
+        }
     }
 
     fn keep_member(&mut self, guild_id: u64, member: &Value) {
@@ -450,6 +681,11 @@ impl State {
             None => false,
         };
         let Some(server) = self.servers.get_mut(&guild_id) else { return };
+        if let Some(outside) = &self.outside {
+            if is_me || self.hears_of_members {
+                outside.save_member(guild_id, user_id, member);
+            }
+        }
         let is_known = server.members.contains_key(&user_id);
         if !is_me && !is_known && (!self.hears_of_members || self.members >= self.max_members) {
             return;
@@ -471,33 +707,26 @@ impl State {
         }
     }
 
-    fn learn_more(&mut self, name: &str, data: &Value) {
-        let Some(guild_id) = data.get("guild_id").as_id() else { return };
-        match name {
-            // The bot can see a channel that it couldn't see before. This has all threads of these channels, or of all.
-            "THREAD_LIST_SYNC" => {
-                let mut old = Vec::new();
-                if let Some(server) = self.servers.get(&guild_id) {
-                    let parents = data.get("channel_ids");
-                    for channel in server.channels.values() {
-                        let is_synced = parents.is_null() || parents.items().iter().any(|id| id.as_id() == channel.parent_id);
-                        if is_thread(channel) && is_synced {
-                            old.push(channel.id);
-                        }
-                    }
-                }
-                for id in old.iter() {
-                    self.drop_channel(*id);
-                }
-                for thread in data.get("threads").items().iter() {
-                    if let Some(thread) = Channel::from_json(thread) {
-                        self.keep_channel(&thread, Some(guild_id));
-                    }
+    /// The bot can see a channel that it couldn't see before. These are all threads of those channels, or of all.
+    fn sync_threads(&mut self, guild_id: u64, parents: &Option<Vec<u64>>, threads: &Vec<Channel>) {
+        let mut old = Vec::new();
+        if let Some(server) = self.servers.get(&guild_id) {
+            for channel in server.channels.values() {
+                let is_synced = match (parents, channel.parent_id) {
+                    (None, _) => true,
+                    (Some(parents), Some(parent)) => parents.contains(&parent),
+                    (Some(_), None) => false,
+                };
+                if is_thread(channel) && is_synced {
+                    old.push(channel.id);
                 }
             }
-            "GUILD_EMOJIS_UPDATE" => self.update_raw(guild_id, "emojis", data),
-            "GUILD_STICKERS_UPDATE" => self.update_raw(guild_id, "stickers", data),
-            _ => {}
+        }
+        for id in old.iter() {
+            self.drop_channel(*id);
+        }
+        for thread in threads.iter() {
+            self.keep_channel(thread, Some(guild_id));
         }
     }
 
@@ -552,12 +781,8 @@ fn without_lists(guild: &Guild) -> Guild {
             fields.push((name.clone(), value.clone()));
         }
     }
-    Guild {
-        id: guild.id,
-        name: guild.name.clone(),
-        owner_id: guild.owner_id,
-        roles: Vec::new(),
-        channels: Vec::new(),
-        raw: Value::Object(fields),
+    match Guild::from_json(&Value::Object(fields)) {
+        Some(guild) => guild,
+        None => guild.clone(),
     }
 }

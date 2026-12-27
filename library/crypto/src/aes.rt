@@ -1,0 +1,171 @@
+//! AES-128-GCM (FIPS 197 and NIST SP 800-38D), which DAVE needs.
+//!
+//! The usual fast way looks up secret bytes in a table, and the processor's cache then gives them away. So this one
+//! calculates all of it, on the 16 bytes of a block at once. That is slower, but quick enough for sound.
+
+use crate::same;
+
+/// The lowest bit of each byte.
+const ONES: u128 = 0x01010101010101010101010101010101;
+
+/// The 11 keys of the rounds. `{:?}` can't show them, since it has none.
+#[derive(Clone, Drop)]
+pub struct AesKey {
+    rounds: [u128; 11],
+    /// What the tag is calculated with.
+    hash: u128,
+}
+
+impl AesKey {
+    pub fn new(key: &[u8; 16]) -> AesKey {
+        let mut last = u128::from_le_bytes(*key);
+        let mut rounds = [last; 11];
+        let mut constant = 1u128;
+        for round in rounds.iter_mut().skip(1) {
+            // The last word, turned by a byte and substituted, goes into the first one, and each into the next.
+            let word = (last >> 96) & 0xffffffff;
+            let word = substitute((word >> 8 | word << 24) & 0xffffffff) & 0xffffffff;
+            let mut next = last ^ word ^ constant;
+            next = next ^ next << 32;
+            next = next ^ next << 64;
+            *round = next;
+            last = next;
+            constant = double(constant);
+        }
+        let mut key = AesKey { rounds, hash: 0 };
+        key.hash = u128::from_be_bytes(key.encrypt(0).to_le_bytes());
+        key
+    }
+
+    /// Encrypts one block, whose first byte is the lowest.
+    fn encrypt(&self, block: u128) -> u128 {
+        let [first, middle @ .., last] = &self.rounds;
+        let mut state = block ^ *first;
+        for key in middle.iter() {
+            state = mix(shift_rows(substitute(state))) ^ *key;
+        }
+        shift_rows(substitute(state)) ^ *last
+    }
+
+    fn counted(&self, nonce: &[u8; 12], counter: u32) -> u128 {
+        let mut block = [0u8; 16];
+        for (place, byte) in block.iter_mut().zip(nonce.iter().chain(counter.to_be_bytes().iter())) {
+            *place = *byte;
+        }
+        self.encrypt(u128::from_le_bytes(block))
+    }
+
+    /// Encrypts or decrypts, which is the same.
+    fn apply(&self, nonce: &[u8; 12], text: &[u8]) -> Vec<u8> {
+        let mut out: Vec<u8> = Vec::new();
+        let mut counter = 2u32;
+        for part in text.chunks(16) {
+            for (byte, mask) in part.iter().zip(self.counted(nonce, counter).to_le_bytes().iter()) {
+                out.push(*byte ^ *mask);
+            }
+            counter = counter.wrapping_add(1);
+        }
+        out
+    }
+
+    fn tag(&self, nonce: &[u8; 12], extra: &[u8], body: &[u8]) -> [u8; 16] {
+        let mut hash = 0u128;
+        for text in [extra, body] {
+            for part in text.chunks(16) {
+                let mut block = [0u8; 16];
+                for (place, byte) in block.iter_mut().zip(part.iter()) {
+                    *place = *byte;
+                }
+                hash = product(hash ^ u128::from_be_bytes(block), self.hash);
+            }
+        }
+        let lengths = (extra.len() as u128) << 67 | (body.len() as u128) << 3;
+        hash = product(hash ^ lengths, self.hash);
+        let mask = u128::from_be_bytes(self.counted(nonce, 1).to_le_bytes());
+        (hash ^ mask).to_be_bytes()
+    }
+
+    /// Encrypts, and gives the tag apart. A nonce may only be used once with a key.
+    pub fn seal(&self, nonce: &[u8; 12], extra: &[u8], plain: &[u8]) -> (Vec<u8>, [u8; 16]) {
+        let body = self.apply(nonce, plain);
+        let tag = self.tag(nonce, extra, body.as_slice());
+        (body, tag)
+    }
+
+    /// Decrypts, or gives `None` if a byte was changed. The tag has 16 bytes, or the first 8 of them, as in DAVE.
+    pub fn open(&self, nonce: &[u8; 12], extra: &[u8], body: &[u8], tag: &[u8]) -> Option<Vec<u8>> {
+        if tag.len() != 16 && tag.len() != 8 {
+            return None;
+        }
+        let whole = self.tag(nonce, extra, body);
+        if !same(whole.get(..tag.len())?, tag) {
+            return None;
+        }
+        Some(self.apply(nonce, body))
+    }
+}
+
+/// 0xff for each byte that is 1 here, and 0 for each that is 0.
+fn spread(bits: u128) -> u128 {
+    std::hint::black_box((bits << 8).wrapping_sub(bits))
+}
+
+/// Twice each byte, in the field of AES.
+fn double(a: u128) -> u128 {
+    let high = a >> 7 & ONES;
+    (a & 0x7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f) << 1 ^ high ^ high << 1 ^ high << 3 ^ high << 4
+}
+
+/// The products of the bytes at the same places.
+fn multiply(a: u128, b: u128) -> u128 {
+    let (mut a, mut out) = (a, 0u128);
+    for shift in [0u32, 1, 2, 3, 4, 5, 6, 7] {
+        out = out ^ a & spread(b >> (shift & 127) & ONES);
+        a = double(a);
+    }
+    out
+}
+
+/// Each byte turned to the left, by fewer than 8 bits.
+fn turn(a: u128, left: u32) -> u128 {
+    let low = (ONES << (left & 7)).wrapping_sub(ONES);
+    (a << (left & 7)) & !low | a >> (8u32.wrapping_sub(left) & 7) & low
+}
+
+/// The S-box: each byte's inverse, which is its power of 254, and then a sum of its bits.
+fn substitute(a: u128) -> u128 {
+    let square = |a: u128| multiply(a, a);
+    let two = square(a);
+    let three = multiply(two, a);
+    let twelve = square(square(three));
+    let fifteen = multiply(twelve, three);
+    let large = square(square(square(square(fifteen))));
+    let inverse = multiply(multiply(large, twelve), two);
+    let sum = inverse ^ turn(inverse, 1) ^ turn(inverse, 2) ^ turn(inverse, 3) ^ turn(inverse, 4);
+    sum ^ 0x63636363636363636363636363636363
+}
+
+/// Moves the second byte of each four by one place, the third by two and the last by three.
+fn shift_rows(a: u128) -> u128 {
+    let row = 0x000000ff000000ff000000ff000000ffu128;
+    a & row | a.rotate_right(32) & row << 8 | a.rotate_right(64) & row << 16 | a.rotate_right(96) & row << 24
+}
+
+fn mix(a: u128) -> u128 {
+    // Each four bytes, turned by one, two and three places.
+    let one = a >> 8 & 0x00ffffff00ffffff00ffffff00ffffff | a << 24 & 0xff000000ff000000ff000000ff000000;
+    let two = a >> 16 & 0x0000ffff0000ffff0000ffff0000ffff | a << 16 & 0xffff0000ffff0000ffff0000ffff0000;
+    let three = a >> 24 & 0x000000ff000000ff000000ff000000ff | a << 8 & 0xffffff00ffffff00ffffff00ffffff00;
+    double(a ^ one) ^ one ^ two ^ three
+}
+
+/// The product in the field of GCM, where the highest bit stands for 1.
+fn product(a: u128, b: u128) -> u128 {
+    let (mut a, mut b, mut out) = (a, b, 0u128);
+    for _ in 0..128 {
+        out = out ^ b & std::hint::black_box(0u128.wrapping_sub(a >> 127));
+        a = a << 1;
+        b = b >> 1 ^ 0xe1000000000000000000000000000000 & std::hint::black_box(0u128.wrapping_sub(b & 1));
+    }
+    out
+}

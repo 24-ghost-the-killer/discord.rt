@@ -7,3 +7,17 @@ filegroup(
     ]),
     visibility = ["//doctest:__pkg__"],
 )
+
+# Short names for other projects: `@discord_rt`, `@discord_rt//:discord_voice` and `@discord_rt//:discord_mock`.
+[
+    alias(
+        name = name,
+        actual = "//library/" + name,
+        visibility = ["//visibility:public"],
+    )
+    for name in [
+        "discord_mock",
+        "discord_rt",
+        "discord_voice",
+    ]
+]

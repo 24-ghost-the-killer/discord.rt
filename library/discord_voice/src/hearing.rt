@@ -1,0 +1,128 @@
+//! The thread that unpacks what others say. It puts the packets of each user in order, and fills in what is lost.
+
+use crate::state::{Inner, Said};
+use opus::Decoder;
+use std::collections::BTreeMap;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// A packet without sound. Discord's apps send five of them when somebody stops to talk.
+const SILENCE: &[u8] = &[0xf8, 0xff, 0xfe];
+/// How long a missing packet may still come. After that, or after so many others, it is lost.
+const PATIENCE: Duration = Duration::from_millis(80);
+const MAX_EARLY: usize = 4;
+/// If more than this are missing, it isn't a loss, but another start.
+const MAX_GAP: i16 = 25;
+
+/// What a user said, for `Voice::on_sound`.
+#[derive(Clone, Debug, Drop)]
+pub struct Heard {
+    pub user_id: u64,
+    /// 48000 a second, for the left and the right channel in turn. In most calls, it is 20 ms.
+    pub samples: Vec<i16>,
+    /// The user starts to talk here, for the first time or after a pause. Nothing comes during a pause, so if the time matters,
+    /// look at the clock here.
+    pub is_start: bool,
+}
+
+/// One user's packets.
+#[derive(Drop)]
+struct Speaker {
+    decoder: Decoder,
+    /// The number of the packet that comes next.
+    next: u16,
+    /// Packets that came before those they follow.
+    early: BTreeMap<u16, Vec<u8>>,
+    /// Since when they wait.
+    since: Instant,
+    /// How long the last packet was, in samples.
+    length: usize,
+    is_quiet: bool,
+}
+
+impl Speaker {
+    fn new(first: u16) -> Speaker {
+        let (decoder, early) = (Decoder::new(), BTreeMap::new());
+        Speaker { decoder, next: first, early, since: Instant::now(), length: 960, is_quiet: true }
+    }
+
+    fn take(&mut self, sequence: u16, packet: Vec<u8>) {
+        let distance = sequence.wrapping_sub(self.next) as i16;
+        if distance < -MAX_GAP || distance > MAX_GAP {
+            self.early.clear();
+            self.next = sequence;
+        } else if distance < 0 {
+            // It comes too late, or twice.
+            return;
+        }
+        if self.early.is_empty() {
+            self.since = Instant::now();
+        }
+        let _ = self.early.insert(sequence, packet);
+    }
+
+    /// The next sound, once it is clear what it is.
+    fn next(&mut self, user_id: u64) -> Option<Heard> {
+        if self.early.is_empty() {
+            return None;
+        }
+        let number = self.next;
+        let sound = match self.early.remove(&number) {
+            Some(packet) => {
+                self.since = Instant::now();
+                let is_quiet = packet.as_slice() == SILENCE;
+                let is_start = self.is_quiet && !is_quiet;
+                self.is_quiet = is_quiet;
+                let samples = self.decoder.decode(packet.as_slice()).unwrap_or_else(|| self.decoder.guess(self.length));
+                Heard { user_id, samples, is_start }
+            }
+            None if self.early.len() >= MAX_EARLY || self.since.elapsed() > PATIENCE => {
+                // The next packet may have a spare copy of it.
+                let spare = self.early.get(&number.wrapping_add(1)).and_then(|it| self.decoder.recover(it.as_slice()));
+                let samples = spare.unwrap_or_else(|| self.decoder.guess(self.length));
+                Heard { user_id, samples, is_start: false }
+            }
+            None => return None,
+        };
+        self.next = number.wrapping_add(1);
+        self.length = sound.samples.len() / 2;
+        Some(sound)
+    }
+}
+
+/// Runs until the call is over.
+pub(crate) fn run(call: &Inner, listener: impl Fn(&Heard) + Drop) {
+    let mut speakers: BTreeMap<u64, Speaker> = BTreeMap::new();
+    loop {
+        let is_waiting = speakers.values().any(|it| !it.early.is_empty());
+        let (said, agreed) = {
+            let mut ears = call.ears.lock();
+            if !is_waiting {
+                ears = call.ears_changed.wait_while(ears, |it| it.said.is_empty() && !it.is_over);
+            }
+            if ears.is_over {
+                return;
+            }
+            let said: Vec<Said> = ears.said.drain(..).collect();
+            (said, ears.agreed.clone())
+        };
+        speakers.retain(|it, _| agreed.contains(it));
+        let is_nothing = said.is_empty();
+        for it in said {
+            let speaker = speakers.entry(it.user_id).or_insert_with(|| Speaker::new(it.sequence));
+            speaker.take(it.sequence, it.packet);
+        }
+        for (user_id, speaker) in speakers.iter_mut() {
+            while let Some(sound) = speaker.next(*user_id) {
+                // They may have changed their mind while the bot worked on the last one.
+                if !call.ears.lock().agreed.contains(user_id) {
+                    break;
+                }
+                listener(&sound);
+            }
+        }
+        if is_nothing {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}

@@ -1,7 +1,9 @@
 use crate::Error;
 use crate::link::{Link, Way};
+use crate::log::Log;
 use crate::random::random;
 use crate::rest::AGENT;
+use crate::unpack::unpack;
 use json::Value;
 use std::io::{ErrorKind, Read, Write};
 use std::time::Duration;
@@ -12,6 +14,7 @@ use websocket::{Decoder, Message, accepts, close_frame, handshake, pong_frame, t
 pub(crate) struct Socket {
     stream: Link,
     decoder: Decoder,
+    log: Log,
 }
 
 /// What came in.
@@ -25,7 +28,7 @@ pub(crate) enum Incoming {
 }
 
 impl Socket {
-    pub(crate) fn open(way: &Way, host: &str) -> Result<Socket, Error> {
+    pub(crate) fn open(way: &Way, host: &str, log: Log) -> Result<Socket, Error> {
         let mut stream = way.to_gateway(host, Duration::from_secs(15))?;
         let nonce = random::<16>()?;
         let request = handshake(host, "/?v=10&encoding=json", &nonce).header("User-Agent", AGENT).to_bytes()?;
@@ -36,7 +39,7 @@ impl Socket {
         if !accepts(&response, &nonce) {
             return Err(Error::BadAnswer(format!("the gateway answered the handshake with {}", response.status)));
         }
-        Ok(Socket { stream, decoder: Decoder::new() })
+        Ok(Socket { stream, decoder: Decoder::new(), log })
     }
 
     pub(crate) fn send(&mut self, payload: &Value) -> Result<(), Error> {
@@ -62,22 +65,31 @@ impl Socket {
         }
     }
 
+    fn parsed(&self, text: &str) -> Option<Value> {
+        match json::parse(text) {
+            Ok(payload) => Some(payload),
+            Err(error) => {
+                self.log.warning(format!("ignored a payload that isn't JSON: {} at {}", error.message, error.at).as_str());
+                None
+            }
+        }
+    }
+
     /// Waits this long for the next payload.
     pub(crate) fn receive(&mut self, wait: Duration) -> Incoming {
         let mut buffer = [0u8; 16384];
         loop {
             match self.decoder.next() {
                 Err(error) => {
-                    eprintln!("discord.rt: the gateway broke the protocol: {}", error.message);
+                    self.log.warning(format!("the gateway broke the protocol: {}", error.message).as_str());
                     return Incoming::Closed(None);
                 }
                 Ok(Some(message)) => match message {
-                    Message::Text(text) => match json::parse(text.as_str()) {
-                        Ok(payload) => return Incoming::Payload(payload),
-                        Err(error) => {
-                            eprintln!("discord.rt: ignored a payload that isn't JSON: {} at {}", error.message, error.at);
+                    Message::Text(text) => {
+                        if let Some(payload) = self.parsed(text.as_str()) {
+                            return Incoming::Payload(payload);
                         }
-                    },
+                    }
                     Message::Close(code, _) => {
                         self.close(1000);
                         return Incoming::Closed(code);
@@ -88,7 +100,21 @@ impl Socket {
                             return Incoming::Closed(None);
                         }
                     }
-                    Message::Binary(_) => {}
+                    // Discord compresses some payloads, if the bot said that it may.
+                    Message::Binary(packed) => {
+                        let text = match unpack(packed.as_slice()) {
+                            Some(bytes) => String::from_utf8(bytes).ok(),
+                            None => None,
+                        };
+                        // Without it, an event would be missing. A new connection brings it again.
+                        let Some(text) = text else {
+                            self.log.warning("the gateway sent a compressed payload that is broken");
+                            return Incoming::Closed(None);
+                        };
+                        if let Some(payload) = self.parsed(text.as_str()) {
+                            return Incoming::Payload(payload);
+                        }
+                    }
                     Message::Pong(_) => {}
                 },
                 Ok(None) => {

@@ -1,14 +1,14 @@
 //! One function for each endpoint that bots use most. `Rest::call` reaches the others.
 
-use crate::build::NewMessage;
+use crate::build::{Goal, NewMessage};
 use crate::generated::read::{done, read, read_list};
 use crate::interact::{Command, Interaction, Reply};
-use crate::model::{Channel, Emoji, Guild, Member, Message, RegisteredCommand, Role, User};
+use crate::model::{Channel, CommandPermissions, CommandRule, Emoji, Guild, Member, Message, RegisteredCommand, Role, User};
 use crate::route::encode;
-use crate::{Error, Rest};
+use crate::{Error, Rest, limits};
 use json::Value;
 
-fn commands_path(application_id: u64, guild_id: Option<u64>) -> String {
+pub(crate) fn commands_path(application_id: u64, guild_id: Option<u64>) -> String {
     match guild_id {
         Some(guild_id) => format!("/applications/{application_id}/guilds/{guild_id}/commands"),
         None => format!("/applications/{application_id}/commands"),
@@ -25,7 +25,7 @@ fn answer_path(interaction: &Interaction, id: Option<u64>) -> String {
 }
 
 /// An emoji as a part of a path.
-fn emoji_part(emoji: &Emoji) -> String {
+pub(crate) fn emoji_part(emoji: &Emoji) -> String {
     match emoji.id {
         Some(id) => encode(format!("{}:{id}", emoji.name.as_str()).as_str()),
         None => encode(emoji.name.as_str()),
@@ -41,7 +41,7 @@ impl Rest {
     /// let sent = rest.send_message(channel_id, &NewMessage::text("Hello!"))?;
     /// ```
     pub fn send_message(&self, channel_id: u64, message: &NewMessage) -> Result<Message, Error> {
-        message.check()?;
+        message.check(Goal::Channel)?;
         let path = format!("/channels/{channel_id}/messages");
         read(self.send_once(path.as_str(), message.to_value(), message.files())?, Message::from_json)
     }
@@ -105,7 +105,7 @@ impl Rest {
     /// rest.edit_message(channel_id, message_id, &NewMessage::text("Done."))?;
     /// ```
     pub fn edit_message(&self, channel_id: u64, id: u64, message: &NewMessage) -> Result<Message, Error> {
-        message.check()?;
+        message.check(Goal::Edit)?;
         let path = format!("/channels/{channel_id}/messages/{id}");
         read(self.call_with_files("PATCH", path.as_str(), Some(message.to_edit()), message.files())?, Message::from_json)
     }
@@ -356,6 +356,7 @@ impl Rest {
         for command in commands.iter() {
             all.push(command.to_value());
         }
+        limits::commands(all.as_slice())?;
         let path = commands_path(application_id, guild_id);
         done(self.call("PUT", path.as_str(), Some(Value::Array(all))))
     }
@@ -385,7 +386,66 @@ impl Rest {
         command: &Command,
     ) -> Result<RegisteredCommand, Error> {
         let path = commands_path(application_id, guild_id);
-        read(self.call("POST", path.as_str(), Some(command.to_value()))?, RegisteredCommand::from_json)
+        let command = command.to_value();
+        limits::command(&command)?;
+        read(self.call("POST", path.as_str(), Some(command))?, RegisteredCommand::from_json)
+    }
+
+    /// One of the bot's commands.
+    ///
+    /// ```rattle
+    /// let command = rest.command(interaction.application_id, None, command_id)?;
+    /// ```
+    pub fn command(&self, application_id: u64, guild_id: Option<u64>, id: u64) -> Result<RegisteredCommand, Error> {
+        let path = format!("{}/{id}", commands_path(application_id, guild_id));
+        read(self.call("GET", path.as_str(), None)?, RegisteredCommand::from_json)
+    }
+
+    /// Who may use one of the bot's commands in a server. It gives an error 404 if the server set nothing for this
+    /// command, and then what the server set for the whole bot counts. That has the application's id.
+    ///
+    /// ```rattle
+    /// for rule in rest.command_permissions(interaction.application_id, guild_id, command_id)?.rules.iter() {
+    ///     println!("{:?} {}: {}", rule.kind, rule.id, rule.is_allowed);
+    /// }
+    /// ```
+    pub fn command_permissions(&self, application_id: u64, guild_id: u64, id: u64) -> Result<CommandPermissions, Error> {
+        let path = format!("{}/{id}/permissions", commands_path(application_id, Some(guild_id)));
+        read(self.call("GET", path.as_str(), None)?, CommandPermissions::from_json)
+    }
+
+    /// The same for every command that the server set something for, and for the whole bot.
+    ///
+    /// ```rattle
+    /// let all = rest.all_command_permissions(interaction.application_id, guild_id)?;
+    /// ```
+    pub fn all_command_permissions(&self, application_id: u64, guild_id: u64) -> Result<Vec<CommandPermissions>, Error> {
+        let path = format!("{}/permissions", commands_path(application_id, Some(guild_id)));
+        read_list(self.call("GET", path.as_str(), None)?, CommandPermissions::from_json)
+    }
+
+    /// Changes who may use a command of the bot in a server, in place of the rules there. It needs `for_user`: a user who may
+    /// manage the server and its roles, and the scope `applications.commands.permissions.update`. Up to 100 rules.
+    ///
+    /// ```rattle
+    /// fn only_here(rest: &Rest, token: &UserToken, application_id: u64, guild_id: u64, id: u64) -> Result<(), Error> {
+    ///     let nobody_else = [CommandRule::role(guild_id, false), CommandRule::user(rest.for_user(token).me()?.id, true)];
+    ///     rest.for_user(token).set_command_permissions(application_id, guild_id, id, &nobody_else)
+    /// }
+    /// ```
+    pub fn set_command_permissions(
+        &self,
+        application_id: u64,
+        guild_id: u64,
+        id: u64,
+        rules: &[CommandRule],
+    ) -> Result<(), Error> {
+        let mut all = Vec::new();
+        for rule in rules.iter() {
+            all.push(rule.to_value());
+        }
+        let path = format!("{}/{id}/permissions", commands_path(application_id, Some(guild_id)));
+        done(self.call("PUT", path.as_str(), Some(Value::object().with("permissions", Value::Array(all)))))
     }
 
     /// Removes one command, by the id that `commands` gives.
@@ -410,6 +470,18 @@ impl Rest {
         done(self.answer_in_time(path.as_str(), reply.to_value(), reply.files(), interaction.arrived()))
     }
 
+    /// The answer as it is now, such as for its id. That works for 15 minutes.
+    ///
+    /// ```rattle
+    /// rest.answer(interaction, &Reply::text("Vote!"))?;
+    /// let sent = rest.read_answer(interaction)?;
+    /// rest.react(sent.channel_id, sent.id, &Emoji::unicode("\u{1f44d}"))?;
+    /// ```
+    pub fn read_answer(&self, interaction: &Interaction) -> Result<Message, Error> {
+        let path = answer_path(interaction, None);
+        read(self.call_for_interaction("GET", path.as_str(), Value::Null, &[])?, Message::from_json)
+    }
+
     /// Changes the answer, or gives the one that `Reply::Later` promised. That works for 15 minutes.
     ///
     /// ```rattle
@@ -417,7 +489,7 @@ impl Rest {
     /// rest.edit_answer(interaction, &NewMessage::text("It took a while."))?;
     /// ```
     pub fn edit_answer(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
-        message.check()?;
+        message.check(Goal::Edit)?;
         let path = answer_path(interaction, None);
         read(self.call_for_interaction("PATCH", path.as_str(), message.to_edit(), message.files())?, Message::from_json)
     }
@@ -431,7 +503,7 @@ impl Rest {
     /// rest.follow_up(interaction, &NewMessage::text("Only you see this.").hidden())?;
     /// ```
     pub fn follow_up(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
-        message.check()?;
+        message.check(Goal::Webhook)?;
         let path = format!("/webhooks/{}/{}", interaction.application_id, encode(interaction.token()));
         read(self.call_for_interaction("POST", path.as_str(), message.to_value(), message.files())?, Message::from_json)
     }
@@ -452,7 +524,7 @@ impl Rest {
     /// rest.edit_follow_up(interaction, sent.id, &NewMessage::text("2"))?;
     /// ```
     pub fn edit_follow_up(&self, interaction: &Interaction, id: u64, message: &NewMessage) -> Result<Message, Error> {
-        message.check()?;
+        message.check(Goal::Edit)?;
         let path = answer_path(interaction, Some(id));
         read(self.call_for_interaction("PATCH", path.as_str(), message.to_edit(), message.files())?, Message::from_json)
     }

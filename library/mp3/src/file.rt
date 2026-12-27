@@ -1,0 +1,196 @@
+//! Finds the frames in a file.
+
+use crate::frame::Frames;
+use crate::header::Header;
+use opus::int::Int;
+
+/// So many bytes without a frame are enough to know that this is something else.
+const TOO_MANY: usize = 1 << 20;
+
+/// The file isn't what it should be. There is nothing more to get from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Broken(pub &'static str);
+
+/// What is in a frame.
+#[derive(Clone, Debug, Drop)]
+pub struct Sound {
+    /// Samples a second, for each channel.
+    pub rate: u32,
+    /// The left and the right channel in turn, from -1 to 1. Loud files can go beyond that. A file with one channel has the same
+    /// on both.
+    pub samples: Vec<f32>,
+}
+
+/// Takes the sound out of a file, however it is cut into parts.
+///
+/// ```rattle
+/// let mut mp3 = Mp3::new();
+/// mp3.push(&buffer[..count]);
+/// while let Some(sound) = mp3.next()? { .. }
+/// ```
+#[derive(Drop)]
+pub struct Mp3 {
+    buffer: Vec<u8>,
+    /// What comes before this is done with.
+    start: usize,
+    /// How much is still to be left out.
+    skip: usize,
+    is_over: bool,
+    /// The last frame, as long as the next one follows it at once.
+    last: Option<Header>,
+    has_sound: bool,
+    lost: usize,
+    frames: Frames,
+}
+
+impl Mp3 {
+    /// Nothing is there yet.
+    ///
+    /// ```rattle
+    /// let mp3 = Mp3::new();
+    /// ```
+    pub fn new() -> Mp3 {
+        Mp3 {
+            buffer: Vec::new(),
+            start: 0,
+            skip: 0,
+            is_over: false,
+            last: None,
+            has_sound: false,
+            lost: 0,
+            frames: Frames::new(),
+        }
+    }
+
+    /// Adds the next part of the file.
+    ///
+    /// ```rattle
+    /// mp3.push(&buffer[..count]);
+    /// ```
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.buffer.extend_from_slice(bytes);
+    }
+
+    /// Says that the file ends here. Without this, the last frame doesn't come out.
+    ///
+    /// ```rattle
+    /// mp3.finish();
+    /// ```
+    pub fn finish(&mut self) {
+        self.is_over = true;
+    }
+
+    fn rest(&self) -> &[u8] {
+        self.buffer.get(self.start..).unwrap_or(&[])
+    }
+
+    /// Leaves out so many bytes, also if they aren't there yet.
+    fn leave_out(&mut self, count: usize) {
+        let now = count.min(self.rest().len());
+        self.skip = count.saturating_sub(now);
+        self.start = self.start.saturating_add(now);
+        if self.start > self.buffer.len() / 2 {
+            self.buffer = self.buffer.split_off(self.start.min(self.buffer.len()));
+            self.start = 0;
+        }
+    }
+
+    /// The sound of the next frame. It is `None` if there has to be more of the file first, or if it is over.
+    ///
+    /// ```rattle
+    /// while let Some(sound) = mp3.next()? {
+    ///     println!("{} samples", sound.samples.len() / 2);
+    /// }
+    /// ```
+    pub fn next(&mut self) -> Result<Option<Sound>, Broken> {
+        loop {
+            if self.skip > 0 {
+                self.leave_out(self.skip);
+            }
+            // Not `rest()`, so that the other fields can change meanwhile.
+            let rest = self.buffer.get(self.start..).unwrap_or(&[]);
+            if rest.len() < 10 && !self.is_over || rest.is_empty() {
+                return if self.is_over && !self.has_sound { Err(Broken("the file has no MP3 in it")) } else { Ok(None) };
+            }
+            if let Some(size) = tag_size(rest) {
+                self.leave_out(size);
+                continue;
+            }
+            let Some(header) = Header::read(rest) else {
+                self.search()?;
+                continue;
+            };
+            let size = header.size.index();
+            if !self.last.is_some_and(|it| it.is_like(&header)) {
+                // These four bytes can be anything, so another frame has to follow, or the end.
+                match rest.get(size..size.saturating_add(4)) {
+                    Some(next) if Header::read(next).is_some_and(|it| it.is_like(&header)) || is_tag(next) => {}
+                    None if !self.is_over => return Ok(None),
+                    None if rest.len() >= size => {}
+                    _ => {
+                        self.search()?;
+                        continue;
+                    }
+                }
+            }
+            let Some(frame) = rest.get(..size) else {
+                if self.is_over {
+                    // The last frame is cut off.
+                    self.leave_out(rest.len());
+                    continue;
+                }
+                return Ok(None);
+            };
+            let is_first = self.last.is_none();
+            self.last = Some(header);
+            if is_first && is_about_file(&header, frame) {
+                self.has_sound = true;
+                self.leave_out(size);
+                continue;
+            }
+            let samples = self.frames.read(&header, frame);
+            self.has_sound = true;
+            self.lost = 0;
+            self.leave_out(size);
+            let count = if header.is_mpeg1 { 2304 } else { 1152 };
+            return Ok(Some(Sound { rate: header.rate.raw(), samples: samples.part(Int(0), count).iter().map(|it| f32::from_bits(it.to_bits())).collect() }));
+        }
+    }
+
+    /// No frame starts here, so it may at the next byte.
+    fn search(&mut self) -> Result<(), Broken> {
+        if self.last.is_some() {
+            self.last = None;
+            self.frames.forget();
+        }
+        self.lost = self.lost.saturating_add(1);
+        if self.lost > TOO_MANY {
+            return Err(Broken(if self.has_sound { "the file is broken" } else { "the file has no MP3 in it" }));
+        }
+        self.leave_out(1);
+        Ok(())
+    }
+}
+
+/// The size of the title, the picture and so on, which can stand before the sound.
+fn tag_size(bytes: &[u8]) -> Option<usize> {
+    let ([i, d, three, _, _, flags, a, b, c, e], _) = bytes.split_first_chunk::<10>()?;
+    if [*i, *d, *three] != *b"ID3" {
+        return None;
+    }
+    let part = |it: &u8, by: i32| (Int(*it as i32) & 127) << by;
+    let size = part(a, 21) | part(b, 14) | part(c, 7) | part(e, 0);
+    // The end can have its first 10 bytes again.
+    Some((size + if *flags & 16 != 0 { 20 } else { 10 }).index())
+}
+
+fn is_tag(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"TAG") || bytes.starts_with(b"ID3") || bytes.starts_with(b"APE")
+}
+
+/// The first frame often has only numbers about the file in it. As sound, it would be silent.
+fn is_about_file(header: &Header, frame: &[u8]) -> bool {
+    let starts = |place: Int, what: &[u8]| frame.get(place.index()..).is_some_and(|it| it.starts_with(what));
+    let place = header.about() + header.about_size();
+    starts(place, b"Xing") || starts(place, b"Info") || starts(Int(36), b"VBRI")
+}

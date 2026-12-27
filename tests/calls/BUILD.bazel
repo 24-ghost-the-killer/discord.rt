@@ -1,0 +1,45 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+# Tests library/discord_voice with whole calls on the pretend Discord. Sound takes as long as it takes, so there are several
+# targets that can run at the same time.
+_PARTS = [
+    "breaking",
+    "listening",
+    "mixing",
+    "moving",
+    "people",
+    "playing",
+]
+
+[
+    rattle_library(
+        name = part,
+        srcs = [
+            "src/%s.rt" % part,
+            "src/support.rt",
+        ],
+        proved = False,
+        root = "src/%s.rt" % part,
+        deps = [
+            "//library/discord_mock",
+            "//library/discord_rt",
+            "//library/discord_voice",
+            "//library/opus",
+            "//library/voice",
+            "//tests/mp3:files",
+            "//tests/voice:tones",
+            "@rattle//library/std",
+        ],
+    )
+    for part in _PARTS
+]
+
+[
+    rattle_test(
+        name = "%s_test" % part,
+        size = "medium",
+        crate = ":%s" % part,
+        proved = False,
+    )
+    for part in _PARTS
+]

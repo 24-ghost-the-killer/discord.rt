@@ -1,8 +1,8 @@
 //! Messages to send.
 
-use crate::Error;
+use crate::{Error, limits};
 use crate::interact::Component;
-use crate::generated::write::ToValue;
+use crate::generated::write::{ToValue, from_decimal, ids};
 use crate::poll::NewPoll;
 use crate::layout::{Block, CollapsibleItem, Container, check};
 use json::Value;
@@ -35,6 +35,33 @@ pub struct NewMessage {
     is_hidden: bool,
     drops_files: bool,
     poll: Option<Value>,
+    drops_embeds: bool,
+    pings_author: bool,
+    is_spoken: bool,
+    /// Discord's flags for a silent message, and for one without previews.
+    flags: u64,
+    stickers: Vec<u64>,
+    /// The channel and the id of the message to forward.
+    forward: Option<(u64, u64)>,
+    /// How many seconds a voice message has, and its waveform.
+    voice: Option<(f64, Vec<u8>)>,
+}
+
+const NO_PREVIEWS: u64 = 1 << 2;
+const HIDDEN: u64 = 1 << 6;
+const SILENT: u64 = 1 << 12;
+const VOICE: u64 = 1 << 13;
+const BLOCKS: u64 = 1 << 15;
+
+/// Where a message goes. Discord takes some parts only in some places.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Goal {
+    Channel,
+    Post,
+    /// Also for `Rest::follow_up`.
+    Webhook,
+    Answer,
+    Edit,
 }
 
 impl NewMessage {
@@ -57,6 +84,13 @@ impl NewMessage {
             is_hidden: false,
             drops_files: false,
             poll: None,
+            drops_embeds: false,
+            pings_author: false,
+            is_spoken: false,
+            flags: 0,
+            stickers: Vec::new(),
+            forward: None,
+            voice: None,
         }
     }
 
@@ -68,6 +102,31 @@ impl NewMessage {
     pub fn text(content: &str) -> NewMessage {
         let mut message = NewMessage::new();
         message.content = Some(content.to_string());
+        message
+    }
+
+    /// Forwards a message from this channel. It has to be an ordinary one that the bot can read, with no poll. Forwards
+    /// only work with `Rest::send_message`.
+    ///
+    /// ```rattle
+    /// rest.send_message(log_id, &NewMessage::forward(message.channel_id, message.id))?;
+    /// ```
+    pub fn forward(channel_id: u64, message_id: u64) -> NewMessage {
+        let mut message = NewMessage::new();
+        message.forward = Some((channel_id, message_id));
+        message
+    }
+
+    /// A voice message, from an OGG file with Opus in it. The waveform is what Discord draws: up to 256 values for how
+    /// loud it is, from the start to the end. Nothing else fits into such a message, and it can't be edited.
+    ///
+    /// ```rattle
+    /// let sound = std::fs::read("hello.ogg").unwrap();
+    /// rest.send_message(channel_id, &NewMessage::voice(sound, 2.5, &[0, 90, 200, 120, 30]))?;
+    /// ```
+    pub fn voice(ogg: Vec<u8>, seconds: f64, waveform: &[u8]) -> NewMessage {
+        let mut message = NewMessage::new().file("voice-message.ogg", ogg);
+        message.voice = Some((seconds, waveform.to_vec()));
         message
     }
 
@@ -133,6 +192,56 @@ impl NewMessage {
     /// ```
     pub fn collapsible(mut self, items: Vec<CollapsibleItem>) -> NewMessage {
         self.blocks.push(CollapsibleItem::join(items));
+        self
+    }
+
+    /// Removes all embeds, in an edit.
+    ///
+    /// ```rattle
+    /// rest.edit_message(channel_id, message_id, &NewMessage::text("Only text now.").no_embeds())?;
+    /// ```
+    pub fn no_embeds(mut self) -> NewMessage {
+        self.drops_embeds = true;
+        self
+    }
+
+    /// Adds a sticker of the server, by its id. There may be 3. Webhooks and answers to interactions can't have any.
+    ///
+    /// ```rattle
+    /// rest.send_message(channel_id, &NewMessage::new().sticker(sticker_id))?;
+    /// ```
+    pub fn sticker(mut self, id: u64) -> NewMessage {
+        self.stickers.push(id);
+        self
+    }
+
+    /// Sends it without a sound or a pop-up. Those whom it pings still see that.
+    ///
+    /// ```rattle
+    /// rest.send_message(channel_id, &NewMessage::text("Good night.").silent())?;
+    /// ```
+    pub fn silent(mut self) -> NewMessage {
+        self.flags |= SILENT;
+        self
+    }
+
+    /// Shows no previews for the links in it. The message has no embeds of its own then either.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::text("See https://example.com").no_previews();
+    /// ```
+    pub fn no_previews(mut self) -> NewMessage {
+        self.flags |= NO_PREVIEWS;
+        self
+    }
+
+    /// Reads it out loud to those who have the channel open. The bot needs the permission `SEND_TTS_MESSAGES`.
+    ///
+    /// ```rattle
+    /// rest.send_message(channel_id, &NewMessage::text("Dinner is ready!").spoken())?;
+    /// ```
+    pub fn spoken(mut self) -> NewMessage {
+        self.is_spoken = true;
         self
     }
 
@@ -207,6 +316,16 @@ impl NewMessage {
         self
     }
 
+    /// Lets a reply notify the author of the message that it answers.
+    ///
+    /// ```rattle
+    /// rest.reply(message, &NewMessage::text("Your turn!").ping_author())?;
+    /// ```
+    pub fn ping_author(mut self) -> NewMessage {
+        self.pings_author = true;
+        self
+    }
+
     /// Shows it only to the user that it answers. This works only for answers to interactions.
     ///
     /// ```rattle
@@ -222,21 +341,72 @@ impl NewMessage {
     }
 
     /// Whether Discord can take it.
-    pub(crate) fn check(&self) -> Result<(), Error> {
+    pub(crate) fn check(&self, goal: Goal) -> Result<(), Error> {
+        self.check_goal(goal)?;
+        if self.stickers.len() > 3 {
+            return Err(Error::Invalid("a message can have 3 stickers"));
+        }
+        if self.forward.is_some() && self.reply_to.is_some() {
+            return Err(Error::Invalid("a forwarded message can't be a reply too"));
+        }
+        if let Some((seconds, waveform)) = &self.voice {
+            if !seconds.is_finite() || *seconds <= 0.0 || waveform.is_empty() || waveform.len() > 256 {
+                return Err(Error::Invalid("a voice message needs its length, and a waveform of 1 to 256 values"));
+            }
+            if self.has_more_than_files() || self.files.len() != 1 {
+                return Err(Error::Invalid("a voice message can't have anything else in it"));
+            }
+        }
+        let value = if goal == Goal::Edit { self.to_edit() } else { self.to_value() };
         if self.blocks.is_empty() {
-            return Ok(());
+            // An edit can leave out what stays the same.
+            if goal != Goal::Edit && limits::is_empty(&value, self.files.len()) {
+                return Err(Error::Limit("the message is empty".to_string()));
+            }
+            return limits::message(&value, self.files.len());
+        }
+        if !self.stickers.is_empty() || self.poll.is_some() {
+            return Err(Error::Invalid("a message with blocks can't have stickers or a poll too"));
         }
         if self.content.is_some() || !self.embeds.is_empty() || self.rows.is_some() {
             return Err(Error::Invalid(
                 "a message with blocks can't have a text, embeds or rows too. Use Block::text and Block::row",
             ));
         }
-        check(&self.blocks)
+        check(&self.blocks)?;
+        limits::message(&value, self.files.len())
+    }
+
+    fn check_goal(&self, goal: Goal) -> Result<(), Error> {
+        if self.forward.is_some() && goal != Goal::Channel {
+            return Err(Error::Invalid("only send_message can forward a message"));
+        }
+        if !self.stickers.is_empty() && !matches!(goal, Goal::Channel | Goal::Post) {
+            return Err(Error::Invalid("only new messages in channels can have stickers"));
+        }
+        if self.voice.is_some() && !matches!(goal, Goal::Channel | Goal::Answer) {
+            return Err(Error::Invalid("only new messages and answers can be voice messages"));
+        }
+        Ok(())
+    }
+
+    fn has_more_than_files(&self) -> bool {
+        self.content.is_some()
+            || !self.embeds.is_empty()
+            || !self.blocks.is_empty()
+            || self.rows.is_some()
+            || !self.stickers.is_empty()
+            || self.poll.is_some()
+            || self.forward.is_some()
     }
 
     /// The same as an edit. A message only turns into one with blocks if its old text and embeds go.
     pub(crate) fn to_edit(&self) -> Value {
-        let value = self.to_value();
+        let mut message = self.clone();
+        // Only new messages can have these.
+        message.flags &= NO_PREVIEWS;
+        message.is_spoken = false;
+        let value = message.to_value();
         if self.blocks.is_empty() {
             return value;
         }
@@ -249,23 +419,31 @@ impl NewMessage {
             .with("parse", Value::Array(parse))
             .with("users", Value::Array(self.users.clone()))
             .with("roles", Value::Array(self.roles.clone()))
-            .with("replied_user", Value::Bool(false));
+            .with("replied_user", Value::Bool(self.pings_author));
         let content = match &self.content {
             Some(content) => Some(Value::from_text(content.as_str())),
             None => None,
         };
-        let embeds = if self.embeds.is_empty() { None } else { Some(Value::Array(self.embeds.clone())) };
+        let embeds = if self.embeds.is_empty() && !self.drops_embeds { None } else { Some(Value::Array(self.embeds.clone())) };
         let rows = match &self.rows {
             Some(rows) => Some(Value::Array(rows.clone())),
             None if self.blocks.is_empty() => None,
             None => Some(Value::Array(self.blocks.clone())),
         };
-        let reference = match self.reply_to {
-            Some(id) => Some(Value::object().with("message_id", Value::from_id(id))),
-            None => None,
+        let reference = match (self.forward, self.reply_to) {
+            (Some((channel_id, id)), _) => Some(
+                Value::object()
+                    .with("type", Value::from_u64(1))
+                    .with("message_id", Value::from_id(id))
+                    .with("channel_id", Value::from_id(channel_id)),
+            ),
+            (None, Some(id)) => Some(Value::object().with("message_id", Value::from_id(id))),
+            (None, None) => None,
         };
-        let hidden = if self.is_hidden { 64 } else { 0 };
-        let flags = hidden | if self.blocks.is_empty() { 0 } else { 32768 };
+        let flags = self.flags
+            | if self.is_hidden { HIDDEN } else { 0 }
+            | if self.blocks.is_empty() { 0 } else { BLOCKS }
+            | if self.voice.is_some() { VOICE } else { 0 };
         let flags = if flags == 0 { None } else { Some(Value::from_u64(flags)) };
         // Discord keeps the files in this list, and new ones have their place as their id.
         let attachments = if self.drops_files {
@@ -274,9 +452,18 @@ impl NewMessage {
                 all.push(Value::object().with("id", Value::from_id(place as u64)));
             }
             Some(Value::Array(all))
+        } else if let Some((seconds, waveform)) = &self.voice {
+            let sound = Value::object()
+                .with("id", Value::from_id(0))
+                .with("filename", Value::from_text("voice-message.ogg"))
+                .with("duration_secs", from_decimal(*seconds))
+                .with("waveform", Value::Text(websocket::to_base64(waveform.as_slice())));
+            Some(Value::Array(vec![sound]))
         } else {
             None
         };
+        let stickers = if self.stickers.is_empty() { None } else { Some(ids(&self.stickers)) };
+        let spoken = if self.is_spoken { Some(Value::Bool(true)) } else { None };
         Value::object()
             .with_some("content", content)
             .with_some("embeds", embeds)
@@ -285,6 +472,8 @@ impl NewMessage {
             .with_some("flags", flags)
             .with_some("attachments", attachments)
             .with_some("poll", self.poll.clone())
+            .with_some("sticker_ids", stickers)
+            .with_some("tts", spoken)
             .with("allowed_mentions", allowed)
     }
 }
@@ -313,6 +502,13 @@ impl Embed {
     fn set(self, name: &str, value: Value) -> Embed {
         let Embed { value: old, fields } = self;
         Embed { value: old.with(name, value), fields }
+    }
+
+    /// Sets one field of a part that has several, and leaves the others.
+    fn set_in(self, part: &str, name: &str, text: &str) -> Embed {
+        let old = self.value.get(part).clone();
+        let old = if old.is_null() { Value::object() } else { old };
+        self.set(part, old.with(name, Value::from_text(text)))
     }
 
     /// The large text at the top, with up to 256 characters.
@@ -377,7 +573,25 @@ impl Embed {
     /// let embed = Embed::new().author("The weather service").title("Weather");
     /// ```
     pub fn author(self, name: &str) -> Embed {
-        self.set("author", Value::object().with("name", Value::from_text(name)))
+        self.set_in("author", "name", name)
+    }
+
+    /// Where the text above the title leads. It needs that text.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().author("The weather service").author_url("https://example.com").title("Weather");
+    /// ```
+    pub fn author_url(self, url: &str) -> Embed {
+        self.set_in("author", "url", url)
+    }
+
+    /// A tiny picture beside the text above the title. It needs that text.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().author("Ann").author_icon("https://example.com/ann.png").description("Hi");
+    /// ```
+    pub fn author_icon(self, url: &str) -> Embed {
+        self.set_in("author", "icon_url", url)
     }
 
     /// The small text at the bottom.
@@ -386,7 +600,26 @@ impl Embed {
     /// let embed = Embed::new().title("Weather").footer("Updated each hour");
     /// ```
     pub fn footer(self, text: &str) -> Embed {
-        self.set("footer", Value::object().with("text", Value::from_text(text)))
+        self.set_in("footer", "text", text)
+    }
+
+    /// A tiny picture beside the text at the bottom. It needs that text.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").footer("Each hour").footer_icon("https://example.com/clock.png");
+    /// ```
+    pub fn footer_icon(self, url: &str) -> Embed {
+        self.set_in("footer", "icon_url", url)
+    }
+
+    /// A time beside the text at the bottom. Each user sees it in their own time zone. `time_after` and Discord's data
+    /// have it in the right form.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").timestamp(time_after(Duration::ZERO).as_str());
+    /// ```
+    pub fn timestamp(self, time: &str) -> Embed {
+        self.set("timestamp", Value::from_text(time))
     }
 
     /// Adds a field. Up to three that are inline stand side by side.

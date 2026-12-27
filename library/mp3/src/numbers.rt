@@ -1,0 +1,59 @@
+//! Rows of numbers for sound. As in `opus::int`, what is read outside of a row is 0, and what is written there is gone.
+
+use crate::tables::QUARTERS;
+use opus::int::Int;
+use std::num::MaybeNan;
+use std::ops::{Index, IndexMut};
+
+/// A number with a point. None is ever "not a number" here, but this way, nobody has to prove it.
+pub(crate) type Num = MaybeNan<f32>;
+
+pub(crate) const ZERO: Num = 0.0;
+pub(crate) const ONE: Num = 1.0;
+
+#[derive(Clone, Drop)]
+pub(crate) struct Wave {
+    all: Vec<Num>,
+    spare: Num,
+}
+
+impl Wave {
+    pub(crate) fn new(count: usize) -> Wave {
+        Wave { all: vec![ZERO; count], spare: ZERO }
+    }
+
+    /// `count` numbers from `start` on, or none if there aren't as many.
+    #[inline(always)]
+    pub(crate) fn part(&self, start: Int, count: usize) -> &[Num] {
+        self.all.get(start.index()..).and_then(|it| it.get(..count)).unwrap_or(&[])
+    }
+}
+
+impl Index<Int> for Wave {
+    type Output = Num;
+
+    #[inline(always)]
+    fn index(&self, place: Int) -> &Num {
+        self.all.get(place.index()).unwrap_or(&ZERO)
+    }
+}
+
+impl IndexMut<Int> for Wave {
+    #[inline(always)]
+    fn index_mut(&mut self, place: Int) -> &mut Num {
+        self.spare = ZERO;
+        self.all.get_mut(place.index()).unwrap_or(&mut self.spare)
+    }
+}
+
+/// A number of a table that never changes.
+#[inline(always)]
+pub(crate) fn at(table: &[f32], place: Int) -> Num {
+    Num::new(table.get(place.index()).copied().unwrap_or(0.0))
+}
+
+/// Two to the power of minus so many quarters.
+pub(crate) fn halved(quarters: Int) -> Num {
+    let whole = (quarters >> 2).between(-100, 120);
+    Num::new(f32::from_bits(((Int(127) - whole) << 23).raw())) * at(QUARTERS, quarters & 3)
+}

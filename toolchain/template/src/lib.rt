@@ -1,0 +1,22 @@
+//! What the bot does.
+
+#![targets("x86_64-linux")]
+
+use discord_rt::{Action, Command, CommandOption, Framework, OptionKind, User, intents};
+
+/// What the bot wants to hear of. Commands come without any of these, and the cache needs this one.
+pub const INTENTS: u64 = intents::GUILDS;
+
+/// The bot's commands.
+pub fn framework() -> Framework {
+    let whom = CommandOption::new(OptionKind::User, "whom", "Whom to greet");
+    Framework::new()
+        .add(Action::new(Command::slash("ping", "Says pong"), |call| call.say("Pong!")))
+        .add(Action::new(Command::slash("greet", "Greets somebody").option(whom), |call| {
+            let whom: Option<User> = call.get("whom")?;
+            call.say(format!("Hello {}!", whom.unwrap_or(call.interaction.user.clone()).name()).as_str())
+        }))
+}
+
+#[cfg(test)]
+mod tests;

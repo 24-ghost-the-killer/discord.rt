@@ -8,7 +8,7 @@ A bot is one program for x86-64 Linux with nothing beside it. It only needs the 
 |---|---|---|
 | `client.run` returned an error, as with a wrong token or a missing intent | What your `main` returns, 1 in the examples | No. Somebody has to fix it |
 | A panic, or no more memory | 132 for a panic, 137 if the system killed it | Yes |
-| The bot was stopped | 143, or 0 after `stopper.stop()` | It isn't wanted |
+| The bot was stopped | 0 with `client.stops_on_signals()`, or after `stopper.stop()`. Otherwise 143 | It isn't wanted |
 
 A lost connection isn't in the table, since the library connects again by itself.
 
@@ -84,7 +84,7 @@ docker run --detach --name my-bot --platform linux/amd64 \
 docker logs --follow my-bot
 ```
 
-- **`--init` is needed.** Without it, `docker stop` doesn't reach the bot, and Docker kills it after a while.
+- **`--init` is needed.** Without it, `docker stop` only reaches a bot with `client.stops_on_signals()`. Docker kills any other after a while.
 - **`on-failure:10`** allows 10 restarts in all, however long the bot ran between them. Docker waits longer before each. After the tenth, look at the logs, and `docker start my-bot` begins again.
 - **`my-bot.env`** has the line `DISCORD_TOKEN=...`. Keep it out of Git and out of the image. Anyone who may use Docker on that machine can read it.
 - **A tunnel** has to run in the same container or share its network, since the library only accepts one on `127.0.0.1`.
@@ -93,4 +93,4 @@ docker logs --follow my-bot
 
 - **While the bot is off**, events are lost. Discord only sends them again if the same program connects again. Commands show an error to those who use them.
 - **After a restart**, the cache is empty until Discord has sent each server. Keep what matters in a file or a database.
-- **When it is stopped** by a signal, the bot ends at once, in the middle of what its handlers do. `stopper.stop()` lets them finish.
+- **When it is stopped** by a signal, the bot ends at once, in the middle of what its handlers do. With `client.stops_on_signals()` they finish first. Docker waits 10 seconds for that before it kills the bot, and `docker stop --time 60` gives it longer.

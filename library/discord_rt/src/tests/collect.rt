@@ -1,0 +1,235 @@
+//! Collectors, against the mock.
+
+use super::mock::{Peer, start};
+use crate::*;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+fn usual(_: usize, line: &str) -> (u16, &'static str, &'static str) {
+    if line.starts_with("GET /api/v10/gateway/bot ") { (200, "", "{\"shards\":1}") } else { (200, "", "{}") }
+}
+
+fn begin(peer: &mut Peer) {
+    peer.hello(40000);
+    let _ = peer.expect(2);
+    peer.ready();
+    write(peer, 2, 80, 5, "go", false);
+}
+
+fn write(peer: &mut Peer, sequence: u64, channel_id: u64, user_id: u64, text: &str, is_bot: bool) {
+    peer.send(format!(
+        "{{\"op\":0,\"s\":{sequence},\"t\":\"MESSAGE_CREATE\",\"d\":{{\"id\":\"{}\",\"channel_id\":\"{channel_id}\",\"content\":\"{text}\",\"author\":{{\"id\":\"{user_id}\",\"username\":\"u\",\"bot\":{is_bot}}}}}}}",
+        sequence + 100
+    ).as_str());
+}
+
+type Notes = Arc<Mutex<Vec<String>>>;
+
+fn note(notes: &Notes, text: String) {
+    notes.lock().push(text);
+}
+
+fn texts(all: &[Message]) -> String {
+    let mut out = String::new();
+    for it in all.iter() {
+        out.push_str(it.content.as_str());
+        out.push(' ');
+    }
+    out
+}
+
+fn has(notes: &Notes, text: &str) -> bool {
+    notes.lock().iter().any(|it| it.as_str() == text)
+}
+
+/// Whether the message lets the collectors start. All of them come one after the other, so one worker is enough.
+fn is_go(event: &Event) -> bool {
+    matches!(event, Event::Message(message) if message.content.as_str() == "go")
+}
+
+#[test]
+fn collects_messages_until_there_are_enough() {
+    let mock = start(usual, |_, peer| {
+        begin(peer);
+        std::thread::sleep(Duration::from_millis(300));
+        write(peer, 3, 80, 5, "one", false);
+        write(peer, 4, 81, 5, "elsewhere", false);
+        write(peer, 5, 80, 6, "stranger", false);
+        write(peer, 6, 80, 5, "robot", true);
+        write(peer, 7, 80, 5, "no", false);
+        write(peer, 8, 80, 5, "two", false);
+        write(peer, 9, 80, 5, "three", false);
+        peer.stay();
+    });
+    let notes: Notes = Arc::new(Mutex::new(Vec::new()));
+    let seen = notes.clone();
+    let result = mock.client().workers(1).run(move |context, event| {
+        if is_go(event) {
+            let (each, end) = (seen.clone(), seen.clone());
+            let collector = Collector::messages(80, Duration::from_secs(60)).from(5).filter(|it| it.content.as_str() != "no").most(2);
+            context.collect(
+                collector,
+                move |_, message| note(&each, format!("each {}", message.content)),
+                move |_, all, reason| note(&end, format!("end {}{reason:?}", texts(all))),
+            );
+        } else if let Event::Message(message) = event {
+            note(&seen, format!("handler {} {}", message.content, context.is_collected()));
+            if message.content.as_str() == "three" {
+                assert!(context.collectors.count() == 0);
+                context.stopper.stop();
+            }
+        }
+    });
+    assert!(result.is_ok());
+    let wanted = [
+        "each one", "handler one true", "handler elsewhere false", "handler stranger false", "handler robot false",
+        "handler no false", "each two", "end one two Enough", "handler two true", "handler three false",
+    ];
+    let notes = notes.lock();
+    assert!(notes.len() == wanted.len() && notes.iter().zip(wanted.iter()).all(|(one, other)| one.as_str() == *other));
+}
+
+#[test]
+fn ends_after_its_time_or_when_told_to() {
+    let mock = start(usual, |_, peer| {
+        begin(peer);
+        peer.stay();
+    });
+    let notes: Notes = Arc::new(Mutex::new(Vec::new()));
+    let seen = notes.clone();
+    let result = mock.client().run(move |context, event| {
+        if !is_go(event) {
+            return;
+        }
+        let start = Instant::now();
+        // The longest starts first, so the thread that watches the time has to look again for each new one.
+        for wait in [600u64, 400, 200] {
+            let seen = seen.clone();
+            context.collect(Collector::messages(80, Duration::from_millis(wait)), |_, _| {}, move |context, all, reason| {
+                let is_right = start.elapsed() >= Duration::from_millis(wait) && start.elapsed() < Duration::from_millis(wait + 1500);
+                note(&seen, format!("{wait} {} {reason:?} {is_right}", all.len()));
+                if wait == 600 {
+                    assert!(context.collectors.count() == 1);
+                    context.stopper.stop();
+                }
+            });
+        }
+        let told = seen.clone();
+        let told = context.collect(Collector::reactions(1, Duration::from_secs(60)), |_, _| {}, move |_, _, reason| {
+            note(&told, format!("told {reason:?} {}", start.elapsed() < Duration::from_millis(1500)));
+        });
+        assert!(!told.is_over());
+        told.stop();
+        told.stop();
+        assert!(told.is_over());
+        // This one is still there when the bot stops. Its time can't be counted, and it ends all the same.
+        let last = seen.clone();
+        context.collect(Collector::form("x", Duration::MAX), |_, _| {}, move |context, _, reason| {
+            note(&last, format!("last {reason:?}"));
+            // Too late for a new one, which ends at once.
+            let late = last.clone();
+            context.collect(Collector::form("y", Duration::from_secs(60)), |_, _| {}, move |_, _, reason| {
+                note(&late, format!("late {reason:?}"));
+            });
+        });
+    });
+    assert!(result.is_ok() && notes.lock().len() == 6);
+    for text in ["200 0 Time true", "400 0 Time true", "600 0 Time true", "told Stopped true", "last BotStops", "late BotStops"] {
+        assert!(has(&notes, text));
+    }
+}
+
+#[test]
+fn collects_clicks_forms_and_reactions() {
+    let mock = start(usual, |_, peer| {
+        begin(peer);
+        std::thread::sleep(Duration::from_millis(300));
+        let click = |id: u64, kind: u64, name: &str, message: u64| {
+            format!(
+                "{{\"op\":0,\"s\":{id},\"t\":\"INTERACTION_CREATE\",\"d\":{{\"id\":\"{id}\",\"application_id\":\"9\",\"token\":\"tok\",\"type\":{kind},\"channel_id\":\"80\",\"message\":{{\"id\":\"{message}\",\"channel_id\":\"80\"}},\"user\":{{\"id\":\"5\",\"username\":\"ann\"}},\"data\":{{\"custom_id\":\"{name}\"}}}}}}"
+            )
+        };
+        peer.send(click(10, 3, "yes", 70).as_str());
+        peer.send(click(11, 3, "yes", 71).as_str());
+        peer.send(click(12, 5, "feedback", 70).as_str());
+        peer.send(click(13, 5, "other", 70).as_str());
+        for (user, message) in [(9, 70), (5, 71), (5, 70)] {
+            peer.send(format!(
+                "{{\"op\":0,\"s\":20,\"t\":\"MESSAGE_REACTION_ADD\",\"d\":{{\"user_id\":\"{user}\",\"channel_id\":\"80\",\"message_id\":\"{message}\",\"emoji\":{{\"id\":null,\"name\":\"x\"}}}}}}"
+            ).as_str());
+        }
+        write(peer, 21, 80, 5, "stop", false);
+        peer.stay();
+    });
+    let notes: Notes = Arc::new(Mutex::new(Vec::new()));
+    let seen = notes.clone();
+    let result = mock.client().workers(1).interaction_workers(1).run(move |context, event| {
+        if is_go(event) {
+            let (clicks, forms, votes) = (seen.clone(), seen.clone(), seen.clone());
+            let time = Duration::from_secs(60);
+            context.collect(Collector::components(70, time), |context, it| context.rest.answer(it, &Reply::Nothing).unwrap(), move |_, all, _| {
+                note(&clicks, format!("clicks {} {}", all.len(), all[0].id));
+            });
+            context.collect(Collector::form("feedback", time).from(5), |_, _| {}, move |_, all, _| {
+                note(&forms, format!("forms {} {}", all.len(), all[0].id));
+            });
+            context.collect(Collector::reactions(70, time), |_, _| {}, move |_, all, _| {
+                note(&votes, format!("votes {} {}", all.len(), all[0].user_id));
+            });
+        }
+        match event {
+            Event::Interaction(it) => note(&seen, format!("{} {}", it.id, context.is_collected())),
+            Event::Message(message) if message.content.as_str() == "stop" => {
+                // The other worker has the clicks.
+                while seen.lock().len() < 4 {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                context.stopper.stop();
+            }
+            _ => {}
+        }
+    });
+    assert!(result.is_ok() && mock.calls_to("POST /api/v10/interactions/10/").len() == 1);
+    for text in ["10 true", "11 false", "12 true", "13 false", "clicks 1 10", "forms 1 12", "votes 1 5"] {
+        assert!(has(&notes, text));
+    }
+}
+
+#[test]
+fn never_takes_too_many_and_ends_once() {
+    let mock = start(usual, |_, peer| {
+        begin(peer);
+        std::thread::sleep(Duration::from_millis(300));
+        for number in 0..40 {
+            write(peer, number + 3, 80, 5, "x", false);
+        }
+        write(peer, 50, 80, 5, "stop", false);
+        peer.stay();
+    });
+    let counts = Arc::new(Mutex::new((0u64, 0u64, 0u64, 0usize)));
+    let all = counts.clone();
+    // Eight workers take the messages at the same time.
+    let result = mock.client().workers(8).run(move |context, event| {
+        if is_go(event) {
+            let (each, end) = (all.clone(), all.clone());
+            context.collect(
+                Collector::messages(80, Duration::from_secs(60)).most(25),
+                move |_, _| {
+                    std::thread::sleep(Duration::from_millis(20));
+                    each.lock().0 += 1;
+                },
+                move |_, items, _| {
+                    let mut it = end.lock();
+                    // Each one was finished before the end.
+                    it.1 = it.0;
+                    it.2 += 1;
+                    it.3 = items.len();
+                },
+            );
+        }
+        if matches!(event, Event::Message(message) if message.content.as_str() == "stop") {
+            context.stopper.stop();
+        }
+    });
+    assert!(result.is_ok() && *counts.lock() == (25, 25, 1, 25));
+}

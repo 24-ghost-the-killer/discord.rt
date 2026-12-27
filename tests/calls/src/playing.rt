@@ -1,0 +1,80 @@
+//! Files and other sounds, in one call and in many.
+
+#![targets("x86_64-linux")]
+#![allow(dead_code)]
+
+mod support;
+
+use discord_voice::{Track, TrackEnd, VoiceEvent};
+use std::time::{Duration, Instant};
+use support::*;
+use tones::TONES;
+
+#[test]
+fn plays_a_file() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    assert!(bot.discord.is_in_voice(bot.channel_id) && call.channel_id() == bot.channel_id && !call.is_over());
+    let started = Instant::now();
+    let number = call.play(Track::bytes(TONES.to_vec())).unwrap();
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
+    let took = started.elapsed();
+    let mut wanted = packets();
+    for _ in 0..5 {
+        wanted.push(SILENCE.to_vec());
+    }
+    // The last packet may still be on its way.
+    wait_for("all is heard", || bot.heard().len() >= wanted.len());
+    assert!(bot.heard() == wanted);
+    // From the first packet to the last, that is 130 times 20 ms.
+    eprintln!("the sound took {} ms", took.as_millis());
+    assert!(took >= Duration::from_millis(2600) && took < Duration::from_millis(3600));
+    assert_eq!(call.users(), vec![ann]);
+    assert!(call.is_encrypted() && call.privacy_code().is_some() && call.privacy_code() == bot.discord.privacy_code(bot.channel_id));
+    assert!(call.playing().is_none() && call.waiting() == 0);
+    // Joining again changes nothing.
+    assert!(!bot.join().is_over());
+    call.leave();
+    assert!(call.is_over() && call.play(numbers(1)).is_err());
+    wait_for("the bot has left", || !bot.discord.is_in_voice(bot.channel_id));
+    wait_for("the end is told", || bot.has(|it| matches!(it, VoiceEvent::Over { .. })));
+    assert!(bot.voice.call(bot.guild_id).is_none());
+}
+
+#[test]
+fn in_many_servers() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    let mut calls = Vec::new();
+    for number in 0..5 {
+        let guild_id = bot.discord.add_guild(format!("Server {number}").as_str());
+        let channel_id = bot.discord.add_voice_channel(guild_id, "Music");
+        bot.discord.enter_voice(channel_id, ann);
+        calls.push((channel_id, bot.voice.join(&bot.context, guild_id, channel_id).unwrap()));
+    }
+    for (_, call) in calls.iter() {
+        let _ = call.play(numbers(60)).unwrap();
+    }
+    for (channel_id, _) in calls.iter() {
+        wait_for("it is over", || bot.discord.heard(*channel_id).len() == 65);
+        check_all(bot.discord.heard(*channel_id).as_slice(), 60);
+    }
+}
+
+#[test]
+fn without_encryption() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    let number = call.play(numbers(60)).unwrap();
+    wait_for("it plays", || bot.heard().len() > 10);
+    assert!(call.is_encrypted());
+    bot.discord.stop_encryption(bot.channel_id);
+    wait_for("it is told", || bot.has(|it| matches!(it, VoiceEvent::Encryption { is_on: false })));
+    assert!(!call.is_encrypted());
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
+    check_all(bot.heard().as_slice(), 60);
+}

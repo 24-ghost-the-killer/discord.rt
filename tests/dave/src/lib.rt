@@ -1,0 +1,11 @@
+//! Tests `library/dave` with a pretend voice server. Bazel copies its modules here, since most of it isn't public there.
+
+#![targets("x86_64-linux")]
+
+mod frame;
+mod keys;
+mod pretend;
+mod session;
+
+#[cfg(test)]
+mod tests;

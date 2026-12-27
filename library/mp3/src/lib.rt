@@ -1,0 +1,33 @@
+//! MP3 files: MPEG 1, 2 and 2.5, Layer III, at any usual rate, with one channel or two.
+//!
+//! It follows ISO 11172-3 and 13818-3, and does no IO. `Mp3` finds the frames in a file and unpacks them, and `Resampler`
+//! makes the 48000 samples a second that Discord wants. The numbers of the standard's tables come from minimp3 (CC0).
+//! `//tests/mp3` compares the result with that of another decoder.
+//!
+//! ```rattle
+//! let mut mp3 = Mp3::new();
+//! mp3.push(std::fs::read("song.mp3")?.as_slice());
+//! mp3.finish();
+//! while let Some(sound) = mp3.next()? {
+//!     println!("{} samples at {} Hz", sound.samples.len() / 2, sound.rate);
+//! }
+//! ```
+//!
+//! It can't read Layer I and II, and not files in "free format", which nearly nobody makes.
+
+#![targets("x86_64-linux")]
+
+mod bits;
+mod file;
+mod filter;
+mod frame;
+mod header;
+mod numbers;
+mod part;
+mod resampler;
+mod stereo;
+mod tables;
+mod tones;
+
+pub use file::{Broken, Mp3, Sound};
+pub use resampler::Resampler;

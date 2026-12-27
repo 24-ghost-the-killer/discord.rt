@@ -1,10 +1,13 @@
-//! HTTP/1.1 for a client: it writes requests and reads responses, over any stream.
+//! HTTP/1.1 over any stream: it writes requests and reads responses, as a client, and the other way around, as a
+//! server.
 
 #![targets("x86_64-linux")]
 
+mod receive;
 mod request;
 mod response;
 
+pub use receive::{Received, answer, read_request};
 pub use request::Request;
 pub use response::{Response, read_head, read_response};
 
@@ -18,10 +21,12 @@ pub const MAX_BODY: usize = 16777216;
 #[derive(Debug, Drop)]
 pub enum Error {
     Io(io::Error),
-    /// A part of the request would break its format, such as a header with a line break.
+    /// A part of the request breaks its format, such as a header with a line break.
     BadRequest(&'static str),
     /// The answer isn't HTTP, or is over a limit.
     BadResponse(&'static str),
+    /// The body is longer than it may be.
+    TooLong,
 }
 
 impl From<io::Error> for Error {

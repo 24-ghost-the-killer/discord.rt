@@ -1,0 +1,87 @@
+//! The four bytes that each frame starts with.
+
+use opus::int::{Int, Table};
+
+/// Thousands of bits a second, for MPEG 1 and for the others.
+const SPEEDS: &[u16] = &[
+    0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, //
+    0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160,
+];
+const RATES: &[u16] = &[44100, 48000, 32000];
+
+#[derive(Clone, Copy)]
+pub(crate) struct Header {
+    /// MPEG 1 has two parts of 576 samples in a frame, and the others have one.
+    pub(crate) is_mpeg1: bool,
+    /// Which widths the bands have.
+    pub(crate) group: Int,
+    pub(crate) rate: Int,
+    /// All bytes of the frame, with these four.
+    pub(crate) size: Int,
+    pub(crate) has_sum: bool,
+    pub(crate) is_mono: bool,
+    /// The channels are the middle and the side, not left and right.
+    pub(crate) has_middle: bool,
+    /// High tones are only there once, with a place between left and right.
+    pub(crate) has_places: bool,
+}
+
+impl Header {
+    /// It is `None` if no frame of Layer III starts here.
+    pub(crate) fn read(bytes: &[u8]) -> Option<Header> {
+        let ([a, b, c, d], _) = bytes.split_first_chunk::<4>()?;
+        let (b, c, d) = (Int(*b as i32), Int(*c as i32), Int(*d as i32));
+        let version = (b >> 3) & 3;
+        let (speed, rate) = (c >> 4, (c >> 2) & 3);
+        let is_sync = *a == 0xff && b.0 >= 0xe0;
+        if !is_sync || version.0 == 1 || ((b >> 1) & 3).0 != 1 || speed.0 == 0 || speed.0 == 15 || rate.0 == 3 {
+            return None;
+        }
+        let is_mpeg1 = version.0 == 3;
+        // 11025 Hz and 12000 Hz have the same widths.
+        let group = match version.0 {
+            0 => rate - 1,
+            2 => rate + 2,
+            _ => rate + 5,
+        };
+        let halves = if is_mpeg1 { 0 } else if version.0 == 2 { 1 } else { 2 };
+        let speed = Table(SPEEDS).at(if is_mpeg1 { speed } else { speed + 15 });
+        let rate = Table(RATES).at(rate) >> halves;
+        let size = speed * if is_mpeg1 { 144000 } else { 72000 } / rate + ((c >> 1) & 1);
+        let is_joint = (d >> 6).0 == 1;
+        Some(Header {
+            is_mpeg1,
+            group: group.max(Int(0)),
+            rate,
+            size,
+            has_sum: (b & 1).0 == 0,
+            is_mono: (d >> 6).0 == 3,
+            has_middle: is_joint && (d & 32).0 != 0,
+            has_places: is_joint && (d & 16).0 != 0,
+        })
+    }
+
+    /// Whether both can be in one file.
+    pub(crate) fn is_like(&self, other: &Header) -> bool {
+        self.is_mpeg1 == other.is_mpeg1 && self.rate == other.rate
+    }
+
+    /// How many channels the frame has.
+    pub(crate) fn channels(&self) -> Int {
+        if self.is_mono { Int(1) } else { Int(2) }
+    }
+
+    /// Where the sound starts, or what says how it is packed.
+    pub(crate) fn about(&self) -> Int {
+        if self.has_sum { Int(6) } else { Int(4) }
+    }
+
+    /// How many bytes say how the sound is packed.
+    pub(crate) fn about_size(&self) -> Int {
+        match (self.is_mpeg1, self.is_mono) {
+            (true, false) => Int(32),
+            (false, true) => Int(9),
+            _ => Int(17),
+        }
+    }
+}

@@ -1,12 +1,13 @@
 //! What needs no connection.
 
+use crate::build::Goal;
 use crate::interact::{Interaction, InteractionKind};
 use crate::types::ChannelKind;
 use crate::rest::millis;
 use crate::route::{encode, route_of};
 use crate::{
     Block, Button, ButtonStyle, Choice, CollapsibleItem, Command, CommandOption, Component, Container, Embed, Emoji, Error,
-    Event, Field, Media, MenuAction, Modal, NewMessage, OptionKind, OverflowMenu, Place, Reply, Rest, Section, Select, TextInput, ThumbnailSize, Token, Tunnel,
+    Event, Field, Media, MenuAction, Modal, NewMessage, NewPoll, OptionKind, OverflowMenu, Place, Reply, Rest, Section, Select, TextInput, ThumbnailSize, Token, Tunnel,
 };
 use json::Value;
 use std::net::{IpAddr, SocketAddr};
@@ -144,7 +145,7 @@ fn builds_messages_of_blocks() {
         .block(Block::file_spoiler("t.txt"))
         .block(Block::row(vec![Component::Overflow(menu)]))
         .hidden();
-    assert!(message.check().is_ok());
+    assert!(message.check(Goal::Channel).is_ok());
     let value = message.to_value();
     assert!(value.get("flags").as_u64() == Some(32768 + 64));
     assert!(value.get("content").is_null() && value.get("allowed_mentions").get("parse").items().is_empty());
@@ -175,28 +176,96 @@ fn builds_messages_of_blocks() {
 fn refuses_messages_that_discord_would_refuse() {
     let block = || Block::text("x");
     let row = || vec![Component::Button(Button::new(ButtonStyle::Primary, "a", "A"))];
-    assert!(NewMessage::text("t").block(block()).check().is_err());
-    assert!(NewMessage::new().embed(Embed::new()).block(block()).check().is_err());
-    assert!(NewMessage::new().row(row()).block(block()).check().is_err());
-    assert!(NewMessage::text("t").embed(Embed::new()).row(row()).check().is_ok());
+    assert!(NewMessage::text("t").block(block()).check(Goal::Channel).is_err());
+    assert!(NewMessage::new().embed(Embed::new()).block(block()).check(Goal::Channel).is_err());
+    assert!(NewMessage::new().row(row()).block(block()).check(Goal::Channel).is_err());
+    assert!(NewMessage::text("t").embed(Embed::new()).row(row()).check(Goal::Channel).is_ok());
 
     // 4000 characters, not bytes, in all texts together.
     let half = "\u{e9}".repeat(2000);
     let full = NewMessage::new().block(Block::text(half.as_str())).block(Block::text(half.as_str()));
-    assert!(full.check().is_ok() && full.block(block()).check().is_err());
+    assert!(full.check(Goal::Channel).is_ok() && full.block(block()).check(Goal::Channel).is_err());
 
     // Each of these counts 10: a box, a section with a text and a button, a collapsible with a text, and a row with a
     // menu of two actions.
-    let ten = || {
-        let actions = vec![MenuAction::new("a", "A"), MenuAction::new("b", "B")];
-        let button = Button::new(ButtonStyle::Primary, "c", "C");
+    let ten = |box_number: u64| {
+        let id = |name: &str| format!("{name}{box_number}");
+        let actions = vec![MenuAction::new(id("a").as_str(), "A"), MenuAction::new(id("b").as_str(), "B")];
+        let button = Button::new(ButtonStyle::Primary, id("c").as_str(), "C");
         Container::new()
             .block(Block::section(Section::with_button("s", button)))
             .collapsible(vec![CollapsibleItem::new("L", vec![block()])])
             .block(Block::row(vec![Component::Overflow(OverflowMenu::new().group(None, actions))]))
     };
-    let forty = NewMessage::new().container(ten()).container(ten()).container(ten()).container(ten());
-    assert!(forty.check().is_ok() && forty.block(block()).check().is_err());
+    let forty = NewMessage::new().container(ten(1)).container(ten(2)).container(ten(3)).container(ten(4));
+    assert!(forty.check(Goal::Channel).is_ok() && forty.block(block()).check(Goal::Channel).is_err());
+}
+
+#[test]
+fn builds_special_messages() {
+    let allowed = |pings: bool| {
+        format!("\"allowed_mentions\":{{\"parse\":[],\"users\":[],\"roles\":[],\"replied_user\":{pings}}}}}")
+    };
+    let cases = [
+        (NewMessage::forward(8, 9), "{\"message_reference\":{\"type\":1,\"message_id\":\"9\",\"channel_id\":\"8\"},", false),
+        (NewMessage::new().sticker(5).sticker(6), "{\"sticker_ids\":[\"5\",\"6\"],", false),
+        (NewMessage::text("a").silent().no_previews().spoken(), "{\"content\":\"a\",\"flags\":4100,\"tts\":true,", false),
+        (NewMessage::text("a").reply_to(7).ping_author(), "{\"content\":\"a\",\"message_reference\":{\"message_id\":\"7\"},", true),
+        (NewMessage::voice(vec![1], 2.5, &[0, 255]), "{\"flags\":8192,\"attachments\":[{\"id\":\"0\",\"filename\":\"voice-message.ogg\",\"duration_secs\":2.5,\"waveform\":\"AP8=\"}],", false),
+    ];
+    for (message, start, pings) in cases.iter() {
+        assert!(message.check(Goal::Channel).is_ok());
+        assert!(is_json(&message.to_value(), format!("{start}{}", allowed(*pings)).as_str()));
+    }
+    // An edit can hide previews and drop embeds, but it can't be silent or spoken any more.
+    let edit = NewMessage::text("a").silent().no_previews().spoken().no_embeds().to_edit();
+    assert!(edit.get("flags").as_u64() == Some(4) && edit.get("tts").is_null() && edit.to_json().contains("\"embeds\":[]"));
+    let edit = NewMessage::new().no_embeds().embed(Embed::new().title("new")).to_edit();
+    assert!(edit.get("embeds").items().len() == 1);
+}
+
+#[test]
+fn refuses_parts_in_the_wrong_place() {
+    let voice = || NewMessage::voice(vec![1], 1.0, &[1]);
+    let sticker = || NewMessage::new().sticker(1);
+    let forward = || NewMessage::forward(1, 2);
+    for (message, takes) in [
+        (forward(), [true, false, false, false, false]),
+        (sticker(), [true, true, false, false, false]),
+        (voice(), [true, false, false, true, false]),
+        (NewMessage::text("a").silent(), [true, true, true, true, true]),
+    ] {
+        let goals = [Goal::Channel, Goal::Post, Goal::Webhook, Goal::Answer, Goal::Edit];
+        for (goal, takes) in goals.iter().zip(takes.iter()) {
+            assert!(message.check(*goal).is_ok() == *takes);
+        }
+    }
+    let long = [1u8; 257];
+    for message in [
+        forward().reply_to(3),
+        sticker().sticker(2).sticker(3).sticker(4),
+        sticker().block(Block::text("x")),
+        NewMessage::new().poll(NewPoll::new("q").answer("a")).block(Block::text("x")),
+        voice().file("b", vec![1]),
+        voice().sticker(1),
+        voice().embed(Embed::new()),
+        NewMessage::voice(vec![1], 0.0, &[1]),
+        NewMessage::voice(vec![1], f64::NAN, &[1]),
+        NewMessage::voice(vec![1], 1.0, &[]),
+        NewMessage::voice(vec![1], 1.0, &long),
+    ] {
+        assert!(message.check(Goal::Channel).is_err());
+    }
+    assert!(NewMessage::voice(vec![1], 1.0, &long[1..]).check(Goal::Channel).is_ok());
+}
+
+#[test]
+fn builds_embeds_in_any_order() {
+    let embed = Embed::new().footer_icon("f").author_icon("i").footer("F").author("A").author_url("u").timestamp("t");
+    assert!(is_json(
+        &embed.into_value(),
+        "{\"footer\":{\"icon_url\":\"f\",\"text\":\"F\"},\"author\":{\"icon_url\":\"i\",\"name\":\"A\",\"url\":\"u\"},\"timestamp\":\"t\"}"
+    ));
 }
 
 #[test]
@@ -240,6 +309,16 @@ fn builds_menus_and_forms() {
     ];
     let wanted = format!("[{}]", wanted.join(","));
     assert!(is_json(Reply::Modal(form).to_value().get("data").get("components"), wanted.as_str()));
+}
+
+#[test]
+fn refuses_forms_that_are_too_long() {
+    let mut form = Modal::new("f", "Form");
+    assert!(Reply::Modal(form.clone()).check().is_err());
+    for count in 1..=6 {
+        form = if count == 1 { form.text("Read this") } else { form.input(TextInput::line(format!("name {count}").as_str(), "Name")) };
+        assert!(Reply::Modal(form.clone()).check().is_ok() == (count <= 5));
+    }
 }
 
 #[test]

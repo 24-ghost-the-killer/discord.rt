@@ -1,0 +1,206 @@
+//! Finds the public parts of the code, with their comments. The code is written in one style, so lines are enough.
+
+use std::collections::BTreeSet;
+
+/// A type, a function or a constant.
+#[derive(Clone, Debug, Drop)]
+pub struct Item {
+    pub crate_name: String,
+    pub name: String,
+    /// How it is written in the code, without what a program can't use.
+    pub code: String,
+    pub comment: String,
+    pub methods: Vec<Method>,
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct Method {
+    pub name: String,
+    pub code: String,
+    pub comment: String,
+}
+
+/// What a crate gives to others.
+#[derive(Drop)]
+pub struct Exports {
+    names: BTreeSet<String>,
+    /// Modules whose public parts are all public.
+    modules: BTreeSet<String>,
+}
+
+impl Exports {
+    /// Reads the `pub use` and `pub mod` of a crate's `lib.rt`.
+    pub fn of(library: &str) -> Exports {
+        let mut exports = Exports { names: BTreeSet::new(), modules: BTreeSet::new() };
+        let mut rest = library;
+        while let Some((_, after)) = rest.split_once("\npub use ") {
+            let Some((what, after)) = after.split_once(';') else { break };
+            rest = after;
+            let names = match what.split_once('{') {
+                Some((_, names)) => names,
+                None => what.rsplit_once("::").map(|it| it.1).unwrap_or(what),
+            };
+            for name in names.split(|it: char| !(it.is_ascii_alphanumeric() || it == '_')) {
+                if !name.is_empty() {
+                    let _ = exports.names.insert(name.to_string());
+                }
+            }
+        }
+        for line in library.lines() {
+            if let Some(name) = line.strip_prefix("pub mod ") {
+                let _ = exports.modules.insert(name.trim_end_matches(';').to_string());
+            }
+        }
+        exports
+    }
+
+    fn has(&self, path: &str, name: &str) -> bool {
+        let module = module_of(path);
+        module == "lib" || path.contains("/generated/") || self.modules.contains(module) || self.names.contains(name)
+    }
+}
+
+fn module_of(path: &str) -> &str {
+    let file = path.rsplit_once('/').map(|it| it.1).unwrap_or(path);
+    file.strip_suffix(".rt").unwrap_or(file)
+}
+
+/// The comment at the start of a file.
+fn about(text: &str) -> String {
+    let mut lines: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        let Some(line) = line.strip_prefix("//!") else { break };
+        lines.push(line.strip_prefix(" ").unwrap_or(line));
+    }
+    lines.join("\n")
+}
+
+/// The name after one of these words.
+fn declared(line: &str) -> Option<(&str, &str)> {
+    let rest = line.strip_prefix("pub ")?;
+    for kind in ["struct", "enum", "trait", "const fn", "fn", "const", "type"] {
+        if let Some(rest) = rest.strip_prefix(kind).and_then(|it| it.strip_prefix(" ")) {
+            let end = rest.find(|it: char| !(it.is_ascii_alphanumeric() || it == '_')).unwrap_or(rest.len());
+            return Some((kind, rest.get(..end)?));
+        }
+    }
+    None
+}
+
+/// The lines of a function up to its body, or of a constant up to its end.
+fn signature(lines: &[&str]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in lines.iter() {
+        let line = line.strip_prefix("    ").filter(|_| lines[0].starts_with(' ')).unwrap_or(*line);
+        if line.trim() == "{" {
+            break;
+        }
+        // Contracts are for proofs, and say it in another language.
+        if line.trim_start().starts_with("ensures ") || line.trim_start().starts_with("requires ") {
+            continue;
+        }
+        if let Some(line) = line.strip_suffix(" {") {
+            out.push(line.to_string());
+            break;
+        }
+        out.push(line.to_string());
+        if line.ends_with(';') || line.ends_with('}') {
+            break;
+        }
+    }
+    out.join("\n")
+}
+
+/// A type with those of its fields that a program can use.
+fn body(lines: &[&str], is_struct: bool) -> String {
+    let first = lines[0];
+    if first.ends_with(';') || first.ends_with('}') {
+        // Such as `pub struct Cache(Arc<..>);`, whose inside is nobody's business.
+        return match first.split_once('(') {
+            Some((name, inside)) if !inside.starts_with("pub ") => format!("{name}(..);"),
+            _ => first.to_string(),
+        };
+    }
+    let mut out = vec![first.to_string()];
+    let (mut comment, mut is_hidden): (Vec<String>, bool) = (Vec::new(), false);
+    for line in lines.iter().skip(1) {
+        if *line == "}" {
+            break;
+        }
+        let text = line.trim_start();
+        if text.starts_with("///") {
+            comment.push(line.to_string());
+        } else if text.starts_with("//") || text.starts_with("#[") || text.is_empty() {
+            continue;
+        } else if is_struct && !text.starts_with("pub ") || text.starts_with("pub(crate)") {
+            comment.clear();
+            is_hidden = true;
+        } else {
+            out.append(&mut comment);
+            out.push(line.to_string());
+        }
+    }
+    if is_hidden {
+        out.push("    // Some of it is private.".to_string());
+    }
+    out.push("}".to_string());
+    out.join("\n")
+}
+
+/// Finds the public parts of a file. Functions of a type go to it, wherever it is.
+pub fn read(crate_name: &str, path: &str, text: &str, exports: &Exports, items: &mut Vec<Item>, methods: &mut Vec<(String, Method)>) {
+    let mut lines: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        lines.push(line);
+    }
+    // Functions and constants without a type are on the page of their module, or of the crate.
+    let module = module_of(path);
+    let is_module = exports.modules.contains(module);
+    let home = if is_module { module } else { crate_name };
+    if (is_module || module == "lib") && !items.iter().any(|it| it.name.as_str() == home) {
+        let (crate_name, name, comment) = (crate_name.to_string(), home.to_string(), about(text));
+        items.push(Item { crate_name, name, code: String::new(), comment, methods: Vec::new() });
+    }
+    let mut comment: Vec<&str> = Vec::new();
+    let mut inside: Option<String> = None;
+    for (at, line) in lines.iter().enumerate() {
+        let line = *line;
+        let text = line.trim_start();
+        if let Some(words) = text.strip_prefix("///") {
+            comment.push(words.strip_prefix(" ").unwrap_or(words));
+            continue;
+        }
+        if text.starts_with("#[") {
+            continue;
+        }
+        if line == "}" {
+            inside = None;
+        }
+        if let Some(rest) = line.strip_prefix("impl") {
+            // `impl Trait for Type` adds nothing that a page would show.
+            if !rest.contains(" for ") {
+                let rest = rest.split_once("> ").filter(|_| rest.starts_with('<')).map(|it| it.1).unwrap_or(rest.trim_start());
+                let end = rest.find(|it: char| !(it.is_ascii_alphanumeric() || it == '_')).unwrap_or(rest.len());
+                inside = rest.get(..end).map(|it| it.to_string());
+            }
+        }
+        if let Some((kind, name)) = declared(line) {
+            if exports.has(path, name) && matches!(kind, "fn" | "const fn" | "const") {
+                let method = Method { name: name.to_string(), code: signature(&lines[at..]), comment: comment.join("\n") };
+                methods.push((home.to_string(), method));
+            } else if exports.has(path, name) {
+                let code = match kind {
+                    "struct" | "enum" => body(&lines[at..], kind == "struct"),
+                    "trait" => body(&lines[at..], false),
+                    _ => signature(&lines[at..]),
+                };
+                let (crate_name, name) = (crate_name.to_string(), name.to_string());
+                items.push(Item { crate_name, name, code, comment: comment.join("\n"), methods: Vec::new() });
+            }
+        } else if let (Some(owner), Some((_, name))) = (&inside, line.strip_prefix("    ").and_then(declared)) {
+            let method = Method { name: name.to_string(), code: signature(&lines[at..]), comment: comment.join("\n") };
+            methods.push((owner.clone(), method));
+        }
+        comment.clear();
+    }
+}

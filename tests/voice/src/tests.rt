@@ -1,0 +1,237 @@
+use tones::TONES;
+use voice::*;
+
+fn unhex(text: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for pair in text.as_bytes().chunks(2) {
+        out.push(u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap());
+    }
+    out
+}
+
+#[derive(Drop)]
+struct Dice(u64);
+
+impl Dice {
+    fn below(&mut self, most: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.0 >> 33) as usize) % most.max(1)
+    }
+}
+
+/// The usual way, and the only one on which Select Protocol can go out.
+#[test]
+fn steps() {
+    let mut phase = Phase::Offline;
+    for (event, next) in [
+        (Event::Dial, Phase::Connecting),
+        (Event::Opened, Phase::Greeting),
+        (Event::HelloFresh, Phase::Identifying),
+        (Event::Ready, Phase::Discovering),
+        (Event::Selected, Phase::Selecting),
+        (Event::Described, Phase::Online),
+        (Event::Lost, Phase::Offline),
+        (Event::Dial, Phase::Connecting),
+        (Event::Opened, Phase::Greeting),
+        (Event::HelloAgain, Phase::Resuming),
+        (Event::Resumed, Phase::Online),
+        (Event::Fatal, Phase::Stopped),
+    ] {
+        assert_eq!(step(phase, event), Some(next));
+        phase = next;
+    }
+    assert!(step(Phase::Stopped, Event::Dial).is_none() && step(Phase::Resuming, Event::Selected).is_none());
+    assert!(step(Phase::Online, Event::Ready).is_none() && step(Phase::Offline, Event::Lost).is_none());
+    assert_eq!(after_close(None), AfterClose::Resume);
+    assert_eq!(after_close(Some(4015)), AfterClose::Resume);
+    assert_eq!(after_close(Some(4006)), AfterClose::StartOver);
+    assert!(matches!(after_close(Some(4014)), AfterClose::Wait(_)) && matches!(after_close(Some(4021)), AfterClose::Stop(_)));
+}
+
+#[test]
+fn servers() {
+    let known = |text: &str| server_of(text);
+    assert_eq!(known("sweetwater-12345.discord.media:2048"), Some(("sweetwater-12345.discord.media".to_string(), 2048)));
+    assert_eq!(known("a.b.discord.media"), Some(("a.b.discord.media".to_string(), 443)));
+    for wrong in ["", "discord.media:443", ".discord.media", "example.com:443", "discord.media.example.com", "a.discord.media:0",
+        "a.discord.media:99999", "a.discord.media:443/x", "a@b.discord.media", "a.discord.media:443:1", "ä.discord.media"] {
+        assert!(known(wrong).is_none());
+    }
+}
+
+/// The answers come from Python's `cryptography`.
+#[test]
+fn packets() {
+    let mut key: Vec<u8> = Vec::new();
+    for byte in 0..32u8 {
+        key.push(byte);
+    }
+    let mut transport = Transport::new(key.as_slice()).unwrap();
+    assert!(transport.has(key.as_slice()) && !transport.has(&[0; 32]) && Transport::new(&[0; 31]).is_none());
+    let head = header(513, 0x01020304, 0xa0b0c0d0);
+    let first = transport.seal(&head, b"hello").unwrap();
+    assert_eq!(first, unhex("8078020101020304a0b0c0d0fd63e0ab8331aa25ab61335da1238d6ab78ad5574600000000"));
+    let second = transport.seal(&head, b"hello").unwrap();
+    assert_eq!(second, unhex("8078020101020304a0b0c0d061c23d4c00543c51f0be99e6a5bd931fe99adbf19800000001"));
+    let wanted = Heard { sequence: 513, timestamp: 0x01020304, ssrc: 0xa0b0c0d0, frame: b"hello".to_vec() };
+    assert_eq!(transport.open(first.as_slice()), Some(wanted.clone()));
+    // With two sources, an extension and padding, as others may send it.
+    let full = unhex("b2f8020101020304a0b0c0d00000000000000000bede0001f3ef096510a7c527b843455c19a4b4abb3be524e51fd501218b04b6900000007");
+    assert_eq!(transport.open(full.as_slice()), Some(wanted));
+    for place in 0..full.len() {
+        let mut changed = full.clone();
+        changed[place] ^= 4;
+        assert!(transport.open(changed.as_slice()).is_none());
+        assert!(transport.open(&full[..place]).is_none());
+    }
+}
+
+#[test]
+fn addresses() {
+    let question = discover(0x01020304);
+    assert_eq!(question.len(), 74);
+    assert_eq!(&question[..10], &[0u8, 1, 0, 70, 1, 2, 3, 4, 0, 0][..]);
+    let mut answer = question.clone();
+    answer[1] = 2;
+    answer[8..17].copy_from_slice(b"192.0.2.7");
+    answer[72..].copy_from_slice(&50001u16.to_be_bytes());
+    assert_eq!(discovered(answer.as_slice(), 0x01020304), Some(("192.0.2.7".to_string(), 50001)));
+    assert!(discovered(answer.as_slice(), 5).is_none() && discovered(question.as_slice(), 0x01020304).is_none());
+    assert!(discovered(&answer[..73], 0x01020304).is_none());
+    answer[9] = b'"';
+    assert!(discovered(answer.as_slice(), 0x01020304).is_none());
+}
+
+#[test]
+fn lengths_of_opus() {
+    // The silence that Discord uses, and one packet for each kind of frame.
+    assert_eq!(samples(&[0xf8, 0xff, 0xfe]), Some(960));
+    for (kind, wanted) in [(0u8, 480u32), (1, 960), (2, 1920), (3, 2880), (11, 2880), (12, 480), (13, 960), (15, 960), (16, 120), (17, 240), (18, 480), (19, 960), (31, 960)] {
+        assert_eq!(samples(&[kind << 3]), Some(wanted));
+        assert_eq!(samples(&[kind << 3 | 1]), Some(wanted * 2));
+    }
+    assert_eq!(samples(&[31 << 3 | 3, 6]), Some(5760));
+    assert!(samples(&[31 << 3 | 3, 7]).is_none() && samples(&[31 << 3 | 3, 0]).is_none());
+    assert!(samples(&[31 << 3 | 3]).is_none() && samples(&[]).is_none());
+}
+
+fn read(file: &[u8], at_once: usize) -> Result<Vec<Vec<u8>>, Broken> {
+    let (mut ogg, mut out) = (Ogg::new(), Vec::new());
+    for part in file.chunks(at_once) {
+        ogg.push(part);
+        while let Some(packet) = ogg.next()? {
+            out.push(packet);
+        }
+    }
+    Ok(out)
+}
+
+/// A page with these packets. The last one goes on in the next page if `is_cut`.
+fn page(flags: u8, serial: u32, packets: &[&[u8]], is_cut: bool) -> Vec<u8> {
+    let (mut sizes, mut body): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
+    for (number, packet) in packets.iter().enumerate() {
+        let mut left = packet.len();
+        while left >= 255 {
+            sizes.push(255);
+            left -= 255;
+        }
+        if !(is_cut && number + 1 == packets.len()) {
+            sizes.push(left as u8);
+        }
+        body.extend_from_slice(packet);
+    }
+    let mut out = b"OggS\0".to_vec();
+    out.push(flags);
+    out.extend_from_slice(&[0; 8]);
+    out.extend_from_slice(&serial.to_le_bytes());
+    out.extend_from_slice(&[0; 8]);
+    out.push(sizes.len() as u8);
+    out.append(&mut sizes);
+    out.append(&mut body);
+    // As slow as it can be, but not the code that is tested.
+    let mut sum = 0u32;
+    for byte in out.iter() {
+        for bit in (0..8u32).rev() {
+            let top = (sum >> 31) ^ ((*byte as u32 >> bit) & 1);
+            sum <<= 1;
+            if top == 1 {
+                sum ^= 0x04c11db7;
+            }
+        }
+    }
+    out[22..26].copy_from_slice(&sum.to_le_bytes());
+    out
+}
+
+const HEAD: &[u8] = b"OpusHead\x01\x02\x38\x01\x80\xbb\0\0\0\0\0";
+
+/// A real file, 2.5 seconds long, however it is cut.
+#[test]
+fn a_real_file() {
+    let packets = read(TONES, TONES.len()).unwrap();
+    let mut length = 0u32;
+    for packet in packets.iter() {
+        length += samples(packet.as_slice()).unwrap();
+    }
+    assert!((48000 * 5 / 2..48000 * 26 / 10).contains(&length));
+    for at_once in [1, 7, 1000, 4096] {
+        assert_eq!(read(TONES, at_once).unwrap(), packets);
+    }
+    // Two files after each other are one long one.
+    let mut twice = TONES.to_vec();
+    twice.extend_from_slice(TONES);
+    assert_eq!(read(twice.as_slice(), 999).unwrap().len(), packets.len() * 2);
+}
+
+#[test]
+fn made_up_files() {
+    let long = [7u8; 600];
+    let mut file = page(2, 5, &[HEAD], false);
+    // Another stream beside it, which nobody wants.
+    file.append(&mut page(2, 6, &[b"\x80theora"], false));
+    // Tags with a picture that goes over two pages.
+    file.append(&mut page(0, 5, &[&[b'T'; 65025]], true));
+    file.append(&mut page(1, 5, &[&[b'T'; 9]], false));
+    file.append(&mut page(0, 6, &[b"video"], false));
+    file.append(&mut page(0, 5, &[b"one", b"", &long[..510]], true));
+    file.append(&mut page(1, 5, &[&long[510..], b"three"], false));
+    // The rest of a packet whose start is missing.
+    file.append(&mut page(1, 5, &[b"lost", b"four"], false));
+    file.append(&mut page(4, 5, &[b"five"], false));
+    let packets = read(file.as_slice(), 100).unwrap();
+    let wanted: Vec<Vec<u8>> = vec![b"one".to_vec(), long.to_vec(), b"three".to_vec(), b"four".to_vec(), b"five".to_vec()];
+    assert_eq!(packets, wanted);
+}
+
+#[test]
+fn wrong_files() {
+    assert!(read(b"RIFF....WAVE", 100).is_err());
+    assert!(read(page(2, 1, &[b"\x01vorbis"], false).as_slice(), 100).is_ok());
+    let mut vorbis = page(2, 1, &[b"\x01vorbis"], false);
+    vorbis.append(&mut page(0, 1, &[b"\x03vorbis"], false));
+    assert_eq!(read(vorbis.as_slice(), 100), Err(Broken("the file has no Opus in it")));
+    // Six channels.
+    assert!(read(page(2, 1, &[b"OpusHead\x01\x06\0\0\0\0\0\0\0\0\x01"], false).as_slice(), 100).is_err());
+    // A packet that is far too long.
+    let mut long = page(2, 1, &[HEAD], false);
+    long.append(&mut page(0, 1, &[b"OpusTags"], false));
+    long.append(&mut page(0, 1, &[&[1; 65025]], true));
+    assert!(read(long.as_slice(), 100_000).is_err());
+
+    let mut dice = Dice(3);
+    for _ in 0..300 {
+        let mut changed = TONES[..4000].to_vec();
+        let place = dice.below(changed.len());
+        changed[place] ^= 1 << dice.below(8);
+        // The checksum finds it, unless it is in a page that isn't whole here.
+        let _ = read(changed.as_slice(), 1 + dice.below(4000));
+        let mut noise = b"OggS\0".to_vec();
+        for _ in 0..dice.below(300) {
+            noise.push(dice.below(256) as u8);
+        }
+        let _ = read(noise.as_slice(), 64);
+    }
+    let mut changed = TONES.to_vec();
+    changed[2000] ^= 1;
+    assert_eq!(read(changed.as_slice(), 4096), Err(Broken("a page of the file is broken")));
+}

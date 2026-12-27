@@ -698,6 +698,43 @@ impl ToValue for ChannelKind {
     }
 }
 
+/// Discord's `ConnectedAccountVisibility`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectedAccountVisibility {
+    None,
+    Everyone,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ConnectedAccountVisibility {
+    pub(crate) fn from_number(number: u64) -> ConnectedAccountVisibility {
+        match number {
+            0 => ConnectedAccountVisibility::None,
+            1 => ConnectedAccountVisibility::Everyone,
+            other => ConnectedAccountVisibility::Other(other),
+        }
+    }
+
+    pub(crate) fn number(self) -> u64 {
+        match self {
+            ConnectedAccountVisibility::None => 0,
+            ConnectedAccountVisibility::Everyone => 1,
+            ConnectedAccountVisibility::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ConnectedAccountVisibility> {
+        Some(ConnectedAccountVisibility::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ConnectedAccountVisibility {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
 /// Discord's `GuildExplicitContentFilterTypes`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContentFilter {

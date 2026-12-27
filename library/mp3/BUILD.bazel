@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Its tests are in //tests/mp3.
+rattle_library(
+    name = "mp3",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//library/opus",
+        "@rattle//library/std",
+    ],
+)

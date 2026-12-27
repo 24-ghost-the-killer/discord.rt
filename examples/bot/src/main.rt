@@ -2,33 +2,43 @@
 
 #![targets("x86_64-linux")]
 
+mod actions;
 mod blocks;
 mod cachetest;
 mod commands;
+mod datatest;
 mod interactions;
+mod messagetest;
 mod picture;
+mod report;
 mod selftest;
 mod servertest;
+mod sound;
 mod state;
+mod voicetest;
 
 use discord_rt::permissions::*;
-use discord_rt::{Client, Context, Emoji, Error, Event, Guild, Message, NewMessage, Presence, Token, intents};
+use discord_rt::{Client, Context, Emoji, Error, Event, Framework, Guild, Message, NewMessage, Presence, Token, intents};
 use state::State;
 
 /// What the bot may do in a server: see channels, send messages, files and embeds, read the history, react, manage
 /// messages, pins and roles, change its nickname, kick and ban. `/servertest` also manages channels, the server, webhooks, emojis, events and
-/// threads, makes invites and polls, and reads the audit log.
+/// threads, makes invites and polls, and reads the audit log. `/messagetest` sends spoken and voice messages, and
+/// `/voicetest` and `/listentest` join a voice channel.
 const PERMISSIONS: u64 = CREATE_INSTANT_INVITE | KICK_MEMBERS | BAN_MEMBERS | MANAGE_CHANNELS | MANAGE_GUILD
     | ADD_REACTIONS | VIEW_AUDIT_LOG | VIEW_CHANNEL | SEND_MESSAGES | MANAGE_MESSAGES | EMBED_LINKS
     | ATTACH_FILES | READ_MESSAGE_HISTORY | CHANGE_NICKNAME | MANAGE_NICKNAMES | MANAGE_ROLES | MANAGE_WEBHOOKS
     | MANAGE_GUILD_EXPRESSIONS | MANAGE_EVENTS | MANAGE_THREADS | CREATE_PUBLIC_THREADS
-    | SEND_MESSAGES_IN_THREADS | CREATE_GUILD_EXPRESSIONS | CREATE_EVENTS | SEND_POLLS | PIN_MESSAGES;
+    | SEND_MESSAGES_IN_THREADS | CREATE_GUILD_EXPRESSIONS | CREATE_EVENTS | SEND_POLLS | PIN_MESSAGES
+    | SEND_TTS_MESSAGES | SEND_VOICE_MESSAGES | CONNECT | SPEAK;
 
 fn run() -> Result<(), Error> {
     let wanted = intents::GUILDS
         | intents::GUILD_MEMBERS
         | intents::GUILD_MODERATION
         | intents::GUILD_EXPRESSIONS
+        | intents::GUILD_INTEGRATIONS
+        | intents::GUILD_WEBHOOKS
         | intents::GUILD_INVITES
         | intents::GUILD_SCHEDULED_EVENTS
         | intents::AUTO_MODERATION_CONFIGURATION
@@ -40,20 +50,25 @@ fn run() -> Result<(), Error> {
         | intents::DIRECT_MESSAGES
         | intents::DIRECT_MESSAGE_REACTIONS
         | intents::MESSAGE_CONTENT;
+    // The first line that starts a thread has to come after `stops_on_signals`.
     let client = Client::new(Token::from_env()?, wanted)
+        .stops_on_signals()?
+        .compressed()
         .presence(Presence::online().watching("the tests"))
         .cached_messages(100);
     let state = State::new();
+    let client = state.voice.attach(client);
+    let framework = actions::framework();
     println!("Connecting to Discord...");
     client.run(move |context, event| {
-        state.count(event);
-        if let Err(error) = handle(context, &state, event) {
+        state.count(context, event);
+        if let Err(error) = handle(context, &state, &framework, event) {
             eprintln!("{} went wrong: {error}", state::name_of(event));
         }
     })
 }
 
-fn handle(context: &Context, state: &State, event: &Event) -> Result<(), Error> {
+fn handle(context: &Context, state: &State, framework: &Framework, event: &Event) -> Result<(), Error> {
     match event {
         Event::Ready(user) => {
             println!("Online as {} ({}).", user.username, user.id);
@@ -95,7 +110,9 @@ fn handle(context: &Context, state: &State, event: &Event) -> Result<(), Error> 
         }
         Event::ReactionsCleared { message_id, .. } => println!("The reactions to message {message_id} were cleared."),
         Event::Interaction(interaction) => {
-            if is_for_testing(interaction.guild_id) {
+            // The clicks of a vote were dealt with already.
+            let is_mine = is_for_testing(interaction.guild_id) && !context.is_collected();
+            if is_mine && !framework.handle(context, event) {
                 interactions::handle(context, state, interaction);
             }
         }
@@ -109,7 +126,7 @@ fn handle(context: &Context, state: &State, event: &Event) -> Result<(), Error> 
         }
         Event::MemberLeft { guild_id, user } => println!("{} left the server {guild_id}.", user.username),
         Event::Lost { count } => println!("The bot was too slow, and missed {count} events."),
-        Event::Other { name, .. } => println!("Discord sent {name}, which has no type of its own."),
+        Event::Other { name, .. } => println!("Discord sent {name}, which has no type of its own. Please report that."),
         other => println!("{} came.", state::name_of(other)),
     }
     Ok(())
@@ -146,11 +163,12 @@ fn register(context: &Context, guild: &Guild) -> Result<(), Error> {
     let path = format!("/applications/{}/guilds/{}/commands", me.id, guild.id);
     let old = old_commands(context, path.as_str(), |name| commands::NAMES.contains(&name))?;
     // This replaces the whole list, so what isn't in the new one is gone.
-    context.rest.set_commands(me.id, Some(guild.id), commands::all().as_slice())?;
+    let (_, has_changed) = context.rest.update_commands(me.id, Some(guild.id), commands::all().as_slice())?;
+    println!("{}", if has_changed { "The commands were changed." } else { "Discord has the newest commands already." });
     if !old.is_empty() {
         println!("Removed old commands from {}:{old}", guild.name);
     }
-    println!("The commands are ready in {}. Try /selftest there.", guild.name);
+    println!("The commands are ready in {}. Try /testall there.", guild.name);
 
     // Commands for all servers show up here too, such as those of another program that used the same bot.
     let old = old_commands(context, format!("/applications/{}/commands", me.id).as_str(), |_| false)?;

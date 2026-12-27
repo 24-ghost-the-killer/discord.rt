@@ -1,0 +1,215 @@
+//! What the bot hears, and above all what it doesn't.
+
+#![targets("x86_64-linux")]
+#![allow(dead_code)]
+
+mod support;
+
+use discord_mock::Discord;
+use discord_rt::{Context, Error, Event, intents};
+use discord_voice::{Heard, Voice, VoiceCall};
+use opus::Decoder;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+use support::{SILENCE, packets, wait_for};
+
+/// A bot that keeps all it hears.
+#[derive(Drop)]
+struct Listening {
+    discord: Discord,
+    guild_id: u64,
+    channel_id: u64,
+    voice: Voice,
+    context: Context,
+    heard: Arc<Mutex<Vec<Heard>>>,
+}
+
+impl Listening {
+    fn start() -> Listening {
+        let discord = Discord::start();
+        let guild_id = discord.add_guild("Home");
+        let channel_id = discord.add_voice_channel(guild_id, "Talk");
+        let heard: Arc<Mutex<Vec<Heard>>> = Arc::new(Mutex::new(Vec::new()));
+        let log = heard.clone();
+        let voice = Voice::for_tests().on_sound(move |_, sound| log.lock().push(sound.clone()));
+        let client = voice.attach(discord.client(intents::GUILDS | intents::GUILD_VOICE_STATES));
+        let found: Arc<Mutex<Option<Context>>> = Arc::new(Mutex::new(None));
+        let to = found.clone();
+        thread::spawn_detached(move || {
+            let _ = client.run(move |context, event| {
+                if let Event::Guild(_) = event {
+                    *to.lock() = Some(context.clone());
+                }
+            });
+        });
+        wait_for("the bot is online", || found.lock().is_some());
+        let context = found.lock().clone().unwrap();
+        Listening { discord, guild_id, channel_id, voice, context, heard }
+    }
+
+    fn user(&self, name: &str) -> u64 {
+        let user = self.discord.add_user(name);
+        self.discord.join(self.guild_id, user);
+        self.discord.enter_voice(self.channel_id, user);
+        user
+    }
+
+    /// Joins, and waits until all of these are there and everybody has a key.
+    fn join(&self, users: &[u64]) -> VoiceCall {
+        let call = self.voice.join(&self.context, self.guild_id, self.channel_id).unwrap();
+        wait_for("all are there", || {
+            let here = call.users();
+            users.iter().all(|it| here.contains(it)) && call.privacy_code().is_some() && call.privacy_code() == self.discord.privacy_code(self.channel_id)
+        });
+        call
+    }
+
+    /// Listens to somebody who agreed. Only with their first packet, Discord says which number their sound has, and then the
+    /// bot can ask for it. So that one is lost, and doesn't count here.
+    fn listen(&self, call: &VoiceCall, user: u64) {
+        call.listen_to(user).unwrap();
+        self.discord.speak(self.channel_id, user, SILENCE);
+        wait_for("the bot asks for the sound", || self.discord.is_listened_to(self.channel_id, user));
+        thread::sleep(Duration::from_millis(200));
+        self.heard.lock().clear();
+    }
+
+    fn of(&self, user: u64) -> Vec<Heard> {
+        self.heard.lock().iter().filter(|it| it.user_id == user).cloned().collect()
+    }
+
+    fn say(&self, user: u64, packets: &[Vec<u8>]) {
+        for packet in packets.iter() {
+            self.discord.speak(self.channel_id, user, packet.as_slice());
+            thread::sleep(Duration::from_millis(4));
+        }
+    }
+}
+
+fn samples(sounds: &[Heard]) -> Vec<i16> {
+    sounds.iter().flat_map(|it| it.samples.clone()).collect()
+}
+
+#[test]
+fn hears_only_who_agreed() {
+    let bot = Listening::start();
+    let (ann, bob) = (bot.user("ann"), bot.user("bob"));
+    let call = bot.join(&[ann, bob]);
+    let packets = packets();
+    let some = &packets.as_slice()[..40];
+
+    // Nobody has agreed yet, and the bot is shown as deafened.
+    assert!(!bot.discord.is_listening(bot.guild_id) && call.listening_to().is_empty());
+    bot.say(ann, some);
+    bot.say(bob, some);
+    thread::sleep(Duration::from_millis(300));
+    assert!(bot.heard.lock().is_empty());
+
+    call.listen_to(ann).unwrap();
+    assert_eq!(call.listening_to(), vec![ann]);
+    wait_for("the bot asks for the sound of ann", || bot.discord.is_listened_to(bot.channel_id, ann));
+    assert!(bot.discord.is_listening(bot.guild_id) && !bot.discord.is_listened_to(bot.channel_id, bob));
+    // What ann said before isn't there, only what comes now.
+    assert!(bot.heard.lock().is_empty());
+    bot.say(ann, some);
+    bot.say(bob, some);
+    bot.say(ann, &[SILENCE.to_vec(), packets[0].clone()]);
+    wait_for("all of it is heard", || bot.of(ann).len() == 42);
+    thread::sleep(Duration::from_millis(200));
+    assert!(bot.of(bob).is_empty());
+
+    // Every sample is what the packets have in them.
+    let sounds = bot.of(ann);
+    let mut decoder = Decoder::new();
+    let wanted: Vec<i16> = some.iter().flat_map(|it| decoder.decode(it.as_slice()).unwrap()).collect();
+    assert!(samples(&sounds.as_slice()[..40]) == wanted);
+    let starts: Vec<usize> = sounds.iter().enumerate().filter(|(_, it)| it.is_start).map(|(i, _)| i).collect();
+    assert_eq!(starts, vec![0, 41]);
+
+    // It ends as soon as ann wants it to.
+    call.stop_listening_to(ann);
+    let count = bot.of(ann).len();
+    bot.say(ann, some);
+    thread::sleep(Duration::from_millis(300));
+    assert!(bot.of(ann).len() == count && call.listening_to().is_empty());
+    wait_for("the bot is deafened again", || !bot.discord.is_listening(bot.guild_id));
+}
+
+#[test]
+fn fills_in_what_is_lost() {
+    let bot = Listening::start();
+    let ann = bot.user("ann");
+    let call = bot.join(&[ann]);
+    bot.listen(&call, ann);
+    let mut packets = packets()[..60].to_vec();
+    let mut decoder = Decoder::new();
+    let mut wanted: Vec<i16> = Vec::new();
+    for i in 0..60usize {
+        // One is lost, and then three in a row.
+        if i == 20 || (40..43).contains(&i) {
+            let next = if i == 20 || i == 42 { decoder.recover(packets[i + 1].as_slice()) } else { None };
+            wanted.extend(next.unwrap_or_else(|| decoder.guess(960)));
+            packets[i] = Vec::new();
+        } else {
+            wanted.extend(decoder.decode(packets[i].as_slice()).unwrap());
+        }
+    }
+    bot.say(ann, packets.as_slice());
+    wait_for("all of it is heard", || bot.of(ann).len() == 60);
+    assert!(samples(bot.of(ann).as_slice()) == wanted);
+}
+
+#[test]
+fn has_to_be_asked_again() {
+    let bot = Listening::start();
+    let (ann, bob) = (bot.user("ann"), bot.user("bob"));
+    let call = bot.join(&[ann, bob]);
+    let some = packets()[..10].to_vec();
+    assert!(matches!(call.listen_to(1234), Err(Error::Refused(_))));
+    bot.listen(&call, ann);
+    bot.listen(&call, bob);
+    bot.say(ann, some.as_slice());
+    wait_for("ann is heard", || bot.of(ann).len() == 10);
+
+    // Ann leaves and comes back.
+    bot.discord.leave_voice(bot.guild_id, ann);
+    wait_for("the bot forgets ann", || call.listening_to() == vec![bob]);
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let _ = bot.join(&[ann, bob]);
+    bot.say(ann, some.as_slice());
+    bot.say(bob, some.as_slice());
+    wait_for("bob is heard", || bot.of(bob).len() == 10);
+    assert!(bot.of(ann).len() == 10 && call.listening_to() == vec![bob]);
+
+    // The connection breaks, and Bob goes on.
+    bot.discord.break_voice(bot.channel_id, None);
+    wait_for("the bot is back", || bot.discord.is_in_voice(bot.channel_id));
+    bot.say(bob, some.as_slice());
+    wait_for("bob is heard again", || bot.of(bob).len() == 20);
+
+    // The bot goes to another channel, and Bob comes along.
+    let other = bot.discord.add_voice_channel(bot.guild_id, "Other");
+    let call = bot.voice.join(&bot.context, bot.guild_id, other).unwrap();
+    assert!(call.listening_to().is_empty());
+    bot.discord.enter_voice(other, bob);
+    wait_for("bob is there", || call.users() == vec![bob] && call.privacy_code().is_some());
+    for packet in some.iter() {
+        bot.discord.speak(other, bob, packet.as_slice());
+    }
+    thread::sleep(Duration::from_millis(300));
+    assert!(bot.of(bob).len() == 20);
+    wait_for("the bot is shown as deafened", || !bot.discord.is_listening(bot.guild_id));
+    call.leave();
+    assert!(call.listen_to(bob).is_err());
+}
+
+#[test]
+fn needs_somewhere_to_put_it() {
+    let bot = support::Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    assert!(matches!(call.listen_to(ann), Err(Error::Invalid(_))));
+    assert!(!bot.discord.is_listening(bot.guild_id));
+}

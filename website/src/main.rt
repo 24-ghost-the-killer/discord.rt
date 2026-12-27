@@ -1,0 +1,44 @@
+//! Makes a website of the documents and of the comments in the code.
+//!
+//! `website OUTPUT FILE...` reads the files, whose paths start at the repository's folder, and writes pages into a folder
+//! that exists. The pages need nothing else, so any web server can have them.
+
+#![targets("x86_64-linux")]
+
+use std::fs;
+
+fn main() {
+    let mut arguments = Vec::new();
+    for argument in std::env::args().skip(1) {
+        arguments.push(argument);
+    }
+    if arguments.len() < 2 {
+        eprintln!("usage: website OUTPUT FILE...");
+        std::process::exit(2);
+    }
+    match write(arguments.as_slice()) {
+        Ok(count) => println!("{count} pages"),
+        Err(problem) => {
+            eprintln!("website: {problem}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn write(arguments: &[String]) -> Result<usize, String> {
+    let mut files = Vec::new();
+    for path in arguments.iter().skip(1) {
+        let text = fs::read_to_string(path.as_str()).map_err(|error| format!("{path}: {error}"))?;
+        files.push((path.clone(), text));
+    }
+    // A folder of the repository has a file for the build, or a list of its own.
+    let is_there = |path: &str| {
+        ["", "/BUILD.bazel", "/README.md"].iter().any(|end| fs::read(format!("{path}{end}").as_str()).is_ok())
+    };
+    let all = pages::make(files.as_slice(), is_there)?;
+    for (name, page) in all.iter() {
+        let path = format!("{}/{name}", arguments[0]);
+        fs::write(path.as_str(), page.as_str()).map_err(|error| format!("{path}: {error}"))?;
+    }
+    Ok(all.len())
+}

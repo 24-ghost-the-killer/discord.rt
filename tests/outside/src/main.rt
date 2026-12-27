@@ -1,12 +1,13 @@
-//! The smallest bot: it answers "!ping".
+//! The smallest bot: it answers "!ping". It can hear about voice too, so that this library is built as well.
 
 #![targets("x86_64-linux")]
 
 use discord_rt::{Client, Error, Event, NewMessage, Token, intents};
+use discord_voice::Voice;
 
 fn run() -> Result<(), Error> {
-    let wanted = intents::GUILD_MESSAGES | intents::DIRECT_MESSAGES | intents::MESSAGE_CONTENT;
-    Client::new(Token::from_env()?, wanted).run(|context, event| match event {
+    let wanted = intents::GUILD_MESSAGES | intents::DIRECT_MESSAGES | intents::MESSAGE_CONTENT | intents::GUILD_VOICE_STATES;
+    Voice::new().attach(Client::new(Token::from_env()?, wanted)).run(|context, event| match event {
         Event::Ready(me) => println!("Online as {}.", me.username),
         Event::Message(message) if message.content.as_str() == "!ping" && !message.is_from_bot() => {
             if let Err(error) = context.rest.reply(message, &NewMessage::text("Pong!")) {

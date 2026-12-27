@@ -1,5 +1,7 @@
 //! What waits for a worker. It has a limit, so that slow handlers can't fill the memory.
 
+use crate::cache::Old;
+use crate::collect::Ending;
 use crate::event::Event;
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
@@ -15,9 +17,26 @@ pub(crate) struct Queue {
     news: Condvar,
 }
 
+/// An event, with what it changed and when it came.
+#[derive(Drop)]
+pub(crate) struct Waiting {
+    pub(crate) event: Event,
+    pub(crate) old: Old,
+    pub(crate) since: Instant,
+}
+
+/// What a worker does next.
+#[derive(Drop)]
+pub(crate) enum Job {
+    Handle(Waiting),
+    End(Ending),
+}
+
 #[derive(Drop)]
 struct State {
-    events: VecDeque<(Event, Instant)>,
+    events: VecDeque<Waiting>,
+    /// Collectors that ended. They go first and always have room, since each comes only once.
+    endings: VecDeque<Ending>,
     /// How many events found no room since the last `Event::Lost`.
     lost: u64,
     warned_at: Option<Instant>,
@@ -40,36 +59,56 @@ impl State {
 
 impl Queue {
     pub(crate) fn new(limit: usize) -> Queue {
-        let state = State { events: VecDeque::new(), lost: 0, warned_at: None, is_closed: false };
+        let state = State { events: VecDeque::new(), endings: VecDeque::new(), lost: 0, warned_at: None, is_closed: false };
         Queue { limit, state: Mutex::new(state), news: Condvar::new() }
     }
 
     /// Adds an event. If there is no room, the event is lost, and this may give how many are by now, for a warning.
-    pub(crate) fn push(&self, event: Event, now: Instant) -> Option<u64> {
+    pub(crate) fn push(&self, event: Event, old: Old, now: Instant) -> Option<u64> {
         let mut state = self.state.lock();
         if state.events.len() >= self.limit {
             state.lost = state.lost.saturating_add(1);
             return if state.may_warn(now) { Some(state.lost) } else { None };
         }
-        state.events.push_back((event, now));
+        state.events.push_back(Waiting { event, old, since: now });
         drop(state);
         self.news.notify_one();
         None
     }
 
-    /// Waits for the oldest event, and gives it with the time when it came. It is `None` once the queue is closed and
+    /// Adds an event if there is room, and otherwise leaves it to the sender to try again.
+    pub(crate) fn offer(&self, event: Event, now: Instant) -> bool {
+        let mut state = self.state.lock();
+        if state.events.len() >= self.limit || state.is_closed {
+            return false;
+        }
+        state.events.push_back(Waiting { event, old: Old::Nothing, since: now });
+        drop(state);
+        self.news.notify_one();
+        true
+    }
+
+    pub(crate) fn push_ending(&self, ending: Ending) {
+        self.state.lock().endings.push_back(ending);
+        self.news.notify_one();
+    }
+
+    /// Waits for the oldest event, and gives it. It is `None` once the queue is closed and
     /// empty. After a loss, `Event::Lost` comes as soon as half of the queue is free. Sooner, it would only take the
     /// place of other events.
-    pub(crate) fn next(&self) -> Option<(Event, Instant)> {
+    pub(crate) fn next(&self) -> Option<Job> {
         let mut state = self.news.wait_while(self.state.lock(), |state| {
-            state.events.is_empty() && state.lost == 0 && !state.is_closed
+            state.events.is_empty() && state.endings.is_empty() && state.lost == 0 && !state.is_closed
         });
+        if let Some(ending) = state.endings.pop_front() {
+            return Some(Job::End(ending));
+        }
         if state.lost > 0 && state.events.len() <= self.limit / 2 {
             let count = state.lost;
             state.lost = 0;
-            return Some((Event::Lost { count }, Instant::now()));
+            return Some(Job::Handle(Waiting { event: Event::Lost { count }, old: Old::Nothing, since: Instant::now() }));
         }
-        state.events.pop_front()
+        Some(Job::Handle(state.events.pop_front()?))
     }
 
     /// Whether to warn of an event that waited too long.

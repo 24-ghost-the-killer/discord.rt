@@ -19,22 +19,35 @@
 
 #![targets("x86_64-linux")]
 
+mod action;
 mod api;
 mod build;
 mod cache;
+mod call;
 mod client;
+mod collect;
+mod compare;
+mod endpoint;
 mod error;
 mod event;
 mod explain;
 mod extra;
 mod form;
+mod format;
+mod framework;
 mod generated;
 pub mod intents;
 mod interact;
 mod layout;
+mod limits;
 mod link;
+mod log;
+mod login;
 mod model;
 mod multipart;
+mod outside;
+mod pages;
+mod parts;
 pub mod permissions;
 mod poll;
 mod presence;
@@ -44,33 +57,51 @@ mod rest;
 mod route;
 mod session;
 mod shards;
+mod shared;
 mod socket;
 mod time;
 mod token;
 mod tunnel;
 pub mod types;
+mod unpack;
+mod web;
 
+pub use action::{Action, Cooldown};
 pub use build::{Embed, NewMessage};
 pub use cache::Cache;
+pub use call::{Call, FromOption};
 pub use client::{Client, Context, Stopper};
+pub use collect::{Collect, Collecting, Collector, EndReason};
+pub use endpoint::{Endpoint, PublicKey};
 pub use error::Error;
-pub use event::{AutoModHit, Event, PollVote};
+pub use event::{AutoModHit, Event, PollVote, VoiceEffect, VoiceInfo};
 pub use extra::{Sender, data_uri};
+pub use format::{TimeStyle, bold, code_block, created_at, emoji_link, escape, spoiler, timestamp};
+pub use framework::Framework;
 pub use form::{Choice, Field, Modal, TextInput};
 pub use interact::{
-    Button, ButtonStyle, Command, CommandOption, Component, Interaction, InteractionKind, OptionKind, Place, Reply, Select,
+    Button, ButtonStyle, Command, CommandOption, Component, InstalledOn, Interaction, InteractionKind, OptionKind, Place, Reply, Select,
 };
 pub use json::Value;
 pub use layout::{
     Block, CollapsibleItem, Container, Media, MenuAction, OverflowMenu, Section, ThumbnailSize,
 };
-pub use model::{Attachment, Channel, CommandKind, Emoji, Guild, Member, Message, Reaction, RegisteredCommand, Role, User};
+pub use log::LogLevel;
+pub use login::{LinkedAccount, Login, UserToken};
+pub use model::{
+    Attachment, Channel, CommandKind, CommandPermissions, CommandRule, CommandRuleKind, Emoji, Guild, Member, Message, Reaction,
+    RegisteredCommand, Role, User,
+};
+pub use outside::Store;
+pub use parts::{EmbedField, Forwarded, MessageEmbed, MessageKind, MessageReference, ReactionCount};
 pub use poll::NewPoll;
-pub use presence::Presence;
-pub use rest::Rest;
-pub use time::time_after;
+pub use presence::{Activity, ActivityKind, OnlineStatus, Presence, UserPresence};
+pub use rest::{AGENT, Rest};
+pub use shared::{LimitServer, SharedLimits};
+pub use time::{seconds_of, time_after};
 pub use token::{Secret, Token};
 pub use tunnel::Tunnel;
+pub use web::{Page, Visit, escape_html};
 
 #[cfg(test)]
 mod tests;

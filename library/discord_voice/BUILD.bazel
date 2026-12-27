@@ -1,0 +1,21 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# Its tests are in //tests/calls, with the pretend voice server of `discord_mock`.
+rattle_library(
+    name = "discord_voice",
+    # Threads and connections, with no contracts. What it is built on is proved: `crypto`, `mls`, `dave` and `voice`.
+    proved = False,
+    visibility = ["//visibility:public"],
+    deps = [
+        "//library/dave",
+        "//library/discord_rt",
+        "//library/http",
+        "//library/json",
+        "//library/mp3",
+        "//library/opus",
+        "//library/tls",
+        "//library/voice",
+        "//library/websocket",
+        "@rattle//library/std",
+    ],
+)

@@ -1,0 +1,73 @@
+//! The commands that use the framework and a collector. All others in this bot do without, so both ways can be compared.
+
+use discord_rt::{
+    Action, Button, ButtonStyle, Call, Collector, Command, CommandOption, Component, Cooldown, EndReason, Error, Framework,
+    NewMessage, OptionKind, Reply, User,
+};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub(crate) fn framework() -> Framework {
+    let given = Arc::new(Mutex::new(0u64));
+    let count = given.clone();
+    let user = CommandOption::new(OptionKind::User, "user", "For whom").required();
+    let give = CommandOption::new(OptionKind::Subcommand, "give", "Gives a cookie, twice in 10 seconds").option(user);
+    let cookie = Action::group(Command::slash("cookie", "Tries subcommands and cooldowns of the framework"))
+        .sub(give, move |call| {
+            let user: User = call.get("user")?;
+            *given.lock() += 1;
+            call.say(format!("\u{1f36a} A cookie for {}", user.name()).as_str())
+        })
+        .sub(CommandOption::new(OptionKind::Subcommand, "count", "Counts the cookies"), move |call| {
+            let count = *count.lock();
+            call.say(format!("{count} cookies so far").as_str())
+        })
+        .server_only()
+        .cooldown(Cooldown::user(Duration::from_secs(10)).uses(2));
+    let owner = Action::new(Command::slash("owner", "Only the bot's owner can use this"), |call| {
+        call.later(true)?;
+        call.say("You are the owner of this bot.")
+    });
+    // The bot has more commands than these, so it registers all of them itself.
+    Framework::new()
+        .registered_by_hand()
+        .add(cookie)
+        .add(owner.owner_only())
+        .add(Action::new(Command::slash("vote", "Collects clicks for 20 seconds"), vote).server_only())
+}
+
+/// Shows two buttons, and counts who pressed which. Each user counts once, with what they pressed last.
+fn vote(call: &Call) -> Result<(), Error> {
+    let button = |id: &str, label: &str| Component::Button(Button::new(ButtonStyle::Primary, id, label));
+    let question = NewMessage::text("Cats or dogs? You have 20 seconds.")
+        .row(vec![button("vote:cats", "Cats"), button("vote:dogs", "Dogs")]);
+    call.send(&question)?;
+    let message = call.rest().read_answer(call.interaction)?;
+    let (channel_id, message_id) = (message.channel_id, message.id);
+    call.context.collect(
+        Collector::components(message_id, Duration::from_secs(20)).most(50),
+        |context, click| {
+            let text = format!("You voted for {}.", click.name.trim_start_matches("vote:"));
+            if let Err(error) = context.rest.answer(click, &Reply::Message(NewMessage::text(text.as_str()).hidden())) {
+                eprintln!("The vote went wrong: {error}");
+            }
+        },
+        move |context, clicks, reason| {
+            let mut votes: Vec<(u64, bool)> = Vec::new();
+            for click in clicks.iter() {
+                votes.retain(|it| it.0 != click.user.id);
+                votes.push((click.user.id, click.name.as_str() == "vote:cats"));
+            }
+            let cats = votes.iter().filter(|it| it.1).count();
+            let dogs = votes.len() - cats;
+            let text = match reason {
+                EndReason::BotStops => "The bot stopped, so nobody won.".to_string(),
+                _ => format!("The vote is over. Cats: {cats}, dogs: {dogs}"),
+            };
+            if let Err(error) = context.rest.edit_message(channel_id, message_id, &NewMessage::text(text.as_str()).no_rows()) {
+                eprintln!("The vote went wrong: {error}");
+            }
+        },
+    );
+    Ok(())
+}

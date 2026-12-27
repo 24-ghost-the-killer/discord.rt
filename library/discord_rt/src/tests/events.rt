@@ -1,0 +1,192 @@
+//! The events that had no type of their own before 1.1, with data like that in Discord's documentation.
+
+use crate::types::{AutoModEvent, StickerKind, SubscriptionStatus};
+use crate::{ActivityKind, CommandRuleKind, Event, OnlineStatus};
+use std::time::Duration;
+
+const RULE: &str = r#"{"id":"1","guild_id":"2","creator_id":"3","name":"No spam","event_type":1,"trigger_type":3,"trigger_metadata":{},"actions":[{"type":1,"metadata":{}}],"enabled":true,"exempt_roles":[],"exempt_channels":[]}"#;
+const SOUND: &str = r#"{"name":"Yay","sound_id":"1","volume":0.5,"emoji_id":null,"emoji_name":"x","guild_id":"2","available":true}"#;
+const INTEGRATION: &str = r#"{"id":"1","guild_id":"2","name":"Bot","type":"discord","enabled":true,"account":{"id":"3","name":"Bot"},"application":{"id":"3","name":"Bot","icon":null,"description":""}}"#;
+const BOUGHT: &str = r#"{"id":"1","user_id":"2","sku_ids":["3"],"entitlement_ids":["4"],"renewal_sku_ids":null,"current_period_start":"a","current_period_end":"b","status":2,"canceled_at":null}"#;
+
+fn event(name: &str, text: &str) -> Event {
+    Event::from_json(name, &json::parse(text).unwrap())
+}
+
+#[test]
+fn reads_events_of_the_bot() {
+    assert!(matches!(event("RESUMED", r#"{"_trace":["x"]}"#), Event::Resumed));
+    let me = event("USER_UPDATE", r#"{"id":"9","username":"new","bot":true}"#);
+    assert!(matches!(me, Event::MeChanged(me) if me.id == 9 && me.username.as_str() == "new"));
+    let limited = event("RATE_LIMITED", r#"{"opcode":8,"retry_after":2.5,"meta":{"guild_id":"1","nonce":"n"}}"#);
+    let Event::RateLimited { opcode: 8, retry_after, guild_id: Some(1) } = limited else { panic!() };
+    assert_eq!(retry_after, Duration::from_millis(2500));
+    let limited = event("RATE_LIMITED", r#"{"opcode":31,"retry_after":3,"meta":{}}"#);
+    assert!(matches!(limited, Event::RateLimited { opcode: 31, guild_id: None, .. }));
+
+    let who = event(
+        "APPLICATION_COMMAND_PERMISSIONS_UPDATE",
+        r#"{"id":"1","application_id":"2","guild_id":"3","permissions":[{"id":"3","type":1,"permission":false},{"id":"4","type":9,"permission":true}]}"#,
+    );
+    let Event::CommandPermissionsChanged(who) = who else { panic!() };
+    assert!(who.id == 1 && who.application_id == 2 && who.guild_id == 3 && who.rules.len() == 2);
+    assert!(who.rules[0].kind == CommandRuleKind::Role && !who.rules[0].is_allowed && who.rules[0].id == 3);
+    assert!(who.rules[1].kind == CommandRuleKind::Other(9) && who.rules[1].is_allowed);
+
+    let bought = event("SUBSCRIPTION_CREATE", BOUGHT);
+    assert!(matches!(bought, Event::SubscriptionCreated(it) if it.user_id == 2 && it.renewal_sku_ids.is_empty()));
+    let status = SubscriptionStatus::from_number(2);
+    assert!(matches!(event("SUBSCRIPTION_UPDATE", BOUGHT), Event::SubscriptionChanged(it) if it.status == status));
+    assert!(matches!(event("SUBSCRIPTION_DELETE", BOUGHT), Event::SubscriptionDeleted(it) if it.id == 1));
+}
+
+#[test]
+fn reads_events_of_servers() {
+    let emojis = event("GUILD_EMOJIS_UPDATE", r#"{"guild_id":"1","emojis":[{"id":"3","name":"x","animated":true}]}"#);
+    assert!(matches!(emojis, Event::EmojisChanged { guild_id: 1, emojis } if emojis.len() == 1 && emojis[0].animated));
+    let stickers = event(
+        "GUILD_STICKERS_UPDATE",
+        r#"{"guild_id":"1","stickers":[{"id":"3","name":"x","tags":"t","type":2,"format_type":1,"available":true}]}"#,
+    );
+    let Event::StickersChanged { guild_id: 1, stickers } = stickers else { panic!() };
+    assert!(stickers[0].id == 3 && stickers[0].kind == StickerKind::from_number(2));
+    let gone = event("GUILD_STICKERS_UPDATE", r#"{"guild_id":"1","stickers":[]}"#);
+    assert!(matches!(gone, Event::StickersChanged { stickers, .. } if stickers.is_empty()));
+
+    let made = event("AUTO_MODERATION_RULE_CREATE", RULE);
+    assert!(matches!(made, Event::AutoModRuleCreated(it) if it.enabled && it.event_type == AutoModEvent::MessageSend));
+    assert!(matches!(event("AUTO_MODERATION_RULE_UPDATE", RULE), Event::AutoModRuleChanged(it) if it.id == 1));
+    assert!(matches!(event("AUTO_MODERATION_RULE_DELETE", RULE), Event::AutoModRuleDeleted(it) if it.guild_id == 2));
+
+    let hooks = event("WEBHOOKS_UPDATE", r#"{"guild_id":"1","channel_id":"2"}"#);
+    assert!(matches!(hooks, Event::WebhooksChanged { guild_id: 1, channel_id: 2 }));
+    let some = event("GUILD_INTEGRATIONS_UPDATE", r#"{"guild_id":"1"}"#);
+    assert!(matches!(some, Event::IntegrationsChanged { guild_id: 1 }));
+    let made = event("INTEGRATION_CREATE", INTEGRATION);
+    assert!(matches!(made, Event::IntegrationCreated { guild_id: 2, integration } if integration.id.as_id() == Some(1)));
+    let changed = event("INTEGRATION_UPDATE", INTEGRATION);
+    assert!(matches!(changed, Event::IntegrationChanged { guild_id: 2, integration } if integration.enabled));
+    let gone = event("INTEGRATION_DELETE", r#"{"id":"1","guild_id":"2","application_id":"3"}"#);
+    assert!(matches!(gone, Event::IntegrationDeleted { id: 1, guild_id: 2, application_id: Some(3) }));
+
+    let text = r#"{"guild_scheduled_event_id":"1","user_id":"2","guild_id":"3"}"#;
+    let joined = event("GUILD_SCHEDULED_EVENT_USER_ADD", text);
+    assert!(matches!(joined, Event::ScheduledEventUserAdded { event_id: 1, user_id: 2, guild_id: 3 }));
+    let left = event("GUILD_SCHEDULED_EVENT_USER_REMOVE", text);
+    assert!(matches!(left, Event::ScheduledEventUserRemoved { event_id: 1, user_id: 2, guild_id: 3 }));
+}
+
+#[test]
+fn reads_events_of_threads() {
+    let synced = |ids: &str| {
+        let threads = r#""threads":[{"id":"5","type":11,"parent_id":"4"}],"members":[{"id":"5","user_id":"9","join_timestamp":"t","flags":1}]"#;
+        event("THREAD_LIST_SYNC", format!("{{\"guild_id\":\"1\",{ids}{threads}}}").as_str())
+    };
+    let Event::ThreadsSynced { guild_id: 1, channel_ids, threads, members } = synced("\"channel_ids\":[\"4\"],") else { panic!() };
+    assert!(channel_ids.unwrap().as_slice() == [4].as_slice() && threads[0].id == 5 && members[0].user_id == Some(9));
+    // An empty list isn't the same as none, which means the whole server.
+    assert!(matches!(synced(""), Event::ThreadsSynced { channel_ids: None, .. }));
+    assert!(matches!(synced("\"channel_ids\":[],"), Event::ThreadsSynced { channel_ids: Some(ids), .. } if ids.is_empty()));
+
+    let mine = event("THREAD_MEMBER_UPDATE", r#"{"guild_id":"1","id":"5","user_id":"9","join_timestamp":"t","flags":1}"#);
+    assert!(matches!(mine, Event::ThreadMemberChanged { guild_id: 1, member } if member.id == Some(5)));
+    let both = event(
+        "THREAD_MEMBERS_UPDATE",
+        r#"{"id":"5","guild_id":"1","member_count":7,"added_members":[{"id":"5","user_id":"6","join_timestamp":"t","flags":0,"member":{"nick":"Ann","roles":[]},"presence":null}],"removed_member_ids":["8"]}"#,
+    );
+    let Event::ThreadMembersChanged { thread_id: 5, guild_id: 1, member_count: 7, added, removed } = both else { panic!() };
+    assert!(added[0].member.as_ref().unwrap().nick.as_deref() == Some("Ann") && removed.as_slice() == [8].as_slice());
+}
+
+#[test]
+fn reads_events_of_voice() {
+    let sent = event(
+        "VOICE_CHANNEL_EFFECT_SEND",
+        r#"{"channel_id":"1","guild_id":"2","user_id":"3","emoji":{"id":null,"name":"x"},"animation_type":0,"animation_id":4,"sound_id":"5","sound_volume":0.25}"#,
+    );
+    let Event::VoiceEffect(sent) = sent else { panic!() };
+    assert!(sent.channel_id == 1 && sent.guild_id == 2 && sent.user_id == 3 && sent.emoji.unwrap().name.as_str() == "x");
+    assert!(sent.is_premium && sent.animation_id == Some(4) && sent.sound_id == Some(5) && sent.volume == Some(0.25));
+    // One of Discord's own sounds can have a number without quotes.
+    let sent = event("VOICE_CHANNEL_EFFECT_SEND", r#"{"channel_id":"1","guild_id":"2","user_id":"3","animation_type":1,"sound_id":6}"#);
+    assert!(matches!(sent, Event::VoiceEffect(it) if it.sound_id == Some(6) && !it.is_premium && it.emoji.is_none()));
+
+    let status = event("VOICE_CHANNEL_STATUS_UPDATE", r#"{"id":"1","guild_id":"2","status":"Chess"}"#);
+    assert!(matches!(status, Event::VoiceStatusChanged { channel_id: 1, guild_id: 2, status } if status.as_deref() == Some("Chess")));
+    let status = event("VOICE_CHANNEL_STATUS_UPDATE", r#"{"id":"1","guild_id":"2","status":null}"#);
+    assert!(matches!(status, Event::VoiceStatusChanged { status: None, .. }));
+    let start = event("VOICE_CHANNEL_START_TIME_UPDATE", r#"{"id":"1","guild_id":"2","voice_start_time":1700000000}"#);
+    assert!(matches!(start, Event::VoiceStartChanged { channel_id: 1, guild_id: 2, started_at: Some(1700000000) }));
+    let info = event(
+        "CHANNEL_INFO",
+        r#"{"guild_id":"1","channels":[{"id":"2","status":"Chess","voice_start_time":3},{"id":"4","status":null}]}"#,
+    );
+    let Event::ChannelInfo { guild_id: 1, channels } = info else { panic!() };
+    assert!(channels[0].status.as_deref() == Some("Chess") && channels[0].started_at == Some(3));
+    assert!(channels[1].channel_id == 4 && channels[1].status.is_none() && channels[1].started_at.is_none());
+
+    assert!(matches!(event("GUILD_SOUNDBOARD_SOUND_CREATE", SOUND), Event::SoundCreated(it) if it.volume == 0.5));
+    assert!(matches!(event("GUILD_SOUNDBOARD_SOUND_UPDATE", SOUND), Event::SoundChanged(it) if it.guild_id == Some(2)));
+    let gone = event("GUILD_SOUNDBOARD_SOUND_DELETE", r#"{"sound_id":"1","guild_id":"2"}"#);
+    assert!(matches!(gone, Event::SoundDeleted { sound_id: 1, guild_id: 2 }));
+    let list = format!("{{\"guild_id\":\"2\",\"soundboard_sounds\":[{SOUND}]}}");
+    let changed = event("GUILD_SOUNDBOARD_SOUNDS_UPDATE", list.as_str());
+    assert!(matches!(changed, Event::SoundsChanged { guild_id: 2, sounds } if sounds[0].sound_id == 1));
+    let loaded = event("SOUNDBOARD_SOUNDS", list.as_str());
+    assert!(matches!(loaded, Event::SoundsLoaded { guild_id: 2, sounds } if sounds.len() == 1));
+}
+
+#[test]
+fn hides_the_token_of_a_voice_server() {
+    let server = event("VOICE_SERVER_UPDATE", r#"{"token":"abc123","guild_id":"1","endpoint":"a.discord.media:2048"}"#);
+    let shown = format!("{server:?}");
+    assert!(!shown.contains("abc123") && shown.contains("a.discord.media:2048"));
+    let Event::VoiceServer { guild_id: 1, token, .. } = server else { panic!() };
+    assert!(token.as_str() == "abc123");
+    let gone = event("VOICE_SERVER_UPDATE", r#"{"token":"abc123","guild_id":"1","endpoint":null}"#);
+    assert!(matches!(gone, Event::VoiceServer { endpoint: None, .. }));
+}
+
+#[test]
+fn reads_presences() {
+    let it = event(
+        "PRESENCE_UPDATE",
+        r#"{"user":{"id":"1"},"guild_id":"2","status":"dnd","client_status":{"desktop":"dnd","mobile":"idle"},"activities":[
+        {"name":"Custom Status","type":4,"state":"Hi","emoji":{"name":"x"},"created_at":1},
+        {"name":"Song","type":2,"details":"Title","state":"Band","application_id":"3","created_at":1},{"name":"New","type":77}]}"#,
+    );
+    let Event::PresenceChanged(it) = it else { panic!() };
+    assert!(it.user_id == 1 && it.guild_id == Some(2) && it.status == OnlineStatus::DoNotDisturb);
+    assert!(it.desktop == Some(OnlineStatus::DoNotDisturb) && it.mobile == Some(OnlineStatus::Idle) && it.web.is_none());
+    assert!(it.activities.len() == 3 && it.activities[0].kind == ActivityKind::Custom);
+    assert!(it.activities[0].state.as_deref() == Some("Hi") && it.activities[0].emoji.is_some());
+    assert!(it.activities[1].kind == ActivityKind::ListeningTo && it.activities[1].application_id == Some(3));
+    assert!(it.activities[2].kind == ActivityKind::Other(77));
+    // Discord doesn't check these, so parts can be missing or be something else.
+    let odd = event("PRESENCE_UPDATE", r#"{"user":{"id":"1"},"status":5,"activities":[{"type":"x"},7,null],"client_status":[]}"#);
+    let Event::PresenceChanged(odd) = odd else { panic!() };
+    assert!(odd.status == OnlineStatus::Other(String::new()) && odd.activities.is_empty() && odd.vr.is_none());
+}
+
+#[test]
+fn passes_broken_events_on() {
+    let names = [
+        "RATE_LIMITED", "APPLICATION_COMMAND_PERMISSIONS_UPDATE", "AUTO_MODERATION_RULE_CREATE", "AUTO_MODERATION_RULE_UPDATE",
+        "AUTO_MODERATION_RULE_DELETE", "CHANNEL_INFO", "THREAD_LIST_SYNC", "THREAD_MEMBER_UPDATE", "THREAD_MEMBERS_UPDATE",
+        "GUILD_EMOJIS_UPDATE", "GUILD_STICKERS_UPDATE", "GUILD_INTEGRATIONS_UPDATE", "GUILD_SCHEDULED_EVENT_USER_ADD",
+        "GUILD_SCHEDULED_EVENT_USER_REMOVE", "GUILD_SOUNDBOARD_SOUND_CREATE", "GUILD_SOUNDBOARD_SOUND_UPDATE",
+        "GUILD_SOUNDBOARD_SOUND_DELETE", "GUILD_SOUNDBOARD_SOUNDS_UPDATE", "SOUNDBOARD_SOUNDS", "INTEGRATION_CREATE",
+        "INTEGRATION_UPDATE", "INTEGRATION_DELETE", "PRESENCE_UPDATE", "SUBSCRIPTION_CREATE", "SUBSCRIPTION_UPDATE",
+        "SUBSCRIPTION_DELETE", "USER_UPDATE", "VOICE_CHANNEL_EFFECT_SEND", "VOICE_CHANNEL_START_TIME_UPDATE",
+        "VOICE_CHANNEL_STATUS_UPDATE", "VOICE_SERVER_UPDATE", "WEBHOOKS_UPDATE",
+    ];
+    for name in names {
+        for text in ["{}", "[]", "null", "7", r#"{"guild_id":7,"id":{},"user":[],"opcode":"8","token":1}"#] {
+            assert!(matches!(event(name, text), Event::Other { name: same, .. } if same.as_str() == name));
+        }
+    }
+    for time in ["-1", "1e999", "\"5\"", "null"] {
+        let text = format!("{{\"opcode\":8,\"retry_after\":{time},\"meta\":{{\"guild_id\":\"1\"}}}}");
+        assert!(matches!(event("RATE_LIMITED", text.as_str()), Event::Other { .. }));
+    }
+}

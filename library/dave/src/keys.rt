@@ -1,0 +1,184 @@
+//! The keys of one member: a new one for every 2^24 frames, each made from the last.
+
+use crate::frame::{Parts, nonce, write};
+use crypto::AesKey;
+use mls::{Invalid, Ratchet};
+
+/// How long old keys still count, in milliseconds.
+pub(crate) const GRACE: u64 = 10_000;
+/// How many frames can be on their way in the wrong order.
+const WINDOW: u64 = 1024;
+/// As many frames as somebody can send in a second: Opus, and two videos.
+const MAX_RATE: u64 = 170;
+/// How many keys a frame may be ahead.
+const MAX_AHEAD: u64 = 250;
+
+/// Encrypts what we send in one epoch.
+#[derive(Drop)]
+pub(crate) struct Sealer {
+    ratchet: Ratchet,
+    key: AesKey,
+    /// Which of the keys it is, and how many frames there were in all.
+    generation: u64,
+    count: u64,
+}
+
+impl Sealer {
+    /// There may be only one for a secret. Another would encrypt with the same numbers again, and that gives the key away.
+    pub(crate) fn new(secret: &[u8]) -> Sealer {
+        let mut ratchet = Ratchet::new(secret);
+        let key = AesKey::new(&ratchet.next());
+        Sealer { ratchet, key, generation: 0, count: 0 }
+    }
+
+    pub(crate) fn seal(&mut self, frame: &[u8]) -> Vec<u8> {
+        let generation = self.count >> 24;
+        if generation != self.generation {
+            self.key = AesKey::new(&self.ratchet.next());
+            self.generation = generation;
+        }
+        // The number starts again after 2^32 frames, but with a new key.
+        let counter = (self.count & 0xffffffff) as u32;
+        self.count = self.count.wrapping_add(1);
+        let (text, tag) = self.key.seal(&nonce(counter), &[], frame);
+        write(text.as_slice(), &tag, counter)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn skip_to(&mut self, count: u64) {
+        while self.generation < count >> 24 {
+            self.key = AesKey::new(&self.ratchet.next());
+            self.generation += 1;
+        }
+        self.count = count;
+    }
+}
+
+/// Decrypts what one member sends in one epoch.
+#[derive(Drop)]
+struct Epoch {
+    secret: Vec<u8>,
+    ratchet: Ratchet,
+    generation: u64,
+    key: AesKey,
+    /// The key before, and until when it counts.
+    last: Option<(AesKey, u64)>,
+    since: u64,
+    until: u64,
+    /// The highest frame that came, plus one, and the ones before it. Each has its place, with the same plus one.
+    highest: u64,
+    seen: Vec<u64>,
+}
+
+impl Epoch {
+    fn new(secret: Vec<u8>, now: u64) -> Epoch {
+        let mut ratchet = Ratchet::new(secret.as_slice());
+        let key = AesKey::new(&ratchet.next());
+        Epoch { secret, ratchet, generation: 0, key, last: None, since: now, until: u64::MAX, highest: 0, seen: Vec::new() }
+    }
+
+    fn place(&mut self, frame: u64) -> Option<&mut u64> {
+        self.seen.get_mut((frame & WINDOW.wrapping_sub(1)) as usize)
+    }
+
+    fn open(&mut self, parts: &Parts<'_>, now: u64) -> Result<Vec<u8>, Invalid> {
+        // The frame has only the lowest 8 bits of the key's number. So it is the first one that isn't older than the last key.
+        let oldest = self.generation.saturating_sub(if self.last.is_some() { 1 } else { 0 });
+        let short = (parts.counter >> 24) as u64;
+        let ahead = short.wrapping_sub(oldest) & 0xff;
+        let generation = oldest.saturating_add(ahead);
+        let frame = generation.wrapping_shl(24) | (parts.counter & 0xffffff) as u64;
+
+        if frame.saturating_add(WINDOW) < self.highest {
+            return Err(Invalid("a frame comes too late"));
+        }
+        if self.seen.is_empty() {
+            self.seen.resize(WINDOW as usize, 0);
+        }
+        if self.place(frame).is_none_or(|it| *it == frame.wrapping_add(1)) {
+            return Err(Invalid("a frame comes a second time"));
+        }
+
+        let open = |key: &AesKey| match key.open(&nonce(parts.counter), &[], parts.text, parts.tag) {
+            Some(text) => Ok(text),
+            None => Err(Invalid("a frame isn't from this member, or was changed")),
+        };
+        let text = if generation == self.generation {
+            open(&self.key)?
+        } else if generation < self.generation {
+            match &self.last {
+                Some((key, until)) if now < *until => open(key)?,
+                _ => return Err(Invalid("a frame has a key that is too old")),
+            }
+        } else {
+            // Nobody can have sent this much yet. Without this check, others could make us work through many keys.
+            let most = (now.saturating_sub(self.since) / 1000).saturating_add(1).saturating_mul(MAX_RATE) >> 24;
+            if generation > most || generation.saturating_sub(self.generation) > MAX_AHEAD {
+                return Err(Invalid("a frame has a key that can't be there yet"));
+            }
+            let mut ratchet = self.ratchet.clone();
+            let (mut before, mut key) = (self.key.clone(), AesKey::new(&ratchet.next()));
+            for _ in self.generation.saturating_add(1)..generation {
+                before = std::mem::replace(&mut key, AesKey::new(&ratchet.next()));
+            }
+            let text = open(&key)?;
+            self.key = key;
+            self.last = Some((before, now.saturating_add(GRACE)));
+            self.ratchet = ratchet;
+            self.generation = generation;
+            text
+        };
+        // Only now, since anybody could have made a frame up that nobody can decrypt.
+        if let Some(place) = self.place(frame) {
+            *place = frame.wrapping_add(1);
+        }
+        self.highest = self.highest.max(frame.wrapping_add(1));
+        Ok(text)
+    }
+}
+
+/// Decrypts what one member sends, also while the call changes its keys.
+#[derive(Drop)]
+pub(crate) struct Opener {
+    epochs: Vec<Epoch>,
+}
+
+impl Opener {
+    pub(crate) fn new() -> Opener {
+        Opener { epochs: Vec::new() }
+    }
+
+    /// Takes the member's new secret. The old one still counts for a while.
+    pub(crate) fn add(&mut self, secret: Vec<u8>, now: u64) {
+        // The same again would forget which frames came already.
+        if self.epochs.iter().any(|it| it.secret == secret) {
+            return;
+        }
+        self.retire(now);
+        self.epochs.push(Epoch::new(secret, now));
+    }
+
+    /// Lets all secrets run out.
+    pub(crate) fn retire(&mut self, now: u64) {
+        self.epochs.retain(|it| now < it.until);
+        for epoch in self.epochs.iter_mut() {
+            epoch.until = epoch.until.min(now.saturating_add(GRACE));
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.epochs.is_empty()
+    }
+
+    pub(crate) fn open(&mut self, parts: &Parts<'_>, now: u64) -> Result<Vec<u8>, Invalid> {
+        self.epochs.retain(|it| now < it.until);
+        let mut problem = Invalid("there is no key for this member");
+        for epoch in self.epochs.iter_mut().rev() {
+            match epoch.open(parts, now) {
+                Ok(text) => return Ok(text),
+                Err(why) => problem = why,
+            }
+        }
+        Err(problem)
+    }
+}

@@ -1,0 +1,46 @@
+//! Bots that go from channel to channel.
+
+#![targets("x86_64-linux")]
+#![allow(dead_code)]
+
+mod support;
+
+use discord_voice::{TrackEnd, VoiceEvent};
+use support::*;
+
+#[test]
+fn moves() {
+    let bot = Bot::start();
+    let (ann, bob) = (bot.user("ann"), bot.user("bob"));
+    let other = bot.discord.add_voice_channel(bot.guild_id, "Games");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    bot.discord.enter_voice(other, bob);
+    let call = bot.join();
+    let number = call.play(numbers(150)).unwrap();
+    wait_for("ann hears it", || bot.heard().len() > 10);
+    let same = bot.voice.join(&bot.context, bot.guild_id, other).unwrap();
+    assert!(same.channel_id() == other && !bot.discord.is_in_voice(bot.channel_id) && call.users() == vec![bob]);
+    wait_for("bob hears it", || bot.discord.heard(other).len() > 10);
+    // Somebody moves it back.
+    bot.discord.enter_voice(bot.channel_id, bot.discord.bot_id());
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
+    assert!(call.channel_id() == bot.channel_id && call.users() == vec![ann]);
+    let mut all = read(bot.heard().as_slice());
+    all.append(&mut read(bot.discord.heard(other).as_slice()));
+    all.sort();
+    // A packet or two may get lost on a move.
+    assert!(all.len() > 140 && all.last() == Some(&150));
+
+    bot.discord.leave_voice(bot.guild_id, bot.discord.bot_id());
+    wait_for("the call is over", || call.is_over());
+    wait_for("the end is told", || bot.has(|it| matches!(it, VoiceEvent::Over { why } if why.contains("took the bot out"))));
+    // And right in again, and out and in.
+    let call = bot.join();
+    call.leave();
+    let call = bot.join();
+    let before = bot.heard().len();
+    let number = call.play(numbers(5)).unwrap();
+    wait_for("the sound ends", || call.playing().is_none() && call.waiting() == 0);
+    wait_for("ann hears it", || bot.heard().len() >= before + 5);
+    assert!(number == 1 && call.users() == vec![ann]);
+}

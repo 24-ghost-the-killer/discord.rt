@@ -6,6 +6,7 @@ rattle_library(
     proved = False,
     visibility = ["//visibility:public"],
     deps = [
+        "//library/crypto",
         "//library/gateway",
         "//library/http",
         "//library/json",
@@ -13,7 +14,11 @@ rattle_library(
         "//library/rate_limit",
         "//library/tls",
         "//library/websocket",
+        # Only the half that unpacks, and its checksum. Their proofs are Rattle's own.
+        "@rattle//examples/zlib/common",
+        "@rattle//examples/zlib/inflate",
         "@rattle//library/std",
+        "@rattle//third_party/adler2/checksum",
     ],
 )
 

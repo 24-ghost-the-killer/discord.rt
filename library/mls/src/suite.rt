@@ -1,0 +1,242 @@
+//! The one cipher suite of DAVE: P-256, AES-128-GCM and SHA-256 (RFC 9420, sections 5 and 8), and HPKE with it (RFC 9180).
+
+use crate::wire::{Invalid, Reader, put_list};
+use crypto::{AesKey, Curve, Hash, P256Key, expand, extract, hmac};
+use std::fs::File;
+use std::io::Read;
+
+pub(crate) const VERSION: u16 = 1;
+pub(crate) const SUITE: u16 = 2;
+const WRONG_KEY: Invalid = Invalid("a public key isn't a point of the curve");
+
+pub(crate) fn hash(bytes: &[u8]) -> Vec<u8> {
+    Hash::Sha256.digest(bytes)
+}
+
+pub(crate) fn mac(key: &[u8], bytes: &[u8]) -> Vec<u8> {
+    hmac(Hash::Sha256, key, bytes)
+}
+
+pub(crate) fn join(salt: &[u8], secret: &[u8]) -> Vec<u8> {
+    extract(Hash::Sha256, salt, secret)
+}
+
+/// An array from bytes that have its length. Missing ones are 0.
+pub(crate) fn array<const N: usize>(bytes: &[u8]) -> [u8; N] {
+    let mut out = [0u8; N];
+    for (place, byte) in out.iter_mut().zip(bytes.iter()) {
+        *place = *byte;
+    }
+    out
+}
+
+/// A label and what it is for, as signatures, keys and encryption all have it.
+fn labelled(label: &str, content: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put_list(&mut out, format!("MLS 1.0 {label}").as_bytes());
+    put_list(&mut out, content);
+    out
+}
+
+pub(crate) fn expand_label(secret: &[u8], label: &str, context: &[u8], length: u16) -> Vec<u8> {
+    let mut info = length.to_be_bytes().to_vec();
+    info.append(&mut labelled(label, context));
+    expand(Hash::Sha256, secret, info.as_slice(), length as usize)
+}
+
+pub(crate) fn derive(secret: &[u8], label: &str) -> Vec<u8> {
+    expand_label(secret, label, &[], 32)
+}
+
+/// The name of a key package or a proposal.
+pub(crate) fn reference(label: &str, value: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put_list(&mut out, label.as_bytes());
+    put_list(&mut out, value);
+    hash(out.as_slice())
+}
+
+/// A new secret key.
+#[unconfined]
+pub(crate) fn new_key() -> Result<P256Key, Invalid> {
+    loop {
+        // One in 2^32 can't be a key.
+        if let Some(key) = P256Key::new(&random()?) {
+            return Ok(key);
+        }
+    }
+}
+
+#[unconfined]
+pub(crate) fn random() -> Result<[u8; 32], Invalid> {
+    let mut bytes = [0u8; 32];
+    match File::open("/dev/urandom").and_then(|mut it| it.read_exact(&mut bytes)) {
+        Ok(()) => Ok(bytes),
+        Err(_) => Err(Invalid("the system gives no random numbers")),
+    }
+}
+
+/// Writes a number of a signature: without zeros in front, but with one if it would look negative.
+fn put_number(out: &mut Vec<u8>, number: &[u8; 32]) {
+    let mut rest: &[u8] = number;
+    while let Some((0, after)) = rest.split_first() {
+        rest = after;
+    }
+    let is_high = rest.first().is_none_or(|it| *it >= 0x80);
+    out.push(2);
+    out.push(((rest.len() & 0x3f) as u8).wrapping_add(if is_high { 1 } else { 0 }));
+    if is_high {
+        out.push(0);
+    }
+    out.extend_from_slice(rest);
+}
+
+pub(crate) fn sign(key: &P256Key, label: &str, content: &[u8]) -> Vec<u8> {
+    let (r, s) = key.sign(labelled(label, content).as_slice());
+    let mut numbers: Vec<u8> = Vec::new();
+    put_number(&mut numbers, &r);
+    put_number(&mut numbers, &s);
+    let mut out: Vec<u8> = vec![0x30, (numbers.len() & 0x7f) as u8];
+    out.append(&mut numbers);
+    out
+}
+
+/// Reads a number of a signature, which has only one right form.
+fn number<'a>(reader: &mut Reader<'a>) -> Option<&'a [u8]> {
+    if reader.u8().ok()? != 2 {
+        return None;
+    }
+    let length = reader.u8().ok()? as usize;
+    let bytes = reader.take(length).ok()?;
+    match bytes {
+        [] => None,
+        [0, next, ..] if *next < 0x80 => None,
+        [first, ..] if *first >= 0x80 => None,
+        _ => Some(bytes),
+    }
+}
+
+fn numbers(signature: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut reader = Reader::new(signature);
+    // 72 bytes at most, so the length always is a single byte.
+    if reader.u8().ok()? != 0x30 || reader.u8().ok()? as usize != reader.rest().len() {
+        return None;
+    }
+    let (r, s) = (number(&mut reader)?, number(&mut reader)?);
+    if reader.is_empty() { Some((r, s)) } else { None }
+}
+
+pub(crate) fn check(key: &[u8], label: &str, content: &[u8], signature: &[u8]) -> Result<(), Invalid> {
+    let digest = hash(labelled(label, content).as_slice());
+    let is_right = match (key, numbers(signature)) {
+        ([4, both @ ..], Some((r, s))) if both.len() == 64 => {
+            let (x, y) = both.split_at(32);
+            Curve::P256.verify(x, y, digest.as_slice(), r, s)
+        }
+        _ => false,
+    };
+    if is_right { Ok(()) } else { Err(Invalid("a signature is wrong")) }
+}
+
+/// The parts of HPKE that name what a key is for.
+const KEM: &[u8] = b"KEM\x00\x10";
+const HPKE: &[u8] = b"HPKE\x00\x10\x00\x01\x00\x01";
+
+fn extract_for(suite: &[u8], salt: &[u8], label: &str, secret: &[u8]) -> Vec<u8> {
+    let mut input = b"HPKE-v1".to_vec();
+    for part in [suite, label.as_bytes(), secret] {
+        input.extend_from_slice(part);
+    }
+    join(salt, input.as_slice())
+}
+
+fn expand_for(suite: &[u8], secret: &[u8], label: &str, info: &[u8], length: u16) -> Vec<u8> {
+    let mut input = length.to_be_bytes().to_vec();
+    for part in [&b"HPKE-v1"[..], suite, label.as_bytes(), info] {
+        input.extend_from_slice(part);
+    }
+    expand(Hash::Sha256, secret, input.as_slice(), length as usize)
+}
+
+/// The key that belongs to a secret of the tree (RFC 9180, section 7.1.3).
+pub(crate) fn key_from(secret: &[u8]) -> Result<P256Key, Invalid> {
+    let base = extract_for(KEM, &[], "dkp_prk", secret);
+    for counter in 0..=255u8 {
+        let bytes = expand_for(KEM, base.as_slice(), "candidate", &[counter], 32);
+        if let Some(key) = P256Key::new(&array(bytes.as_slice())) {
+            return Ok(key);
+        }
+    }
+    Err(Invalid("a secret gives no key"))
+}
+
+fn long(point: &[u8]) -> Result<[u8; 65], Invalid> {
+    if point.len() != 65 { Err(WRONG_KEY) } else { Ok(array(point)) }
+}
+
+/// The key and the nonce for a single message.
+fn message_key(shared: &[u8; 32], sent: &[u8; 65], receiver: &[u8; 65], info: &[u8]) -> (AesKey, [u8; 12]) {
+    let mut context = sent.to_vec();
+    context.extend_from_slice(receiver);
+    let base = extract_for(KEM, &[], "eae_prk", shared);
+    let shared = expand_for(KEM, base.as_slice(), "shared_secret", context.as_slice(), 32);
+
+    // The first byte says that there is neither a password nor a sender's key.
+    let mut context: Vec<u8> = vec![0];
+    context.append(&mut extract_for(HPKE, &[], "psk_id_hash", &[]));
+    context.append(&mut extract_for(HPKE, &[], "info_hash", info));
+    let secret = extract_for(HPKE, shared.as_slice(), "secret", &[]);
+    let key = expand_for(HPKE, secret.as_slice(), "key", context.as_slice(), 16);
+    let nonce = expand_for(HPKE, secret.as_slice(), "base_nonce", context.as_slice(), 12);
+    (AesKey::new(&array(key.as_slice())), array(nonce.as_slice()))
+}
+
+/// Something that only one key can open: a new public key, and the text with its tag.
+#[derive(Clone, Debug, Drop)]
+pub(crate) struct Sealed {
+    pub(crate) key: Vec<u8>,
+    pub(crate) text: Vec<u8>,
+}
+
+impl Sealed {
+    pub(crate) fn read(reader: &mut Reader<'_>) -> Result<Sealed, Invalid> {
+        Ok(Sealed { key: reader.list()?.to_vec(), text: reader.list()?.to_vec() })
+    }
+
+    pub(crate) fn write(&self, out: &mut Vec<u8>) {
+        put_list(out, self.key.as_slice());
+        put_list(out, self.text.as_slice());
+    }
+}
+
+#[unconfined]
+pub(crate) fn seal_to(receiver: &[u8], label: &str, context: &[u8], text: &[u8]) -> Result<Sealed, Invalid> {
+    let receiver = long(receiver)?;
+    let once = new_key()?;
+    let sent = once.public();
+    let Some(shared) = once.shared_secret(&receiver) else { return Err(WRONG_KEY) };
+    let (key, nonce) = message_key(&shared, &sent, &receiver, labelled(label, context).as_slice());
+    let (mut text, tag) = key.seal(&nonce, &[], text);
+    text.extend_from_slice(&tag);
+    Ok(Sealed { key: sent.to_vec(), text })
+}
+
+pub(crate) fn open_with(key: &P256Key, label: &str, context: &[u8], sealed: &Sealed) -> Result<Vec<u8>, Invalid> {
+    let sent = long(sealed.key.as_slice())?;
+    let Some(shared) = key.shared_secret(&sent) else { return Err(WRONG_KEY) };
+    let (key, nonce) = message_key(&shared, &sent, &key.public(), labelled(label, context).as_slice());
+    open_text(&key, &nonce, sealed.text.as_slice())
+}
+
+/// Opens a text that has its tag at the end.
+pub(crate) fn open_text(key: &AesKey, nonce: &[u8; 12], text: &[u8]) -> Result<Vec<u8>, Invalid> {
+    let (body, tag) = text.split_at(text.len().saturating_sub(16));
+    // A shorter text gives a tag that is too short.
+    if tag.len() != 16 {
+        return Err(crate::wire::SHORT);
+    }
+    match key.open(nonce, &[], body, tag) {
+        Some(plain) => Ok(plain),
+        None => Err(Invalid("something encrypted was changed, or is for another key")),
+    }
+}

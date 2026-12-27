@@ -1,0 +1,131 @@
+//! How a packet is made up: what kind of sound is in it, and one or more frames.
+
+use crate::int::{Int, Table};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Speech,
+    /// Speech below 8 kHz, and music above.
+    Both,
+    Music,
+}
+
+const LAST_BANDS: Table<u8> = Table(&[13, 17, 17, 19, 21]);
+/// The most samples of a packet, which are 120 ms.
+pub(crate) const MOST: i32 = 5760;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Kind {
+    pub mode: Mode,
+    /// From 0 for telephones to 4 for all that people can hear.
+    pub width: Int,
+    pub channels: Int,
+    /// The samples of a frame, for each channel, at 48000 a second.
+    pub samples: Int,
+}
+
+impl Kind {
+    pub(crate) fn of(first: u8) -> Kind {
+        let first = Int(first as i32);
+        let (number, size) = (first >> 3, (first >> 3) & 3);
+        let channels = ((first >> 2) & 1) + 1;
+        if number.0 < 12 {
+            let samples = if size.0 == 3 { Int(2880) } else { Int(480) << size };
+            Kind { mode: Mode::Speech, width: number >> 2, channels, samples }
+        } else if number.0 < 16 {
+            Kind { mode: Mode::Both, width: (number >> 1) - 3, channels, samples: Int(480) << (number & 1) }
+        } else {
+            let width = (number >> 2) - 4;
+            Kind { mode: Mode::Music, width: if width.0 == 0 { width } else { width + 1 }, channels, samples: Int(120) << size }
+        }
+    }
+
+    /// The first band that nothing is in.
+    pub(crate) fn end(&self) -> Int {
+        LAST_BANDS.at(self.width)
+    }
+}
+
+/// How long a frame is, and what comes after that.
+fn length(bytes: &[u8]) -> Option<(usize, &[u8])> {
+    let first = *bytes.first()? as usize;
+    if first < 252 {
+        return Some((first, bytes.get(1..)?));
+    }
+    let second = *bytes.get(1)? as usize;
+    Some((second.wrapping_mul(4).wrapping_add(first), bytes.get(2..)?))
+}
+
+/// The frames of a packet. It is `None` if the packet is broken.
+pub(crate) fn frames(packet: &[u8]) -> Option<(Kind, Vec<&[u8]>)> {
+    let first = *packet.first()?;
+    let kind = Kind::of(first);
+    let mut rest = packet.get(1..)?;
+    let mut frames = Vec::new();
+    match first & 3 {
+        0 => frames.push(rest),
+        1 => {
+            if rest.len() % 2 != 0 {
+                return None;
+            }
+            let (one, two) = rest.split_at_checked(rest.len() / 2)?;
+            frames.push(one);
+            frames.push(two);
+        }
+        2 => {
+            let (size, after) = length(rest)?;
+            let (one, two) = after.split_at_checked(size)?;
+            frames.push(one);
+            frames.push(two);
+        }
+        _ => {
+            let how = *rest.first()?;
+            rest = rest.get(1..)?;
+            let count = (how & 63) as usize;
+            if count == 0 || (kind.samples * Int::of(count as u32)).0 > MOST {
+                return None;
+            }
+            if how & 64 != 0 {
+                // Padding, which is at the end.
+                let mut padding = 0usize;
+                loop {
+                    let more = *rest.first()?;
+                    rest = rest.get(1..)?;
+                    padding = padding.saturating_add(if more == 255 { 254 } else { more as usize });
+                    if more != 255 {
+                        break;
+                    }
+                }
+                rest = rest.get(..rest.len().checked_sub(padding)?)?;
+            }
+            if how & 128 != 0 {
+                let mut sizes = Vec::new();
+                for _ in 1..count {
+                    let (size, after) = length(rest)?;
+                    sizes.push(size);
+                    rest = after;
+                }
+                for size in sizes.iter() {
+                    let (one, after) = rest.split_at_checked(*size)?;
+                    frames.push(one);
+                    rest = after;
+                }
+                frames.push(rest);
+            } else {
+                let size = rest.len().checked_div(count)?;
+                if size.wrapping_mul(count) != rest.len() {
+                    return None;
+                }
+                for _ in 0..count {
+                    let (one, after) = rest.split_at_checked(size)?;
+                    frames.push(one);
+                    rest = after;
+                }
+            }
+        }
+    }
+    if frames.iter().any(|it| it.len() > 1275) {
+        return None;
+    }
+    Some((kind, frames))
+}

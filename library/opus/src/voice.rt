@@ -1,0 +1,807 @@
+//! One channel of speech: pulses go through an echo that makes the pitch, and then through a filter that has the shape of the
+//! mouth.
+
+use crate::coder::Coder;
+use crate::filter::{
+    Shapes, divide, energy, from_before, inverse, near, power2, random, rest_after, square_root, take_away, times,
+    times_low, to_filter, weaken,
+};
+use crate::int::{Cells, Int, Table};
+use crate::resampler::Resampler;
+use crate::speech_tables::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Way {
+    Normal,
+    Lost,
+    /// The second copy, which is in the packet after the one that got lost.
+    Spare,
+}
+
+/// How a frame depends on the one before it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Link {
+    Alone,
+    AloneInPacket,
+    Follows,
+}
+
+const PAUSE: i32 = 0;
+const VOICED: i32 = 2;
+const HARMONY_FALLS: Table<i16> = Table(&[32440, 31130]);
+const NOISE_FALLS: Table<i16> = Table(&[32440, 29491]);
+const VOICE_FALLS: Table<i16> = Table(&[31130, 26214]);
+const PITCH_SCALE_VALUES: Table<i16> = Table(&[15565, 12288, 8192]);
+const LEVELS: Table<i16> = Table(&[100, 240, 32, 100]);
+
+/// What a packet says about a frame.
+#[derive(Clone, Drop)]
+struct Numbers {
+    kind: Int,
+    level: Int,
+    gains: Cells,
+    shape: Cells,
+    blend: Int,
+    pitch: Int,
+    curve: Int,
+    echo_table: Int,
+    echoes: Cells,
+    pitch_scale: Int,
+    seed: Int,
+}
+
+/// What that means.
+#[derive(Drop)]
+struct Meaning {
+    pitches: Cells,
+    gains: Cells,
+    /// The filters for both halves.
+    filters: [Cells; 2],
+    /// Five gains for each quarter.
+    echoes: Cells,
+    pitch_scale: Int,
+}
+
+/// What it needs to go on when a packet is lost.
+#[derive(Clone, Drop)]
+struct Memory {
+    rate: Int,
+    /// With 8 bits behind the point.
+    pitch: Int,
+    echoes: Cells,
+    filter: Cells,
+    was_lost: bool,
+    seed: Int,
+    noise: Int,
+    energy: Int,
+    energy_by: Int,
+    pitch_scale: Int,
+    gains: [Int; 2],
+    quarter: Int,
+    quarters: Int,
+}
+
+/// The noise in pauses.
+#[derive(Clone, Drop)]
+struct Background {
+    rate: Int,
+    pulses: Cells,
+    places: Cells,
+    past: Cells,
+    gain: Int,
+    seed: Int,
+}
+
+#[derive(Clone, Drop)]
+pub(crate) struct Voice {
+    /// Thousands of samples a second, or 0 at the start.
+    pub rate: Int,
+    /// A quarter is 5 ms. A frame has four of them, or two.
+    pub quarters: Int,
+    quarter: Int,
+    pub has_voice: [bool; 3],
+    pub has_spare: [bool; 3],
+    /// Which frame of the packet is next.
+    pub next: Int,
+    pulses: Cells,
+    past: Cells,
+    out: Cells,
+    last_gain: Int,
+    last_gain_number: Int,
+    last_pitch: Int,
+    last_places: Cells,
+    last_kind: Int,
+    is_first: bool,
+    numbers: Numbers,
+    read_kind: Int,
+    read_pitch: Int,
+    lost: Int,
+    memory: Memory,
+    background: Background,
+    pub resampler: Resampler,
+}
+
+impl Voice {
+    pub(crate) fn new() -> Voice {
+        let numbers = Numbers {
+            kind: Int(0),
+            level: Int(0),
+            gains: Cells::new(4),
+            shape: Cells::new(17),
+            blend: Int(0),
+            pitch: Int(0),
+            curve: Int(0),
+            echo_table: Int(0),
+            echoes: Cells::new(4),
+            pitch_scale: Int(0),
+            seed: Int(0),
+        };
+        let memory = Memory {
+            rate: Int(0),
+            pitch: Int(0),
+            echoes: Cells::new(5),
+            filter: Cells::new(16),
+            was_lost: false,
+            seed: Int(0),
+            noise: Int(0),
+            energy: Int(0),
+            energy_by: Int(0),
+            pitch_scale: Int(0),
+            gains: [Int(65536), Int(65536)],
+            quarter: Int(20),
+            quarters: Int(2),
+        };
+        let background = Background {
+            rate: Int(0),
+            pulses: Cells::new(320),
+            places: Cells::new(16),
+            past: Cells::new(16),
+            gain: Int(0),
+            seed: Int(3176576),
+        };
+        Voice {
+            rate: Int(0),
+            quarters: Int(0),
+            quarter: Int(0),
+            has_voice: [false; 3],
+            has_spare: [false; 3],
+            next: Int(0),
+            pulses: Cells::new(320),
+            past: Cells::new(16),
+            out: Cells::new(480),
+            last_gain: Int(65536),
+            last_gain_number: Int(0),
+            last_pitch: Int(0),
+            last_places: Cells::new(16),
+            last_kind: Int(0),
+            is_first: true,
+            numbers,
+            read_kind: Int(0),
+            read_pitch: Int(0),
+            lost: Int(0),
+            memory,
+            background,
+            resampler: Resampler::new(Int(8)),
+        }
+    }
+
+    fn shapes(&self) -> Shapes {
+        Shapes::of(self.rate)
+    }
+
+    pub(crate) fn count(&self) -> Int {
+        self.quarter * self.quarters
+    }
+
+    pub(crate) fn set_rate(&mut self, rate: Int, quarters: Int) {
+        self.quarters = quarters;
+        self.quarter = rate * 5;
+        if self.rate.0 != rate.0 {
+            self.resampler = Resampler::new(rate);
+            self.rate = rate;
+            self.forget();
+        }
+    }
+
+    /// Starts again, as after a pause.
+    pub(crate) fn forget(&mut self) {
+        self.is_first = true;
+        self.last_pitch = Int(100);
+        self.last_gain_number = Int(10);
+        self.last_kind = Int(PAUSE);
+        self.out = Cells::new(480);
+        self.past = Cells::new(16);
+    }
+
+    /// After a loss, a gain can go up again from here.
+    pub(crate) fn after_loss(&mut self) {
+        self.last_gain_number = Int(10);
+    }
+
+    /// The next frame. Its samples are in `out` from place 2 on.
+    pub(crate) fn frame(&mut self, coder: &mut Coder, way: Way, has_spare: bool, link: Link, frame: usize, out: &mut Cells) {
+        let count = self.count();
+        let mut meaning;
+        if way == Way::Normal || (way == Way::Spare && has_spare) {
+            let has_voice = way == Way::Spare || self.has_voice.get(frame).is_some_and(|it| *it);
+            self.read(coder, has_voice, link);
+            let pulses = self.read_pulses(coder);
+            meaning = self.understand(link == Link::Follows);
+            self.speak(&mut meaning, &pulses, out);
+            self.remember(&meaning);
+            self.lost = Int(0);
+            self.last_kind = self.numbers.kind;
+            self.is_first = false;
+        } else {
+            meaning = Meaning {
+                pitches: Cells::new(4),
+                gains: Cells::new(4),
+                filters: [Cells::new(16), Cells::new(16)],
+                echoes: Cells::new(20),
+                pitch_scale: Int(0),
+            };
+            self.guess(&mut meaning, out);
+            self.lost += 1;
+        }
+        let kept = self.rate * 20 - count;
+        self.out.shift(Int(0), count, kept);
+        self.out.copy(kept, out, Int(2), count);
+        self.smooth(out);
+        self.add_background(&meaning, out);
+        self.last_pitch = meaning.pitches[self.quarters - 1];
+    }
+
+    /// Reads all numbers of a frame, but not its pulses.
+    pub(crate) fn read(&mut self, coder: &mut Coder, has_voice: bool, link: Link) {
+        let shapes = self.shapes();
+        let mut read = |table: Table<u8>, start: Int| coder.symbol(Int(0), table, start, Int(8));
+        let kind = if has_voice { read(KINDS_OF_SPEECH, Int(0)) + 2 } else { read(KINDS_OF_PAUSE, Int(0)) };
+        let it = &mut self.numbers;
+        it.kind = kind >> 1;
+        it.level = kind & 1;
+        it.gains[Int(0)] = if link == Link::Follows {
+            read(GAIN_CHANGES, Int(0))
+        } else {
+            let high = read(GAINS, it.kind * 8) << 3;
+            high + read(ONE_OF_8, Int(0))
+        };
+        let mut i = Int(1);
+        while i.0 < self.quarters.0 {
+            it.gains[i] = read(GAIN_CHANGES, Int(0));
+            i += 1;
+        }
+        let shape = read(shapes.choices, (it.kind >> 1) * 32);
+        it.shape[Int(0)] = shape;
+        let mut i = Int(0);
+        while i.0 < shapes.order.0 {
+            let mut change = read(shapes.changes, shapes.kind(shape, i).0);
+            if change.0 == 0 {
+                change = -read(LARGE_CHANGES, Int(0));
+            } else if change.0 == 8 {
+                change += read(LARGE_CHANGES, Int(0));
+            }
+            it.shape[i + 1] = change - 4;
+            i += 1;
+        }
+        it.blend = if self.quarters.0 == 4 { read(BLENDS, Int(0)) } else { Int(4) };
+        if it.kind.0 == VOICED {
+            let mut change = Int(0);
+            if link == Link::Follows && self.read_kind.0 == VOICED {
+                change = read(PITCH_CHANGES, Int(0));
+            }
+            if change.0 > 0 {
+                it.pitch = (self.read_pitch + change - 9).low();
+            } else {
+                let high = read(PITCHES, Int(0)) * (self.rate >> 1);
+                let low = match self.rate.0 {
+                    16 => ONE_OF_8,
+                    12 => ONE_OF_6,
+                    _ => ONE_OF_4,
+                };
+                it.pitch = high + read(low, Int(0));
+            }
+            self.read_pitch = it.pitch;
+            let (start, _, _) = curves(self.rate, self.quarters);
+            it.curve = read(CURVES, start);
+            it.echo_table = read(ECHO_TABLES, Int(0));
+            let start = (Int(1) << it.echo_table) * 8 - 8;
+            let mut k = Int(0);
+            while k.0 < self.quarters.0 {
+                it.echoes[k] = read(ECHOES, start);
+                k += 1;
+            }
+            it.pitch_scale = if link == Link::Alone { read(PITCH_SCALES, Int(0)) } else { Int(0) };
+        }
+        self.read_kind = it.kind;
+        it.seed = read(ONE_OF_4, Int(0));
+    }
+
+    pub(crate) fn read_pulses(&self, coder: &mut Coder) -> Cells {
+        let mut pulses = Cells::new(320);
+        let level = coder.symbol(Int(0), PULSE_LEVELS, (self.numbers.kind >> 1) * 9, Int(8));
+        let blocks = (self.count() + 15) >> 4;
+        let (mut sums, mut shifts) = (Cells::new(20), Cells::new(20));
+        let mut i = Int(0);
+        while i.0 < blocks.0 {
+            let mut sum = coder.symbol(Int(0), PULSE_COUNTS, level * 18, Int(8));
+            while sum.0 == 17 {
+                shifts[i] += 1;
+                sum = coder.symbol(Int(0), PULSE_COUNTS, Int(if shifts[i].0 == 10 { 163 } else { 162 }), Int(8));
+            }
+            sums[i] = sum;
+            i += 1;
+        }
+        let mut i = Int(0);
+        while i.0 < blocks.0 {
+            split(coder, &mut pulses, i * 16, Int(16), sums[i], Int(3 * 152));
+            i += 1;
+        }
+        let mut i = Int(0);
+        while i.0 < blocks.0 {
+            let mut k = i * 16;
+            while shifts[i].0 > 0 && k.0 < (i * 16 + 16).0 {
+                let mut n = Int(0);
+                while n.0 < shifts[i].0 {
+                    pulses[k] = (pulses[k] << 1) + coder.symbol(Int(0), LOWEST_BIT, Int(0), Int(8));
+                    n += 1;
+                }
+                k += 1;
+            }
+            i += 1;
+        }
+        let table = (self.numbers.level + (self.numbers.kind << 1)) * 7;
+        let mut i = Int(0);
+        while i.0 < ((self.count() + 8) >> 4).0 {
+            // With more bits, it counts as having pulses even if the rough count is 0.
+            if (sums[i] | shifts[i]).0 > 0 {
+                let place = (table + (sums[i] & 31).min(Int(6))) * 2;
+                let mut k = i * 16;
+                while k.0 < (i * 16 + 16).0 {
+                    if pulses[k].0 > 0 && coder.symbol(Int(0), SIGNS, place, Int(8)).0 == 0 {
+                        pulses[k] = -pulses[k];
+                    }
+                    k += 1;
+                }
+            }
+            i += 1;
+        }
+        pulses
+    }
+
+    fn understand(&mut self, follows: bool) -> Meaning {
+        let mut gains = Cells::new(4);
+        let mut k = Int(0);
+        while k.0 < self.quarters.0 {
+            let (last, number) = (self.last_gain_number, self.numbers.gains[k]);
+            let new = if k.0 == 0 && !follows {
+                number.max(last - 16)
+            } else {
+                let change = number - 4;
+                // Large steps count twice.
+                let large = last + 8;
+                if change.0 > large.0 { last + (change << 1) - large } else { last + change }
+            };
+            self.last_gain_number = new.between(0, 63);
+            gains[k] = power2((times_low(Int(1907825), self.last_gain_number) + 2090).min(Int(3967)));
+            k += 1;
+        }
+        let shapes = self.shapes();
+        let order = shapes.order;
+        let places = shapes.places(&self.numbers.shape);
+        let mut second = to_filter(&places, order);
+        if self.is_first {
+            self.numbers.blend = Int(4);
+        }
+        let mut first = if self.numbers.blend.0 < 4 {
+            let mut between = Cells::new(16);
+            let mut i = Int(0);
+            while i.0 < order.0 {
+                let last = self.last_places[i];
+                between[i] = last + ((self.numbers.blend * (places[i] - last)) >> 2);
+                i += 1;
+            }
+            to_filter(&between, order)
+        } else {
+            second.clone()
+        };
+        self.last_places = places;
+        if self.lost.0 != 0 {
+            weaken(&mut first, order, Int(63570), true);
+            weaken(&mut second, order, Int(63570), true);
+        }
+        let (mut pitches, mut echoes, mut pitch_scale) = (Cells::new(4), Cells::new(20), Int(0));
+        if self.numbers.kind.0 == VOICED {
+            let (_, start, size) = curves(self.rate, self.quarters);
+            let table = ((Int(1) << self.numbers.echo_table) * 8 - 8) * 5;
+            let mut k = Int(0);
+            while k.0 < self.quarters.0 {
+                let pitch = self.rate * 2 + self.numbers.pitch + CURVE_STEPS.at(start + k * size + self.numbers.curve);
+                pitches[k] = pitch.between((self.rate * 2).0, (self.rate * 18).0);
+                let mut i = Int(0);
+                while i.0 < 5 {
+                    echoes[k * 5 + i] = ECHO_GAINS.at(table + self.numbers.echoes[k] * 5 + i) << 7;
+                    i += 1;
+                }
+                k += 1;
+            }
+            pitch_scale = PITCH_SCALE_VALUES.at(self.numbers.pitch_scale);
+        } else {
+            self.numbers.echo_table = Int(0);
+        }
+        Meaning { pitches, gains, filters: [first, second], echoes, pitch_scale }
+    }
+
+    /// Makes the samples.
+    fn speak(&mut self, meaning: &mut Meaning, pulses: &Cells, out: &mut Cells) {
+        let level = LEVELS.at((self.numbers.kind >> 1) * 2 + self.numbers.level) << 4;
+        let blends = self.numbers.blend.0 < 4;
+        let mut seed = self.numbers.seed;
+        let mut i = Int(0);
+        while i.0 < self.count().0 {
+            seed = random(seed);
+            let mut pulse = pulses[i] << 14;
+            if pulse.0 > 0 {
+                pulse = pulse - 1280;
+            } else if pulse.0 < 0 {
+                pulse += 1280;
+            }
+            pulse += level;
+            self.pulses[i] = if seed.0 < 0 { -pulse } else { pulse };
+            seed += pulses[i];
+            i += 1;
+        }
+        let order = self.shapes().order;
+        let memory = self.rate * 20;
+        let (mut rest, mut echo) = (Cells::new(320), Cells::new(640));
+        let mut echo_at = memory;
+        let mut sound = Cells::new(16 + 80);
+        sound.copy(Int(0), &self.past, Int(0), Int(16));
+        let [first, second] = &meaning.filters;
+        let mut k = Int(0);
+        while k.0 < self.quarters.0 {
+            let filter = if k.0 < 2 { first } else { second };
+            let gain = meaning.gains[k];
+            let mut back = inverse(gain, Int(47));
+            let mut change = Int(65536);
+            if gain.0 != self.last_gain.0 {
+                change = divide(self.last_gain, gain, Int(16));
+                let mut i = Int(0);
+                while i.0 < 16 {
+                    sound[i] = times(change, sound[i]);
+                    i += 1;
+                }
+            }
+            self.last_gain = gain;
+            let mut is_voiced = self.numbers.kind.0 == VOICED;
+            if self.lost.0 != 0 && self.last_kind.0 == VOICED && !is_voiced && k.0 < 2 {
+                // So that a voice doesn't stop all at once after a loss.
+                meaning.echoes.clear(k * 5, Int(5));
+                meaning.echoes[k * 5 + 2] = Int(4096);
+                meaning.pitches[k] = self.last_pitch;
+                is_voiced = true;
+            }
+            let start = k * self.quarter;
+            if is_voiced {
+                let pitch = meaning.pitches[k];
+                if k.0 == 0 || (k.0 == 2 && blends) {
+                    let from = memory - pitch - order - 2;
+                    if k.0 == 2 {
+                        self.out.copy(memory, out, Int(2), self.quarter * 2);
+                    }
+                    take_away(&mut rest, from, &self.out, from + start, filter, memory - from, order);
+                    if k.0 == 0 {
+                        back = times_low(back, meaning.pitch_scale) << 2;
+                    }
+                    let mut i = Int(1);
+                    while i.0 <= (pitch + 2).0 {
+                        echo[echo_at - i] = times_low(back, rest[memory - i]);
+                        i += 1;
+                    }
+                } else if change.0 != 65536 {
+                    let mut i = Int(1);
+                    while i.0 <= (pitch + 2).0 {
+                        echo[echo_at - i] = times(change, echo[echo_at - i]);
+                        i += 1;
+                    }
+                }
+            }
+            let loudness = gain >> 6;
+            let mut i = Int(0);
+            while i.0 < self.quarter.0 {
+                let mut pulse = self.pulses[start + i];
+                if is_voiced {
+                    let mut sum = Int(2);
+                    let mut j = Int(0);
+                    while j.0 < 5 {
+                        sum += times_low(echo[echo_at - meaning.pitches[k] + 2 - j], meaning.echoes[k * 5 + j]);
+                        j += 1;
+                    }
+                    pulse += sum << 1;
+                    echo[echo_at] = pulse << 1;
+                    echo_at += 1;
+                }
+                let sample = pulse + (from_before(&sound, i + 16, filter, order) << 4);
+                sound[i + 16] = sample;
+                out[start + i + 2] = near(times(sample, loudness), 8).short();
+                i += 1;
+            }
+            sound.shift(Int(0), self.quarter, Int(16));
+            k += 1;
+        }
+        self.past.copy(Int(0), &sound, Int(0), Int(16));
+    }
+
+    /// Keeps what a guess would need.
+    fn remember(&mut self, meaning: &Meaning) {
+        self.check_memory();
+        let it = &mut self.memory;
+        let last = self.quarters - 1;
+        let mut most = Int(0);
+        it.echoes = Cells::new(5);
+        if self.numbers.kind.0 == VOICED {
+            let mut j = Int(0);
+            while j.0 < self.quarters.0 && (j * self.quarter).0 < meaning.pitches[last].0 {
+                let mut sum = Int(0);
+                let mut i = Int(0);
+                while i.0 < 5 {
+                    sum += meaning.echoes[(last - j) * 5 + i];
+                    i += 1;
+                }
+                if sum.0 > most.0 {
+                    most = sum;
+                    it.pitch = meaning.pitches[last - j] << 8;
+                }
+                j += 1;
+            }
+            let sum = most.low();
+            it.echoes[Int(2)] = if most.0 < 11469 {
+                (sum * (Int(11469 << 10) / most.max(Int(1))).low()) >> 10
+            } else if most.0 > 15565 {
+                (sum * (Int(15565 << 14) / most).low()) >> 14
+            } else {
+                sum
+            };
+        } else {
+            it.pitch = (self.rate * 18) << 8;
+        }
+        let [_, filter] = &meaning.filters;
+        it.filter = filter.clone();
+        it.pitch_scale = meaning.pitch_scale;
+        it.gains = [meaning.gains[last - 1], meaning.gains[last]];
+        it.quarter = self.quarter;
+        it.quarters = self.quarters;
+    }
+
+    fn check_memory(&mut self) {
+        if self.memory.rate.0 != self.rate.0 {
+            self.memory.pitch = self.count() << 7;
+            self.memory.gains = [Int(65536), Int(65536)];
+            self.memory.quarter = Int(20);
+            self.memory.quarters = Int(2);
+            self.memory.rate = self.rate;
+        }
+    }
+
+    /// Goes on as before, quieter and with more noise.
+    fn guess(&mut self, meaning: &mut Meaning, out: &mut Cells) {
+        self.check_memory();
+        let order = self.shapes().order;
+        let count = self.count();
+        let it = &mut self.memory;
+        let [gain_before, gain] = it.gains;
+        let (loud_before, loud) = (gain_before >> 6, gain >> 6);
+        if self.is_first {
+            it.filter = Cells::new(16);
+        }
+        // The quieter of the last two quarters has the better noise.
+        let mut last = Cells::new(160);
+        let mut i = Int(0);
+        while i.0 < it.quarter.0 {
+            let place = (it.quarters - 2) * it.quarter + i;
+            last[i] = (times(self.pulses[place], loud_before) >> 8).short();
+            last[it.quarter + i] = (times(self.pulses[place + it.quarter], loud) >> 8).short();
+            i += 1;
+        }
+        let ((one, one_by), (two, two_by)) = (energy(&last, Int(0), it.quarter), energy(&last, it.quarter, it.quarter));
+        let end = if (one >> two_by).0 < (two >> one_by).0 { it.quarters - 1 } else { it.quarters };
+        let noise_at = (end * it.quarter - 128).max(Int(0));
+        let mut noise = it.noise;
+        let times_lost = self.lost.min(Int(1));
+        let harmony_falls = HARMONY_FALLS.at(times_lost);
+        let was_voiced = self.last_kind.0 == VOICED;
+        let mut noise_falls = if was_voiced { VOICE_FALLS.at(times_lost) } else { NOISE_FALLS.at(times_lost) };
+        weaken(&mut it.filter, order, Int(64881), true);
+        if self.lost.0 == 0 {
+            noise = Int(1 << 14);
+            if was_voiced {
+                let mut i = Int(0);
+                while i.0 < 5 {
+                    noise = (noise - it.echoes[i]).low();
+                    i += 1;
+                }
+                noise = ((noise.max(Int(3277)) * it.pitch_scale) >> 14).low();
+            } else {
+                let rest = rest_after(&it.filter, order).min(Int(1 << 27)).max(Int(1 << 22)) << 3;
+                noise_falls = times_low(rest, noise_falls) >> 14;
+            }
+        }
+        let mut seed = it.seed;
+        let mut pitch = near(it.pitch, 8);
+        let memory = self.rate * 20;
+        let (mut rest, mut echo) = (Cells::new(320), Cells::new(640));
+        let from = memory - pitch - order - 2;
+        take_away(&mut rest, from, &self.out, from, &it.filter, memory - from, order);
+        let back = inverse(gain, Int(46)).min(Int(i32::MAX >> 1));
+        let mut i = from + order;
+        while i.0 < memory.0 {
+            echo[i] = times_low(back, rest[i]);
+            i += 1;
+        }
+        let mut at = memory;
+        let mut k = Int(0);
+        while k.0 < self.quarters.0 {
+            let mut i = Int(0);
+            while i.0 < self.quarter.0 {
+                let mut sum = Int(2);
+                let mut j = Int(0);
+                while j.0 < 5 {
+                    sum += times_low(echo[at - pitch + 2 - j], it.echoes[j]);
+                    j += 1;
+                }
+                seed = random(seed);
+                let pulse = self.pulses[noise_at + ((seed >> 25) & 127)];
+                echo[at] = (sum + times_low(pulse, noise)) << 2;
+                at += 1;
+                i += 1;
+            }
+            let mut j = Int(0);
+            while j.0 < 5 {
+                it.echoes[j] = (harmony_falls * it.echoes[j]) >> 15;
+                j += 1;
+            }
+            noise = ((noise * noise_falls.low()) >> 15).low();
+            it.pitch = (it.pitch + times_low(it.pitch, Int(655))).min((self.rate * 18) << 8);
+            pitch = near(it.pitch, 8);
+            k += 1;
+        }
+        echo.copy(memory - 16, &self.past, Int(0), Int(16));
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            let place = memory + i;
+            echo[place] = echo[place] + (from_before(&echo, place, &it.filter, order) << 4);
+            out[i + 2] = near(times(echo[place], loud), 8).short();
+            i += 1;
+        }
+        self.past.copy(Int(0), &echo, memory + count - 16, Int(16));
+        it.seed = seed;
+        it.noise = noise;
+        let mut i = Int(0);
+        while i.0 < 4 {
+            meaning.pitches[i] = pitch;
+            i += 1;
+        }
+    }
+
+    /// The first good frame after a loss gets louder step by step.
+    fn smooth(&mut self, out: &mut Cells) {
+        let count = self.count();
+        let it = &mut self.memory;
+        if self.lost.0 != 0 {
+            (it.energy, it.energy_by) = energy(out, Int(2), count);
+            it.was_lost = true;
+            return;
+        }
+        if it.was_lost {
+            let (mut now, by) = energy(out, Int(2), count);
+            if by.0 > it.energy_by.0 {
+                it.energy = it.energy >> (by - it.energy_by);
+            } else {
+                now = now >> (it.energy_by - by);
+            }
+            if now.0 > it.energy.0 {
+                let free = Int(31) - it.energy.bits();
+                it.energy = it.energy << free;
+                now = now >> (Int(24) - free).max(Int(0));
+                let mut gain = square_root(it.energy / now.max(Int(1))) << 4;
+                let step = ((Int(65536) - gain) / count) << 2;
+                let mut i = Int(0);
+                while i.0 < count.0 {
+                    out[i + 2] = times_low(gain, out[i + 2]).low();
+                    gain += step;
+                    if gain.0 > 65536 {
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+        }
+        it.was_lost = false;
+    }
+
+    /// Learns the noise in pauses, and adds it to what is a guess.
+    fn add_background(&mut self, meaning: &Meaning, out: &mut Cells) {
+        let order = self.shapes().order;
+        let count = self.count();
+        let it = &mut self.background;
+        if it.rate.0 != self.rate.0 {
+            it.rate = self.rate;
+            let step = Int(32767) / (order + 1);
+            let mut i = Int(0);
+            while i.0 < order.0 {
+                it.places[i] = step * (i + 1);
+                i += 1;
+            }
+            it.gain = Int(0);
+            it.seed = Int(3176576);
+        }
+        if self.lost.0 == 0 && self.last_kind.0 == PAUSE {
+            let mut i = Int(0);
+            while i.0 < order.0 {
+                it.places[i] = (it.places[i] + times_low(self.last_places[i] - it.places[i], Int(16348))).low();
+                i += 1;
+            }
+            let (mut most, mut loudest) = (Int(0), Int(0));
+            let mut i = Int(0);
+            while i.0 < self.quarters.0 {
+                if meaning.gains[i].0 > most.0 {
+                    (most, loudest) = (meaning.gains[i], i);
+                }
+                i += 1;
+            }
+            it.pulses.shift(self.quarter, Int(0), (self.quarters - 1) * self.quarter);
+            it.pulses.copy(Int(0), &self.pulses, loudest * self.quarter, self.quarter);
+            let mut i = Int(0);
+            while i.0 < self.quarters.0 {
+                it.gain += times_low(meaning.gains[i] - it.gain, Int(4634));
+                i += 1;
+            }
+        }
+        if self.lost.0 == 0 {
+            it.past.clear(Int(0), order);
+            return;
+        }
+        let mut mask = Int(255);
+        while mask.0 > count.0 {
+            mask = mask >> 1;
+        }
+        let filter = to_filter(&it.places, order);
+        let mut sound = Cells::new(336);
+        sound.copy(Int(0), &it.past, Int(0), Int(16));
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            it.seed = random(it.seed);
+            let pulse = times(it.pulses[(it.seed >> 24) & mask], it.gain >> 4).short();
+            let sum = from_before(&sound, i + 16, &filter, order);
+            sound[i + 16] = pulse + (sum << 4);
+            out[i + 2] = (out[i + 2] + near(sum, 6)).short();
+            i += 1;
+        }
+        it.past.copy(Int(0), &sound, count, Int(16));
+    }
+}
+
+/// Where the curves of the pitch are: how likely they are, what they mean, and how many there are.
+fn curves(rate: Int, quarters: Int) -> (Int, Int, Int) {
+    let (likely, start, size) = match (rate.0 == 8, quarters.0 == 4) {
+        (true, true) => (0, 0, 11),
+        (true, false) => (11, 44, 3),
+        (false, true) => (14, 50, 34),
+        (false, false) => (48, 186, 12),
+    };
+    (Int(likely), Int(start), Int(size))
+}
+
+/// Splits pulses between two halves, again and again.
+fn split(coder: &mut Coder, pulses: &mut Cells, at: Int, size: Int, count: Int, table: Int) {
+    if count.0 == 0 {
+        return;
+    }
+    if size.0 <= 1 {
+        pulses[at] = count;
+        return;
+    }
+    let first = coder.symbol(Int(0), SPLITS, table + SPLIT_PLACES.at(count), Int(8));
+    let half = size >> 1;
+    split(coder, pulses, at, half, first, table - 152);
+    split(coder, pulses, at + half, half, count - first, table - 152);
+}

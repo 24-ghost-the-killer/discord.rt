@@ -11,8 +11,10 @@ pub(crate) fn form(boundary: &str, payload: &Value, files: &[(String, Vec<u8>)])
     let mut number = 0u32;
     for file in files.iter() {
         let head = format!(
-            "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"files[{number}]\"; filename=\"{}\"\r\nContent-Type: application/octet-stream\r\n\r\n",
-            safe_name(file.0.as_str())
+            "\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"files[{number}]\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+            safe_name(file.0.as_str()),
+            // Discord only takes a voice message if this says that it is a sound.
+            if file.0.ends_with(".ogg") { "audio/ogg" } else { "application/octet-stream" }
         );
         out.extend_from_slice(head.as_bytes());
         out.extend_from_slice(file.1.as_slice());

@@ -1,0 +1,227 @@
+//! Text with Discord's formatting, links to pictures, and what an id says.
+
+use crate::model::{Guild, Member, Role, User};
+use json::Value;
+
+const PICTURES: &str = "https://cdn.discordapp.com";
+/// Discord's ids count milliseconds from the start of 2015.
+const START_OF_2015: u64 = 1420070400;
+
+/// When something with this id was made, in seconds since 1970. It works for users, messages, channels, servers and
+/// nearly everything else.
+///
+/// ```rattle
+/// let age = timestamp(created_at(user.id), TimeStyle::Relative);
+/// rest.send_message(channel_id, &NewMessage::text(format!("This account was made {age}").as_str()))?;
+/// ```
+pub fn created_at(id: u64) -> u64 {
+    START_OF_2015 + (id >> 22) / 1000
+}
+
+/// How `timestamp` shows a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimeStyle {
+    /// `16:20`
+    ShortTime,
+    /// `16:20:30`
+    Time,
+    /// `20/04/2021`
+    ShortDate,
+    /// `April 20, 2021`
+    Date,
+    /// `April 20, 2021 at 16:20`
+    DateTime,
+    /// `Tuesday, April 20, 2021 at 16:20`
+    FullDateTime,
+    /// `20/04/2021, 16:20`
+    ShortDateTime,
+    /// `20/04/2021, 16:20:30`
+    ShortDateTimeSeconds,
+    /// `4 years ago`, or `in 5 minutes`. It counts by itself.
+    Relative,
+}
+
+/// A time that everyone sees in their own time zone and language. The time is in seconds since 1970.
+///
+/// ```rattle
+/// let text = format!("The game starts {}", timestamp(1798761600, TimeStyle::Relative));
+/// ```
+pub fn timestamp(seconds: u64, style: TimeStyle) -> String {
+    let letter = match style {
+        TimeStyle::ShortTime => 't',
+        TimeStyle::Time => 'T',
+        TimeStyle::ShortDate => 'd',
+        TimeStyle::Date => 'D',
+        TimeStyle::DateTime => 'f',
+        TimeStyle::FullDateTime => 'F',
+        TimeStyle::ShortDateTime => 's',
+        TimeStyle::ShortDateTimeSeconds => 'S',
+        TimeStyle::Relative => 'R',
+    };
+    format!("<t:{seconds}:{letter}>")
+}
+
+/// Bold text.
+///
+/// ```rattle
+/// let text = bold("Important");
+/// ```
+pub fn bold(text: &str) -> String {
+    format!("**{text}**")
+}
+
+/// Text that is hidden until somebody clicks on it. Use `escape` for text from users, which could end it early.
+///
+/// ```rattle
+/// let text = format!("The murderer is {}", spoiler(escape("Ann").as_str()));
+/// ```
+pub fn spoiler(text: &str) -> String {
+    format!("||{text}||")
+}
+
+/// A block of code, with colors for a language such as `rust` or `json`, or with none for an empty one. Text in it
+/// can't end the block.
+///
+/// ```rattle
+/// let text = code_block("json", "{\"a\": 1}");
+/// ```
+pub fn code_block(language: &str, text: &str) -> String {
+    let mut inside = String::new();
+    for c in text.chars() {
+        // A space without width between two marks, which nobody sees, keeps them from ending the block.
+        if c == '`' && inside.ends_with('`') {
+            inside.push('\u{200b}');
+        }
+        inside.push(c);
+    }
+    format!("```{language}\n{inside}\n```")
+}
+
+/// Text from a user that shows as it is, without any formatting. Links in it may stop working, since `_` is a part of
+/// some. It changes nothing about pings, which a message has to allow anyway.
+///
+/// ```rattle
+/// let text = format!("Hello {}!", escape(user.username.as_str()));
+/// ```
+pub fn escape(text: &str) -> String {
+    let mut out = String::new();
+    // Titles, quotes and lists only count at the start of a line.
+    let mut starts_line = true;
+    let mut is_number = false;
+    for c in text.chars() {
+        let is_special = match c {
+            '\\' | '*' | '_' | '~' | '`' | '|' | '[' | ']' | '<' => true,
+            '#' | '>' | '-' | '+' => starts_line,
+            '.' => is_number,
+            _ => false,
+        };
+        if is_special {
+            out.push('\\');
+        }
+        out.push(c);
+        is_number = c.is_ascii_digit() && (starts_line || is_number);
+        starts_line = c == '\n' || (starts_line && c == ' ');
+    }
+    out
+}
+
+/// A picture's address. Discord takes powers of two from 16 to 4096 as its size.
+fn picture(folder: &str, hash: &str, size: u32) -> String {
+    let size = size.clamp(16, 4096).next_power_of_two();
+    let more = if hash.starts_with("a_") { "&animated=true" } else { "" };
+    format!("{PICTURES}/{folder}/{hash}.webp?size={size}{more}")
+}
+
+/// The picture of a server's own emoji. Discord takes sizes from 16 to 4096, and this rounds up to the next one.
+///
+/// ```rattle
+/// for emoji in rest.guild_emojis(guild_id)?.iter() {
+///     println!("{}", emoji_link(emoji.id, emoji.animated, 128));
+/// }
+/// ```
+pub fn emoji_link(id: u64, is_animated: bool, size: u32) -> String {
+    let size = size.clamp(16, 4096).next_power_of_two();
+    let more = if is_animated { "&animated=true" } else { "" };
+    format!("{PICTURES}/emojis/{id}.webp?size={size}{more}")
+}
+
+fn maybe(folder: String, hash: &Option<String>, size: u32) -> Option<String> {
+    match hash {
+        Some(hash) => Some(picture(folder.as_str(), hash.as_str(), size)),
+        None => None,
+    }
+}
+
+impl User {
+    /// The user's picture, or the one that Discord gives to those without. Discord takes sizes from 16 to 4096, and
+    /// this rounds up to the next one.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Hello").thumbnail(user.avatar_link(256).as_str());
+    /// ```
+    pub fn avatar_link(&self, size: u32) -> String {
+        if let Some(hash) = &self.avatar {
+            return picture(format!("avatars/{}", self.id).as_str(), hash.as_str(), size);
+        }
+        // Bots still have the numbers that users once had behind their names.
+        let number = match self.raw.get("discriminator") {
+            Value::Text(text) => text.parse::<u64>().unwrap_or(0),
+            _ => 0,
+        };
+        let index = if number == 0 { (self.id >> 22) % 6 } else { number % 5 };
+        format!("{PICTURES}/embed/avatars/{index}.png")
+    }
+
+    /// The wide picture on the user's profile. Only `Rest::user` gives it, and not events.
+    ///
+    /// ```rattle
+    /// let banner = rest.user(user_id)?.banner_link(1024);
+    /// ```
+    pub fn banner_link(&self, size: u32) -> Option<String> {
+        maybe(format!("banners/{}", self.id), &self.banner, size)
+    }
+}
+
+impl Member {
+    /// The picture that the member has in this server only, if they chose one.
+    ///
+    /// ```rattle
+    /// let picture = member.avatar_link(guild_id, user.id, 256).unwrap_or(user.avatar_link(256));
+    /// ```
+    pub fn avatar_link(&self, guild_id: u64, user_id: u64, size: u32) -> Option<String> {
+        maybe(format!("guilds/{guild_id}/users/{user_id}/avatars"), &self.avatar, size)
+    }
+}
+
+impl Role {
+    /// The picture beside the names of those with this role.
+    ///
+    /// ```rattle
+    /// let icon = role.icon_link(64);
+    /// ```
+    pub fn icon_link(&self, size: u32) -> Option<String> {
+        maybe(format!("role-icons/{}", self.id), &self.icon, size)
+    }
+}
+
+impl Guild {
+    /// The server's picture.
+    ///
+    /// ```rattle
+    /// if let Some(link) = guild.icon_link(256) {
+    ///     println!("{link}");
+    /// }
+    /// ```
+    pub fn icon_link(&self, size: u32) -> Option<String> {
+        maybe(format!("icons/{}", self.id), &self.icon, size)
+    }
+
+    /// The wide picture above the server's channels.
+    ///
+    /// ```rattle
+    /// let banner = guild.banner_link(1024);
+    /// ```
+    pub fn banner_link(&self, size: u32) -> Option<String> {
+        maybe(format!("banners/{}", self.id), &self.banner, size)
+    }
+}
