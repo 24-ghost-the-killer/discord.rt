@@ -38,9 +38,11 @@ fn main() -> u8 {
 - **Everything else in the bot API**: threads, forums, webhooks, polls, planned events, AutoMod, the audit log, emojis, stickers, sounds, stages, invites, onboarding and more. [docs/API.md](docs/API.md) shows how.
 - **Interactions**: slash commands with translations and limits, entries in menus, autocomplete, buttons, selects and forms.
 - **Components V2**: messages made of blocks, and forms with every kind of field. [docs/COMPONENTS.md](docs/COMPONENTS.md) shows how.
+- **Cache and permissions**: what the bot knows of its servers without asking, and what a member may do in a channel. [docs/CACHE.md](docs/CACHE.md) shows how.
+- **Shards**: as many connections as Discord wants, in one process or several.
 - **Safe by default**: a message notifies nobody unless you name whom it may. The token can't be printed.
 
-There is no cache, permission calculator, sharding or voice yet.
+There is no voice yet.
 
 ## The parts
 
@@ -49,6 +51,7 @@ There is no cache, permission calculator, sharding or voice yet.
 | `library/discord_rt` | The public library |
 | `codegen` | Writes most of the endpoints and types from Discord's own description |
 | `library/gateway` | Which step of a connection may follow which |
+| `library/permissions` | What a member may do |
 | `library/rate_limit` | Discord's rate limits |
 | `library/tls`, `library/crypto` | The encryption |
 | `library/websocket`, `library/http`, `library/json` | The formats on the wire |

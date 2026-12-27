@@ -39,6 +39,9 @@ Start with `/selftest`, in a channel that the bot can see. It sends, edits, reac
 |---|---|
 | `/selftest` | 62 checks of messages, blocks, reactions, files, channels, members, errors and events |
 | `/servertest` | 78 checks of channels, threads, roles, polls, pins, invites, webhooks, planned events, AutoMod, emojis, stickers and the audit log. It deletes all it makes |
+| `/cachetest` | 29 checks or more that compare what the bot remembers with what Discord says: channels, roles, members, messages and permissions |
+| `/permissions` | What a member may do in the channel |
+| `/status` | What the bot is doing, in the list of members |
 | `/help` `/ping` `/events` | An embed, editing an answer, and which events came |
 | `/echo` | Text, hidden answers. `@everyone` in it pings nobody |
 | `/roll` `/color` `/options` | Every kind of option, choices, and an embed with all its parts |
@@ -74,4 +77,4 @@ The terminal shows each event as it comes: edit or delete a message, add a react
 | `Missing Access (50001)` | The bot can't see that channel |
 | No commands | Read what the terminal says about your server. `GUILD_ID` has to be its id |
 
-The library has no cache, sharding or voice yet, so there is nothing to try for those.
+The library has no voice yet, so there is nothing to try for that. The bot starts as many shards as Discord wants, which is one for a small bot.

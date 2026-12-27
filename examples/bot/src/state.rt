@@ -76,6 +76,7 @@ pub(crate) fn name_of(event: &Event) -> &'static str {
         Event::MemberJoined { .. } => "MemberJoined",
         Event::MemberLeft { .. } => "MemberLeft",
         Event::MemberChanged { .. } => "MemberChanged",
+        Event::MembersLoaded { .. } => "MembersLoaded",
         Event::MemberBanned { .. } => "MemberBanned",
         Event::MemberUnbanned { .. } => "MemberUnbanned",
         Event::RoleCreated { .. } => "RoleCreated",

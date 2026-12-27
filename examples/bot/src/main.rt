@@ -3,6 +3,7 @@
 #![targets("x86_64-linux")]
 
 mod blocks;
+mod cachetest;
 mod commands;
 mod interactions;
 mod picture;
@@ -10,13 +11,18 @@ mod selftest;
 mod servertest;
 mod state;
 
-use discord_rt::{Client, Context, Emoji, Error, Event, Guild, Message, NewMessage, Token, intents};
+use discord_rt::permissions::*;
+use discord_rt::{Client, Context, Emoji, Error, Event, Guild, Message, NewMessage, Presence, Token, intents};
 use state::State;
 
 /// What the bot may do in a server: see channels, send messages, files and embeds, read the history, react, manage
 /// messages, pins and roles, change its nickname, kick and ban. `/servertest` also manages channels, the server, webhooks, emojis, events and
 /// threads, makes invites and polls, and reads the audit log.
-const PERMISSIONS: u64 = 2841475134123255;
+const PERMISSIONS: u64 = CREATE_INSTANT_INVITE | KICK_MEMBERS | BAN_MEMBERS | MANAGE_CHANNELS | MANAGE_GUILD
+    | ADD_REACTIONS | VIEW_AUDIT_LOG | VIEW_CHANNEL | SEND_MESSAGES | MANAGE_MESSAGES | EMBED_LINKS
+    | ATTACH_FILES | READ_MESSAGE_HISTORY | CHANGE_NICKNAME | MANAGE_NICKNAMES | MANAGE_ROLES | MANAGE_WEBHOOKS
+    | MANAGE_GUILD_EXPRESSIONS | MANAGE_EVENTS | MANAGE_THREADS | CREATE_PUBLIC_THREADS
+    | SEND_MESSAGES_IN_THREADS | CREATE_GUILD_EXPRESSIONS | CREATE_EVENTS | SEND_POLLS | PIN_MESSAGES;
 
 fn run() -> Result<(), Error> {
     let wanted = intents::GUILDS
@@ -28,12 +34,15 @@ fn run() -> Result<(), Error> {
         | intents::AUTO_MODERATION_CONFIGURATION
         | intents::AUTO_MODERATION_EXECUTION
         | intents::GUILD_MESSAGE_POLLS
+        | intents::GUILD_VOICE_STATES
         | intents::GUILD_MESSAGES
         | intents::GUILD_MESSAGE_REACTIONS
         | intents::DIRECT_MESSAGES
         | intents::DIRECT_MESSAGE_REACTIONS
         | intents::MESSAGE_CONTENT;
-    let client = Client::new(Token::from_env()?, wanted);
+    let client = Client::new(Token::from_env()?, wanted)
+        .presence(Presence::online().watching("the tests"))
+        .cached_messages(100);
     let state = State::new();
     println!("Connecting to Discord...");
     client.run(move |context, event| {

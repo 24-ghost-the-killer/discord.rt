@@ -1,0 +1,90 @@
+//! Compares what the bot remembers with what Discord says.
+
+use crate::selftest::Report;
+use crate::state::State;
+use discord_rt::permissions::{self, ADMINISTRATOR, ALL};
+use discord_rt::types::*;
+use discord_rt::{Context, Interaction, NewMessage};
+use std::time::{Duration, Instant};
+
+/// Whether two answers to what somebody may do are the same. An administrator may do everything, whatever else it says.
+fn is_same(ours: u64, theirs: u64) -> bool {
+    let is_administrator = ours & theirs & ADMINISTRATOR != 0;
+    is_administrator || ours == permissions::usable(theirs & ALL, false)
+}
+
+/// Tries for up to 5 seconds, since the events that fill the cache take a moment.
+fn soon(is_there: impl Fn() -> bool + Drop) -> bool {
+    for _ in 0..25 {
+        if is_there() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    false
+}
+
+pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -> NewMessage {
+    let (Some(guild_id), Some(channel_id)) = (interaction.guild_id, interaction.channel_id) else {
+        return NewMessage::text("This only works in a server.");
+    };
+    let start = Instant::now();
+    let (rest, cache) = (&context.rest, &context.cache);
+    let mut report = Report::new();
+    let Some(me) = report.check("me", rest.me()) else { return report.into_message("The cache test", start) };
+    report.expect("cache.me", cache.me().is_some_and(|it| it.id == me.id));
+
+    if let Some(guild) = report.check("guild", rest.guild(guild_id)) {
+        let known = cache.guild(guild_id);
+        report.expect("cache.guild: the name", known.as_ref().is_some_and(|it| it.name == guild.name));
+        report.expect("cache.guild: the roles", known.as_ref().is_some_and(|it| it.roles.len() == guild.roles.len()));
+        let is_right = guild.roles.iter().all(|role| {
+            cache.role(guild_id, role.id).is_some_and(|it| it.permissions == role.permissions && it.position == role.position)
+        });
+        report.expect("cache.role: what each may do", is_right);
+        if let Some(owner) = guild.owner_id {
+            report.check("load_members", context.load_members(guild_id));
+            report.expect("load_members: the owner is there", soon(|| cache.member(guild_id, owner).is_some()));
+            report.expect("event MembersLoaded", soon(|| state.times("MembersLoaded") > 0));
+            let is_above = cache.is_above(guild_id, owner, me.id);
+            report.expect("cache.is_above: the owner is above the bot", is_above == Some(owner != me.id));
+        }
+    }
+    if let Some(channels) = report.check("guild_channels", rest.guild_channels(guild_id)) {
+        let is_right = channels.iter().all(|it| cache.channel(it.id).is_some_and(|known| known.name == it.name));
+        report.expect("cache.channel: every channel", is_right);
+        // Discord can work permissions out too.
+        for channel in channels.iter().take(5) {
+            let name = format!("permissions: the bot in {}", channel.name.as_deref().unwrap_or("a channel"));
+            if let Some(theirs) = report.check("member_permissions_in", rest.member_permissions_in(channel.id, me.id)) {
+                let ours = cache.permissions(channel.id, me.id);
+                report.expect(name.as_str(), ours.is_some_and(|it| is_same(it, theirs.permissions)));
+            }
+        }
+    }
+    if let Some(member) = report.check("member", rest.member(guild_id, me.id)) {
+        report.expect("cache.member: the bot's roles", cache.member(guild_id, me.id).is_some_and(|it| it.roles == member.roles));
+    }
+
+    // Each command comes with what its user and the bot may do in the channel.
+    let theirs = match &interaction.member {
+        Some(member) => member.permissions,
+        None => None,
+    };
+    for (name, id, theirs) in [("you", interaction.user.id, theirs), ("the bot", me.id, interaction.bot_permissions)] {
+        if let (Some(ours), Some(theirs)) = (report.check("permissions", context.permissions(channel_id, id)), theirs) {
+            report.expect(format!("permissions: {name}, as the command says").as_str(), is_same(ours, theirs));
+        }
+    }
+
+    if let Some(role) = report.check("create_role", rest.create_role(guild_id, &CreateRole::new().name("cachetest"))) {
+        report.expect("cache.role: a new one comes", soon(|| cache.role(guild_id, role.id).is_some()));
+        report.check("delete_role", rest.delete_role(guild_id, role.id));
+        report.expect("cache.role: it goes again", soon(|| cache.role(guild_id, role.id).is_none()));
+    }
+    if let Some(sent) = report.check("send_message", rest.send_message(channel_id, &NewMessage::text("Cache test"))) {
+        report.expect("cache.message: it is there", soon(|| cache.message(sent.id).is_some()));
+        report.check("delete_message", rest.delete_message(channel_id, sent.id));
+    }
+    report.into_message("The cache test", start)
+}

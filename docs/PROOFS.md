@@ -6,6 +6,7 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 |---|---|
 | `gateway` | `step` only ever makes a transition that the table in `specs/Lib.antt` allows, and always returns |
 | `rate_limit` | `count` never grants a request over the limit, and only refuses at the limit |
+| `permissions` | Owners and administrators may do everything. A denied permission is gone unless something allows it, for each single bit. It never panics and always returns |
 | `json` | Reading and printing never panic, on any text or value |
 | `http`, `websocket` | No undefined behavior, whatever bytes come in. A panic isn't ruled out |
 | `crypto`, `tls` | The same. This doesn't mean that the encryption is secure |
@@ -17,6 +18,8 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 - That stack or memory never run out. The JSON parser stops at 128 levels, which is tested and not proved.
 - That JSON is read correctly. That is only tested.
 - That the bot as a whole keeps to Discord's limits. The proof is about `count`, which counts for one window. How `Limiter` puts windows together, and what it learns from Discord's answers, is only tested.
+- That `in_channel` and `usable` follow all of Discord's rules. That is only tested, also against a second calculator.
+- That shards keep to one Identify in 5 seconds. That is only tested.
 - That `Session` does what each phase asks for. The proof is about which phase may follow which.
 - That the encryption is secure, that certificates are judged rightly, or that timing gives nothing away. [TLS.md](TLS.md) says how it is tested.
 - Anything about a bot. It uses `discord_rt`, so Rattle gives no guarantees for it.
