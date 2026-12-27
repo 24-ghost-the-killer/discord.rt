@@ -2,7 +2,7 @@
 //!
 //! The crate `gateway` decides which step may follow which. This does what the step asks for.
 
-use crate::link::{GATEWAY, Way, gateway_host};
+use crate::network::link::{GATEWAY, Way, gateway_host};
 use crate::random::random_thousandths;
 use crate::shards::{Shards, Start};
 use crate::socket::{Incoming, Socket};

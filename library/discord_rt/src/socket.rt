@@ -1,5 +1,5 @@
 use crate::Error;
-use crate::link::{Link, Way};
+use crate::network::link::{Link, Way};
 use crate::log::Log;
 use crate::random::random;
 use crate::rest::AGENT;

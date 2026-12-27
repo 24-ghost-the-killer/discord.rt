@@ -1,4 +1,4 @@
-use crate::link::{Link, REST as HOST, Way};
+use crate::network::link::{Link, REST as HOST, Way};
 use crate::explain::explain;
 use crate::multipart::{form, text_form};
 use crate::random::{random, random_thousandths};

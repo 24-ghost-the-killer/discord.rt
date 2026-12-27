@@ -1,0 +1,6 @@
+//! The connections under `Rest` and the gateway.
+
+pub(crate) mod link;
+mod tunnel;
+
+pub use tunnel::Tunnel;

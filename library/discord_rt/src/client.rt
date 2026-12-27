@@ -2,7 +2,7 @@ use crate::cache::{Cache, Old};
 use crate::collect::{Collect, Collecting, Collector, Collectors, EndReason};
 use crate::endpoint::{Endpoint, wake};
 use crate::event::Event;
-use crate::link::Way;
+use crate::network::link::Way;
 use crate::log::{Log, LogLevel};
 use crate::generated::models::VoiceState;
 use crate::generated::write::ids;

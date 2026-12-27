@@ -21,7 +21,7 @@ fn hides_the_token() {
 
 #[test]
 fn resumes_only_at_discord() {
-    let host = |url| crate::link::gateway_host(url);
+    let host = |url| crate::network::link::gateway_host(url);
     assert_eq!(host("wss://gateway-us-east1-b.discord.gg"), Some("gateway-us-east1-b.discord.gg".to_string()));
     assert_eq!(host("wss://a.discord.gg/?v=10"), Some("a.discord.gg".to_string()));
     for url in [
