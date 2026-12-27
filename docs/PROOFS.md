@@ -19,6 +19,7 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 - That JSON is read correctly. That is only tested.
 - That the bot as a whole keeps to Discord's limits. The proof is about `count`, which counts for one window. How `Limiter` puts windows together, and what it learns from Discord's answers, is only tested.
 - That `in_channel` and `usable` follow all of Discord's rules. That is only tested, also against a second calculator.
+- That the queue of events keeps to its limit, and tells of each loss. That is only tested.
 - That shards keep to one Identify in 5 seconds. That is only tested.
 - That `Session` does what each phase asks for. The proof is about which phase may follow which.
 - That the encryption is secure, that certificates are judged rightly, or that timing gives nothing away. [TLS.md](TLS.md) says how it is tested.

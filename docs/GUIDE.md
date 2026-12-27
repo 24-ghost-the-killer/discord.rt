@@ -6,7 +6,30 @@
 
 ## 2. The crate
 
-A bot is a Rattle program that depends on `discord_rt`. In your `BUILD.bazel`:
+The easiest start is a copy of [examples/ping](../examples/ping) in this repository, which `examples/run.sh ping` builds and starts.
+
+For a project of its own, you need Rattle's compiler in `/rattle`. The container that `toolchain/install.sh` and `toolchain/run.sh` set up has it there. Then your project's `MODULE.bazel` names both:
+
+```
+module(name = "mybot")
+
+bazel_dep(name = "discord_rt")
+git_override(
+    module_name = "discord_rt",
+    remote = "https://github.com/24-ghost-the-killer/discord.rt.git",
+    tag = "v1.0.1",
+)
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "/rattle/rattle",
+)
+```
+
+Your project needs the second override even though this repository has one too, because Bazel only follows those of the project that it builds. Without it, you get `bad bazel_dep on module 'rattle' with no version`.
+
+Your `BUILD.bazel`:
 
 ```
 load("@rattle//bazel:rules.bzl", "rattle_binary")
@@ -15,15 +38,33 @@ rattle_binary(
     name = "mybot",
     proved = False,
     deps = [
-        "//library/discord_rt",
+        "@discord_rt//library/discord_rt",
         "@rattle//library/std",
     ],
 )
 ```
 
-The code goes in `src/main.rt`, which has to start with `#![targets("x86_64-linux")]`. The easiest start is a copy of [examples/ping](../examples/ping) in this repository.
+The code goes in `src/main.rt`, which has to start with `#![targets("x86_64-linux")]`. Your `.bazelversion` should say the same as the one here. [tests/outside](../tests/outside) is such a project, and GitHub builds it with the tests.
 
-## 3. Events
+To build it, start the container with your project's folder:
+
+```
+docker run --rm -it --platform linux/amd64 -v rattle-toolchain:/rattle:ro -v mybot-cache:/root/.cache -v "$PWD:/work" discord-rt-toolchain bazel build //:mybot
+```
+
+The first build takes some minutes, since it compiles Rattle's own library too.
+
+## 3. The encryption
+
+**Let [stunnel](https://www.stunnel.org) do the encryption.** It is a well-known program for that, and [TUNNEL.md](TUNNEL.md) has the two commands that set it up:
+
+```rattle
+let client = Client::new(Token::from_env()?, intents::GUILDS).tunnel(Tunnel::new());
+```
+
+Without `.tunnel(...)`, the library encrypts its connections itself, which needs no setup. But no expert has reviewed [that code](TLS.md), and it carries your token. The shorter examples below leave the tunnel out.
+
+## 4. Events
 
 `Client::run` connects, and calls your function for each event until the bot stops. A lost connection comes back by itself.
 
@@ -38,10 +79,12 @@ client.run(|context, event| match event {
 ```
 
 - **Intents** say which events Discord sends. Without the right one, an event never comes. `GUILD_MEMBERS`, `GUILD_PRESENCES` and `MESSAGE_CONTENT` also have to be turned on in the developer portal.
-- **Four threads** run your function, so a slow event doesn't hold up others. Shared data needs a `Mutex`, and two events may be handled in another order than they came.
+- **Several threads** run your function, so a slow event doesn't hold up others. Shared data needs a `Mutex`, and two events may be handled in another order than they came. Interactions have 16 threads of their own, and all other events share 4. `client.interaction_workers(32)` and `client.workers(8)` change that.
+- **Slow handlers** make events wait. If over 10000 wait, the newest are lost. The terminal says so, and your function gets an `Event::Lost`. `client.queued_events(2000)` changes the limit.
+- **A panic ends the whole bot**, since Rattle can't catch one. So handle errors with `match` or `?`, and not with `unwrap`. Let something start the bot again if it ends, such as `docker run --restart on-failure`.
 - **Other bots** write messages too. `message.is_from_bot()` keeps two bots from answering each other forever.
 
-## 4. Commands
+## 5. Commands
 
 Commands are set once, for one server or for all of them. Those of one server are there at once.
 
@@ -64,7 +107,7 @@ if interaction.kind == InteractionKind::Command && interaction.name.as_str() == 
 
 Buttons, menus and forms come as interactions too. [COMPONENTS.md](COMPONENTS.md) shows them.
 
-## 5. Pings
+## 6. Pings
 
 A message pings nobody unless you allow it, even if its text has `@everyone` or a mention from a user:
 
@@ -73,7 +116,7 @@ let message = NewMessage::text(format!("Hello <@{user_id}>!").as_str()).allow_us
 rest.send_message(channel_id, &message)?;
 ```
 
-## 6. Errors
+## 7. Errors
 
 | Error | What it means |
 |---|---|
@@ -86,7 +129,7 @@ rest.send_message(channel_id, &message)?;
 
 `Client::run` only returns an error that trying again can't help.
 
-## 7. The token
+## 8. The token
 
 Whoever has the token controls the bot. `Token::from_env` reads it from `DISCORD_TOKEN`. The library never prints it, also not with `{:?}`. Keep it out of the code and out of git.
 
@@ -95,5 +138,5 @@ Whoever has the token controls the bot. `Token::from_env` reads it from `DISCORD
 - [API.md](API.md): channels, roles, webhooks, polls and everything else about servers
 - [CACHE.md](CACHE.md): what the bot knows without asking, permissions, shards and presence
 - [COMPONENTS.md](COMPONENTS.md): messages made of blocks, and forms
-- [STABILITY.md](STABILITY.md): what can change in later versions
+- [STABILITY.md](STABILITY.md): what can change in later versions, and [the changelog](../CHANGELOG.md)
 - [PROOFS.md](PROOFS.md) and [TLS.md](TLS.md): what is proved, and what isn't

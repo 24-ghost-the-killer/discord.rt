@@ -1,6 +1,9 @@
 """A Discord bot library for Rattle."""
 
-module(name = "discord_rt")
+module(
+    name = "discord_rt",
+    version = "1.0.1",
+)
 
 # Rattle has no package registry, so this names a local checkout with a built compiler.
 # toolchain/run.sh puts one here. For another place, pass --override_module=rattle=/path/to/rattle/rattle.

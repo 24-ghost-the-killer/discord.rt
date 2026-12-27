@@ -1,6 +1,6 @@
 # The tunnel
 
-The library encrypts its connections itself, so you don't need this. But no expert has reviewed [that code](TLS.md). If you would rather trust a well-known program, [stunnel](https://www.stunnel.org) can do the encryption, beside the bot.
+The library can encrypt its connections itself, but no expert has reviewed [that code](TLS.md). Until one has, let a well-known program do it: [stunnel](https://www.stunnel.org), beside the bot.
 
 ```
 your bot  --plain, on this machine-->  stunnel  --TLS-->  Discord

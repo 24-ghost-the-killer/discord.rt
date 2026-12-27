@@ -59,14 +59,14 @@ There is no voice yet.
 | `library/tls`, `library/crypto` | The encryption |
 | `library/websocket`, `library/http`, `library/json` | The formats on the wire |
 
-[docs/PROOFS.md](docs/PROOFS.md) says what is proved. [docs/STABILITY.md](docs/STABILITY.md) says what can change in later versions.
+[docs/PROOFS.md](docs/PROOFS.md) says what is proved. [docs/STABILITY.md](docs/STABILITY.md) says what can change in later versions, and [CHANGELOG.md](CHANGELOG.md) what did.
 
 ## Building
 
 Rattle's compiler only runs on x86-64 Linux, so it runs in Docker here.
 
 ```
-toolchain/install.sh                   # once
+toolchain/install.sh                   # once. bootstrap.sh builds the compiler instead, in hours
 toolchain/run.sh bazel test //...      # the tests, which need no token
 toolchain/run.sh bazel build //...     # the proofs too
 ```
@@ -75,4 +75,4 @@ The machine that a bot runs on needs its list of trusted roots, which is the pac
 
 ## Encryption
 
-The library encrypts its connections itself, with a TLS 1.3 client in Rattle. **No expert has reviewed that code.** [docs/TLS.md](docs/TLS.md) says what it checks and what it leaves out. [A tunnel](docs/TUNNEL.md) can do the encryption instead.
+The library encrypts its connections itself, with a TLS 1.3 client in Rattle. **No expert has reviewed that code.** [docs/TLS.md](docs/TLS.md) says what it checks and what it leaves out. Until one has, let [stunnel](docs/TUNNEL.md) do the encryption.
