@@ -1,84 +1,94 @@
-# Plan: discord.rt 1.0.1, 1.1, 1.2 and the voice plan
+# Plan: complete discord.rt, 1.0.1 to 2.0
 
-**Baseline:** all 10 test targets pass on `milestone-1.0` (059e61b), including the 62 tests of `discord_rt` and every example in the docs. No code has changed yet.
+**Status:** the newest code is on `version-1.0.1` (228fc80), not on `milestone-1.0`. Half of your 1.0.1 list is done there already. That version isn't released, so the rest goes on top of it.
 
-## What I found out first
-- **A panic can't be caught in Rattle.** I tried it: one panic in a handler ends the whole bot (exit 132). No worker design fixes that. The guide will say so, and tell people to run the bot with automatic restarts.
-- **A separate Bazel project works.** I built `ping` in one. It needs its own override for Rattle, and fails without it.
-- **Rattle's zlib example works from another project.** It unpacked good data correctly, and refused data that was cut, changed or too large.
-- **A waiting message takes about 9 KB,** so 10,000 of them take about 90 MB.
+**Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 
-## Version 1.0.1: fixes (branch `version-1.0.1`)
+## Your 1.0.1 list, checked in the code
+- **Done, nothing left:** 2 (own workers for interactions), 7 (`bootstrap.sh`), 8 (CI) and 9 (use from another project).
+- **Done, please confirm the choice:** 3 (queue limit). A full queue loses the newest event, warns, and tells the handler with `Event::Lost`. The shard never waits for the queue, so heartbeats go on.
+- **Partly done:** 1 (changelog is there, `main` can move forward), 10 (the guide explains panics, `HOSTING.md` is missing), 11 (stunnel is recommended, `TLS.md` waits for your answer).
+- **Confirmed and open:** 4, 5, 6 and 12.
+- **One more that I found:** the count of refused requests has the same flaw as the global limit. Around a window's edge it allows up to 18,000 in 10 minutes, and Discord bans an address at 10,000.
+- **A correction:** my last plan said that Rattle has no UDP. It does (`std::net::UdpSocket`). That matters for voice.
 
-**1. Main**
-- `main` is an ancestor of `milestone-1.0`, so this merges with no conflict and no force push.
-- I add `CHANGELOG.md` (1.0.0 and 1.0.1), set the version in `MODULE.bazel` and the User-Agent, and write the pull request and release texts. Pushing, merging, tagging and releasing each wait for your yes.
+## Version 1.0.1: what is left
 
-**2. Handler threads**
-- Two queues, each with its own workers: interactions, and everything else.
-- New options: `Client::workers(4)` and `Client::interaction_workers(16)`, with these defaults. 16, because slow commands would otherwise block each other in the same way. 0 gives a clear error.
-- The library logs a warning when an interaction waited over 2 seconds for a worker.
-- **Test:** block all normal workers, send a button click, and check that its answer arrives within 3 seconds. I run it on the old code first, where it has to fail.
+**Item 4: answers to interactions**
+- `Rest::answer` tries again after a broken connection or a 5xx, until 3 seconds after the interaction arrived. Each try only gets the time that is left, not the usual 30 seconds.
+- Code 40060 (already acknowledged) counts as success only on a retry, and only if an earlier try may have reached Discord. On a first try it stays an error.
+- Follow-ups have no nonce in Discord's docs, so a retry could show them twice. I only retry when the connection never opened, since nothing was sent then. That is safe for every POST, so all of them get it.
+- **Tests:** the mock cuts the connection before, during and after the answer.
 
-**3. Event queue**
-- **Limit:** 10,000 waiting events per shard. A shard has at most 2,500 servers, so the burst at the start fits. Interactions have their own limit of 1,000. `Client::queued_events(n)` changes the first.
-- **When it is full:** the newest event isn't queued. The log says so, at most once every 10 seconds with a count, and the handler gets a new `Event::Lost { count }` once there is room. The cache still learns from every event.
-- **Why not wait for room:** the shard would stop reading, so interactions behind it would come too late, and Discord could drop the connection.
-- I write a small queue of our own, since Rattle's channel can't say how full it is.
+**Item 5: rate limit**
+- `Window` remembers when each of its last requests went out, and lets old ones go one by one. So no stretch of one second has more than 50. `count` still decides every request, and its proof stays as it is.
+- The global window is 1.05 seconds long, because requests don't take equally long to leave.
+- The count of refused requests uses the same code.
+- New: `Client::requests_per_second(n)`, and the same on `Rest`, for bots that Discord gave more. The default is 50.
+- **Test:** thousands of random times, and no second may have more than the limit.
 
-**4. `toolchain/bootstrap.sh`**
-- I write it: it runs Rattle's own bootstrap at the pinned commit in a separate Docker volume, compares the hash with `versions.env`, and only then installs the compiler. A failed build can't damage the one that works.
-- Rattle says 4 to 6 hours on 12 cores with 32 GB. I test only the start and the hash check, and its comment says that nobody has run it to the end here.
+**Item 6: secrets in `{:?}`**
+- I fix it where values are printed, so it covers `Event::Other` and every `raw` too. Hidden: `token`, names that end with `_token`, `session_id`, `client_secret`, `secret_key`, and webhook links with a token in them. `to_json` still gives the real text.
+- This touches the proved `json` crate, so I check its proof again.
 
-**5. CI**
-- **Tests:** on each push and pull request, with read-only rights and pinned actions. GitHub gives public repositories 4 CPUs and 16 GB, and private ones 2 CPUs and 8 GB. So `CPUS=0-3 MEMORY=14g`, or `0-1` and `7g`.
-- **Proofs:** by hand and once a week. A job may run for 6 hours. If the proofs don't fit, I split them by crate.
-- I can only see it run after a push, so I'll ask for that.
+**Items 1, 10, 11 and 12, and parity**
+- `docs/HOSTING.md`: restart rules for Docker and systemd, with a limit on tries. Else a wrong token would log in again and again.
+- `SECURITY.md` and `CONTRIBUTING.md`.
+- `docs/PARITY.md`: Discord's OpenAPI file, the list of Gateway events and discord.js, each with what we have, what is planned for which version, and why something is skipped.
+- `STABILITY.md` gets one more rule: end a struct pattern with `..`, since models get new fields.
 
-**6. Use from another repo**
-- A chapter in `GUIDE.md` with a full `MODULE.bazel`: `git_override` for `discord_rt`, `local_path_override` for Rattle.
-- `tests/outside` is such a project, and CI builds it.
+## Version 1.1: messages, events and data
 
-**7. Encryption docs**
-- `GUIDE.md` recommends stunnel as the default and shows `.tunnel(Tunnel::new())`. Without it, the library still uses its own TLS, since changing that would break 1.0 bots.
-- `TLS.md` stays as it is until you answer question 1.
-
-## Version 1.1: messages, events and helpers (branch `version-1.1`)
-- **NewMessage:** `forward(channel, message)`, `sticker(id)` (up to 3), `silent()`, `no_previews()`, `spoken()`, `voice(ogg, seconds, waveform)`. The library refuses mixtures that Discord refuses, such as a voice message with text.
+**Messages**
+- `forward(channel, message)`, `sticker(id)`, `silent()`, `no_previews()`, `spoken()`, `voice(ogg, seconds, waveform)`, `no_embeds()` in an edit, and `ping_author()` in a reply. Mixtures that Discord refuses give an error before sending.
 - **Embed:** `timestamp`, `footer_icon`, `author_icon`, `author_url`, in any order.
-- **Events:** types for all 33 documented events that still come as `Event::Other`. `load_sounds` and `load_channel_info` ask for the two that only come as answers. The voice server's token is a `Secret`, so `{:?}` hides it.
-- **Existing bots:** they still compile, but code that looks for these names in `Event::Other` no longer gets them. The changelog lists every one.
-- **Helpers:** links to avatars, banners, icons and emojis, `created_at(id)`, all 9 timestamp styles, and `bold`, `code_block`, `spoiler` and `escape`.
-- **Pagination:** `all_messages`, `all_members`, `all_bans`, `all_audit_log`, `all_reactions` and `all_archived_threads`. Each takes a maximum count and uses the same rate limiter.
-- **Logger:** `Client::logger(|level, text| ...)` with Debug, Info, Warning and Error. The default stays stderr. A test checks that the token never gets there.
-- **Latency:** `context.latency(shard)`, from heartbeat to answer.
-- **Compression:** possible with Rattle's proved zlib example, but only for single payloads. `zlib-stream` needs state between messages, which the example lacks, so I skip it. It is off unless you call `Client::compressed()`, with a limit of 16 MB unpacked.
 
-## Version 1.2: collectors and commands (branch `version-1.2`)
+**Events**
+- Types for all 33 documented events that now come as `Event::Other`. The voice server's token is a `Secret`. The changelog lists every name that moves.
 
-**Collectors**
-- `context.collect(Collector::messages().in_channel(id).from(user).most(5).timeout(30 s), on_each, at_the_end)`, and the same for reactions, components and forms.
-- They call functions instead of waiting, so they hold no worker. One timer thread ends them, with a reason: full, timed out or stopped. When the bot stops, all of them end and are removed.
-- Messages and reactions go to the normal handler too. A button or form that a collector takes doesn't, since it can only be answered once.
+**Old values, without breaking a bot**
+- New fields in events would break patterns in existing bots. So the old value comes with the `Context`, which each handler call gets for itself: `context.old_message()`, `old_messages()`, `old_member()`, `old_role()`, `old_channel()`, `old_guild()` and `old_voice()`.
+- Each is `None` if the cache didn't know it. The cache hands them over while it learns, so they can't mix with a later event.
+- Deleted messages also stay in the cache as they do now, since `examples/moderator` and maybe other bots use that.
 
-**Commands**
-- A `Framework` that you give to `client.run`, or call from your own handler. Nothing changes for bots without it.
-- **Registering:** it reads Discord's list, compares it, and writes only if something differs. Writing replaces the whole list, and the docs say so.
-- **Handlers** for commands, subcommands, autocomplete, buttons and forms. Rattle has no procedural macros, so typed options work as `call.get::<u64>("minutes")?`.
-- **Cooldowns** per user, server and channel, in memory that is cleaned up. **Checks** for permissions, owner and server only. **Hooks** before and after, one error handler, and an automatic `/help` that is hidden from others.
-- `examples/moderator` is rewritten with it. `examples/ping` stays as it is.
+**Data**
+- **Interaction:** `raw` (with the token taken out, not only hidden), `entitlements`, `place`, `installed_by`, `server_language`, `channel` and `max_file_size`.
+- **Models:** typed fields for what is now only in `raw`, such as times, flags, embeds, reactions and references of a message, a member's timeout, avatars, a channel's position and slowmode, a role's color, a server's features, and a file's type and size. I measure the memory per event again after that.
+- `Command::installed_on(...)` for apps that users install for themselves.
 
-## Version 2.0: voice
-- Only `docs/VOICE_PLAN.md`, then I stop. I found no UDP socket in Rattle's standard library, which speaks for a helper program. The document will check that properly.
+**Helpers**
+- Links to pictures, `created_at(id)`, all 9 timestamp styles, `bold`, `code_block`, `spoiler`, `escape`.
+- Pagination: `all_messages`, `all_members`, `all_bans`, `all_audit_log`, `all_reactions` and `all_archived_threads`, each with a maximum count.
 
-## Tests and proofs
-- Each feature gets tests with the mock server. `/selftest` or `/servertest` gets a check where it fits, and you run those.
-- The proved crates stay as they are. New code in `discord_rt` is unproved, like the rest of it, and `PROOFS.md` will say so.
-- After each version I report what works, what isn't tested and what I skipped, and wait for you.
+**Running**
+- `Client::logger(...)` with levels. The default stays stderr. A test checks that no token gets there.
+- `context.latency(shard)`.
+- **Clean stop:** Rattle allows it, if it is set up before the first thread starts. So it is an option, `Client::stops_on_signals()`, with a clear error if it comes too late. A second Ctrl-C ends the bot at once.
+- **Compression:** possible for single payloads with Rattle's proved zlib example, which I tried. `zlib-stream` needs state between messages, which the example lacks, so I skip that. Off by default.
+
+## Outline of the rest
+
+**1.2 Collectors and commands**
+- Collectors call functions instead of waiting, so they hold no worker. One timer thread ends them, with a reason.
+- The framework is given to `client.run`, or called from a handler. It compares commands with Discord's list and only writes if they differ. Typed options work as `call.get::<u64>("minutes")?`, since Rattle has no procedural macros.
+
+**1.3 Complete the API**
+- New functions for decimal numbers beside the old ones, checks of Discord's limits that name the wrong part, more Gateway requests, a presence cache that is off by default, and the answer that launches an Activity.
+
+**1.4 Security, large bots and tools**
+- **AES-128-GCM:** Rattle's assembly has no AES instructions, and Rattle promises nothing about timing. It could work without secret lookups, but I couldn't show that it is constant time. By your rule I expect to skip it. Discord takes the ChaCha20 cipher that we have.
+- **HTTP interactions:** we have SHA-512 but not Ed25519, so I write its check in Rattle, with Discord's and the RFC's cases.
+- This version is large, so I'd split it: security first, then tools.
+
+**2.0 Voice**
+- Only `docs/VOICE_PLAN.md`, then I stop.
+
+## How it goes on
+- After 1.0.1 and after each later version I report and wait for you. This file keeps the status between sessions.
+- The Mac was short of memory during my last tests. I run heavy checks one after another, and let GitHub do the full run when you allow a push.
 
 ## Questions for you
-1. **Did you run `/selftest` without the tunnel?** The example bot's code uses none, so your 62 of 62 should have used our own TLS. If you confirm, `TLS.md` will say that it worked with the real Discord.
-2. **Is the repository public or private on GitHub?** That decides the CI settings.
-3. **Is losing the newest event, with a warning, right for a full queue?** I recommend it.
-4. **Should I also tag 059e61b as `v1.0.0`?** I recommend it, so the changelog has something to compare with.
-5. **Should I run the whole `bootstrap.sh`?** I recommend not here: it takes hours, and this Mac has 16 GB where Rattle asks for 32.
+1. **Did you run `/selftest` without a tunnel?** I have to ask before `TLS.md` changes. The example bot has no tunnel in its code, so I think yes.
+2. **How should people report security problems?** I recommend GitHub's private reports. You would turn them on in the repository's settings, under Security.
+3. **Should 059e61b get the tag `v1.0.0`?** I recommend it, so that the changelog has something to compare with.
+4. **Is the `Context` right for old values?** The other way would be new events beside the old ones, but then handlers would get each change twice.
