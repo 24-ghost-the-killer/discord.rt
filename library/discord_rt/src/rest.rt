@@ -3,7 +3,7 @@ use crate::explain::explain;
 use crate::multipart::{form, text_form};
 use crate::random::{random, random_thousandths};
 use crate::route::{encode, has_own_token, route_of};
-use crate::{Error, Token, Tunnel, UserToken};
+use crate::{Error, SharedLimits, Token, Tunnel, UserToken};
 use http::{Request, Response, read_response};
 use json::Value;
 use rate_limit::{Limiter, Report};
@@ -108,6 +108,8 @@ struct Shared {
 #[derive(Drop)]
 struct State {
     limiter: Limiter,
+    /// This one decides too, if there is one.
+    shared: Option<SharedLimits>,
     spare: Vec<(Link, Instant)>,
     /// Discord refused the token. Going on would get the bot's address banned.
     is_unauthorized: bool,
@@ -149,7 +151,7 @@ impl Rest {
     }
 
     fn with(authorization: String, way: Way) -> Rest {
-        let state = State { limiter: Limiter::new(PER_SECOND), spare: Vec::new(), is_unauthorized: false };
+        let state = State { limiter: Limiter::new(PER_SECOND), shared: None, spare: Vec::new(), is_unauthorized: false };
         let shared = Shared { authorization, way, started: Instant::now(), state: Mutex::new(state) };
         Rest { shared: Arc::new(shared), reason: None }
     }
@@ -167,6 +169,18 @@ impl Rest {
         let now = self.now();
         self.shared.state.lock().limiter.allow(count, now);
         Ok(self)
+    }
+
+    /// Counts requests together with other processes of the same bot. This also holds for the clones. A `Client` has a
+    /// function for it too.
+    ///
+    /// ```rattle
+    /// let limits = SharedLimits::new("127.0.0.1:7070", Secret::from_env("LIMITS_KEY")?)?;
+    /// let rest = Rest::new(Token::from_env()?)?.shared_limits(limits);
+    /// ```
+    pub fn shared_limits(self, limits: SharedLimits) -> Rest {
+        self.shared.state.lock().shared = Some(limits);
+        self
     }
 
     /// The same API, but servers show this reason in their audit log for what it changes. Up to 512 characters.
@@ -347,7 +361,7 @@ impl Rest {
                 self.keep(stream.0, Instant::now());
             }
             let body = read_body(&response);
-            self.learn(route, &response, &body);
+            self.learn(route, &response, &body, plan.is_for_interaction);
             match response.status {
                 // A search that Discord has to prepare first.
                 202 if body.get("code").as_u64() == Some(NOT_READY) => {
@@ -401,6 +415,11 @@ impl Rest {
                 Some(link) if link.1.elapsed() < MAX_REST => link,
                 _ => (self.shared.way.to_rest(plan.patience())?, Instant::now()),
             };
+            let shared = if plan.is_for_interaction { None } else { self.shared.state.lock().shared.clone() };
+            let common = match &shared {
+                Some(shared) => shared.take(route)?,
+                None => Ok(()),
+            };
             let (now, turn) = {
                 let mut state = self.shared.state.lock();
                 // Another request may have learned this meanwhile.
@@ -408,10 +427,10 @@ impl Rest {
                     return Err(Error::Unauthorized);
                 }
                 let now = self.now();
-                let turn = if plan.is_for_interaction {
-                    state.limiter.take_for_interaction(route, now)
-                } else {
-                    state.limiter.take(route, now)
+                let turn = match common {
+                    Err(wait) => Err(wait),
+                    Ok(()) if plan.is_for_interaction => state.limiter.take_for_interaction(route, now),
+                    Ok(()) => state.limiter.take(route, now),
                 };
                 (now, turn)
             };
@@ -447,7 +466,7 @@ impl Rest {
         None
     }
 
-    fn learn(&self, route: &str, response: &Response, body: &Value) {
+    fn learn(&self, route: &str, response: &Response, body: &Value, is_for_interaction: bool) {
         let is_refused = response.status == 429;
         let mut reset_after = match response.header("X-RateLimit-Reset-After") {
             Some(text) => millis(text),
@@ -478,6 +497,13 @@ impl Rest {
         let is_shared = response.header("X-RateLimit-Scope").as_deref() == Some("shared");
         let is_counted = matches!(response.status, 401 | 403) || (is_refused && !is_shared);
         let report = Report { bucket, remaining, reset_after, is_refused, is_global, is_ban, is_counted };
+        let shared = self.shared.state.lock().shared.clone();
+        if let Some(shared) = shared {
+            // Whatever comes of this, at least this process knows it.
+            if !is_for_interaction || is_counted {
+                let _ = shared.tell(route, &report);
+            }
+        }
         let now = self.now();
         self.shared.state.lock().limiter.update(route, report, now);
     }

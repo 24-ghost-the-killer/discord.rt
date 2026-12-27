@@ -48,6 +48,8 @@ pub(crate) struct Session {
     dial_at: Instant,
     /// Tests come back sooner than a bot does.
     longest_wait: u64,
+    /// Whether `dial_at` is a turn that this shard has for itself.
+    has_turn: bool,
     /// The client asked Discord just now whether the bot may start, so the first session needn't.
     may_skip_question: bool,
     /// When it is this shard's turn to identify, after Hello.
@@ -92,6 +94,7 @@ impl Session {
             greet_by: None,
             dial_at,
             longest_wait,
+            has_turn: false,
             may_skip_question: true,
             identify_at: None,
             next_send: Instant::now(),
@@ -148,12 +151,22 @@ impl Session {
 
     fn dial(&mut self, now: Instant) -> Result<(), Error> {
         if self.id.is_none() {
-            if let Some(next) = self.shards.free_at(self.shard) {
-                if next > now {
-                    self.dial_at = next;
-                    return Ok(());
+            if !self.has_turn {
+                match self.shards.dial_at(self.shard, now) {
+                    Ok(next) if next > now => {
+                        self.has_turn = self.shards.shared.is_some();
+                        self.dial_at = next;
+                        return Ok(());
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        self.shards.log.warning(error.to_string().as_str());
+                        self.dial_later();
+                        return Ok(());
+                    }
                 }
             }
+            self.has_turn = false;
             if !self.may_skip_question && !self.may_start()? {
                 return Ok(());
             }
@@ -283,7 +296,17 @@ impl Session {
             return;
         }
         let now = Instant::now();
-        let turn = if known.is_some() { now } else { self.shards.take_turn(self.shard, now) };
+        let turn = match &known {
+            Some(_) => now,
+            None => match self.shards.identify_at(self.shard, now) {
+                Ok(turn) => turn,
+                Err(error) => {
+                    self.shards.log.warning(error.to_string().as_str());
+                    self.lose();
+                    return;
+                }
+            },
+        };
         self.greet_by = Some(turn + GREETING);
         // A wrong number can cause neither a busy loop nor an endless wait.
         let interval = data.get("heartbeat_interval").as_u64().unwrap_or(40000).clamp(100, 600000);

@@ -2,6 +2,7 @@
 
 use crate::event::Event;
 use crate::generated::models::VoiceState;
+use crate::outside::{Outside, member_key};
 use crate::model::{Channel, Guild, Member, Message, Role, User};
 use crate::presence::{OnlineStatus, UserPresence};
 use crate::permissions::{self, is_hidden, is_thread, work_out};
@@ -58,7 +59,7 @@ impl Old {
 /// }
 /// ```
 #[derive(Clone, Drop)]
-pub struct Cache(Arc<Mutex<State>>);
+pub struct Cache(Arc<Mutex<State>>, Option<Arc<Outside>>);
 
 #[derive(Drop)]
 struct State {
@@ -73,6 +74,8 @@ struct State {
     max_messages: usize,
     presences: usize,
     max_presences: usize,
+    /// It hears of each change here.
+    outside: Option<Arc<Outside>>,
 }
 
 #[derive(Drop)]
@@ -102,7 +105,13 @@ impl Cache {
             max_messages,
             presences: 0,
             max_presences,
-        })))
+            outside: None,
+        })), None)
+    }
+
+    pub(crate) fn with(self, outside: Option<Arc<Outside>>) -> Cache {
+        self.0.lock().outside = outside.clone();
+        Cache(self.0, outside)
     }
 
     /// The bot itself.
@@ -177,7 +186,8 @@ impl Cache {
         self.0.lock().role(guild_id, role_id)
     }
 
-    /// A member that the bot has heard of. `None` doesn't mean that they aren't in the server.
+    /// A member that the bot has heard of. `None` doesn't mean that they aren't in the server. It asks the outside cache too,
+    /// if there is one, which may take a moment.
     ///
     /// ```rattle
     /// let member = match cache.member(guild_id, user_id) {
@@ -186,7 +196,16 @@ impl Cache {
     /// };
     /// ```
     pub fn member(&self, guild_id: u64, user_id: u64) -> Option<Member> {
-        self.0.lock().member(guild_id, user_id)
+        let (known, hears_of_members) = {
+            let state = self.0.lock();
+            (state.member(guild_id, user_id), state.hears_of_members)
+        };
+        match &self.1 {
+            Some(outside) if known.is_none() && hears_of_members => {
+                Member::from_json(&outside.load(member_key(guild_id, user_id).as_str())?)
+            }
+            _ => known,
+        }
     }
 
     /// The members that the bot has heard of, which may not be all.
@@ -335,6 +354,7 @@ impl Cache {
                 for guild in data.get("guilds").items().iter() {
                     if let Some(id) = guild.get("id").as_id() {
                         here.push(id);
+                        state.outside_forgets(id, "member");
                     }
                 }
                 let mut gone = Vec::new();
@@ -365,6 +385,7 @@ impl Cache {
                     server.guild = without_lists(guild);
                     server.roles = by_id(&guild.roles);
                 }
+                state.save_guild(guild.id, data);
             }
             Event::GuildGone { id, is_outage: false } => state.forget(*id),
             Event::ChannelCreated(channel) | Event::ChannelChanged(channel) => state.keep_channel(channel, None),
@@ -383,6 +404,7 @@ impl Cache {
             Event::PresenceChanged(presence) => state.keep_presence(presence.guild_id.unwrap_or(0), data),
             Event::MemberLeft { guild_id, user } => {
                 let mut had = false;
+                state.outside_forgets(*guild_id, format!("member/{}", user.id).as_str());
                 if let Some(server) = state.servers.get_mut(guild_id) {
                     had = server.members.remove(&user.id).is_some();
                     let _ = server.voices.remove(&user.id);
@@ -396,8 +418,10 @@ impl Cache {
                 if let Some(server) = state.servers.get_mut(guild_id) {
                     let _ = server.roles.insert(role.id, role.clone());
                 }
+                state.save_role(*guild_id, data.get("role"));
             }
             Event::RoleDeleted { guild_id, role_id } => {
+                state.outside_forgets(*guild_id, format!("role/{role_id}").as_str());
                 if let Some(server) = state.servers.get_mut(guild_id) {
                     let _ = server.roles.remove(role_id);
                 }
@@ -497,8 +521,39 @@ impl State {
         self.server_of(id)?.channels.get(&id)
     }
 
+    /// Removes something of a server from the outside cache, with everything below it.
+    fn outside_forgets(&self, guild_id: u64, what: &str) {
+        if let Some(outside) = &self.outside {
+            outside.remove(format!("guild/{guild_id}/{what}").as_str());
+        }
+    }
+
+    fn save_role(&self, guild_id: u64, role: &Value) {
+        if let (Some(outside), Some(id)) = (&self.outside, role.get("id").as_id()) {
+            outside.save(format!("guild/{guild_id}/role/{id}"), role);
+        }
+    }
+
+    fn save_guild(&self, guild_id: u64, data: &Value) {
+        let Some(outside) = &self.outside else { return };
+        let mut left = Vec::new();
+        for (name, value) in data.fields().iter() {
+            // Emojis and stickers have events of their own, which would leave these behind.
+            if !LISTS.contains(&name.as_str()) && name.as_str() != "emojis" && name.as_str() != "stickers" {
+                left.push((name.clone(), value.clone()));
+            }
+        }
+        outside.save(format!("guild/{guild_id}"), &Value::Object(left));
+        self.outside_forgets(guild_id, "role");
+        for role in data.get("roles").items().iter() {
+            self.save_role(guild_id, role);
+        }
+    }
+
     /// A server is new, or came back with everything that changed meanwhile.
     fn meet(&mut self, guild: &Guild, data: &Value) {
+        self.outside_forgets(guild.id, "channel");
+        self.save_guild(guild.id, data);
         let known = self.servers.remove(&guild.id);
         let mut members = BTreeMap::new();
         if let Some(known) = known {
@@ -567,6 +622,9 @@ impl State {
     }
 
     fn forget(&mut self, guild_id: u64) {
+        if let Some(outside) = &self.outside {
+            outside.remove(format!("guild/{guild_id}").as_str());
+        }
         if let Some(server) = self.servers.remove(&guild_id) {
             for id in server.channels.keys() {
                 let _ = self.places.remove(id);
@@ -586,6 +644,10 @@ impl State {
         if let Some(server) = self.servers.get_mut(&guild_id) {
             let mut channel = channel.clone();
             channel.guild_id = Some(guild_id);
+            if let Some(outside) = &self.outside {
+                let raw = channel.raw.clone().with("guild_id", Value::from_id(guild_id));
+                outside.save(format!("guild/{guild_id}/channel/{}", channel.id), &raw);
+            }
             let _ = self.places.insert(channel.id, guild_id);
             let _ = server.channels.insert(channel.id, channel);
         }
@@ -594,6 +656,7 @@ impl State {
     /// Its threads go with it.
     fn drop_channel(&mut self, id: u64) {
         let Some(guild_id) = self.places.remove(&id) else { return };
+        self.outside_forgets(guild_id, format!("channel/{id}").as_str());
         let Some(server) = self.servers.get_mut(&guild_id) else { return };
         let _ = server.channels.remove(&id);
         let mut threads = Vec::new();
@@ -606,6 +669,9 @@ impl State {
             let _ = server.channels.remove(thread);
             let _ = self.places.remove(thread);
         }
+        for thread in threads.iter() {
+            self.outside_forgets(guild_id, format!("channel/{thread}").as_str());
+        }
     }
 
     fn keep_member(&mut self, guild_id: u64, member: &Value) {
@@ -615,6 +681,11 @@ impl State {
             None => false,
         };
         let Some(server) = self.servers.get_mut(&guild_id) else { return };
+        if let Some(outside) = &self.outside {
+            if is_me || self.hears_of_members {
+                outside.save_member(guild_id, user_id, member);
+            }
+        }
         let is_known = server.members.contains_key(&user_id);
         if !is_me && !is_known && (!self.hears_of_members || self.members >= self.max_members) {
             return;

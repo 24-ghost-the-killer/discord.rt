@@ -7,12 +7,13 @@ use crate::log::{Log, LogLevel};
 use crate::generated::models::VoiceState;
 use crate::generated::write::ids;
 use crate::model::{Channel, Guild, Member, Message, Role};
+use crate::outside::Outside;
 use crate::presence::{Presence, UserPresence};
 use crate::queue::{Job, Queue};
 use crate::rest::PER_SECOND;
 use crate::session::{Session, started_too_often};
 use crate::shards::{Shards, Start};
-use crate::{Error, Rest, Token, Tunnel, intents, permissions};
+use crate::{Error, Rest, SharedLimits, Store, Token, Tunnel, intents, permissions};
 use json::Value;
 use std::marker::Unconditional;
 use std::ops::Range;
@@ -423,6 +424,8 @@ pub struct Client {
     signals: Option<Signals>,
     endpoint: Option<Endpoint>,
     has_gateway: bool,
+    shared: Option<SharedLimits>,
+    outside: Option<Arc<Outside>>,
 }
 
 impl Client {
@@ -453,6 +456,8 @@ impl Client {
             signals: None,
             endpoint: None,
             has_gateway: true,
+            shared: None,
+            outside: None,
         }
     }
 
@@ -589,6 +594,30 @@ impl Client {
         self
     }
 
+    /// Counts requests, and gives shards their turns, together with other processes of the same bot.
+    ///
+    /// ```rattle
+    /// let limits = SharedLimits::new("127.0.0.1:7070", Secret::from_env("LIMITS_KEY")?)?;
+    /// let client = client.shards(0..8, 16).shared_limits(limits);
+    /// ```
+    pub fn shared_limits(mut self, limits: SharedLimits) -> Client {
+        self.shared = Some(limits);
+        self
+    }
+
+    /// Keeps a copy of what the cache knows in a store outside of the bot. `Cache::member` looks there for members that the
+    /// bot has no room for. `Store` has an example.
+    ///
+    /// ```rattle
+    /// fn with_a_store(client: Client, store: impl Store) -> Client {
+    ///     client.cached_members(10000).outside_cache(store)
+    /// }
+    /// ```
+    pub fn outside_cache(mut self, store: impl Store) -> Client {
+        self.outside = Some(Arc::new(Outside::new(store)));
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn impatient(mut self) -> Client {
         self.longest_wait = 200;
@@ -711,6 +740,10 @@ impl Client {
         }
         let way = Way::new(self.tunnel)?;
         let rest = Rest::over(self.token.clone(), way.clone()).requests_per_second(self.per_second)?;
+        let rest = match self.shared.clone() {
+            Some(shared) => rest.shared_limits(shared),
+            None => rest,
+        };
         let Some((me, start)) = self.may_start(&rest)? else { return Ok(()) };
         let (first, count, total) = match &self.shards {
             _ if !self.has_gateway => (0, 0, 1),
@@ -720,12 +753,13 @@ impl Client {
         let mut shards = Shards::new(first, count, total, start.max_concurrency, self.presence.clone());
         shards.is_compressed = self.is_compressed;
         shards.wants_presences = self.max_presences > 0;
+        shards.shared = self.shared.clone();
         shards.log = self.log.clone();
         let shards = Arc::new(shards);
         let hears_of_members = self.intents & intents::GUILD_MEMBERS != 0;
         let context = Context {
             rest: rest.clone(),
-            cache: Cache::new(hears_of_members, self.max_members, self.max_messages, self.max_presences),
+            cache: Cache::new(hears_of_members, self.max_members, self.max_messages, self.max_presences).with(self.outside.clone()),
             stopper: self.stopper.clone(),
             intents: self.intents,
             shards: shards.clone(),
@@ -748,6 +782,11 @@ impl Client {
 
         let (collectors, to) = (context.collectors.clone(), queues.clone());
         let timer = thread::spawn(move || collectors.watch(|ending| to.events.push_ending(ending)));
+
+        if let Some(outside) = self.outside.clone() {
+            let log = self.log.clone();
+            thread::spawn_detached(move || outside.write(&log));
+        }
 
         let address = endpoint.as_ref().map(|it| it.address);
         if let Some(endpoint) = endpoint {
@@ -796,6 +835,9 @@ impl Client {
         queues.interactions.close();
         for worker in workers {
             worker.join();
+        }
+        if let Some(outside) = &self.outside {
+            outside.close(&self.log);
         }
         result
     }

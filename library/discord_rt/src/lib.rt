@@ -45,6 +45,7 @@ mod log;
 mod login;
 mod model;
 mod multipart;
+mod outside;
 mod pages;
 mod parts;
 pub mod permissions;
@@ -56,6 +57,7 @@ mod rest;
 mod route;
 mod session;
 mod shards;
+mod shared;
 mod socket;
 mod time;
 mod token;
@@ -90,10 +92,12 @@ pub use model::{
     Attachment, Channel, CommandKind, CommandPermissions, CommandRule, CommandRuleKind, Emoji, Guild, Member, Message, Reaction,
     RegisteredCommand, Role, User,
 };
+pub use outside::Store;
 pub use parts::{EmbedField, Forwarded, MessageEmbed, MessageKind, MessageReference, ReactionCount};
 pub use poll::NewPoll;
 pub use presence::{Activity, ActivityKind, OnlineStatus, Presence, UserPresence};
 pub use rest::Rest;
+pub use shared::{LimitServer, SharedLimits};
 pub use time::{seconds_of, time_after};
 pub use token::{Secret, Token};
 pub use tunnel::Tunnel;

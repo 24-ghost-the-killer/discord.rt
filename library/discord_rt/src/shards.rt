@@ -2,16 +2,16 @@
 
 use crate::log::Log;
 use crate::presence::Presence;
-use crate::{Error, Rest};
+use crate::{Error, Rest, SharedLimits};
 use json::Value;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Discord allows one Identify in 5 seconds, for each of `max_concurrency` groups of shards.
-const IDENTIFY_EVERY: Duration = Duration::from_secs(5);
+pub(crate) const IDENTIFY_EVERY: Duration = Duration::from_secs(5);
 /// No bot has this many. It only keeps a wrong answer from starting threads without end.
-const MAX_SHARDS: u64 = 10000;
+pub(crate) const MAX_SHARDS: u64 = 10000;
 const MAX_QUESTIONS: usize = 1000;
 
 /// What Discord says about starting sessions.
@@ -62,6 +62,8 @@ pub(crate) struct Shards {
     pub wants_presences: bool,
     /// Whether Discord may compress what it sends.
     pub is_compressed: bool,
+    /// Gives the turns, if other processes have shards of the same groups.
+    pub shared: Option<SharedLimits>,
     pub log: Log,
 }
 
@@ -77,7 +79,7 @@ impl Shards {
             latencies.push(Mutex::new(None));
         }
         let presence = Mutex::new((0, presence));
-        Shards { first, total, free_at, presence, outboxes, latencies, questions: Mutex::new((0, VecDeque::new())), wants_presences: false, is_compressed: false, log: Log::usual() }
+        Shards { first, total, free_at, presence, outboxes, latencies, questions: Mutex::new((0, VecDeque::new())), wants_presences: false, is_compressed: false, shared: None, log: Log::usual() }
     }
 
     pub(crate) fn of_guild(&self, guild_id: u64) -> u64 {
@@ -96,12 +98,32 @@ impl Shards {
     }
 
     fn group(&self, shard: u64) -> Option<&Mutex<Option<Instant>>> {
-        self.free_at.get((shard % (self.free_at.len() as u64).max(1)) as usize)
+        self.free_at.get(self.group_number(shard) as usize)
     }
 
     /// When this shard could identify, if no other shard comes first.
     pub(crate) fn free_at(&self, shard: u64) -> Option<Instant> {
         *self.group(shard)?.lock()
+    }
+
+    /// When this shard may connect for a new session. With shared limits, this takes a turn, so ask only once.
+    pub(crate) fn dial_at(&self, shard: u64, now: Instant) -> Result<Instant, Error> {
+        match &self.shared {
+            Some(shared) => Ok(now + shared.turn(false, self.group_number(shard))?),
+            None => Ok(self.free_at(shard).unwrap_or(now)),
+        }
+    }
+
+    /// Takes the next turn to identify, also from the shards of other processes if they share their limits.
+    pub(crate) fn identify_at(&self, shard: u64, now: Instant) -> Result<Instant, Error> {
+        match &self.shared {
+            Some(shared) => Ok(now + shared.turn(true, self.group_number(shard))?),
+            None => Ok(self.take_turn(shard, now)),
+        }
+    }
+
+    fn group_number(&self, shard: u64) -> u64 {
+        shard % (self.free_at.len() as u64).max(1)
     }
 
     /// Takes the next turn, and gives its time. No two shards of a group get turns within 5 seconds.

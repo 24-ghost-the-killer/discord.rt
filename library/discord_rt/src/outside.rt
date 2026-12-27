@@ -1,0 +1,294 @@
+//! Keeps a copy of the cache outside of the bot, such as in a database. A thread of its own writes, so a slow store holds
+//! up no shard.
+
+use crate::log::Log;
+use crate::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::marker::Unconditional;
+use std::sync::{Arc, Mutex};
+use std::thread::{self, Thread};
+use std::time::{Duration, Instant};
+
+/// How many entries may wait for the store.
+const MOST_WAITING: usize = 200000;
+/// How long the bot waits for the store when it stops.
+const FAREWELL: Duration = Duration::from_secs(5);
+
+/// A place outside of the bot for what its cache knows, such as a database that several processes use. Give it to
+/// `Client::outside_cache`.
+///
+/// The keys are `guild/1`, `guild/1/channel/2`, `guild/1/role/3` and `guild/1/member/4`, with Discord's ids. A thread has
+/// the key of a channel. The values are Discord's JSON, and a server's leaves out its lists. An error is a text for the log,
+/// and the bot tries again later.
+///
+/// ```rattle
+/// use std::collections::BTreeMap;
+/// use std::sync::Mutex;
+///
+/// #[derive(Drop)]
+/// struct Memory(Mutex<BTreeMap<String, String>>);
+///
+/// impl Store for Memory {
+///     fn save(&self, key: &str, value: &str) -> Result<(), String> {
+///         let _ = self.0.lock().insert(key.to_string(), value.to_string());
+///         Ok(())
+///     }
+///
+///     fn remove(&self, key: &str) -> Result<(), String> {
+///         let below = format!("{key}/");
+///         self.0.lock().retain(move |it, _| it.as_str() != key && !it.starts_with(below.as_str()));
+///         Ok(())
+///     }
+///
+///     fn load(&self, key: &str) -> Result<Option<String>, String> {
+///         Ok(self.0.lock().get(&key.to_string()).cloned())
+///     }
+/// }
+///
+/// let client = client.outside_cache(Memory(Mutex::new(BTreeMap::new())));
+/// ```
+pub trait Store: Send + Sync + Unconditional + Drop + 'static {
+    /// Keeps this value, in place of an older one.
+    fn save(&self, key: &str, value: &str) -> Result<(), String>;
+    /// Removes this key, and all keys that start with it and a `/`. There may be none.
+    fn remove(&self, key: &str) -> Result<(), String>;
+    /// Gives the value of a key. Handlers wait for this one.
+    fn load(&self, key: &str) -> Result<Option<String>, String>;
+}
+
+/// What the store has yet to do. The removals come first.
+#[derive(Clone, Drop)]
+struct Batch {
+    removed: BTreeSet<String>,
+    saved: BTreeMap<String, String>,
+}
+
+impl Batch {
+    fn new() -> Batch {
+        Batch { removed: BTreeSet::new(), saved: BTreeMap::new() }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.saved.is_empty()
+    }
+
+    fn remove(&mut self, key: &str) {
+        let _ = self.saved.remove(key);
+        // The sign after `/` is `0`.
+        let mut below = Vec::new();
+        for (key, _) in self.saved.range(format!("{key}/")..format!("{key}0")) {
+            below.push(key.clone());
+        }
+        for key in below.iter() {
+            let _ = self.saved.remove(key);
+        }
+        let _ = self.removed.insert(key.to_string());
+    }
+
+    /// What the store will have for this key, if this batch changes that.
+    fn find(&self, key: &str) -> Option<Option<String>> {
+        if let Some(value) = self.saved.get(key) {
+            return Some(Some(value.clone()));
+        }
+        let mut above = key;
+        loop {
+            if self.removed.contains(above) {
+                return Some(None);
+            }
+            match above.rsplit_once('/') {
+                Some((shorter, _)) => above = shorter,
+                None => return None,
+            }
+        }
+    }
+
+    /// Takes back what an older batch couldn't do, unless something newer is about the same key.
+    fn put_back(&mut self, old: Batch) {
+        for (key, value) in old.saved.iter() {
+            if self.find(key.as_str()).is_none() {
+                let _ = self.saved.insert(key.clone(), value.clone());
+            }
+        }
+        for key in old.removed.iter() {
+            let _ = self.removed.insert(key.clone());
+        }
+    }
+}
+
+#[derive(Drop)]
+struct Waiting {
+    next: Batch,
+    /// What the thread writes at this moment.
+    now: Arc<Batch>,
+    writer: Option<Thread>,
+    is_closed: bool,
+    is_done: bool,
+}
+
+type Save = Box<dyn Fn(&str, &str) -> Result<(), String> + Unconditional + Drop + Send + Sync>;
+type Remove = Box<dyn Fn(&str) -> Result<(), String> + Unconditional + Drop + Send + Sync>;
+type Load = Box<dyn Fn(&str) -> Result<Option<String>, String> + Unconditional + Drop + Send + Sync>;
+
+#[derive(Drop)]
+pub(crate) struct Outside {
+    // Rattle has no `dyn` for a trait like `Store`, so these are its functions.
+    save: Save,
+    remove: Remove,
+    load: Load,
+    waiting: Mutex<Waiting>,
+}
+
+pub(crate) fn member_key(guild_id: u64, user_id: u64) -> String {
+    format!("guild/{guild_id}/member/{user_id}")
+}
+
+impl Outside {
+    pub(crate) fn new<S: Store>(store: S) -> Outside {
+        let store = Arc::new(store);
+        let (second, third) = (store.clone(), store.clone());
+        let now = Arc::new(Batch::new());
+        Outside {
+            save: Box::new(move |key, value| store.save(key, value)),
+            remove: Box::new(move |key| second.remove(key)),
+            load: Box::new(move |key| third.load(key)),
+            waiting: Mutex::new(Waiting { next: Batch::new(), now, writer: None, is_closed: false, is_done: false }),
+        }
+    }
+
+    pub(crate) fn save(&self, key: String, value: &Value) {
+        let value = value.to_json();
+        let mut waiting = self.waiting.lock();
+        let _ = waiting.next.saved.insert(key, value);
+        wake(&waiting);
+    }
+
+    /// Servers can have millions of members. If the store can't keep up, it gets none rather than old ones.
+    pub(crate) fn save_member(&self, guild_id: u64, user_id: u64, member: &Value) {
+        let is_full = self.waiting.lock().next.saved.len() >= MOST_WAITING;
+        if is_full {
+            self.remove(format!("guild/{guild_id}/member").as_str());
+        } else {
+            self.save(member_key(guild_id, user_id), member);
+        }
+    }
+
+    pub(crate) fn remove(&self, key: &str) {
+        let mut waiting = self.waiting.lock();
+        waiting.next.remove(key);
+        wake(&waiting);
+    }
+
+    /// What was saved last, even if the store doesn't have it yet.
+    pub(crate) fn load(&self, key: &str) -> Option<Value> {
+        let known = {
+            let waiting = self.waiting.lock();
+            waiting.next.find(key).or_else(|| waiting.now.find(key))
+        };
+        let text = match known {
+            Some(text) => text?,
+            None => (self.load)(key).ok()??,
+        };
+        json::parse(text.as_str()).ok()
+    }
+
+    /// Writes until `close`. One thread does this.
+    pub(crate) fn write(&self, log: &Log) {
+        self.waiting.lock().writer = Some(thread::current());
+        let mut failures = 0u32;
+        loop {
+            let batch = {
+                let mut waiting = self.waiting.lock();
+                if waiting.next.is_empty() && waiting.is_closed {
+                    waiting.is_done = true;
+                    return;
+                }
+                let batch = Arc::new(std::mem::replace(&mut waiting.next, Batch::new()));
+                waiting.now = batch.clone();
+                batch
+            };
+            if batch.is_empty() {
+                thread::park();
+                continue;
+            }
+            let result = self.write_batch(&*batch);
+            let mut waiting = self.waiting.lock();
+            waiting.now = Arc::new(Batch::new());
+            match result {
+                Ok(()) => failures = 0,
+                Err((why, rest)) => {
+                    waiting.next.put_back(rest);
+                    drop(waiting);
+                    log.warning(format!("the outside cache doesn't work: {why}").as_str());
+                    thread::park_timeout(Duration::from_secs(1u64 << failures.min(5)));
+                    failures = failures.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    /// Gives what is left if something goes wrong.
+    fn write_batch(&self, batch: &Batch) -> Result<(), (String, Batch)> {
+        let mut rest: Option<(String, Batch)> = None;
+        for key in batch.removed.iter() {
+            match &mut rest {
+                Some((_, rest)) => {
+                    let _ = rest.removed.insert(key.clone());
+                }
+                None => {
+                    if let Err(why) = (self.remove)(key.as_str()) {
+                        let mut left = Batch::new();
+                        let _ = left.removed.insert(key.clone());
+                        rest = Some((why, left));
+                    }
+                }
+            }
+        }
+        for (key, value) in batch.saved.iter() {
+            match &mut rest {
+                Some((_, rest)) => {
+                    let _ = rest.saved.insert(key.clone(), value.clone());
+                }
+                None => {
+                    if let Err(why) = (self.save)(key.as_str(), value.as_str()) {
+                        let mut left = Batch::new();
+                        let _ = left.saved.insert(key.clone(), value.clone());
+                        rest = Some((why, left));
+                    }
+                }
+            }
+        }
+        match rest {
+            Some(rest) => Err(rest),
+            None => Ok(()),
+        }
+    }
+
+    /// Waits a moment for what is left, since the bot stops.
+    pub(crate) fn close(&self, log: &Log) {
+        let until = Instant::now() + FAREWELL;
+        loop {
+            {
+                let mut waiting = self.waiting.lock();
+                if waiting.is_done {
+                    return;
+                }
+                if !waiting.is_closed {
+                    waiting.is_closed = true;
+                    wake(&waiting);
+                }
+            }
+            if Instant::now() >= until {
+                log.warning("the outside cache doesn't have everything, since it was too slow");
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Lets `write` look again. If it isn't asleep yet, it won't fall asleep.
+fn wake(waiting: &Waiting) {
+    if let Some(writer) = &waiting.writer {
+        writer.unpark();
+    }
+}

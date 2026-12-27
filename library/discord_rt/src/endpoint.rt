@@ -212,9 +212,9 @@ impl Open {
 
 /// Gives up at one moment, however slowly the bytes come.
 #[derive(Drop)]
-struct Timed<'a> {
-    stream: &'a TcpStream,
-    until: Instant,
+pub(crate) struct Timed<'a> {
+    pub stream: &'a TcpStream,
+    pub until: Instant,
 }
 
 impl Read for Timed<'_> {
