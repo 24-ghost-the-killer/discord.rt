@@ -49,7 +49,7 @@ fn main() -> u8 {
 - **Tests without Discord**: `discord_mock` pretends to be it. [docs/TESTING.md](docs/TESTING.md) shows how.
 - **Safe by default**: a message notifies nobody unless you name whom it may. The token can't be printed.
 
-There is no voice yet.
+There is no voice yet. [docs/VOICE_PLAN.md](docs/VOICE_PLAN.md) compares two ways to build it.
 
 ## The parts
 

@@ -10,7 +10,7 @@
 
 **1.4 is done on `version-1.4`, and not released.** 148 library tests, 4 of the mock, 3 of the website, Wycheproof, the fuzz tests and all doctests pass. AES-128-GCM is skipped, and `TLS.md` says why. Nobody has tried HTTP interactions, signing in, linked roles and webhook events with the real Discord. They need a public address with HTTPS and the app's secret. `toolchain/new_bot.sh` names the tag of the version in `MODULE.bazel`, so without `--local` it only works once that is released. The website is only made here. Putting it on GitHub Pages needs the user's yes.
 
-**Next: 2.0 on `version-2.0`**, which starts with `docs/VOICE_PLAN.md` and the user's choice.
+**2.0 waits for the user.** `docs/VOICE_PLAN.md` is on `version-2.0`. It recommends a helper program for DAVE and Opus, with the rest in Rattle. No code for voice comes before the user has chosen.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 

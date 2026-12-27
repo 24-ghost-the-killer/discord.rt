@@ -50,7 +50,7 @@ Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to `context.load_chan
 |---|---|
 | Presence, and all members of a server | Yes |
 | Members by name or id, sounds, channel info | Yes |
-| Joining a voice channel | With voice, in 2.0 |
+| Joining a voice channel | No, see [the plan for voice](VOICE_PLAN.md) |
 
 ## Next to discord.js
 
@@ -72,7 +72,7 @@ Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to `context.load_chan
 | Interactions over HTTP | Yes. discord.js leaves the server to others |
 | A cache outside of the bot, and limits for several processes | Yes. discord.js leaves both to other packages |
 | A pretend Discord for tests | Yes. discord.js has none |
-| Voice | 2.0 |
+| Voice | No. [VOICE_PLAN.md](VOICE_PLAN.md) has the plan |
 | Commands in files that load themselves | No. discord.js only has a guide for it. Here is [a framework](FRAMEWORK.md), which discord.js leaves to others |
 
 ## Never
