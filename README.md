@@ -29,7 +29,9 @@ fn main() -> u8 {
 }
 ```
 
-[examples/bot](examples/bot/README.md) is a bot that tries every feature, with the steps to run it.
+[docs/GUIDE.md](docs/GUIDE.md) shows how to write a bot. [examples](examples/README.md) has three to start from, with the steps to run them.
+
+**Rattle is an unmaintained research preview, and nobody has audited its security or this library's.** Don't use them for anything that matters. Bots only run on x86-64 Linux.
 
 ## What it does
 
@@ -49,6 +51,7 @@ There is no voice yet.
 | Folder | What it is |
 |---|---|
 | `library/discord_rt` | The public library |
+| `doctest` | Compiles every example in the comments and the documents |
 | `codegen` | Writes most of the endpoints and types from Discord's own description |
 | `library/gateway` | Which step of a connection may follow which |
 | `library/permissions` | What a member may do |
@@ -56,7 +59,7 @@ There is no voice yet.
 | `library/tls`, `library/crypto` | The encryption |
 | `library/websocket`, `library/http`, `library/json` | The formats on the wire |
 
-[docs/PROOFS.md](docs/PROOFS.md) says what is proved. Rattle is a research preview, so neither it nor this library is ready for anything that matters.
+[docs/PROOFS.md](docs/PROOFS.md) says what is proved. [docs/STABILITY.md](docs/STABILITY.md) says what can change in later versions.
 
 ## Building
 
