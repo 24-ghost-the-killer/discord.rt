@@ -27,10 +27,10 @@ pub enum Value {
     Object(Vec<(String, Value)>),
 }
 
-/// Shows it as JSON.
+/// Shows it as JSON, but with secrets such as tokens hidden. `to_json` gives the real text.
 impl Debug for Value {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        f.write_str(self.to_json().as_str())
+        f.write_str(self.to_log().as_str())
     }
 }
 

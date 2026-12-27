@@ -2,6 +2,8 @@
 
 use crate::Value;
 
+const HIDDEN: &str = "\"(hidden)\"";
+
 impl Value {
     /// The value as JSON, on one line.
     ///
@@ -11,18 +13,38 @@ impl Value {
     #[never_panics]
     pub fn to_json(&self) -> String {
         let mut out = String::new();
-        write(self, &mut out);
+        write(self, &mut out, false);
+        out
+    }
+
+    /// The same with `"(hidden)"` in place of each secret, for logs.
+    ///
+    /// ```rattle
+    /// println!("{}", message.raw.to_log());
+    /// ```
+    #[never_panics]
+    pub fn to_log(&self) -> String {
+        let mut out = String::new();
+        write(self, &mut out, true);
         out
     }
 }
 
+/// Whether a field with this name lets anyone act for a bot, a user or a webhook.
 #[never_panics]
-fn write(value: &Value, out: &mut String) {
+fn is_secret(name: &str) -> bool {
+    name == "token" || name.ends_with("_token") || name == "session_id" || name == "client_secret" || name == "secret_key"
+}
+
+#[never_panics]
+fn write(value: &Value, out: &mut String, hides: bool) {
     match value {
         Value::Null => out.push_str("null"),
         Value::Bool(true) => out.push_str("true"),
         Value::Bool(false) => out.push_str("false"),
         Value::Number(text) => out.push_str(text.as_str()),
+        // A webhook's address has its token in it.
+        Value::Text(text) if hides && text.contains("/webhooks/") => out.push_str(HIDDEN),
         Value::Text(text) => write_text(text.as_str(), out),
         Value::Array(items) => {
             out.push('[');
@@ -32,7 +54,7 @@ fn write(value: &Value, out: &mut String) {
                     out.push(',');
                 }
                 is_first = false;
-                write(item, out);
+                write(item, out, hides);
             }
             out.push(']');
         }
@@ -46,7 +68,11 @@ fn write(value: &Value, out: &mut String) {
                 is_first = false;
                 write_text(field.0.as_str(), out);
                 out.push(':');
-                write(&field.1, out);
+                if hides && is_secret(field.0.as_str()) && !field.1.is_null() {
+                    out.push_str(HIDDEN);
+                } else {
+                    write(&field.1, out, hides);
+                }
             }
             out.push('}');
         }

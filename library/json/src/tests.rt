@@ -65,3 +65,17 @@ fn replaces_a_field() {
     assert!(value.to_json().as_str() == "{\"a\":true,\"b\":null}");
     assert!(Value::Null.with("a", Value::Null).is_null());
 }
+
+#[test]
+fn hides_secrets_in_logs() {
+    let text = "{\"token\":\"a1\",\"d\":[{\"access_token\":\"b2\",\"session_id\":\"c3\"}],\"url\":\"https://discord.com/api/webhooks/1/d4\",\"token_type\":\"Bot\",\"client_secret\":null,\"secret_key\":{\"x\":\"e5\"}}";
+    let Ok(value) = parse(text) else { panic!() };
+    let shown = format!("{value:?}");
+    for secret in ["a1", "b2", "c3", "d4", "e5"] {
+        assert!(!shown.contains(secret));
+    }
+    let expected = "{\"token\":\"(hidden)\",\"d\":[{\"access_token\":\"(hidden)\",\"session_id\":\"(hidden)\"}],\"url\":\"(hidden)\",\"token_type\":\"Bot\",\"client_secret\":null,\"secret_key\":\"(hidden)\"}";
+    assert!(shown.as_str() == expected && value.to_log().as_str() == expected);
+    // What goes to Discord stays whole.
+    assert!(value.to_json().as_str() == text);
+}
