@@ -1,0 +1,95 @@
+//! Packets from somebody who means harm, or that broke on their way. None may stop the program, or give more than 120 ms.
+
+#![targets("x86_64-linux")]
+
+use opus::Decoder;
+use streams::{BOTH, JUMPING, SPEECH};
+
+/// Numbers that look random, but are the same each time.
+#[derive(Drop)]
+struct Dice(u64);
+
+impl Dice {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, most: usize) -> usize {
+        (self.next() >> 20) as usize % most
+    }
+}
+
+/// 120 ms of both channels.
+const MOST: usize = 5760 * 2;
+
+fn try_all(decoder: &mut Decoder, packet: &[u8]) -> bool {
+    let is_read = match decoder.decode(packet) {
+        Some(sound) => {
+            assert!(sound.len() <= MOST);
+            true
+        }
+        None => false,
+    };
+    if let Some(sound) = decoder.recover(packet) {
+        assert!(sound.len() <= MOST);
+    }
+    is_read
+}
+
+#[test]
+fn random_bytes() {
+    let mut dice = Dice(0x1234_5678_9abc_def1);
+    let mut decoder = Decoder::new();
+    let mut good = 0u32;
+    for _ in 0..1500 {
+        let length = if dice.below(4) == 0 { dice.below(1300) } else { dice.below(90) };
+        let packet: Vec<u8> = (0..length).map(|_| dice.next() as u8).collect();
+        good += try_all(&mut decoder, packet.as_slice()) as u32;
+    }
+    eprintln!("{good} of 1500 could be read as sound");
+    assert!(good > 300 && good < 1500);
+}
+
+#[test]
+fn changed_bytes() {
+    let mut dice = Dice(77);
+    let mut decoder = Decoder::new();
+    for file in [SPEECH, BOTH, JUMPING] {
+        let mut at = 0usize;
+        while at + 8 <= file.len() {
+            let size = file[at..at + 4].iter().fold(0usize, |all, it| all * 256 + *it as usize);
+            let mut packet = file[at + 8..at + 8 + size].to_vec();
+            at += 8 + size;
+            for _ in 0..3 {
+                if !packet.is_empty() {
+                    let place = dice.below(packet.len());
+                    packet[place] ^= 1 << dice.below(8);
+                }
+                let _ = try_all(&mut decoder, packet.as_slice());
+            }
+            let half = packet.len() / 2;
+            let _ = try_all(&mut decoder, &packet.as_slice()[..half]);
+        }
+    }
+}
+
+#[test]
+fn odd_sizes() {
+    let mut decoder = Decoder::new();
+    assert!(decoder.decode(&[]).is_none());
+    assert!(decoder.recover(&[]).is_none());
+    // Each first byte, with nothing or little behind it.
+    for first in 0..=255u8 {
+        for rest in 0..4usize {
+            let mut packet = vec![first];
+            packet.resize(1 + rest, 0xff);
+            let _ = try_all(&mut decoder, packet.as_slice());
+        }
+    }
+    for count in [0, 1, 119, 120, 959, 960, 2880, 5760, 5761, usize::MAX] {
+        assert!(decoder.guess(count).len() <= MOST);
+    }
+}

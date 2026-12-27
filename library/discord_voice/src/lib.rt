@@ -1,4 +1,4 @@
-//! Track in Discord's voice channels, for bots made with `discord_rt`.
+//! Sound in Discord's voice channels, for bots made with `discord_rt`.
 //!
 //! ```rattle
 //! use discord_voice::{Track, Voice};
@@ -34,7 +34,7 @@
 //!
 //! # Encryption
 //!
-//! Track is encrypted from end to end with DAVE, as Discord wants it. All of that is written in Rattle, in this
+//! Sound is encrypted from end to end with DAVE, as Discord wants it. All of that is written in Rattle, in this
 //! repository. No expert has checked it, and it makes no promise that nobody can learn a key by measuring how long the
 //! processor takes. If the encryption doesn't work out, the bot stays silent. It sends sound that Discord could hear only
 //! if Discord itself runs the call without this encryption, and `VoiceCall::is_encrypted` tells.
@@ -43,6 +43,7 @@
 
 mod call;
 mod connection;
+mod hearing;
 mod mixer;
 mod player;
 mod socket;
@@ -50,5 +51,6 @@ mod state;
 mod track;
 
 pub use call::{Voice, VoiceCall};
+pub use hearing::Heard;
 pub use state::{TrackEnd, VoiceEvent};
 pub use track::Track;

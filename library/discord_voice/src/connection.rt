@@ -1,9 +1,10 @@
 //! The thread that talks with the voice server.
 
 use crate::socket::{Incoming, VoiceSocket, random};
-use crate::state::{Inner, Line, Status, VoiceEvent, reason};
+use crate::state::{Inner, Line, Said, Status, VoiceEvent, reason};
 use dave::{Answer, Outgoing, Session};
 use discord_rt::{Error, LogLevel, Secret, Value};
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::thread;
@@ -21,6 +22,8 @@ const UNTIL_MOVED: Duration = Duration::from_secs(5);
 const KEEP_ALIVE: Duration = Duration::from_secs(5);
 /// How often in a row the connection may fail.
 const TRIES: u32 = 8;
+/// How many packets of others may wait for the thread that unpacks them. For one user, this is over half a minute.
+const MAX_SAID: usize = 2000;
 const MODE: &str = "aead_xchacha20_poly1305_rtpsize";
 
 /// What the main gateway said about the call.
@@ -41,6 +44,10 @@ struct Held {
     since: Instant,
     udp: Option<Arc<UdpSocket>>,
     ssrc: u32,
+    /// The key for what others say.
+    transport: Option<Transport>,
+    /// Whose sound has which number.
+    speakers: BTreeMap<u32, u64>,
     /// The number of the last message that had one.
     seen: Option<u64>,
     /// Whether it was online, and so can be resumed.
@@ -69,6 +76,13 @@ pub(crate) fn run(call: &Inner) {
         state.others.clear();
         state.code = None;
     }
+    {
+        let mut ears = call.ears.lock();
+        ears.is_over = true;
+        ears.agreed.clear();
+        ears.said.clear();
+    }
+    call.ears_changed.notify_all();
     call.change_desk(|it| {
         it.is_over = true;
         it.line = None;
@@ -121,7 +135,7 @@ fn next_target(call: &Inner, after: u64, how_long: Duration) -> Result<Option<Ta
 
 fn ask_to_join(call: &Inner) -> Result<(), End> {
     let wanted = call.state.lock().wanted;
-    call.context.set_voice_channel(call.guild_id, Some(wanted), false, true).map_err(End::Hopeless)
+    call.enter(wanted).map_err(End::Hopeless)
 }
 
 fn over(end: End) -> Error {
@@ -272,6 +286,8 @@ struct Connection<'a> {
     is_speaking: bool,
     next_ping: Instant,
     pings: u32,
+    /// The numbers of those whose sound Discord should send.
+    wants: BTreeSet<u32>,
 }
 
 impl<'a> Connection<'a> {
@@ -289,6 +305,7 @@ impl<'a> Connection<'a> {
             is_speaking: false,
             next_ping: now,
             pings: 0,
+            wants: BTreeSet::new(),
         }
     }
 
@@ -372,6 +389,7 @@ impl<'a> Connection<'a> {
             socket.send(5, data).map_err(End::Broken)?;
             self.call.change_desk(|it| it.may_speak = wants_to_speak);
         }
+        self.listen(socket)?;
         if now >= self.next_ping {
             // Routers forget a connection that nothing goes through.
             self.next_ping = now + KEEP_ALIVE;
@@ -383,6 +401,64 @@ impl<'a> Connection<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Takes what came over UDP since the last time. All of it is taken, so that nothing from before somebody agreed is left
+    /// for later, but only packets of those who agreed are decrypted.
+    fn listen(&mut self, socket: &mut VoiceSocket) -> Result<(), End> {
+        let agreed = self.call.ears.lock().agreed.clone();
+        let Some(held) = self.held.as_mut() else { return Ok(()) };
+        let wants: BTreeSet<u32> = held.speakers.iter().filter(|it| agreed.contains(it.1)).map(|it| *it.0).collect();
+        if wants != self.wants {
+            self.wants = wants;
+            return self.ask_for_sound(socket);
+        }
+        let Some(udp) = held.udp.clone() else { return Ok(()) };
+        let now = held.since.elapsed().as_millis() as u64;
+        let mut buffer = [0u8; 2048];
+        let mut said: Vec<Said> = Vec::new();
+        // There is an end to it, even if somebody sends without one.
+        for _ in 0..1000 {
+            let Ok(count) = udp.recv(&mut buffer) else { break };
+            let Some(packet) = buffer.get(..count) else { continue };
+            // Whose it is, stands in front of what is encrypted. Discord says who has which number when they start to talk for
+            // the first time, so the first packet or two of each user can get lost.
+            let Some(ssrc) = packet.get(8..12).and_then(|it| it.try_into().ok()).map(u32::from_be_bytes) else { continue };
+            let Some(user_id) = held.speakers.get(&ssrc).copied().filter(|it| agreed.contains(it)) else { continue };
+            let Some(heard) = held.transport.as_ref().and_then(|it| it.open(packet)) else { continue };
+            // It fails for a moment when the keys change.
+            if let Ok(packet) = held.dave.open(user_id, heard.frame.as_slice(), now) {
+                said.push(Said { user_id, sequence: heard.sequence, packet });
+            }
+        }
+        if !said.is_empty() {
+            let mut ears = self.call.ears.lock();
+            for it in said {
+                // Somebody may have changed their mind meanwhile.
+                if ears.agreed.contains(&it.user_id) {
+                    ears.said.push_back(it);
+                }
+            }
+            while ears.said.len() > MAX_SAID {
+                let _ = ears.said.pop_front();
+            }
+            drop(ears);
+            self.call.ears_changed.notify_all();
+        }
+        if agreed.is_empty() {
+            return Ok(());
+        }
+        let answers = held.dave.repair().map_err(broken)?;
+        if answers.is_empty() { Ok(()) } else { self.answer(socket, answers) }
+    }
+
+    /// Tells Discord whose sound to send. For all others, that is none.
+    fn ask_for_sound(&mut self, socket: &mut VoiceSocket) -> Result<(), End> {
+        let mut data = Value::object().with("any", Value::from_u64(0));
+        for ssrc in self.wants.iter() {
+            data = data.with(ssrc.to_string().as_str(), Value::from_u64(100));
+        }
+        socket.send(15, data).map_err(End::Broken)
     }
 
     /// The number of the last message, for Discord to know what came.
@@ -433,8 +509,16 @@ impl<'a> Connection<'a> {
             return socket.send(7, data.with("seq_ack", self.seen())).map_err(End::Broken);
         }
         let dave = Session::new(self.call.user_id, self.target.channel_id).map_err(broken)?;
-        self.call.state.lock().others.clear();
-        *self.held = Some(Held { dave, since: Instant::now(), udp: None, ssrc: 0, seen: None, is_whole: false });
+        let is_elsewhere = {
+            let mut state = self.call.state.lock();
+            state.others.clear();
+            state.connected_to != 0 && state.connected_to != self.target.channel_id
+        };
+        if is_elsewhere {
+            // In another channel, all have to agree again.
+            self.call.forget(|_| true);
+        }
+        *self.held = Some(Held { dave, since: Instant::now(), udp: None, ssrc: 0, transport: None, speakers: BTreeMap::new(), seen: None, is_whole: false });
         let data = data
             .with("user_id", Value::from_id(self.call.user_id))
             .with("max_dave_protocol_version", Value::from_u64(dave::VERSION as u64));
@@ -456,6 +540,8 @@ impl<'a> Connection<'a> {
             return Err(End::Hopeless(Error::BadAnswer("the voice server doesn't take this library's encryption".to_string())));
         }
         let (udp, own_address, own_port) = open_udp(SocketAddr::new(address, port), ssrc).map_err(End::Broken)?;
+        // `listen` takes what is there, and never waits.
+        udp.set_nonblocking(true).map_err(|it| End::Broken(Error::Connection(format!("no way for sound: {it}"))))?;
         if let Some(held) = self.held.as_mut() {
             held.udp = Some(Arc::new(udp));
             held.ssrc = ssrc;
@@ -493,6 +579,8 @@ impl<'a> Connection<'a> {
         let Some(held) = self.held.as_mut() else { return Ok(()) };
         let Some(udp) = held.udp.clone() else { return Ok(()) };
         held.is_whole = true;
+        // This one only opens packets, so no number is used twice with the key.
+        held.transport = Transport::new(key.as_slice());
         let (sequence, timestamp) = (u16::from_be_bytes([a, b]), u32::from_be_bytes([c, d, e, f]));
         let line = Line { socket: udp, ssrc: held.ssrc, transport, sequence, timestamp };
         let answers = held.dave.begin((version & 0xffff) as u16).map_err(broken)?;
@@ -506,8 +594,7 @@ impl<'a> Connection<'a> {
     }
 
     fn online(&mut self, socket: &mut VoiceSocket) -> Result<(), End> {
-        // Nobody listens here, so Discord needs to send no sound.
-        socket.send(15, Value::object().with("any", Value::from_u64(0))).map_err(End::Broken)?;
+        self.ask_for_sound(socket)?;
         self.was_online = true;
         let channel_id = self.target.channel_id;
         {
@@ -527,6 +614,15 @@ impl<'a> Connection<'a> {
         let id = data.get("transition_id").as_u64().and_then(|it| u16::try_from(it).ok()).unwrap_or(0);
         let version = data.get("protocol_version").as_u64().and_then(|it| u16::try_from(it).ok());
         let answers = match opcode {
+            // Somebody starts to talk, or has a camera too. Both say which number their sound has.
+            5 | 12 => {
+                let ssrc = data.get(if opcode == 5 { "ssrc" } else { "audio_ssrc" }).as_u64().and_then(|it| u32::try_from(it).ok());
+                if let (Some(user), Some(ssrc)) = (data.get("user_id").as_id(), ssrc.filter(|it| *it != 0)) {
+                    held.speakers.retain(|_, it| *it != user);
+                    let _ = held.speakers.insert(ssrc, user);
+                }
+                return Ok(());
+            }
             11 => {
                 let mut users: Vec<u64> = Vec::new();
                 for user in data.get("user_ids").items().iter() {
@@ -542,6 +638,8 @@ impl<'a> Connection<'a> {
                 if let Some(user) = data.get("user_id").as_id() {
                     held.dave.left(user);
                     let _ = self.call.state.lock().others.remove(&user);
+                    held.speakers.retain(|_, it| *it != user);
+                    self.call.forget(move |it| it == user);
                 }
                 Vec::new()
             }

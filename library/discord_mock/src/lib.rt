@@ -123,6 +123,7 @@ impl Discord {
             let mut world = world.lock();
             world.voice.port = port(&calls);
             world.voice.udp_port = packets.local_addr().unwrap().port();
+            world.voice.socket = Some(packets.try_clone().unwrap());
         }
         let (one, two, three, four) = (world.clone(), world.clone(), world.clone(), world.clone());
         thread::spawn_detached(move || voice::listen(calls, three));
@@ -513,6 +514,44 @@ impl Discord {
             Some(room) => room.heard(),
             None => Vec::new(),
         }
+    }
+
+    /// A user in the voice channel says 20 ms, as a packet of Opus. An empty one gets lost on its way. It goes to the bot even if
+    /// that didn't ask for it, so a test can make sure that the bot leaves out those who didn't agree. The test fails if the
+    /// bot or the user isn't there.
+    ///
+    /// ```rattle
+    /// // Something that listens has to be in the channel already.
+    /// fn talk(discord: &discord_mock::Discord, channel_id: u64, ann: u64) {
+    ///     // A packet without sound.
+    ///     discord.speak(channel_id, ann, &[0xf8, 0xff, 0xfe]);
+    /// }
+    /// ```
+    pub fn speak(&self, channel_id: u64, user_id: u64, packet: &[u8]) {
+        if !self.world.lock().voice.speak(channel_id, user_id, packet) {
+            fail(format!("user {user_id} can't talk to the bot in channel {channel_id}").as_str());
+        }
+    }
+
+    /// Whether the bot asked Discord for the sound of this user, and isn't shown as deafened.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
+    /// assert!(!discord.is_listened_to(channel_id, discord.add_user("ann")));
+    /// ```
+    pub fn is_listened_to(&self, channel_id: u64, user_id: u64) -> bool {
+        self.world.lock().voice.is_listened_to(channel_id, user_id)
+    }
+
+    /// Whether the bot is in a voice channel of this server, and isn't shown as deafened there.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// assert!(!discord.is_listening(discord.add_guild("Home")));
+    /// ```
+    pub fn is_listening(&self, guild_id: u64) -> bool {
+        self.world.lock().voice.is_listening(guild_id)
     }
 
     /// The code that the users in the channel see for the call. The bot has the same with `VoiceCall::privacy_code`.

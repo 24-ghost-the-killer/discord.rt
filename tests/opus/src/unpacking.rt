@@ -1,0 +1,94 @@
+//! Reads packets that the reference made, and compares the sum of all samples with that of the reference's own decoder.
+
+#![targets("x86_64-linux")]
+
+use opus::Decoder;
+use streams::{BOTH, JUMPING, MUSIC, NARROW, SHORT, SPEECH};
+
+/// The sums are those of the reference: nothing is lost, some packets are lost, the same with the copy in the next one, and
+/// many in a row are lost.
+#[derive(Drop)]
+struct Case {
+    name: &'static str,
+    file: &'static [u8],
+    sums: [u64; 4],
+}
+
+fn number(bytes: &[u8], at: usize) -> usize {
+    bytes[at..at + 4].iter().fold(0, |all, it| all * 256 + *it as usize)
+}
+
+/// The packets of a file, and the state that the encoder ended each of them with.
+fn packets(file: &[u8]) -> Vec<(Vec<u8>, u32)> {
+    let mut all = Vec::new();
+    let mut at = 0usize;
+    while at + 8 <= file.len() {
+        let end = at + 8 + number(file, at);
+        all.push((file[at + 8..end].to_vec(), number(file, at + 4) as u32));
+        at = end;
+    }
+    all
+}
+
+fn check(case: &Case) {
+    let packets = packets(case.file);
+    assert!(packets.len() >= 18);
+    for (how, wanted) in case.sums.iter().enumerate() {
+        let mut decoder = Decoder::new();
+        let mut sum = 0xcbf29ce484222325u64;
+        let mut last = 960usize;
+        for (i, (packet, end)) in packets.iter().enumerate() {
+            let is_lost = if how == 3 { i % 40 >= 28 } else { how != 0 && (i * 7 + 3) % 11 == 0 };
+            let sound = if !is_lost {
+                let sound = decoder.decode(packet.as_slice()).unwrap();
+                if how == 0 && decoder.range() != *end {
+                    eprintln!("{}: packet {i} ends in another state", case.name);
+                    panic!("another state");
+                }
+                sound
+            } else if how == 2 && i + 1 < packets.len() {
+                decoder.recover(packets[i + 1].0.as_slice()).unwrap()
+            } else {
+                decoder.guess(last)
+            };
+            last = sound.len() / 2;
+            for byte in sound.iter().flat_map(|it| it.to_le_bytes()) {
+                sum = (sum ^ byte as u64).wrapping_mul(0x100000001b3);
+            }
+        }
+        if sum != *wanted {
+            eprintln!("{} with losses of kind {how}: the sum is {sum:016x}, not {wanted:016x}", case.name);
+            panic!("not as the reference");
+        }
+    }
+}
+
+#[test]
+fn music() {
+    check(&Case { name: "music", file: MUSIC, sums: [0xc349285f6b50f745, 0x8540f647d6360111, 0x8540f647d6360111, 0xc349285f6b50f745] });
+}
+
+#[test]
+fn short_packets() {
+    check(&Case { name: "short", file: SHORT, sums: [0x7786f7f8ef957807, 0xbd9f1ce5e5f4aeb6, 0xbd9f1ce5e5f4aeb6, 0x412529a0171b3ec7] });
+}
+
+#[test]
+fn speech() {
+    check(&Case { name: "speech", file: SPEECH, sums: [0x0da987ada5fcf2ad, 0x152300a8129f1845, 0x381e781041e73d81, 0xa6ce04c8327e6e8d] });
+}
+
+#[test]
+fn speech_and_music_at_once() {
+    check(&Case { name: "both", file: BOTH, sums: [0x60b6a2bf55a12173, 0xda1411187a3c741f, 0xda1411187a3c741f, 0x60b6a2bf55a12173] });
+}
+
+#[test]
+fn speech_as_on_a_phone() {
+    check(&Case { name: "narrow", file: NARROW, sums: [0xc31f3ae3a051877f, 0xf5516c8d3c21794e, 0xf5516c8d3c21794e, 0xc31f3ae3a051877f] });
+}
+
+#[test]
+fn from_one_kind_to_another() {
+    check(&Case { name: "jumping", file: JUMPING, sums: [0x3273c06914b5d05f, 0xacb92c16269cd332, 0xbb4ac6b615d39b75, 0x6d52e330dbae0cd5] });
+}

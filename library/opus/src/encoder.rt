@@ -38,6 +38,10 @@ pub struct Encoder {
 
 impl Encoder {
     /// For so many bits a second, from 6000 to 510000. Discord's usual rate is 64000, and 96000 is good for music.
+    ///
+    /// ```rattle
+    /// let encoder = Encoder::new(96_000);
+    /// ```
     pub fn new(rate: u32) -> Encoder {
         Encoder {
             rate: rate.clamp(6000, 510000),
@@ -55,6 +59,10 @@ impl Encoder {
 
     /// A packet for samples of the left and the right channel in turn, 48000 a second. It takes 2.5, 5, 10 or 20 ms at once,
     /// so 240, 480, 960 or 1920 numbers. For any other count, it is `None`.
+    ///
+    /// ```rattle
+    /// let packet = encoder.encode(&[0; 1920])?;
+    /// ```
     pub fn encode(&mut self, samples: &[i16]) -> Option<Vec<u8>> {
         let (length, blocks) = match samples.len() {
             240 => (0u8, 1u32),
@@ -77,6 +85,12 @@ impl Encoder {
     /// `heard` has to be what they have: a decoder that got the same packets. A packet always makes the sound late by 2.5 ms.
     /// To make up for that, `next` has the 240 samples that come next, of both channels in turn. After this, `encode` gets
     /// those behind them.
+    ///
+    /// ```rattle
+    /// // The end of a file is played louder.
+    /// let next = heard.clone().decode(packet)?;
+    /// encoder.follow(&heard, next.get(..240)?);
+    /// ```
     pub fn follow(&mut self, heard: &Decoder, next: &[i16]) {
         *self = Encoder::new(self.rate);
         self.is_alone = true;

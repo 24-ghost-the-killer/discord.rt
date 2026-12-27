@@ -73,7 +73,8 @@ Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to `context.load_chan
 | A cache outside of the bot, and limits for several processes | Yes. discord.js leaves both to other packages |
 | A pretend Discord for tests | Yes. discord.js has none |
 | Voice: joining, playing Opus files, coming back after a break, DAVE | Yes, with [`discord_voice`](VOICE.md). discord.js leaves it to another package |
-| Voice: volume, other kinds of files, listening | No. That needs code for Opus, which there is none of yet |
+| Voice: volume, several sounds at once, listening to those who agree | Yes. Listening has only been tried with the pretend Discord |
+| Voice: MP3 and other kinds of files | No, only Opus in Ogg |
 | Commands in files that load themselves | No. discord.js only has a guide for it. Here is [a framework](FRAMEWORK.md), which discord.js leaves to others |
 
 ## Never

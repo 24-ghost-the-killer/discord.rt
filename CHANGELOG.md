@@ -2,6 +2,21 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## 2.1.0, not released yet
+
+### Added
+
+- **Volume:** `Track::volume` for one sound, and `VoiceCall::set_volume` for all of a call, also while it plays.
+- **Several sounds at once:** `VoiceCall::play_over` plays a bell or a voice over the music.
+- **Sound from your own code:** `Track::samples`.
+- **Listening,** only to users who agreed: `Voice::on_sound`, `VoiceCall::listen_to`, `stop_listening_to` and `listening_to`. It has only been tried with the pretend Discord, and Discord doesn't promise that bots can hear.
+- **`library/opus`,** a decoder and an encoder for Opus in Rattle. It gives the same numbers as the reference, and is proved to have no undefined behavior.
+- `speak`, `is_listened_to` and `is_listening` in `discord_mock`.
+
+### Changed
+
+- `VoiceCall::stop` also ends what `play_over` started.
+
 ## 2.0.0, not released yet
 
 Voice, all in Rattle. A bot for 1.x compiles without a change. **Voice has only been in a few short calls on the real Discord, and no expert has reviewed its encryption.** [docs/VOICE.md](docs/VOICE.md) says what that means.

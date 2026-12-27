@@ -1,6 +1,6 @@
 # Voice
 
-The library `discord_voice` joins voice channels and plays files there. It is written in Rattle like the rest, with no other program and no library in C.
+The library `discord_voice` joins voice channels, plays files there, and can listen to users who agree to it. It is written in Rattle like the rest, with no other program and no library in C.
 
 **It is new.** On the real Discord it has only been in a few short calls so far, with `/voicetest` of the example bot. The sound was heard there, and the privacy code was the same as in Discord's app. Long calls, and many people who come and go, have only been tried with the pretend Discord of its tests.
 
@@ -69,7 +69,24 @@ ffmpeg -i song.mp3 -c:a libopus -ar 48000 -ac 2 -b:a 96k -frame_duration 20 song
 
 `Track::file` reads the file while it plays, so a long one takes no memory. `Track::bytes` plays from memory, `Track::read` from anything else that can be read, and `Track::packets` takes packets of Opus from your own code.
 
-**Changing the volume, mixing and speech aren't possible yet.** They need sound that is unpacked, and the library has no code for that. Set the volume when you make the file, such as with `-filter:a volume=0.5`.
+`Track::samples` takes sound that your own code makes, as numbers: 48000 a second for each of the two channels.
+
+## Volume, and several sounds at once
+
+```rattle
+fn with_a_bell(call: &VoiceCall) -> Result<(), Error> {
+    // Music in the background, with a bell over it.
+    let _ = call.play(Track::file("song.ogg")?.volume(30))?;
+    let _ = call.play_over(Track::file("bell.ogg")?)?;
+    // Everything in this call, a bit louder.
+    call.set_volume(120);
+    Ok(())
+}
+```
+
+- **`Track::volume` is for one sound, and `call.set_volume` for all in the call.** Both are in percent, from 0 to 200, and both count. The second one also works while something plays, and glides there so that nothing clicks.
+- **`call.play_over` starts at once, over what plays.** That goes on meanwhile. Up to 16 sounds can play over another. If all of them together are too loud, all get quieter for that moment.
+- **What needs no change goes out as it is in the file.** Only while a volume isn't 100, or while sounds play over each other, the library unpacks them and packs them again, with 128 kbit/s. That loses a little quality, and takes about a tenth of a processor core for each call.
 
 ## While it plays
 
@@ -77,8 +94,11 @@ ffmpeg -i song.mp3 -c:a libopus -ar 48000 -ac 2 -b:a 96k -frame_duration 20 song
 |---|---|
 | `play` | Plays a track once those before it are over, and gives its number |
 | `pause`, `resume`, `is_paused` | Hold the track, and go on |
-| `skip` | Ends this track. The next one starts |
-| `stop` | Ends this track, and forgets those that wait |
+| `play_over` | Plays a track at once, over the one that plays |
+| `set_volume`, `volume` | How loud everything is, in percent |
+| `skip` | Ends this track. The next one starts, and those from `play_over` go on |
+| `stop` | Ends all tracks, and forgets those that wait |
+| `listen_to`, `stop_listening_to`, `listening_to` | Whom the bot hears. [Listening](#listening) says more |
 | `playing`, `waiting` | Which track plays, how far it is, and how many wait |
 | `users`, `channel_id`, `guild_id` | Who is there, and where |
 | `leave` | Ends the call |
@@ -112,13 +132,40 @@ If the connection breaks, the library comes back by itself, and the track goes o
 
 ## Listening
 
-The bot can't hear anybody. It joins as deafened, and asks Discord to send it no sound.
+**The bot hears nobody unless your code names them.** It joins as deafened, and asks Discord to send it no sound. `call.listen_to(user_id)` changes that for one user, and is only for somebody who has agreed. In many countries it is a crime to record people who don't know of it, and Discord's terms want them to agree too.
+
+```rattle
+use discord_voice::{Voice, VoiceCall};
+
+/// `on_sound` gets 48000 samples a second for each channel, the left and the right in turn.
+fn new_voice() -> Voice {
+    Voice::new().on_sound(|call, sound| {
+        if sound.is_start {
+            println!("User {} starts to talk in server {}", sound.user_id, call.guild_id());
+        }
+        let loudest = sound.samples.iter().map(|it| it.unsigned_abs()).max().unwrap_or(0);
+        println!("{loudest} of 32768");
+    })
+}
+
+/// For a button that says "You may listen to me".
+fn agreed(call: &VoiceCall, interaction: &Interaction) -> Result<(), Error> {
+    call.listen_to(interaction.user.id)
+}
+```
+
+- **Packets of everybody else are thrown away, still encrypted.** That also holds if Discord sends them without being asked.
+- **It ends by itself** when the user leaves the channel, or when the bot goes to another one. Then they have to agree again. `call.stop_listening_to` ends it at once.
+- **Everybody can see it:** while the bot listens to somebody, Discord doesn't show it as deafened.
+- Say what you do with the sound, and don't keep it longer than you need it. The library keeps nothing.
+- The first 20 ms or so of each user can be missing. Lost packets are filled in, as Opus does it.
+- **It is uncertain.** Discord doesn't promise that bots can hear, and it has only been tried with the pretend Discord of the tests, not in a real call. It may stop working.
 
 ## The network
 
 Voice needs UDP to the internet, to ports that Discord chooses. No port has to be open from outside. If a firewall blocks it, `join` says after a while that the voice server doesn't answer over UDP.
 
-A call has three threads. Each packet has 20 ms of sound in most files, so a machine that is busy all the time makes it stutter.
+A call has three threads, and one more if there is an `on_sound`. Each packet has 20 ms of sound in most files, so a machine that is busy all the time makes it stutter.
 
 ## Tests
 
@@ -145,7 +192,7 @@ fn plays_something(bot: fn(&Voice, Client)) {
 }
 ```
 
-`heard` has the packets that the users in the channel could decrypt. The test fails if they couldn't, or if a packet wasn't encrypted. `break_voice`, `leave_voice` and `stop_encryption` show what your bot does when things go wrong.
+`heard` has the packets that the users in the channel could decrypt. The test fails if they couldn't, or if a packet wasn't encrypted. `speak` lets a user say something, and `is_listened_to` tells whether the bot asked for it. `break_voice`, `leave_voice` and `stop_encryption` show what your bot does when things go wrong.
 
 On the real Discord, `/voicetest` of [the example bot](../examples/bot) joins your channel and plays a tune.
 

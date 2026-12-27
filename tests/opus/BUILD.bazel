@@ -1,7 +1,77 @@
-load("@rattle//bazel:rules.bzl", "rattle_binary")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
 
+# A program for comparing whole files with the reference by hand.
 rattle_binary(
     name = "unpack",
+    srcs = ["src/main.rt"],
     proved = False,
-    deps = ["//library/opus", "@rattle//library/std"],
+    deps = [
+        "//library/opus",
+        "@rattle//library/std",
+    ],
 )
+
+# The files as constants. src/files has streams of made up sounds, packed by the reference.
+_FILES = [
+    "both",
+    "jumping",
+    "music",
+    "narrow",
+    "short",
+    "speech",
+]
+
+genrule(
+    name = "write_streams",
+    srcs = ["src/files/%s.bit" % name for name in _FILES],
+    outs = ["streams.rt"],
+    cmd = """
+{
+  echo '#![targets("x86_64-linux")]'
+  for file in $(SRCS); do
+    printf 'pub const %s: &[u8] = b"' $$(basename $$file .bit | tr a-z A-Z)
+    od -An -v -tx1 $$file | tr -d '\\n' | sed 's/ /\\\\x/g'
+    echo '";'
+  done
+} > $@
+""",
+)
+
+rattle_library(
+    name = "streams",
+    srcs = [":write_streams"],
+    proved = False,
+    root = ":write_streams",
+    deps = ["@rattle//library/std"],
+)
+
+_PARTS = [
+    "broken",
+    "packing",
+    "unpacking",
+]
+
+[
+    rattle_library(
+        name = part,
+        srcs = ["src/%s.rt" % part],
+        proved = False,
+        root = "src/%s.rt" % part,
+        deps = [
+            ":streams",
+            "//library/opus",
+            "@rattle//library/std",
+        ],
+    )
+    for part in _PARTS
+]
+
+[
+    rattle_test(
+        name = "%s_test" % part,
+        size = "small",
+        crate = ":%s" % part,
+        proved = False,
+    )
+    for part in _PARTS
+]

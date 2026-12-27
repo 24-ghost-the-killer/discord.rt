@@ -11,7 +11,7 @@ From version 1.0 on, a bot that compiles with one version compiles with every la
 - What Discord changes on its side. If it removes an endpoint, the function for it goes in the next version.
 - `raw` and every `Value`, which are Discord's own data. How `{:?}` shows them may change too.
 - The crates below `library` besides `discord_rt`. A bot reaches `json` and `permissions` through it.
-- `discord_voice`, until it has shown itself in real calls. It is new in 2.0, and its names may still change in 2.1.
+- `discord_voice`, until it has shown itself in real calls. It is new in 2.0, and its names may still change in 2.2. Listening may stop working at any time, since Discord doesn't promise it.
 - `discord_mock`, the pretend Discord for tests. It gets stricter as it learns more of Discord, so a test may fail with a newer version. Its functions stay.
 - The texts of errors, and what the library writes to the terminal.
 - Rattle. It is a research preview that changes, and this library works with exactly the version in `toolchain`.

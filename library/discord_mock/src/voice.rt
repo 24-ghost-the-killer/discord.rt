@@ -2,15 +2,15 @@
 
 use crate::gateway::{read_frame, shake_hands};
 use crate::world::{BOT, World, fail, text, write_frame};
-use dave::{Answer, Order, Server, Session, is_sealed};
+use dave::{Answer, Order, Outgoing, Server, Session, is_sealed};
 use discord_rt::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
-use std::net::{Shutdown, TcpListener, TcpStream, UdpSocket};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use voice::Transport;
+use voice::{Transport, header};
 
 const MODE: &str = "aead_xchacha20_poly1305_rtpsize";
 
@@ -34,6 +34,12 @@ struct Bot {
     unsaid: Option<Instant>,
     /// The number and the time of the next packet, once there was one.
     next: Option<(u16, u32)>,
+    /// Where its packets come from.
+    address: Option<SocketAddr>,
+    /// For what others say to it.
+    back: Transport,
+    /// What it asked for with opcode 15.
+    wants: Value,
 }
 
 /// How long somebody new may take to get the key.
@@ -48,6 +54,11 @@ struct Listener {
     since: Instant,
     /// Whether they could decrypt a packet of the bot. Before that, they may still lack the key.
     has_heard: bool,
+    ssrc: u32,
+    /// The number of the next packet.
+    sequence: u16,
+    outgoing: Outgoing,
+    has_spoken: bool,
 }
 
 /// A call in one channel.
@@ -70,6 +81,9 @@ pub struct Room {
 pub struct Calls {
     pub port: u16,
     pub udp_port: u16,
+    pub socket: Option<UdpSocket>,
+    /// The servers where the bot is shown as one that listens.
+    listening: BTreeSet<u64>,
     pub rooms: BTreeMap<u64, Room>,
     /// Where each user is, by server and user.
     states: BTreeMap<(u64, u64), Value>,
@@ -77,7 +91,7 @@ pub struct Calls {
 
 impl Calls {
     pub fn new() -> Calls {
-        Calls { port: 0, udp_port: 0, rooms: BTreeMap::new(), states: BTreeMap::new() }
+        Calls { port: 0, udp_port: 0, socket: None, listening: BTreeSet::new(), rooms: BTreeMap::new(), states: BTreeMap::new() }
     }
 
     pub fn states_in(&self, guild_id: u64) -> Value {
@@ -226,7 +240,15 @@ impl Room {
     fn enter(&mut self, user: u64, channel_id: u64) {
         let mut session = Session::new(user, channel_id).unwrap();
         let answers = session.begin(1).unwrap();
-        let _ = self.users.insert(user, Listener { session, since: Instant::now(), has_heard: false });
+        let _ = self.users.insert(user, Listener {
+            session,
+            since: Instant::now(),
+            has_heard: false,
+            ssrc: u32::from_be_bytes(random::<4>()) | 1,
+            sequence: u16::from_be_bytes(random::<2>()),
+            outgoing: Outgoing::nothing(),
+            has_spoken: false,
+        });
         self.server.connect(user);
         self.answers(user, answers.as_slice());
         self.settle();
@@ -273,6 +295,39 @@ impl Room {
         self.settle();
     }
 
+    /// Whether the bot asked the voice server for the sound of this user.
+    fn is_wanted(&self, user: u64) -> bool {
+        let (Some(bot), Some(listener)) = (&self.bot, self.users.get(&user)) else { return false };
+        let one = bot.wants.get(listener.ssrc.to_string().as_str()).as_u64();
+        one.or(bot.wants.get("any").as_u64()).is_some_and(|it| it > 0)
+    }
+
+    /// A user says a packet of 20 ms. The bot gets it even if it didn't ask for it.
+    fn speak(&mut self, socket: &UdpSocket, user: u64, packet: &[u8]) -> Option<()> {
+        let bot = self.bot.as_mut()?;
+        let listener = self.users.get_mut(&user)?;
+        if !listener.has_spoken {
+            listener.has_spoken = true;
+            let data = Value::object()
+                .with("user_id", Value::from_id(user))
+                .with("ssrc", Value::from_u64(listener.ssrc as u64))
+                .with("speaking", Value::from_u64(1));
+            bot.tell_json(5, data);
+        }
+        if let Some(next) = listener.session.outgoing() {
+            listener.outgoing = next;
+        }
+        listener.sequence = listener.sequence.wrapping_add(1);
+        if packet.is_empty() {
+            return Some(());
+        }
+        let frame = listener.outgoing.seal(packet)?;
+        let head = header(listener.sequence, listener.sequence as u32 * 960, listener.ssrc);
+        let whole = bot.back.seal(&head, frame.as_slice())?;
+        let _ = socket.send_to(whole.as_slice(), bot.address?);
+        Some(())
+    }
+
     /// Lets all users hear a packet of the bot.
     fn hear(&mut self, packet: &[u8]) {
         let now = self.now();
@@ -313,6 +368,24 @@ impl Room {
     }
 }
 
+impl Calls {
+    pub fn speak(&mut self, channel_id: u64, user_id: u64, packet: &[u8]) -> bool {
+        let Some(socket) = &self.socket else { return false };
+        self.rooms.get_mut(&channel_id).and_then(|it| it.speak(socket, user_id, packet)).is_some()
+    }
+
+    /// Whether the bot asked for this user's sound, and shows that it listens.
+    pub fn is_listened_to(&self, channel_id: u64, user_id: u64) -> bool {
+        let shows = self.listening.iter().any(|it| self.channel_of(*it, BOT) == Some(channel_id));
+        shows && self.rooms.get(&channel_id).is_some_and(|it| it.is_wanted(user_id))
+    }
+
+    /// Whether the bot is shown as one that listens.
+    pub fn is_listening(&self, guild_id: u64) -> bool {
+        self.listening.contains(&guild_id)
+    }
+}
+
 // ---- Who is where
 
 fn announce(world: &mut World, guild_id: u64, user_id: u64, channel_id: Option<u64>, session_id: &str) {
@@ -325,7 +398,7 @@ fn announce(world: &mut World, guild_id: u64, user_id: u64, channel_id: Option<u
         .with("session_id", text(session_id))
         .with("deaf", flag(false))
         .with("mute", flag(false))
-        .with("self_deaf", flag(user_id == BOT))
+        .with("self_deaf", flag(user_id == BOT && !world.voice.listening.contains(&guild_id)))
         .with("self_mute", flag(false))
         .with("self_video", flag(false))
         .with("suppress", flag(false))
@@ -385,6 +458,9 @@ pub fn enter(world: &mut World, channel_id: u64, user_id: u64) -> bool {
         changed: Instant::now(),
         unsaid: None,
         next: None,
+        address: None,
+        back: Transport::new(&key).unwrap(),
+        wants: Value::Null,
     };
     let server = Value::object()
         .with("guild_id", Value::from_id(guild_id))
@@ -401,6 +477,16 @@ pub fn enter(world: &mut World, channel_id: u64, user_id: u64) -> bool {
 /// The bot asks to be in a channel, or in none.
 pub fn ask(data: &Value, world: &mut World) {
     let Some(guild_id) = data.get("guild_id").as_id() else { return };
+    let channel_id = data.get("channel_id").as_id();
+    let is_listening = channel_id.is_some() && data.get("self_deaf").as_bool() == Some(false);
+    let was_listening = world.voice.listening.contains(&guild_id);
+    let _ = if is_listening { world.voice.listening.insert(guild_id) } else { world.voice.listening.remove(&guild_id) };
+    if channel_id.is_some() && channel_id == world.voice.channel_of(guild_id, BOT) && is_listening != was_listening {
+        // It stays where it is, and only looks different.
+        let session_id = world.voice.states.get(&(guild_id, BOT)).and_then(|it| it.get("session_id").as_text()).unwrap_or("").to_string();
+        announce(world, guild_id, BOT, channel_id, session_id.as_str());
+        return;
+    }
     match data.get("channel_id").as_id() {
         // If it can't get in, Discord says nothing.
         Some(channel_id) => {
@@ -506,6 +592,7 @@ fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
                 }
                 say(payload(9, Value::Null));
             }
+            15 => world.voice.rooms.get_mut(&channel_id?)?.bot.as_mut()?.wants = data.clone(),
             23 => world.voice.rooms.get_mut(&channel_id?)?.is_ready(id),
             31 => {
                 let room = world.voice.rooms.get_mut(&channel_id?)?;
@@ -538,6 +625,12 @@ pub fn hear(socket: UdpSocket, world: Arc<Mutex<World>>) {
         let Ok((count, from)) = socket.recv_from(&mut buffer) else { continue };
         let packet = &buffer[..count];
         if count == 74 && packet[..4] == [0, 1, 0, 70] {
+            let ssrc = u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]);
+            for room in world.lock().voice.rooms.values_mut() {
+                if let Some(bot) = room.bot.as_mut().filter(|it| it.ssrc == ssrc) {
+                    bot.address = Some(from);
+                }
+            }
             let mut answer = packet.to_vec();
             answer[1] = 2;
             let address = from.ip().to_string();

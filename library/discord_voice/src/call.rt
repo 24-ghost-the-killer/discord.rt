@@ -1,5 +1,6 @@
 use crate::track::Track;
 use crate::state::{Inner, State, Status, VoiceEvent, reason};
+use crate::hearing::{self, Heard};
 use crate::{connection, player};
 use discord_rt::{Client, Context, Error, Event, intents};
 use std::collections::BTreeMap;
@@ -15,6 +16,7 @@ const UNTIL_JOINED: Duration = Duration::from_secs(45);
 const MAX_WAITING: usize = 10000;
 const MAX_OVER: usize = 16;
 
+type Listener = Box<dyn Fn(&VoiceCall, &Heard) + Unconditional + Drop + Send + Sync>;
 type Handler = Box<dyn Fn(&VoiceCall, &VoiceEvent) + Unconditional + Drop + Send + Sync>;
 
 /// All calls of a bot, with at most one for each server. Clones are the same one.
@@ -22,6 +24,7 @@ type Handler = Box<dyn Fn(&VoiceCall, &VoiceEvent) + Unconditional + Drop + Send
 pub struct Voice {
     calls: Arc<Mutex<BTreeMap<u64, VoiceCall>>>,
     handler: Option<Arc<Handler>>,
+    listener: Option<Arc<Listener>>,
     is_pretend: bool,
 }
 
@@ -30,7 +33,7 @@ impl Voice {
     /// let voice = Voice::new();
     /// ```
     pub fn new() -> Voice {
-        Voice { calls: Arc::new(Mutex::new(BTreeMap::new())), handler: None, is_pretend: false }
+        Voice { calls: Arc::new(Mutex::new(BTreeMap::new())), handler: None, listener: None, is_pretend: false }
     }
 
     /// Only for tests with `discord_mock`: it connects without TLS, and to this machine alone.
@@ -61,6 +64,27 @@ impl Voice {
         self
     }
 
+    /// Calls this with what users say, 20 ms at a time in most calls. That is only for those whom `VoiceCall::listen_to`
+    /// names, and they have to agree first. Each call has a thread for it. What takes long belongs into another one, since
+    /// sound that waits for more than half a minute is lost.
+    ///
+    /// Discord doesn't promise that bots can hear, so this may stop working.
+    ///
+    /// ```rattle
+    /// let voice = Voice::new().on_sound(|call, sound| {
+    ///     if sound.is_start {
+    ///         println!("User {} talks in server {}", sound.user_id, call.guild_id());
+    ///     }
+    /// });
+    /// ```
+    pub fn on_sound<H>(mut self, listener: H) -> Voice
+    where
+        H: Fn(&VoiceCall, &Heard) + Send + Sync + Unconditional + Drop + 'static,
+    {
+        self.listener = Some(Arc::new(Box::new(listener)));
+        self
+    }
+
     /// Lets it hear what Discord says about voice. Without this, `join` can't work.
     ///
     /// ```rattle
@@ -85,6 +109,11 @@ impl Voice {
             Event::VoiceChanged(voice) => {
                 let Some(call) = voice.guild_id.and_then(|it| self.call(it)) else { return };
                 if voice.user_id != call.0.user_id {
+                    // Whoever leaves has to agree again.
+                    if voice.channel_id != Some(call.channel_id()) {
+                        let user_id = voice.user_id;
+                        call.0.forget(move |it| it == user_id);
+                    }
                     return;
                 }
                 let _ = context;
@@ -143,7 +172,7 @@ impl Voice {
             match calls.get(&guild_id) {
                 Some(call) => (call.clone(), false),
                 None => {
-                    let inner = Inner::new(context, guild_id, me.id, channel_id, self.is_pretend, self.handler.is_some());
+                    let inner = Inner::new(context, guild_id, me.id, channel_id, self.is_pretend, self.handler.is_some(), self.listener.is_some());
                     let call = VoiceCall(Arc::new(inner));
                     let _ = calls.insert(guild_id, call.clone());
                     (call, true)
@@ -154,10 +183,10 @@ impl Voice {
             context.set_voice_channel(guild_id, Some(channel_id), false, true).inspect_err(|_| {
                 let _ = self.calls.lock().remove(&guild_id);
             })?;
-            call.start(self.handler.clone());
+            call.start(self.handler.clone(), self.listener.clone());
         } else if !call.is_in(channel_id) && call.0.state.lock().wanted != channel_id {
             call.0.state.lock().wanted = channel_id;
-            context.set_voice_channel(guild_id, Some(channel_id), false, true)?;
+            call.0.enter(channel_id)?;
         }
         let until = Instant::now() + if is_new { UNTIL_JOINED } else { Duration::from_secs(20) };
         while !call.is_in(channel_id) {
@@ -188,7 +217,7 @@ impl Debug for VoiceCall {
 }
 
 impl VoiceCall {
-    fn start(&self, handler: Option<Arc<Handler>>) {
+    fn start(&self, handler: Option<Arc<Handler>>, listener: Option<Arc<Listener>>) {
         let (one, two) = (self.0.clone(), self.0.clone());
         thread::spawn_detached(move || {
             let sound = {
@@ -204,6 +233,10 @@ impl VoiceCall {
             };
             one.tell(VoiceEvent::Over { why });
         });
+        if let Some(listener) = listener {
+            let call = self.clone();
+            thread::spawn_detached(move || hearing::run(&*call.0, |sound| (**listener)(&call, sound)));
+        }
         let Some(handler) = handler else { return };
         let call = self.clone();
         thread::spawn_detached(move || loop {
@@ -358,6 +391,56 @@ impl VoiceCall {
     /// ```
     pub fn waiting(&self) -> usize {
         self.0.desk.lock().waiting.len()
+    }
+
+    /// Listens to this user from now on. `Voice::on_sound` gets what they say.
+    ///
+    /// **Ask them first**, such as with a button. In many countries it is a crime to record somebody who doesn't know of it, and
+    /// Discord's terms want them to agree too. The library decrypts nothing of anybody else. It stops when the user leaves the
+    /// channel, and when the bot goes to another one, and then they have to agree again. While the bot listens to somebody, it
+    /// isn't shown as deafened.
+    ///
+    /// It gives an error if the user isn't in the call, or if there is no `Voice::on_sound`.
+    ///
+    /// ```rattle
+    /// // They pressed the button that says "You may listen to me".
+    /// call.listen_to(interaction.user.id)?;
+    /// ```
+    pub fn listen_to(&self, user_id: u64) -> Result<(), Error> {
+        if !self.0.can_listen {
+            return Err(Error::Invalid("listening needs Voice::on_sound"));
+        }
+        if self.is_over() {
+            return Err(Error::Refused("the call is over".to_string()));
+        }
+        if !self.with(|it| it.others.contains(&user_id)) {
+            return Err(Error::Refused("this user isn't in the call".to_string()));
+        }
+        let is_first = {
+            let mut ears = self.0.ears.lock();
+            let is_first = ears.agreed.is_empty();
+            let _ = ears.agreed.insert(user_id);
+            is_first
+        };
+        if is_first { self.0.enter(self.channel_id()) } else { Ok(()) }
+    }
+
+    /// Stops listening to this user, at once.
+    ///
+    /// ```rattle
+    /// call.stop_listening_to(interaction.user.id);
+    /// ```
+    pub fn stop_listening_to(&self, user_id: u64) {
+        self.0.forget(move |it| it == user_id);
+    }
+
+    /// The users whom the bot listens to.
+    ///
+    /// ```rattle
+    /// println!("The bot listens to {} users", call.listening_to().len());
+    /// ```
+    pub fn listening_to(&self) -> Vec<u64> {
+        self.0.ears.lock().agreed.iter().copied().collect()
     }
 
     /// The server of the call.

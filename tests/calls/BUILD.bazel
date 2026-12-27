@@ -4,6 +4,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 # targets that can run at the same time.
 _PARTS = [
     "breaking",
+    "listening",
     "mixing",
     "moving",
     "people",

@@ -64,6 +64,7 @@ fn main() -> u8 {
 | `library/permissions` | What a member may do |
 | `library/rate_limit` | Discord's rate limits |
 | `library/tls`, `library/crypto` | The encryption |
+| `library/opus` | Packs and unpacks sound, for the volume, mixing and listening |
 | `library/voice` | The steps, packets and files of a voice connection |
 | `library/dave`, `library/mls` | The end-to-end encryption of voice |
 | `library/websocket`, `library/http`, `library/json` | The formats on the wire |

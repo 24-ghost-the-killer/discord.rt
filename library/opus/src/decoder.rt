@@ -39,23 +39,42 @@ enum Source<'a> {
 }
 
 impl Decoder {
+    /// Nothing was heard yet.
+    ///
+    /// ```rattle
+    /// let decoder = Decoder::new();
+    /// ```
     pub fn new() -> Decoder {
         Decoder { celt: Celt::new(), speech: Speech::new(), kind: Kind::of(0), last: None, had_bridge: false, range: 0 }
     }
 
     /// The samples of a packet, 48000 a second, of the left and the right channel in turn. It is `None` if the packet is
     /// broken.
+    ///
+    /// ```rattle
+    /// let samples = decoder.decode(packet)?;
+    /// ```
     pub fn decode(&mut self, packet: &[u8]) -> Option<Vec<i16>> {
         self.packet(packet, false)
     }
 
     /// The samples of a packet that got lost, from the one after it. Packets with speech can have a second copy of that, in
     /// less quality. If there is none, the result is a guess.
+    ///
+    /// ```rattle
+    /// // The packet before this one never came.
+    /// let lost = decoder.recover(packet)?;
+    /// let samples = decoder.decode(packet)?;
+    /// ```
     pub fn recover(&mut self, next: &[u8]) -> Option<Vec<i16>> {
         self.packet(next, true)
     }
 
     /// Something for a packet that got lost, with `samples` for each channel: how it could have gone on.
+    ///
+    /// ```rattle
+    /// let lost = decoder.guess(960);
+    /// ```
     pub fn guess(&mut self, samples: usize) -> Vec<i16> {
         let mut sound = Vec::new();
         let mut left = Int::of(samples.min(MOST as usize) as u32);
