@@ -9,13 +9,15 @@ pub(crate) struct State {
     seen: Mutex<Vec<(String, u64)>>,
     /// The servers that have the commands already.
     guilds: Mutex<Vec<u64>>,
+    /// The answers to questions for some members: the question's number, who was found, and who wasn't.
+    found: Mutex<Vec<(u64, Vec<u64>, Vec<u64>)>>,
     /// Whether `/testall` runs. Two at once would count each other's events.
     is_testing: Mutex<bool>,
 }
 
 impl State {
     pub(crate) fn new() -> State {
-        State { seen: Mutex::new(Vec::new()), guilds: Mutex::new(Vec::new()), is_testing: Mutex::new(false) }
+        State { seen: Mutex::new(Vec::new()), guilds: Mutex::new(Vec::new()), found: Mutex::new(Vec::new()), is_testing: Mutex::new(false) }
     }
 
     /// Whether the tests may start, which they may only once at a time.
@@ -30,7 +32,16 @@ impl State {
         *self.is_testing.lock() = false;
     }
 
+    /// Who was found for a question, and who wasn't, once the answer is there.
+    pub(crate) fn answer_to(&self, question: u64) -> Option<(Vec<u64>, Vec<u64>)> {
+        self.found.lock().iter().find(|it| it.0 == question).map(|it| (it.1.clone(), it.2.clone()))
+    }
+
     pub(crate) fn count(&self, context: &Context, event: &Event) {
+        if let Event::MembersLoaded { request: Some(number), members, not_found, .. } = event {
+            let ids = members.iter().filter_map(|it| it.user.as_ref().map(|user| user.id)).collect::<Vec<u64>>();
+            self.found.lock().push((*number, ids, not_found.clone()));
+        }
         let old = match event {
             Event::MessageEdited(_) if context.old_message().is_some() => "MessageEdited, with the old text",
             Event::MessageDeleted { .. } if context.old_message().is_some() => "MessageDeleted, with the old text",

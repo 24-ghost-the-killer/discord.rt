@@ -46,8 +46,17 @@ pub enum Event {
     MemberLeft { guild_id: u64, user: User },
     /// This has the nickname, the roles and the rest as they are now.
     MemberChanged { guild_id: u64, member: Member },
-    /// Some of the members that `Context::load_members` asked for. The cache has them already.
-    MembersLoaded { guild_id: u64, members: Vec<Member>, is_last: bool },
+    /// Some of the members that `Context::load_members`, `find_members` or `ask_for_members` asked for. The cache has them
+    /// already. `request` is the number that the last two gave, and `not_found` has the ids that aren't in the server.
+    /// `presences` is only filled if the client keeps presences.
+    MembersLoaded {
+        guild_id: u64,
+        members: Vec<Member>,
+        is_last: bool,
+        request: Option<u64>,
+        not_found: Vec<u64>,
+        presences: Vec<UserPresence>,
+    },
     MemberBanned { guild_id: u64, user: User },
     MemberUnbanned { guild_id: u64, user: User },
     /// Somebody went online or offline, or does something else now. It needs the intent `GUILD_PRESENCES`.
@@ -310,7 +319,14 @@ fn known(name: &str, data: &Value) -> Option<Event> {
                 }
             }
             let next = data.get("chunk_index").as_u64()?.saturating_add(1);
-            Event::MembersLoaded { guild_id: guild_id?, members, is_last: next >= data.get("chunk_count").as_u64()? }
+            Event::MembersLoaded {
+                guild_id: guild_id?,
+                members,
+                is_last: next >= data.get("chunk_count").as_u64()?,
+                request: data.get("nonce").as_id(),
+                not_found: items(data.get("not_found"), Value::as_id),
+                presences: items(data.get("presences"), UserPresence::from_json),
+            }
         }
         "GUILD_BAN_ADD" => Event::MemberBanned { guild_id: guild_id?, user: User::from_json(data.get("user"))? },
         "GUILD_BAN_REMOVE" => Event::MemberUnbanned { guild_id: guild_id?, user: User::from_json(data.get("user"))? },

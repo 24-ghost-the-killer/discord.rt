@@ -3,7 +3,7 @@
 use crate::cache::{Cache, Old};
 use crate::permissions::*;
 use crate::shards::Shards;
-use crate::{Event, Member, Presence};
+use crate::{Event, Member, OnlineStatus, Presence};
 use std::time::{Duration, Instant};
 
 const GUILD: &str = r#"{"id":"1","name":"Home","owner_id":"5","member_count":3,"emojis":[],
@@ -27,7 +27,7 @@ fn member(roles: &str) -> Member {
 }
 
 fn filled(hears_of_members: bool, most: usize) -> Cache {
-    let cache = Cache::new(hears_of_members, most, 2);
+    let cache = Cache::new(hears_of_members, most, 2, 3);
     hear(&cache, "READY", r#"{"user":{"id":"9","username":"bot"},"guilds":[{"id":"1","unavailable":true}]}"#);
     hear(&cache, "GUILD_CREATE", GUILD);
     cache
@@ -251,4 +251,53 @@ fn gives_what_was_there_before() {
     // An outage changes nothing, so it has nothing from before.
     assert!(is_new(hear(&cache, "GUILD_DELETE", r#"{"id":"1","unavailable":true}"#)));
     assert!(matches!(hear(&cache, "GUILD_DELETE", r#"{"id":"1"}"#), Old::Guild(it) if it.name.as_str() == "New"));
+}
+
+#[test]
+fn keeps_presences_up_to_a_limit() {
+    let cache = Cache::new(true, 10, 0, 3);
+    hear(&cache, "READY", r#"{"user":{"id":"9","username":"bot"},"guilds":[{"id":"1","unavailable":true}]}"#);
+    let guild = r#"{"id":"1","name":"Home","owner_id":"5","roles":[],"presences":[{"user":{"id":"5"},"status":"idle","activities":[]},{"user":{"id":"6"},"status":"offline"}]}"#;
+    hear(&cache, "GUILD_CREATE", guild);
+    let one = cache.presence(1, 5).unwrap();
+    assert!(one.status == OnlineStatus::Idle && one.guild_id == Some(1));
+    assert!(cache.presence(1, 6).is_none() && cache.presences(1).len() == 1 && cache.presences(2).is_empty());
+
+    let change = |user_id: u64, status: &str| {
+        let text = format!("{{\"guild_id\":\"1\",\"user\":{{\"id\":\"{user_id}\"}},\"status\":\"{status}\",\"activities\":[{{\"name\":\"chess\",\"type\":0}}]}}");
+        hear(&cache, "PRESENCE_UPDATE", text.as_str())
+    };
+    assert!(matches!(change(5, "online"), Old::Presence(old) if old.status == OnlineStatus::Idle));
+    assert!(cache.presence(1, 5).unwrap().activities.len() == 1);
+    // The fourth has to wait until there is room.
+    assert!(matches!(change(6, "dnd"), Old::Nothing));
+    let _ = change(7, "online");
+    let _ = change(8, "online");
+    assert!(cache.presences(1).len() == 3 && cache.presence(1, 8).is_none());
+    assert!(matches!(change(7, "offline"), Old::Presence(_)));
+    let _ = change(8, "online");
+    assert!(cache.presence(1, 7).is_none() && cache.presence(1, 8).is_some());
+    // Those who leave make room too, and so does a server that comes again or goes.
+    hear(&cache, "GUILD_MEMBER_REMOVE", r#"{"guild_id":"1","user":{"id":"8"}}"#);
+    let chunk = r#"{"guild_id":"1","members":[],"chunk_index":0,"chunk_count":1,"presences":[{"user":{"id":"10"},"status":"online"},{"user":{"id":"11"},"status":"online"}]}"#;
+    hear(&cache, "GUILD_MEMBERS_CHUNK", chunk);
+    assert!(cache.presence(1, 10).is_some() && cache.presence(1, 11).is_none());
+    hear(&cache, "GUILD_CREATE", guild);
+    assert!(cache.presences(1).len() == 1);
+    let _ = change(6, "online");
+    let _ = change(7, "online");
+    assert!(cache.presences(1).len() == 3);
+    hear(&cache, "GUILD_DELETE", r#"{"id":"1"}"#);
+    hear(&cache, "GUILD_CREATE", guild);
+    let _ = change(6, "online");
+    let _ = change(7, "online");
+    assert!(cache.presences(1).len() == 3);
+    hear(&cache, "READY", r#"{"user":{"id":"9","username":"bot"},"guilds":[{"id":"1","unavailable":true}]}"#);
+    assert!(cache.presences(1).is_empty());
+
+    // None at all without `Client::cached_presences`.
+    let cache = Cache::new(true, 10, 0, 0);
+    hear(&cache, "GUILD_CREATE", guild);
+    hear(&cache, "PRESENCE_UPDATE", r#"{"guild_id":"1","user":{"id":"5"},"status":"online"}"#);
+    assert!(cache.presences(1).is_empty());
 }

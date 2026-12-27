@@ -43,7 +43,7 @@ An `OverflowMenu` is a button that opens a list of actions. An action's id comes
 ## What to know
 
 - A message with blocks can't also have a text, embeds or rows. The library refuses to send one. `Block::text` and `Block::row` take their place.
-- A message can have 40 components, counting those inside others, and 4000 characters in all its texts together. The library checks both before it sends.
+- A message can have 40 components, counting those inside others, and 4000 characters in all its texts together. The library checks both before it sends, as it does the lengths of labels, ids and the rest.
 - A file only shows if `Block::file`, `Media::file` or a thumbnail names it.
 - An edit with blocks replaces all of the old message, and also turns an ordinary message into one with blocks. **Discord allows no way back.**
 - Mentions in blocks ping nobody unless the message allows it, as in any other message.

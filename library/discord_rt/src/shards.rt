@@ -4,6 +4,7 @@ use crate::log::Log;
 use crate::presence::Presence;
 use crate::{Error, Rest};
 use json::Value;
+use std::collections::VecDeque;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 const IDENTIFY_EVERY: Duration = Duration::from_secs(5);
 /// No bot has this many. It only keeps a wrong answer from starting threads without end.
 const MAX_SHARDS: u64 = 10000;
+const MAX_QUESTIONS: usize = 1000;
 
 /// What Discord says about starting sessions.
 #[derive(Clone, Copy, Debug)]
@@ -49,6 +51,10 @@ pub(crate) struct Shards {
     outboxes: Vec<Mutex<Vec<(Instant, Value)>>>,
     /// How long Discord took to answer the last heartbeat of each shard.
     latencies: Vec<Mutex<Option<Duration>>>,
+    /// Questions for some members that Discord hasn't answered yet, each with its number.
+    questions: Mutex<(u64, VecDeque<(u64, Value)>)>,
+    /// Whether questions for members ask for their presences too.
+    pub wants_presences: bool,
     /// Whether Discord may compress what it sends.
     pub is_compressed: bool,
     pub log: Log,
@@ -66,7 +72,7 @@ impl Shards {
             latencies.push(Mutex::new(None));
         }
         let presence = Mutex::new((0, presence));
-        Shards { first, total, free_at, presence, outboxes, latencies, is_compressed: false, log: Log::usual() }
+        Shards { first, total, free_at, presence, outboxes, latencies, questions: Mutex::new((0, VecDeque::new())), wants_presences: false, is_compressed: false, log: Log::usual() }
     }
 
     pub(crate) fn of_guild(&self, guild_id: u64) -> u64 {
@@ -134,14 +140,61 @@ impl Shards {
 
     /// Asks for all members of a server, after this time. It gives `false` if another process has that shard.
     pub(crate) fn ask_for_members(&self, guild_id: u64, after: Instant) -> bool {
-        let Some(index) = self.of_guild(guild_id).checked_sub(self.first) else { return false };
+        let data = Value::object().with("query", Value::from_text("")).with("limit", Value::from_u64(0));
+        self.ask(self.of_guild(guild_id), 8, self.about_members(guild_id, data), after)
+    }
+
+    fn about_members(&self, guild_id: u64, data: Value) -> Value {
+        let presences = if self.wants_presences { Some(Value::Bool(true)) } else { None };
+        let mut all = Value::object().with("guild_id", Value::from_id(guild_id));
+        for (name, value) in data.fields().iter() {
+            all = all.with(name.as_str(), value.clone());
+        }
+        all.with_some("presences", presences)
+    }
+
+    /// Asks for some members of a server, and gives the number that comes back with the answer.
+    pub(crate) fn ask_for_some(&self, guild_id: u64, data: Value) -> Option<u64> {
+        let number = {
+            let mut questions = self.questions.lock();
+            questions.0 = questions.0.saturating_add(1);
+            questions.0
+        };
+        let data = self.about_members(guild_id, data).with("nonce", Value::Text(number.to_string()));
+        if !self.ask(self.of_guild(guild_id), 8, data.clone(), Instant::now()) {
+            return None;
+        }
+        let mut questions = self.questions.lock();
+        questions.1.push_back((number, data));
+        // An answer can get lost with the session, so these can't pile up.
+        if questions.1.len() > MAX_QUESTIONS {
+            let _ = questions.1.pop_front();
+        }
+        Some(number)
+    }
+
+    /// Asks one of those questions once more, after this time.
+    pub(crate) fn ask_once_more(&self, guild_id: u64, number: u64, after: Instant) {
+        let data = self.questions.lock().1.iter().find(|it| it.0 == number).map(|it| it.1.clone());
+        if let Some(data) = data {
+            let _ = self.ask(self.of_guild(guild_id), 8, data, after);
+        }
+    }
+
+    pub(crate) fn is_answered(&self, number: u64) {
+        self.questions.lock().1.retain(|it| it.0 != number);
+    }
+
+    /// Lets a shard ask Discord something. It gives `false` if another process has that shard.
+    pub(crate) fn ask(&self, shard: u64, opcode: u64, data: Value, after: Instant) -> bool {
+        let Some(index) = shard.checked_sub(self.first) else { return false };
         let Some(outbox) = self.outboxes.get(index as usize) else { return false };
-        let data = Value::object()
-            .with("guild_id", Value::from_id(guild_id))
-            .with("query", Value::from_text(""))
-            .with("limit", Value::from_u64(0));
-        outbox.lock().push((after, Value::object().with("op", Value::from_u64(8)).with("d", data)));
+        outbox.lock().push((after, Value::object().with("op", Value::from_u64(opcode)).with("d", data)));
         true
+    }
+
+    pub(crate) fn has(&self, shard: u64) -> bool {
+        shard >= self.first && shard - self.first < self.outboxes.len() as u64
     }
 
     /// The next payload that waits to be sent, if its time has come.

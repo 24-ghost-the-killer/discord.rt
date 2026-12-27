@@ -4,13 +4,15 @@ use crate::event::Event;
 use crate::link::Way;
 use crate::log::{Log, LogLevel};
 use crate::generated::models::VoiceState;
+use crate::generated::write::ids;
 use crate::model::{Channel, Guild, Member, Message, Role};
-use crate::presence::Presence;
+use crate::presence::{Presence, UserPresence};
 use crate::queue::{Job, Queue};
 use crate::rest::PER_SECOND;
 use crate::session::{Session, started_too_often};
 use crate::shards::{Shards, Start};
 use crate::{Error, Rest, Token, Tunnel, intents, permissions};
+use json::Value;
 use std::marker::Unconditional;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -42,6 +44,8 @@ pub struct Context {
     pub(crate) collectors: Arc<Collectors>,
     is_collected: bool,
 }
+
+const NOT_OURS: Error = Error::Invalid("another process has the shard of this server");
 
 impl Context {
     pub(crate) fn log(&self) -> &Log {
@@ -153,6 +157,21 @@ impl Context {
         }
     }
 
+    /// What somebody did before `Event::PresenceChanged`. It is `None` if they were offline, or if the cache keeps no
+    /// presences.
+    ///
+    /// ```rattle
+    /// if let (Event::PresenceChanged(new), None) = (event, context.old_presence()) {
+    ///     println!("{} is {:?} now", new.user_id, new.status);
+    /// }
+    /// ```
+    pub fn old_presence(&self) -> Option<&UserPresence> {
+        match &*self.old {
+            Old::Presence(presence) => Some(presence),
+            _ => None,
+        }
+    }
+
     /// Changes how the bot shows in the list of members, within a second or two.
     ///
     /// ```rattle
@@ -231,9 +250,80 @@ impl Context {
             return Err(Error::Invalid("asking for all members needs the intent GUILD_MEMBERS"));
         }
         if !self.shards.ask_for_members(guild_id, Instant::now()) {
-            return Err(Error::Invalid("another process has the shard of this server"));
+            return Err(NOT_OURS);
         }
         Ok(())
+    }
+
+    /// Asks for up to 100 members whose name or nickname starts with this. They come as `Event::MembersLoaded`, whose
+    /// `request` is the number that this gives.
+    ///
+    /// ```rattle
+    /// let request = context.find_members(guild_id, "ann", 10)?;
+    /// println!("Waiting for the answer to {request}");
+    /// ```
+    pub fn find_members(&self, guild_id: u64, name: &str, most: u64) -> Result<u64, Error> {
+        if name.is_empty() || most == 0 || most > 100 {
+            return Err(Error::Invalid("this finds 1 to 100 members, and needs the start of their name"));
+        }
+        self.ask_for(guild_id, Value::object().with("query", Value::from_text(name)).with("limit", Value::from_u64(most)))
+    }
+
+    /// Asks for up to 100 members by their ids. They come as `Event::MembersLoaded`, whose `request` is the number that
+    /// this gives, and `not_found` has the ids that aren't in the server. For a single member, `Rest::member` is easier.
+    ///
+    /// ```rattle
+    /// let request = context.ask_for_members(guild_id, &[user_id])?;
+    /// println!("Waiting for the answer to {request}");
+    /// ```
+    pub fn ask_for_members(&self, guild_id: u64, user_ids: &[u64]) -> Result<u64, Error> {
+        if user_ids.is_empty() || user_ids.len() > 100 {
+            return Err(Error::Invalid("this asks for 1 to 100 members"));
+        }
+        self.ask_for(guild_id, Value::object().with("user_ids", ids(user_ids)))
+    }
+
+    fn ask_for(&self, guild_id: u64, data: Value) -> Result<u64, Error> {
+        self.shards.ask_for_some(guild_id, data).ok_or(NOT_OURS)
+    }
+
+    /// Asks for the sounds of these servers. They come as an `Event::SoundsLoaded` for each server.
+    ///
+    /// ```rattle
+    /// context.load_sounds(&[guild_id])?;
+    /// ```
+    pub fn load_sounds(&self, guild_ids: &[u64]) -> Result<(), Error> {
+        if guild_ids.iter().any(|it| !self.shards.has(self.shards.of_guild(*it))) {
+            return Err(NOT_OURS);
+        }
+        let mut left = guild_ids.to_vec();
+        while let Some(first) = left.first() {
+            let shard = self.shards.of_guild(*first);
+            let (mut now, mut later) = (Vec::new(), Vec::new());
+            for id in left.iter() {
+                // Discord takes 4096 bytes at once.
+                if self.shards.of_guild(*id) == shard && now.len() < 100 {
+                    now.push(*id);
+                } else {
+                    later.push(*id);
+                }
+            }
+            let _ = self.shards.ask(shard, 31, Value::object().with("guild_ids", ids(now.as_slice())), Instant::now());
+            left = later;
+        }
+        Ok(())
+    }
+
+    /// Asks what a server's voice channels show: their status, and since when somebody is in them. That comes as
+    /// `Event::ChannelInfo`.
+    ///
+    /// ```rattle
+    /// context.load_channel_info(guild_id)?;
+    /// ```
+    pub fn load_channel_info(&self, guild_id: u64) -> Result<(), Error> {
+        let fields = Value::Array(vec![Value::from_text("status"), Value::from_text("voice_start_time")]);
+        let data = Value::object().with("guild_id", Value::from_id(guild_id)).with("fields", fields);
+        if self.shards.ask(self.shards.of_guild(guild_id), 43, data, Instant::now()) { Ok(()) } else { Err(NOT_OURS) }
     }
 
     /// What a member may do in a channel or a thread, with roles, special permissions and timeouts. It asks Discord only
@@ -319,6 +409,7 @@ pub struct Client {
     presence: Option<Presence>,
     max_members: usize,
     max_messages: usize,
+    max_presences: usize,
     workers: usize,
     interaction_workers: usize,
     /// How many events of a shard may wait for a worker.
@@ -348,6 +439,7 @@ impl Client {
             presence: None,
             max_members: 100000,
             max_messages: 0,
+            max_presences: 0,
             workers: 4,
             interaction_workers: 16,
             max_waiting: 10000,
@@ -408,6 +500,18 @@ impl Client {
     /// ```
     pub fn cached_messages(mut self, most: usize) -> Client {
         self.max_messages = most;
+        self
+    }
+
+    /// How many presences the cache keeps for `Cache::presence`, for all servers together. It keeps none at first, since
+    /// they change all the time and take a few KB each. It needs the intent `GUILD_PRESENCES`. Only those who are online
+    /// count, and once it is full, others don't get in.
+    ///
+    /// ```rattle
+    /// let client = Client::new(Token::from_env()?, intents::GUILDS | intents::GUILD_PRESENCES).cached_presences(5000);
+    /// ```
+    pub fn cached_presences(mut self, most: usize) -> Client {
+        self.max_presences = most;
         self
     }
 
@@ -562,6 +666,9 @@ impl Client {
         if self.max_waiting == 0 {
             return Err(Error::Invalid("at least one event has to be able to wait"));
         }
+        if self.max_presences > 0 && self.intents & intents::GUILD_PRESENCES == 0 {
+            return Err(Error::Invalid("cached_presences needs the intent GUILD_PRESENCES"));
+        }
         if let Some(signals) = self.signals.take() {
             let (stopper, log) = (self.stopper.clone(), self.log.clone());
             thread::spawn_detached(move || listen(&signals, &stopper, &log));
@@ -575,12 +682,13 @@ impl Client {
         };
         let mut shards = Shards::new(first, count, total, start.max_concurrency, self.presence.clone());
         shards.is_compressed = self.is_compressed;
+        shards.wants_presences = self.max_presences > 0;
         shards.log = self.log.clone();
         let shards = Arc::new(shards);
         let hears_of_members = self.intents & intents::GUILD_MEMBERS != 0;
         let context = Context {
             rest: rest.clone(),
-            cache: Cache::new(hears_of_members, self.max_members, self.max_messages),
+            cache: Cache::new(hears_of_members, self.max_members, self.max_messages, self.max_presences),
             stopper: self.stopper.clone(),
             intents: self.intents,
             shards: shards.clone(),

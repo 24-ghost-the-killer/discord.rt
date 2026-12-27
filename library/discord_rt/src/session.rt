@@ -220,6 +220,12 @@ impl Session {
                 if name == "RATE_LIMITED" {
                     self.ask_again(data);
                 }
+                let is_last = data.get("chunk_index").as_u64().unwrap_or(0).saturating_add(1) >= data.get("chunk_count").as_u64().unwrap_or(0);
+                if name == "GUILD_MEMBERS_CHUNK" && is_last {
+                    if let Some(number) = data.get("nonce").as_id() {
+                        self.shards.is_answered(number);
+                    }
+                }
                 self.take_event(name, data);
                 return Some((name.to_string(), data.clone()));
             }
@@ -337,14 +343,20 @@ impl Session {
         self.send(&payload);
     }
 
-    /// Discord didn't answer a question for all members, and says when to ask again.
+    /// Discord didn't answer a question for members, and says when to ask again.
     fn ask_again(&mut self, data: &Value) {
         if let (Some(8), Some(guild_id)) = (data.get("opcode").as_u64(), data.get("meta").get("guild_id").as_id()) {
             let seconds = match data.get("retry_after") {
                 Value::Number(text) => text.as_str().parse::<f64>().unwrap_or(30.0).clamp(1.0, 3600.0),
                 _ => 30.0,
             };
-            let _ = self.shards.ask_for_members(guild_id, Instant::now() + Duration::from_secs(seconds as u64 + 1));
+            let after = Instant::now() + Duration::from_secs(seconds as u64 + 1);
+            match data.get("meta").get("nonce").as_id() {
+                Some(number) => self.shards.ask_once_more(guild_id, number, after),
+                None => {
+                    let _ = self.shards.ask_for_members(guild_id, after);
+                }
+            }
         }
     }
 

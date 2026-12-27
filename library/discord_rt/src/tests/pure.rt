@@ -188,15 +188,16 @@ fn refuses_messages_that_discord_would_refuse() {
 
     // Each of these counts 10: a box, a section with a text and a button, a collapsible with a text, and a row with a
     // menu of two actions.
-    let ten = || {
-        let actions = vec![MenuAction::new("a", "A"), MenuAction::new("b", "B")];
-        let button = Button::new(ButtonStyle::Primary, "c", "C");
+    let ten = |box_number: u64| {
+        let id = |name: &str| format!("{name}{box_number}");
+        let actions = vec![MenuAction::new(id("a").as_str(), "A"), MenuAction::new(id("b").as_str(), "B")];
+        let button = Button::new(ButtonStyle::Primary, id("c").as_str(), "C");
         Container::new()
             .block(Block::section(Section::with_button("s", button)))
             .collapsible(vec![CollapsibleItem::new("L", vec![block()])])
             .block(Block::row(vec![Component::Overflow(OverflowMenu::new().group(None, actions))]))
     };
-    let forty = NewMessage::new().container(ten()).container(ten()).container(ten()).container(ten());
+    let forty = NewMessage::new().container(ten(1)).container(ten(2)).container(ten(3)).container(ten(4));
     assert!(forty.check(Goal::Channel).is_ok() && forty.block(block()).check(Goal::Channel).is_err());
 }
 
@@ -315,7 +316,7 @@ fn refuses_forms_that_are_too_long() {
     let mut form = Modal::new("f", "Form");
     assert!(Reply::Modal(form.clone()).check().is_err());
     for count in 1..=6 {
-        form = if count == 1 { form.text("Read this") } else { form.input(TextInput::line("name", "Name")) };
+        form = if count == 1 { form.text("Read this") } else { form.input(TextInput::line(format!("name {count}").as_str(), "Name")) };
         assert!(Reply::Modal(form.clone()).check().is_ok() == (count <= 5));
     }
 }

@@ -1,7 +1,8 @@
 //! The whole library against the mock. Each script asserts what the bot sends, and a failure ends the test.
 
 use super::mock::{CUT, Peer, SILENT, start};
-use crate::{Client, Command, Error, Event, LogLevel, NewMessage, Presence, Rest, Token, intents};
+use crate::shards::Shards;
+use crate::{Client, Command, Error, Event, LogLevel, NewMessage, Presence, Rest, Token, Value, intents};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -971,4 +972,61 @@ fn says_when_it_is_too_late_for_signals() {
     std::thread::spawn(|| {}).join();
     let client = crate::Client::new(Token::new("x").unwrap(), 0);
     assert!(matches!(client.stops_on_signals(), Err(Error::Invalid(_))));
+}
+
+#[test]
+fn asks_for_some_members_sounds_and_channels() {
+    let mock = start(usual, |_, peer| {
+        peer.hello(40000);
+        let _ = peer.expect(2);
+        peer.ready();
+        peer.send("{\"op\":0,\"s\":2,\"t\":\"GUILD_CREATE\",\"d\":{\"id\":\"1\",\"name\":\"x\",\"channels\":[],\"roles\":[]}}");
+        // The ways to ask, each with the presences that the cache wants.
+        let found = peer.expect(8);
+        assert!(found.get("query").as_text() == Some("ann") && found.get("limit").as_u64() == Some(10));
+        assert!(found.get("presences").as_bool() == Some(true) && found.get("nonce").as_text() == Some("1"));
+        let ids = peer.expect(8);
+        assert!(ids.get("user_ids").items().len() == 2 && ids.get("query").is_null() && ids.get("nonce").as_text() == Some("2"));
+        assert!(peer.expect(31).get("guild_ids").items()[0].as_id() == Some(1));
+        assert!(peer.expect(43).get("fields").items().len() == 2);
+        // Discord is too busy for the second, which comes again as it was. The first was answered.
+        peer.send("{\"op\":0,\"s\":3,\"t\":\"GUILD_MEMBERS_CHUNK\",\"d\":{\"guild_id\":\"1\",\"chunk_index\":0,\"chunk_count\":1,\"nonce\":\"1\",\"members\":[{\"user\":{\"id\":\"6\"}}],\"presences\":[{\"user\":{\"id\":\"6\"},\"status\":\"online\"}]}}");
+        for number in ["1", "2"] {
+            peer.send(format!("{{\"op\":0,\"s\":4,\"t\":\"RATE_LIMITED\",\"d\":{{\"opcode\":8,\"retry_after\":0.5,\"meta\":{{\"guild_id\":\"1\",\"nonce\":\"{number}\"}}}}}}").as_str());
+        }
+        assert!(peer.expect(8).get("user_ids").items().len() == 2);
+        peer.send("{\"op\":0,\"s\":5,\"t\":\"GUILD_MEMBERS_CHUNK\",\"d\":{\"guild_id\":\"1\",\"chunk_index\":0,\"chunk_count\":1,\"nonce\":\"2\",\"members\":[],\"not_found\":[\"7\",\"8\"]}}");
+        peer.stay();
+    });
+    let client = Client::new(Token::new("mock-token").unwrap(), intents::GUILDS | intents::GUILD_PRESENCES);
+    let result = client.tunnel(mock.tunnel).cached_presences(10).run(|context, event| match event {
+        Event::Guild(guild) => {
+            assert!(context.find_members(guild.id, "ann", 10).unwrap() == 1);
+            assert!(context.ask_for_members(guild.id, &[7, 8]).unwrap() == 2);
+            context.load_sounds(&[guild.id]).unwrap();
+            context.load_channel_info(guild.id).unwrap();
+            assert!(context.find_members(guild.id, "", 10).is_err() && context.find_members(guild.id, "a", 101).is_err());
+            assert!(context.ask_for_members(guild.id, &[]).is_err() && context.ask_for_members(guild.id, &[1; 101]).is_err());
+        }
+        Event::MembersLoaded { request: Some(1), members, presences, .. } => {
+            assert!(members.len() == 1 && presences.len() == 1 && context.cache.presence(1, 6).is_some());
+        }
+        Event::MembersLoaded { request, not_found, .. } => {
+            assert!(*request == Some(2) && not_found.len() == 2);
+            context.stopper.stop();
+        }
+        _ => {}
+    });
+    assert!(result.is_ok());
+    // Discord would never send any presences without the intent.
+    let client = Client::new(Token::new("mock-token").unwrap(), intents::GUILDS).tunnel(mock.tunnel).cached_presences(1);
+    assert!(matches!(client.run(|_, _| {}), Err(Error::Invalid(_))));
+}
+
+#[test]
+fn asks_each_shard_about_its_own_servers() {
+    let shards = Shards::new(0, 2, 2, 1, None);
+    let _ = shards.ask(1, 31, Value::Null, Instant::now());
+    assert!(shards.has(1) && !shards.has(2) && shards.next_payload(0, Instant::now()).is_none());
+    assert!(shards.next_payload(1, Instant::now()).unwrap().get("op").as_u64() == Some(31));
 }

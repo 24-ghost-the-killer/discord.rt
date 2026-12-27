@@ -41,10 +41,10 @@ Start with `/testall`, in a channel that the bot can see. It runs the five tests
 |---|---|
 | `/testall` | All five tests below, with a report |
 | `/messagetest` | 30 checks of forwarded, silent, spoken and voice messages, stickers, replies and embeds |
-| `/selftest` | 64 checks of messages, blocks, reactions, files, channels, members, errors and events |
+| `/selftest` | 65 checks of messages, blocks, reactions, files, channels, members, errors and events |
 | `/servertest` | 84 checks of channels, threads, roles, polls, pins, invites, webhooks, planned events, AutoMod, emojis, stickers and the audit log. It deletes all it makes |
 | `/cachetest` | 29 checks or more that compare what the bot remembers with what Discord says: channels, roles, members, messages and permissions |
-| `/datatest` | 84 checks of the fields of what Discord sends, long lists, old values and the latency |
+| `/datatest` | 104 checks of the fields of what Discord sends, long lists, old values, collectors, limits, questions for members and the latency |
 | `/permissions` | What a member may do in the channel |
 | `/status` | What the bot is doing, in the list of members |
 | `/help` `/ping` `/events` | An embed, editing an answer, and which events came |

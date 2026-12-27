@@ -5,7 +5,8 @@ use crate::report::Report;
 use crate::state::State;
 use discord_rt::types::*;
 use discord_rt::{
-    Collector, Context, Embed, Emoji, EndReason, Error, Interaction, MessageKind, NewMessage, Place, Rest, created_at, seconds_of,
+    Button, ButtonStyle, Collector, Component, Context, Embed, Emoji, EndReason, Error, Interaction, MessageKind,
+    NewMessage, Place, Rest, User, Value, created_at, seconds_of,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,6 +34,8 @@ pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -
     let Some(me) = report.check("me", rest.me()) else { return report.end() };
     messages(rest, &mut report, channel_id, me.id);
     collectors(context, &mut report, channel_id);
+    limits(rest, &mut report, channel_id);
+    questions(context, state, &mut report, guild_id, &me);
     server(rest, &mut report, guild_id, me.id);
     channel(rest, &mut report, guild_id);
 
@@ -82,6 +85,66 @@ fn command(rest: &Rest, report: &mut Report, interaction: &Interaction, guild_id
         report.expect("update_commands: it sees that nothing changed", !has_changed);
     }
     report.check("all_command_permissions", rest.all_command_permissions(app, guild_id));
+}
+
+/// Whether the library knows Discord's limits. What it refuses, Discord has to refuse too, and what it lets through has to
+/// work.
+fn limits(rest: &Rest, report: &mut Report, channel_id: u64) {
+    let path = format!("/channels/{channel_id}/messages");
+    let row = |id: &str| {
+        let button = Component::Button(Button::new(ButtonStyle::Secondary, id, "Test"));
+        vec![button.clone(), button]
+    };
+    let raw = |text: &str| Value::object().with("content", Value::from_text(text));
+    let button = |id: &str| {
+        let it = Value::object().with("type", Value::from_u64(2)).with("style", Value::from_u64(2));
+        it.with("label", Value::from_text("Test")).with("custom_id", Value::from_text(id))
+    };
+    let twins = Value::object().with("type", Value::from_u64(1)).with("components", Value::Array(vec![button("a"), button("a")]));
+    let twins = raw("Limit test").with("components", Value::Array(vec![twins]));
+    let long = "x".repeat(2001);
+    for (name, message, value) in [
+        ("a text of 2001 characters", NewMessage::text(long.as_str()), raw(long.as_str())),
+        ("an id that is there twice", NewMessage::text("Limit test").row(row("a")), twins),
+        ("an empty message", NewMessage::text(" "), raw(" ")),
+    ] {
+        let is_refused = matches!(rest.send_message(channel_id, &message), Err(Error::Limit(_)));
+        report.expect(format!("limits: the library refuses {name}").as_str(), is_refused);
+        let is_refused = matches!(rest.call("POST", path.as_str(), Some(value)), Err(Error::Discord { status: 400, .. }));
+        report.expect(format!("limits: Discord refuses {name}").as_str(), is_refused);
+    }
+    for (name, message) in [
+        ("2000 characters with spaces around them", NewMessage::text(format!("  {}  ", "x".repeat(2000)).as_str())),
+        ("2000 emojis", NewMessage::text("\u{1f980}".repeat(2000).as_str())),
+        ("a full title", NewMessage::new().embed(Embed::new().title(format!(" {} ", "x".repeat(256)).as_str()))),
+    ] {
+        if let Some(sent) = report.check(format!("limits: {name}").as_str(), rest.send_message(channel_id, &message)) {
+            report.check("limits: delete", rest.delete_message(channel_id, sent.id));
+        }
+    }
+}
+
+/// Asks over the Gateway for some members, sounds, and what voice channels show.
+fn questions(context: &Context, state: &State, report: &mut Report, guild_id: u64, me: &User) {
+    const ANSWERS: [&str; 2] = ["SoundsLoaded", "ChannelInfo"];
+    let before = ANSWERS.map(|name| state.times(name));
+    report.check("load_sounds", context.load_sounds(&[guild_id]));
+    report.check("load_channel_info", context.load_channel_info(guild_id));
+    let start = me.username.chars().take(3).collect::<String>();
+    let by_name = report.check("find_members", context.find_members(guild_id, start.as_str(), 100));
+    // Nobody has the id 1.
+    let by_id = report.check("ask_for_members", context.ask_for_members(guild_id, &[me.id, 1]));
+    let (by_name, by_id) = (by_name.unwrap_or(0), by_id.unwrap_or(0));
+    let mut wait = 0u32;
+    while wait < 50 && (state.answer_to(by_name).is_none() || state.answer_to(by_id).is_none()) {
+        std::thread::sleep(Duration::from_millis(200));
+        wait = wait.saturating_add(1);
+    }
+    let is_right = state.answer_to(by_name).is_some_and(|it| it.0.contains(&me.id));
+    report.expect("find_members: it finds the bot", is_right);
+    let is_right = state.answer_to(by_id).is_some_and(|it| it.0.len() == 1 && it.1.contains(&1));
+    report.expect("ask_for_members: it finds the bot, and nobody with the id 1", is_right);
+    report.wait_for(state, &ANSWERS, &before);
 }
 
 /// Collects the bot's own messages and reactions.

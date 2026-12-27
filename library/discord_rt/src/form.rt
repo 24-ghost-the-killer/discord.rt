@@ -3,6 +3,7 @@
 use crate::error::Error;
 use crate::interact::Select;
 use crate::layout::text;
+use crate::limits;
 use crate::model::Emoji;
 use json::Value;
 
@@ -70,7 +71,7 @@ impl Modal {
     pub(crate) fn check(&self) -> Result<(), Error> {
         match self.parts.len() {
             0 => Err(Error::Invalid("a form needs at least one part")),
-            1..=5 => Ok(()),
+            1..=5 => limits::form(&self.to_value()),
             _ => Err(Error::Invalid("a form holds up to 5 parts, and each text counts as one")),
         }
     }

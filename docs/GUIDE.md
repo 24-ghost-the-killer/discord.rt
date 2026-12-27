@@ -17,7 +17,7 @@ bazel_dep(name = "discord_rt")
 git_override(
     module_name = "discord_rt",
     remote = "https://github.com/24-ghost-the-killer/discord.rt.git",
-    tag = "v1.2.0",
+    tag = "v1.3.0",
 )
 
 bazel_dep(name = "rattle")
@@ -147,6 +147,7 @@ let text = format!("{} came {}", bold(escape(user.name()).as_str()), timestamp(j
 | `Unauthorized` | The token is wrong. The bot stops asking, since Discord blocks those who go on |
 | `BadAnswer(why)` | Discord's answer makes no sense. What you asked for may have happened |
 | `Invalid(why)` | The library didn't send it, since Discord would refuse it |
+| `Limit(why)` | The same for something too long, too large or missing. The text says which part, such as `embed 1: the title has 300 characters, and Discord takes 256` |
 | `Say(text)` | A text for the user, from a function of [the framework](FRAMEWORK.md). The library itself gives it nowhere else |
 
 `Client::run` only returns an error that trying again can't help.

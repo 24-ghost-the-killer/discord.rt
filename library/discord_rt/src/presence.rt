@@ -156,7 +156,7 @@ impl OnlineStatus {
         }
     }
 
-    fn from_json(value: &Value) -> Option<OnlineStatus> {
+    pub(crate) fn from_json(value: &Value) -> Option<OnlineStatus> {
         Some(OnlineStatus::from_text(value.as_text()?))
     }
 }

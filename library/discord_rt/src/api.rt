@@ -5,7 +5,7 @@ use crate::generated::read::{done, read, read_list};
 use crate::interact::{Command, Interaction, Reply};
 use crate::model::{Channel, CommandPermissions, Emoji, Guild, Member, Message, RegisteredCommand, Role, User};
 use crate::route::encode;
-use crate::{Error, Rest};
+use crate::{Error, Rest, limits};
 use json::Value;
 
 pub(crate) fn commands_path(application_id: u64, guild_id: Option<u64>) -> String {
@@ -356,6 +356,7 @@ impl Rest {
         for command in commands.iter() {
             all.push(command.to_value());
         }
+        limits::commands(all.as_slice())?;
         let path = commands_path(application_id, guild_id);
         done(self.call("PUT", path.as_str(), Some(Value::Array(all))))
     }
@@ -385,7 +386,9 @@ impl Rest {
         command: &Command,
     ) -> Result<RegisteredCommand, Error> {
         let path = commands_path(application_id, guild_id);
-        read(self.call("POST", path.as_str(), Some(command.to_value()))?, RegisteredCommand::from_json)
+        let command = command.to_value();
+        limits::command(&command)?;
+        read(self.call("POST", path.as_str(), Some(command))?, RegisteredCommand::from_json)
     }
 
     /// One of the bot's commands.

@@ -3,6 +3,7 @@
 use crate::event::Event;
 use crate::generated::models::VoiceState;
 use crate::model::{Channel, Guild, Member, Message, Role, User};
+use crate::presence::{OnlineStatus, UserPresence};
 use crate::permissions::{self, is_hidden, is_thread, work_out};
 use json::Value;
 use std::collections::BTreeMap;
@@ -33,6 +34,7 @@ pub(crate) enum Old {
     Channel(Channel),
     Guild(Guild),
     Voice(VoiceState),
+    Presence(UserPresence),
 }
 
 impl Old {
@@ -69,6 +71,8 @@ struct State {
     hears_of_members: bool,
     max_members: usize,
     max_messages: usize,
+    presences: usize,
+    max_presences: usize,
 }
 
 #[derive(Drop)]
@@ -81,10 +85,12 @@ struct Server {
     /// As Discord sent them, which takes half the memory of a `Member`.
     members: BTreeMap<u64, Value>,
     voices: BTreeMap<u64, VoiceState>,
+    /// Those who are online, as Discord sent them, which is smaller.
+    presences: BTreeMap<u64, Value>,
 }
 
 impl Cache {
-    pub(crate) fn new(hears_of_members: bool, max_members: usize, max_messages: usize) -> Cache {
+    pub(crate) fn new(hears_of_members: bool, max_members: usize, max_messages: usize, max_presences: usize) -> Cache {
         Cache(Arc::new(Mutex::new(State {
             me: None,
             servers: BTreeMap::new(),
@@ -94,6 +100,8 @@ impl Cache {
             hears_of_members,
             max_members,
             max_messages,
+            presences: 0,
+            max_presences,
         })))
     }
 
@@ -210,6 +218,36 @@ impl Cache {
         self.0.lock().voice(guild_id, user_id)
     }
 
+    /// What a member does, if they are online. It needs `Client::cached_presences`, and is `None` for those who are offline
+    /// and those that the bot doesn't know about.
+    ///
+    /// ```rattle
+    /// if let Some(presence) = context.cache.presence(guild_id, user_id) {
+    ///     println!("{:?}, with {} activities", presence.status, presence.activities.len());
+    /// }
+    /// ```
+    pub fn presence(&self, guild_id: u64, user_id: u64) -> Option<UserPresence> {
+        self.0.lock().presence(guild_id, user_id)
+    }
+
+    /// Everyone in a server who is online, as far as the bot knows. It needs `Client::cached_presences`.
+    ///
+    /// ```rattle
+    /// println!("{} are online", context.cache.presences(guild_id).len());
+    /// ```
+    pub fn presences(&self, guild_id: u64) -> Vec<UserPresence> {
+        let state = self.0.lock();
+        let mut all = Vec::new();
+        if let Some(server) = state.servers.get(&guild_id) {
+            for it in server.presences.values() {
+                if let Some(it) = UserPresence::from_json(it) {
+                    all.push(it);
+                }
+            }
+        }
+        all
+    }
+
     /// One of the newest messages, if `Client::cached_messages` turned that on. A deleted message stays until newer
     /// ones take its place, so that `Event::MessageDeleted` can look it up.
     ///
@@ -309,14 +347,17 @@ impl Cache {
                     state.forget(*id);
                 }
                 // Nor does it know what changed about members. The bot itself comes again with each server.
-                let mut lost = 0;
+                let (mut lost, mut lost_presences) = (0, 0);
                 for (id, server) in state.servers.iter_mut() {
                     if is_ours(*id) {
                         lost += server.members.len();
                         server.members = BTreeMap::new();
+                        lost_presences += server.presences.len();
+                        server.presences = BTreeMap::new();
                     }
                 }
                 state.members = state.members.saturating_sub(lost);
+                state.presences = state.presences.saturating_sub(lost_presences);
             }
             Event::Guild(guild) => state.meet(guild, data),
             Event::GuildChanged(guild) => {
@@ -337,7 +378,9 @@ impl Cache {
                 for member in data.get("members").items().iter() {
                     state.keep_member(*guild_id, member);
                 }
+                state.keep_presences(*guild_id, data);
             }
+            Event::PresenceChanged(presence) => state.keep_presence(presence.guild_id.unwrap_or(0), data),
             Event::MemberLeft { guild_id, user } => {
                 let mut had = false;
                 if let Some(server) = state.servers.get_mut(guild_id) {
@@ -347,6 +390,7 @@ impl Cache {
                 if had {
                     state.members = state.members.saturating_sub(1);
                 }
+                state.drop_presence(*guild_id, user.id);
             }
             Event::RoleCreated { guild_id, role } | Event::RoleChanged { guild_id, role } => {
                 if let Some(server) = state.servers.get_mut(guild_id) {
@@ -409,6 +453,7 @@ impl State {
             Event::EmojisChanged { guild_id, .. } | Event::StickersChanged { guild_id, .. } => {
                 Old::of(self.guild(*guild_id), Old::Guild)
             }
+            Event::PresenceChanged(it) => Old::of(self.presence(it.guild_id.unwrap_or(0), it.user_id), Old::Presence),
             Event::VoiceChanged(voice) => Old::of(self.voice(voice.guild_id.unwrap_or(0), voice.user_id), Old::Voice),
             _ => Old::Nothing,
         }
@@ -440,6 +485,10 @@ impl State {
         self.servers.get(&guild_id)?.voices.get(&user_id).cloned()
     }
 
+    fn presence(&self, guild_id: u64, user_id: u64) -> Option<UserPresence> {
+        UserPresence::from_json(self.servers.get(&guild_id)?.presences.get(&user_id)?)
+    }
+
     fn server_of(&self, channel_id: u64) -> Option<&Server> {
         self.servers.get(self.places.get(&channel_id)?)
     }
@@ -457,6 +506,7 @@ impl State {
                 let _ = self.places.remove(id);
             }
             members = known.members;
+            self.presences = self.presences.saturating_sub(known.presences.len());
         }
         let mut voices = BTreeMap::new();
         for voice in data.get("voice_states").items().iter() {
@@ -466,7 +516,7 @@ impl State {
             }
         }
         let server =
-            Server { guild: without_lists(guild), roles: by_id(&guild.roles), channels: BTreeMap::new(), members, voices };
+            Server { guild: without_lists(guild), roles: by_id(&guild.roles), channels: BTreeMap::new(), members, voices, presences: BTreeMap::new() };
         let _ = self.servers.insert(guild.id, server);
         for list in ["channels", "threads"] {
             for channel in data.get(list).items().iter() {
@@ -478,6 +528,42 @@ impl State {
         for member in data.get("members").items().iter() {
             self.keep_member(guild.id, member);
         }
+        self.keep_presences(guild.id, data);
+    }
+
+    fn keep_presences(&mut self, guild_id: u64, data: &Value) {
+        if self.max_presences > 0 {
+            for it in data.get("presences").items().iter() {
+                self.keep_presence(guild_id, it);
+            }
+        }
+    }
+
+    fn keep_presence(&mut self, guild_id: u64, presence: &Value) {
+        let Some(user_id) = presence.get("user").get("id").as_id() else { return };
+        if OnlineStatus::from_json(presence.get("status")) == Some(OnlineStatus::Offline) {
+            self.drop_presence(guild_id, user_id);
+            return;
+        }
+        let Some(server) = self.servers.get_mut(&guild_id) else { return };
+        let is_known = server.presences.contains_key(&user_id);
+        if !is_known && self.presences >= self.max_presences {
+            return;
+        }
+        // Those that come with a server don't say which one it is.
+        let presence = presence.clone().with("guild_id", Value::from_id(guild_id));
+        let _ = server.presences.insert(user_id, presence);
+        if !is_known {
+            self.presences = self.presences.saturating_add(1);
+        }
+    }
+
+    fn drop_presence(&mut self, guild_id: u64, user_id: u64) {
+        if let Some(server) = self.servers.get_mut(&guild_id) {
+            if server.presences.remove(&user_id).is_some() {
+                self.presences = self.presences.saturating_sub(1);
+            }
+        }
     }
 
     fn forget(&mut self, guild_id: u64) {
@@ -486,6 +572,7 @@ impl State {
                 let _ = self.places.remove(id);
             }
             self.members = self.members.saturating_sub(server.members.len());
+            self.presences = self.presences.saturating_sub(server.presences.len());
         }
     }
 

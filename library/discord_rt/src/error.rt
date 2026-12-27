@@ -21,6 +21,8 @@ pub enum Error {
     Refused(String),
     /// What was asked for can't be sent, for this reason.
     Invalid(&'static str),
+    /// It is longer or larger than Discord takes. The text says which part, and what the limit is.
+    Limit(String),
     /// A text for the user. A function in a `Framework` gives it, and then the user sees it.
     Say(String),
 }
@@ -37,6 +39,7 @@ impl Display for Error {
             Error::RateLimited(wait) => write!(f, "Discord's rate limit lasts another {wait} ms"),
             Error::Refused(why) => write!(f, "Discord ended the connection for good: {why}"),
             Error::Invalid(why) => write!(f, "this can't be sent: {why}"),
+            Error::Limit(why) => write!(f, "this can't be sent: {why}"),
             Error::Say(text) => f.write_str(text.as_str()),
         }
     }

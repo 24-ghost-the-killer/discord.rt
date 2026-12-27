@@ -1,6 +1,6 @@
 //! Messages to send.
 
-use crate::Error;
+use crate::{Error, limits};
 use crate::interact::Component;
 use crate::generated::write::{ToValue, from_decimal, ids};
 use crate::poll::NewPoll;
@@ -357,8 +357,13 @@ impl NewMessage {
                 return Err(Error::Invalid("a voice message can't have anything else in it"));
             }
         }
+        let value = if goal == Goal::Edit { self.to_edit() } else { self.to_value() };
         if self.blocks.is_empty() {
-            return Ok(());
+            // An edit can leave out what stays the same.
+            if goal != Goal::Edit && limits::is_empty(&value, self.files.len()) {
+                return Err(Error::Limit("the message is empty".to_string()));
+            }
+            return limits::message(&value, self.files.len());
         }
         if !self.stickers.is_empty() || self.poll.is_some() {
             return Err(Error::Invalid("a message with blocks can't have stickers or a poll too"));
@@ -368,7 +373,8 @@ impl NewMessage {
                 "a message with blocks can't have a text, embeds or rows too. Use Block::text and Block::row",
             ));
         }
-        check(&self.blocks)
+        check(&self.blocks)?;
+        limits::message(&value, self.files.len())
     }
 
     fn check_goal(&self, goal: Goal) -> Result<(), Error> {

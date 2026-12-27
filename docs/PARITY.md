@@ -1,6 +1,6 @@
 # What the library covers
 
-This compares version 1.2.0 with what Discord offers a bot. It was checked on 27 December 2026 against:
+This compares version 1.3.0 with what Discord offers a bot. It was checked on 27 December 2026 against:
 
 - Discord's [OpenAPI file](https://github.com/discord/discord-api-spec), which has the same 250 endpoints as our copy
 - Discord's [list of Gateway events](https://discord.com/developers/docs/events/gateway-events)
@@ -27,20 +27,20 @@ This compares version 1.2.0 with what Discord offers a bot. It was checked on 27
 | 2 | Invites for certain users, as a CSV file | `add_invite_targets` takes a list |
 | 2 | Reading and changing the application by its id | The same as `application` and `update_application` |
 | 2 | The address of the gateway | The client asks for it by itself |
-| 2 | Activities | A bot doesn't run one. The answer that launches an Activity is planned for 1.3 |
+| 2 | Activities | A bot doesn't run one. `Reply::LaunchActivity` starts it |
 
 ## Events
 
 The library has a type for **all 79 events** that Discord documents, compared with its list on 27 December 2026. A new one, or one with a field missing, comes as `Event::Other` with all its data.
 
-Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to requests that the library can't send yet. Those are planned for 1.3.
+Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to `context.load_channel_info` and `context.load_sounds`.
 
 ## What a bot can ask over the gateway
 
 | Request | |
 |---|---|
 | Presence, and all members of a server | Yes |
-| Members by name or id, sounds, channel info | 1.3 |
+| Members by name or id, sounds, channel info | Yes |
 | Joining a voice channel | With voice, in 2.0 |
 
 ## Next to discord.js
@@ -49,7 +49,7 @@ Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to requests that the 
 |---|---|
 | Slash commands, menus, buttons, selects, forms, Components V2 | Yes |
 | A cache for servers, channels, roles, members, voice states and messages | Yes |
-| A cache for presences | 1.3 |
+| A cache for presences | Yes, if you turn it on |
 | The old value of something that changed | Yes, from the cache |
 | Permissions of a member in a channel | Yes |
 | Shards in one process or several | Yes, but the bot starts its processes itself |
@@ -59,7 +59,7 @@ Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to requests that the 
 | Links to pictures, timestamps, markdown helpers | Yes |
 | Compression | For single payloads. discord.js also has `zlib-stream` and `zstd-stream`, which need more than Rattle's zlib example offers |
 | Collectors for messages, reactions and components | Yes, and for forms |
-| A check of limits before sending | In part. The rest comes in 1.3 |
+| A check of limits before sending | Yes, for messages, forms, polls and commands. The names of channels, roles and such are left to Discord |
 | Voice | 2.0 |
 | Commands in files that load themselves | No. discord.js only has a guide for it. Here is [a framework](FRAMEWORK.md), which discord.js leaves to others |
 

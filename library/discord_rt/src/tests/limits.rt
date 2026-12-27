@@ -1,0 +1,217 @@
+//! Discord's limits, and which part an error names.
+
+use crate::build::Goal;
+use crate::limits;
+use crate::*;
+
+fn long(length: usize) -> String {
+    "x".repeat(length)
+}
+
+fn why(result: Result<(), Error>) -> String {
+    match result {
+        Err(Error::Limit(why)) => why,
+        Ok(()) => "fine".to_string(),
+        Err(other) => format!("another error: {other}"),
+    }
+}
+
+fn message(message: NewMessage) -> String {
+    why(message.check(Goal::Channel))
+}
+
+fn is(have: String, wanted: &str) -> bool {
+    if have.as_str() != wanted {
+        eprintln!("got {have:?} and not {wanted:?}");
+    }
+    have.as_str() == wanted
+}
+
+#[test]
+fn checks_texts_and_files() {
+    assert!(is(message(NewMessage::text(long(2000).as_str())), "fine"));
+    assert!(is(message(NewMessage::text(long(2001).as_str())), "the text has 2001 characters, and Discord takes 2000"));
+    // It counts characters and not bytes, and leaves out the white space around them.
+    assert!(is(message(NewMessage::text("\u{1f980}".repeat(2000).as_str())), "fine"));
+    assert!(is(message(NewMessage::text(format!("  {}\n", long(2000)).as_str())), "fine"));
+    for empty in [NewMessage::new(), NewMessage::text(""), NewMessage::text(" \n")] {
+        assert!(is(message(empty.clone()), "the message is empty") && empty.check(Goal::Edit).is_ok());
+    }
+    assert!(is(message(NewMessage::new().sticker(5)), "fine") && is(message(NewMessage::new().file("a", Vec::new())), "fine"));
+    assert!(is(message(NewMessage::forward(1, 2)), "fine"));
+    let mut files = NewMessage::new();
+    for _ in 0..11 {
+        files = files.file("a.txt", Vec::new());
+    }
+    assert!(is(message(files), "the message has 11 files, and Discord takes 10"));
+    let mut pings = NewMessage::text("x");
+    for id in 1..102 {
+        pings = pings.allow_user(id);
+    }
+    assert!(is(message(pings), "the message has 101 users who may be pinged, and Discord takes 100"));
+}
+
+#[test]
+fn checks_embeds() {
+    let one = |embed: Embed| message(NewMessage::new().embed(embed));
+    let full = Embed::new().title(long(256).as_str()).description(long(4096).as_str()).field("a", long(1024).as_str(), true);
+    assert!(is(one(full.clone()), "fine"));
+    assert!(is(one(Embed::new().title(long(257).as_str())), "embed 1: the title has 257 characters, and Discord takes 256"));
+    assert!(is(one(Embed::new().description(long(4097).as_str())), "embed 1: the description has 4097 characters, and Discord takes 4096"));
+    assert!(is(one(Embed::new().footer(long(2049).as_str())), "embed 1: the footer has 2049 characters, and Discord takes 2048"));
+    assert!(is(one(Embed::new().author(long(257).as_str())), "embed 1: the author has 257 characters, and Discord takes 256"));
+    assert!(is(one(Embed::new().title("a").image(long(2049).as_str())), "embed 1: the link of the image has 2049 characters, and Discord takes 2048"));
+    let second = Embed::new().field("a", "b", true).field("a", long(1025).as_str(), true);
+    let both = NewMessage::new().embed(Embed::new().title("a")).embed(second);
+    assert!(is(message(both), "embed 2: field 2: the value has 1025 characters, and Discord takes 1024"));
+    assert!(is(one(Embed::new().field("", "b", true)), "embed 1: field 1: the name is empty"));
+    let mut fields = Embed::new();
+    for _ in 0..26 {
+        fields = fields.field("a", "b", true);
+    }
+    assert!(is(one(fields), "embed 1: it has 26 fields, and Discord takes 25"));
+    // 256 + 4096 + 1 + 1024, and then 624 more.
+    let rest = |length: usize| NewMessage::new().embed(full.clone()).embed(Embed::new().description(long(length).as_str()));
+    assert!(is(message(rest(623)), "fine"));
+    assert!(is(message(rest(624)), "the embeds have 6001 characters together, and Discord takes 6000"));
+    let mut many = NewMessage::new();
+    for _ in 0..11 {
+        many = many.embed(Embed::new().title("a"));
+    }
+    assert!(is(message(many), "the message has 11 embeds, and Discord takes 10"));
+}
+
+fn button(id: &str, label: &str) -> Component {
+    Component::Button(Button::new(ButtonStyle::Primary, id, label))
+}
+
+#[test]
+fn checks_buttons_menus_and_blocks() {
+    let row = |all: Vec<Component>| message(NewMessage::text("x").row(vec![button("first", "a")]).row(all));
+    assert!(is(row(vec![button("a", long(80).as_str()), button(long(100).as_str(), "a")]), "fine"));
+    assert!(is(row(vec![button("a", "a"), button("b", long(81).as_str())]), "row 2: button 2: the label has 81 characters, and Discord takes 80"));
+    assert!(is(row(vec![button(long(101).as_str(), "a")]), "row 2: button 1: the id has 101 characters, and Discord takes 100"));
+    assert!(is(row(vec![button("", "a")]), "row 2: button 1: the id is empty"));
+    assert!(is(row(vec![button("first", "a")]), "row 2: button 1: the id \"first\" is there twice"));
+    assert!(is(row(Vec::new()), "row 2: it needs at least 1 buttons, or one menu"));
+    let six = [1, 2, 3, 4, 5, 6].iter().map(|it| button(format!("{it}").as_str(), "a")).collect::<Vec<Component>>();
+    assert!(is(row(six), "row 2: it has 6 buttons, or one menu, and Discord takes 5"));
+    let link = Component::Button(Button::link(format!("https://example.com/{}", long(500)).as_str(), "a"));
+    assert!(is(row(vec![link]), "row 2: button 1: the link has 520 characters, and Discord takes 512"));
+    let mut rows = NewMessage::text("x");
+    for number in 0..6 {
+        rows = rows.row(vec![button(format!("{number}").as_str(), "a")]);
+    }
+    assert!(is(message(rows), "the message has 6 rows, and Discord takes 5"));
+
+    let select = |choices: usize, label: usize| {
+        let mut select = Select::texts("menu").placeholder("p");
+        for number in 0..choices {
+            select = select.choice(Choice::new(format!("{number}").as_str(), long(label).as_str()));
+        }
+        row(vec![Component::Select(select)])
+    };
+    assert!(is(select(25, 100), "fine") && is(select(26, 1), "row 2: menu 1: it has 26 choices, and Discord takes 25"));
+    assert!(is(select(0, 1), "row 2: menu 1: it needs at least 1 choices"));
+    assert!(is(select(1, 101), "row 2: menu 1: choice 1: the label has 101 characters, and Discord takes 100"));
+
+    let block = |block: Block| message(NewMessage::new().block(Block::text("a")).block(block));
+    let section = Section::with_button("a", Button::new(ButtonStyle::Primary, "a", long(81).as_str()));
+    assert!(is(block(Block::section(section)), "section 2: the label has 81 characters, and Discord takes 80"));
+    let section = Section::with_button("a", Button::new(ButtonStyle::Primary, "a", "a")).text("b").text("c").text("d");
+    assert!(is(block(Block::section(section)), "section 2: it has 4 texts, and Discord takes 3"));
+    assert!(is(block(Block::gallery(Vec::new())), "gallery 2: it needs at least 1 pictures"));
+    let picture = Media::url("https://x").description(long(1025).as_str());
+    assert!(is(block(Block::gallery(vec![picture])), "gallery 2: picture 1: the description has 1025 characters, and Discord takes 1024"));
+    assert!(is(block(Block::text("")), "part 2: the text is empty"));
+    // More than five rows are fine among blocks.
+    let mut rows = NewMessage::new();
+    for number in 0..7 {
+        rows = rows.block(Block::row(vec![button(format!("{number}").as_str(), "a")]));
+    }
+    assert!(is(message(rows), "fine"));
+}
+
+#[test]
+fn checks_polls_and_forms() {
+    let poll = |poll: NewPoll| message(NewMessage::new().poll(poll));
+    assert!(is(poll(NewPoll::new(long(300).as_str()).answer(long(55).as_str()).hours(768)), "fine"));
+    assert!(is(poll(NewPoll::new(long(301).as_str()).answer("a")), "the poll's question has 301 characters, and Discord takes 300"));
+    assert!(is(poll(NewPoll::new("a").answer("a").answer(long(56).as_str())), "answer 2: the text has 56 characters, and Discord takes 55"));
+    assert!(is(poll(NewPoll::new("a")), "the poll needs at least 1 answers"));
+    assert!(is(poll(NewPoll::new("a").answer("a").hours(769)), "the poll is open for 769 hours, and Discord takes 1 to 768"));
+
+    let form = |modal: Modal| why(Reply::Modal(modal).check());
+    assert!(is(form(Modal::new("a", long(45).as_str()).input(TextInput::line("b", long(45).as_str()))), "fine"));
+    assert!(is(form(Modal::new("a", long(46).as_str()).input(TextInput::line("b", "b"))), "the form's title has 46 characters, and Discord takes 45"));
+    let modal = Modal::new("a", "a").text("Hello").input(TextInput::line("b", long(46).as_str()));
+    assert!(is(form(modal), "part 2: the label has 46 characters, and Discord takes 45"));
+    let modal = Modal::new("a", "a").input(TextInput::line("b", "b")).input(TextInput::line("b", "c"));
+    assert!(is(form(modal), "part 2: the id \"b\" is there twice"));
+    let modal = Modal::new("a", "a").field(Field::choose_one("b", "b", vec![Choice::new("a", "a")]));
+    assert!(is(form(modal), "part 1: it needs at least 2 choices"));
+}
+
+#[test]
+fn checks_commands_and_suggestions() {
+    let one = |command: Command| why(limits::command(&command.to_value()));
+    let text = |name: &str| CommandOption::new(OptionKind::Text, name, "a");
+    let long_name = long(33);
+    assert!(is(one(Command::slash(long(32).as_str(), long(100).as_str())), "fine") && is(one(Command::slash("b\u{00e6}r-2_\u{0e01}", "a")), "fine"));
+    assert!(is(one(Command::slash(long_name.as_str(), "a")), format!("command \"{long_name}\": the name has 33 characters, and Discord takes 32").as_str()));
+    assert!(is(one(Command::slash("a", "")), "command \"a\": the description is empty"));
+    assert!(is(one(Command::slash("Ping", "a")), "command \"Ping\": the name \"Ping\" needs small letters"));
+    assert!(is(one(Command::slash("my ping", "a")), "command \"my ping\": the name \"my ping\" has a space in it"));
+    assert!(is(one(Command::on_user("Show User")), "fine"));
+    let translated = Command::slash("a", "a").translated("da", "\u{00c6}", "b");
+    assert!(is(one(translated), "command \"a\": the name \"\u{00c6}\" needs small letters"));
+    let translated = Command::slash("a", "a").translated("da", "b", long(101).as_str());
+    assert!(is(one(translated), "command \"a\": the description for da has 101 characters, and Discord takes 100"));
+
+    let sub = CommandOption::new(OptionKind::Subcommand, "sub", "a").option(text("a")).option(text("b").required());
+    assert!(is(one(Command::slash("a", "a").option(sub)), "command \"a\": option \"sub\": option \"b\": it is required, so it has to come before those that aren't"));
+    assert!(is(one(Command::slash("a", "a").option(text("b")).option(text("b"))), "command \"a\": option \"b\": another one has the same name"));
+    assert!(is(one(Command::slash("a", "a").option(text("b").choice("a", "a").autocomplete())), "command \"a\": option \"b\": it can have choices or autocomplete, but not both"));
+    assert!(is(one(Command::slash("a", "a").option(text("b").choice(long(101).as_str(), "a"))), "command \"a\": option \"b\": choice 1: the name has 101 characters, and Discord takes 100"));
+    assert!(is(one(Command::slash("a", "a").option(text("b").length(0, 0))), "command \"a\": option \"b\": the length of its text has to be up to 6000, and more than 0"));
+    let mut many = Command::slash("a", "a");
+    for number in 0..26 {
+        many = many.option(text(format!("o{number}").as_str()));
+    }
+    assert!(is(one(many), "command \"a\": it has 26 options, and Discord takes 25"));
+    // 1 + 1 for the command, and 1 + 1 + 2 * (1 + 3997) for the option. The longer language counts.
+    let large = |length: usize| {
+        let option = text("b").choice("a", long(3997).as_str()).choice("b", long(length).as_str());
+        one(Command::slash("a", "a").option(option))
+    };
+    assert!(is(large(3997), "fine") && is(large(3998), "command \"a\": it has 8001 characters in all its texts, and Discord takes 8000"));
+
+    let all = |all: &[Command]| why(limits::commands(all.iter().map(|it| it.to_value()).collect::<Vec<Value>>().as_slice()));
+    assert!(is(all(&[Command::slash("a", "a"), Command::on_user("a"), Command::on_message("a")]), "fine"));
+    assert!(is(all(&[Command::slash("a", "a"), Command::slash("a", "b")]), "two commands have the name \"a\""));
+    let users = (0..16).map(|it| Command::on_user(format!("{it}").as_str())).collect::<Vec<Command>>();
+    assert!(is(all(users.as_slice()), "the bot has 16 commands for users, and Discord takes 15"));
+
+    let suggestions = |count: usize| why(Reply::NumberSuggestions(vec![("a".to_string(), 1i64); count]).check());
+    assert!(is(suggestions(25), "fine") && is(suggestions(26), "the answer has 26 choices, and Discord takes 25"));
+    let long_one = Reply::Suggestions(vec![(long(101), "a".to_string())]);
+    assert!(is(why(long_one.check()), "choice 1: the name has 101 characters, and Discord takes 100"));
+}
+
+#[test]
+fn takes_decimal_numbers_and_starts_activities() {
+    let option = CommandOption::new(OptionKind::Number, "size", "a").decimal_choice("Half", 0.5).number_choice("Two", 2);
+    let value = Command::slash("a", "a").option(option.between_decimals(-0.25, 1.5)).to_value();
+    let option = &value.get("options").items()[0];
+    assert!(option.get("choices").items()[0].get("value").to_json().as_str() == "0.5");
+    assert!(option.get("choices").items()[1].get("value").to_json().as_str() == "2");
+    assert!(option.get("min_value").to_json().as_str() == "-0.25" && option.get("max_value").to_json().as_str() == "1.5");
+
+    let reply = Reply::DecimalSuggestions(vec![("Pi".to_string(), 3.14159)]);
+    assert!(reply.check().is_ok() && reply.to_value().to_json().contains("3.14159"));
+    assert!(Reply::DecimalSuggestions(vec![("a".to_string(), f64::NAN)]).check().is_err());
+    assert!(Reply::LaunchActivity.check().is_ok() && Reply::LaunchActivity.to_value().to_json().as_str() == "{\"type\":12}");
+    let command = Command::activity("Play now", "Starts the game", true).to_value();
+    assert!(command.get("type").as_u64() == Some(4) && command.get("handler").as_u64() == Some(1));
+    assert!(limits::command(&command).is_ok());
+}

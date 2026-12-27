@@ -417,6 +417,10 @@ fn suggest(rest: &Rest, interaction: &Interaction) -> Result<(), Error> {
             let numbers = vec![("One".to_string(), 1), ("A dozen".to_string(), 12)];
             return rest.answer(interaction, &Reply::NumberSuggestions(numbers));
         }
+        if name.as_str() == "weight" {
+            let numbers = vec![("Half a kilo".to_string(), 0.5), ("A pound".to_string(), 0.45359237)];
+            return rest.answer(interaction, &Reply::DecimalSuggestions(numbers));
+        }
     }
     let typed = match interaction.focused() {
         Some((_, text)) => text.to_lowercase(),

@@ -2,6 +2,20 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## 1.3.0, not released yet
+
+### Added
+
+- **Decimal numbers:** `CommandOption::decimal_choice`, `between_decimals` and `Reply::DecimalSuggestions`. Those for whole numbers are still there.
+- **Limits are checked before sending:** texts, embeds, buttons, menus, blocks, forms, polls, files, commands and suggestions. `Error::Limit` says which part is wrong, such as `embed 2: field 3: the name has 300 characters, and Discord takes 256`.
+- **Questions over the Gateway:** `context.find_members` by the start of a name, `ask_for_members` by ids, `load_sounds` and `load_channel_info`. `Event::MembersLoaded` has `request`, `not_found` and `presences` now.
+- **Presences in the cache:** `Client::cached_presences`, off by default and with a limit, then `context.cache.presence`, `presences` and `context.old_presence()`.
+- **Activities:** `Reply::LaunchActivity` starts the bot's Activity, and `Command::activity` is the command for it.
+
+### Changed
+
+- What Discord would refuse for its length or number now gives an `Error::Limit`, and no `Error::Discord` with the status 400. Nothing is sent. What was an `Error::Invalid` before still is one.
+
 ## 1.2.0, not released yet
 
 ### Added

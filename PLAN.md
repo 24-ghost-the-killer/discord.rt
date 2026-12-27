@@ -6,7 +6,9 @@
 
 **1.2 is done on `version-1.2`, and not released.** 122 library tests pass, and `/testall` passes with 291 checks against the pretend Discord. On the real Discord, nothing of it was tried yet: `/testall`, `/vote`, `/cookie`, `/owner` and the moderator bot.
 
-**Next: 1.3 on `version-1.3`**, from the outline below.
+**1.3 is done on `version-1.3`, and not released.** 131 library tests pass, and `/testall` passes with 312 checks against the pretend Discord. On the real Discord, `/datatest` will also show whether the limits are right, such as how Discord counts emojis. An Activity and the presence cache can't be tested by the example bot, since they need an app with Activities and one more intent.
+
+**Next: 1.4 on `version-1.4`**, from the outline below.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 

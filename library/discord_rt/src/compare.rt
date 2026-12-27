@@ -4,7 +4,7 @@ use crate::api::commands_path;
 use crate::generated::read::read_list;
 use crate::interact::Command;
 use crate::model::RegisteredCommand;
-use crate::{Error, Rest};
+use crate::{Error, Rest, limits};
 use json::Value;
 
 /// What Discord may send as empty when it was never set. Fields that aren't here never cause a difference, so a new one
@@ -111,6 +111,7 @@ impl Rest {
         for command in commands.iter() {
             ours.push(command.to_value());
         }
+        limits::commands(ours.as_slice())?;
         let theirs = self.call("GET", format!("{path}?with_localizations=true").as_str(), None)?;
         if has_all(ours.as_slice(), theirs.items(), guild_id.is_some()) {
             return Ok((read_list(theirs, RegisteredCommand::from_json)?, false));

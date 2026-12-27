@@ -41,6 +41,7 @@ fn own() -> Vec<Command> {
         .option(CommandOption::new(OptionKind::Text, "text", "Any text"))
         .option(CommandOption::new(OptionKind::Integer, "integer", "A whole number"))
         .option(CommandOption::new(OptionKind::Number, "number", "Any number"))
+        .option(CommandOption::new(OptionKind::Number, "size", "A number to choose").decimal_choice("Half", 0.5).number_choice("Two", 2))
         .option(CommandOption::new(OptionKind::Boolean, "boolean", "Yes or no"))
         .option(CommandOption::new(OptionKind::User, "user", "A user"))
         .option(CommandOption::new(OptionKind::Channel, "channel", "A channel"))
@@ -89,7 +90,8 @@ fn own() -> Vec<Command> {
         Command::slash("color", "Shows an embed in a color").option(color),
         Command::slash("fruit", "Suggests fruits while you type").option(
             CommandOption::new(OptionKind::Text, "name", "Start typing").required().autocomplete(),
-        ).option(CommandOption::new(OptionKind::Integer, "count", "How many. It suggests numbers too").autocomplete()),
+        ).option(CommandOption::new(OptionKind::Integer, "count", "How many. It suggests numbers too").autocomplete())
+        .option(CommandOption::new(OptionKind::Number, "weight", "How heavy, in kilos").between_decimals(0.1, 99.5).autocomplete()),
         options,
         info,
         Command::slash("buttons", "Shows every kind of button"),
