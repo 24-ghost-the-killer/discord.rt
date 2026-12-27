@@ -4,8 +4,8 @@
 
 use crate::network::link::{GATEWAY, Way, gateway_host};
 use crate::random::random_thousandths;
-use crate::shards::{Shards, Start};
-use crate::socket::{Incoming, Socket};
+use crate::connection::shards::{Shards, Start};
+use crate::connection::socket::{Incoming, Socket};
 use crate::{Error, Rest, Token};
 use gateway::{AfterClose, Event as Step, Phase, after_close, step, wait_before_retry};
 use json::Value;

@@ -4,7 +4,7 @@
 
 use crate::endpoint::Timed;
 use crate::rest::PER_SECOND;
-use crate::shards::{IDENTIFY_EVERY, MAX_SHARDS};
+use crate::connection::shards::{IDENTIFY_EVERY, MAX_SHARDS};
 use crate::{Error, Secret, Value};
 use crypto::{Hash, same};
 use rate_limit::{Limiter, Report};

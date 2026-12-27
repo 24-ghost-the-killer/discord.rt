@@ -1,0 +1,6 @@
+//! The connection to Discord's gateway, from which the events come.
+
+pub(crate) mod session;
+pub(crate) mod shards;
+mod socket;
+pub(crate) mod unpack;

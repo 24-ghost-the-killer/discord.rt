@@ -3,7 +3,7 @@ use crate::network::link::{Link, Way};
 use crate::log::Log;
 use crate::random::random;
 use crate::rest::AGENT;
-use crate::unpack::unpack;
+use crate::connection::unpack::unpack;
 use json::Value;
 use std::io::{ErrorKind, Read, Write};
 use std::time::Duration;

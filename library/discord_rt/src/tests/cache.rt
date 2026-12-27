@@ -2,7 +2,7 @@
 
 use crate::cache::{Cache, Old};
 use crate::permissions::*;
-use crate::shards::Shards;
+use crate::connection::shards::Shards;
 use crate::{Event, Member, OnlineStatus, Presence};
 use std::time::{Duration, Instant};
 

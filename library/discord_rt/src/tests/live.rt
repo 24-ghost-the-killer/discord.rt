@@ -1,7 +1,7 @@
 //! The whole library against the mock. Each script asserts what the bot sends, and a failure ends the test.
 
 use super::mock::{CUT, Peer, SILENT, start};
-use crate::shards::Shards;
+use crate::connection::shards::Shards;
 use crate::{Client, Command, Error, Event, LogLevel, NewMessage, Presence, Rest, Token, Value, intents};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
