@@ -1,0 +1,81 @@
+//! Tells Discord the commands, and learns who owns the bot.
+
+use crate::client::Context;
+use crate::framework::Framework;
+use crate::interaction::Command;
+use crate::types::TeamMembership;
+use crate::{Error, Rest};
+
+impl Framework {
+    // ---- Registering
+
+    /// All its commands, as Discord gets them.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().help("Shows what I can do");
+    /// assert!(framework.commands().len() == 1);
+    /// ```
+    pub fn commands(&self) -> Vec<Command> {
+        let mut all = Vec::new();
+        if let Some((name, description)) = &self.help {
+            all.push(Command::slash(name.as_str(), description.as_str()));
+        }
+        for action in self.actions.iter() {
+            all.push(action.to_command());
+        }
+        all
+    }
+
+    pub(super) fn register_once(&self, context: &Context) {
+        {
+            // Every shard has an `Event::Ready`, and each new session too.
+            let mut known = self.known.lock();
+            if known.is_registered {
+                return;
+            }
+            known.is_registered = true;
+        }
+        let log = context.log();
+        match self.register(&context.rest) {
+            Ok(true) => log.info("the commands were changed at Discord"),
+            Ok(false) => log.debug("Discord has the commands already"),
+            Err(error) => {
+                self.known.lock().is_registered = false;
+                log.error(format!("can't register the commands: {error}").as_str());
+            }
+        }
+    }
+
+    /// Registers the commands if Discord has others, and says whether it did. `handle` does it by itself. All other
+    /// commands of this bot in the same place go.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().in_guild(guild_id).help("Shows what I can do");
+    /// let has_changed = framework.register(rest)?;
+    /// ```
+    pub fn register(&self, rest: &Rest) -> Result<bool, Error> {
+        // The application's id isn't the bot's own for some old bots.
+        let application = rest.application()?;
+        let (commands, has_changed) =
+            rest.update_commands(application.id, self.guild_id, self.commands().as_slice())?;
+        let mut known = self.known.lock();
+        known.commands = commands;
+        known.owners = Some(owners_of(&application));
+        Ok(has_changed)
+    }
+}
+
+/// The owner, or those of a team who may change the bot.
+pub(super) fn owners_of(application: &crate::types::Application) -> Vec<u64> {
+    let Some(team) = &application.team else {
+        return application.owner.iter().map(|it| it.id).collect::<Vec<u64>>();
+    };
+    let mut all = vec![team.owner_user_id];
+    for member in team.members.iter() {
+        let may_change = matches!(member.role.as_str(), "admin" | "developer");
+        if may_change && member.membership_state == TeamMembership::Accepted && !all.contains(&member.user.id) {
+            all.push(member.user.id);
+        }
+    }
+    all
+}

@@ -1,7 +1,7 @@
 //! The command framework: comparing, counting, and a whole bot against the mock.
 
 use super::mock::{Mock, Peer, start};
-use crate::action::{Counters, Usage};
+use crate::framework::cooldown::{Counters, Usage};
 use crate::rest::compare::has_all;
 use crate::*;
 use std::sync::{Arc, Mutex};

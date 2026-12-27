@@ -1,0 +1,68 @@
+//! The command that shows all others.
+
+use crate::framework::{Action, Call, Framework};
+use crate::message::{Embed, NewMessage};
+use crate::Error;
+
+impl Framework {
+    // ---- Help
+
+    pub(super) fn show_help(&self, call: &Call<'_>) -> Result<(), Error> {
+        let (mut text, mut left_out) = (String::new(), 0u64);
+        let commands = self.known.lock().commands.clone();
+        let language = call.interaction.language.as_deref();
+        for action in self.actions.iter() {
+            // It isn't about the bot's own permissions here, since the user could change those.
+            let is_for_them = match self.check(call, action) {
+                Ok(()) => true,
+                Err(Error::Say(text)) => text.starts_with("I need"),
+                Err(error) => return Err(error),
+            };
+            if !is_for_them {
+                continue;
+            }
+            let id = commands.iter().find(|it| {
+                it.name.as_str() == action.name() && it.raw.get("type").as_u64().unwrap_or(1) == action.kind()
+            });
+            for line in lines(action, id.map(|it| it.id), language).iter() {
+                // An embed holds 4096 characters.
+                if text.chars().count() + line.chars().count() > 3900 {
+                    left_out += 1;
+                } else {
+                    text.push_str(line.as_str());
+                }
+            }
+        }
+        if left_out > 0 {
+            text.push_str(format!("And {left_out} more.").as_str());
+        }
+        if text.is_empty() {
+            text.push_str("There is nothing here that you may use.");
+        }
+        let title = self.help.as_ref().map(|it| it.1.as_str()).unwrap_or("Help");
+        call.send(&NewMessage::new().embed(Embed::new().title(title).description(text.as_str())).hidden())
+    }
+}
+
+/// The lines of `/help` for a command. With an id, its name becomes a link that starts the command.
+fn lines(action: &Action, id: Option<u64>, language: Option<&str>) -> Vec<String> {
+    let name = action.name();
+    match action.kind() {
+        2 => return vec![format!("**{name}**: right click a user, then Apps\n")],
+        3 => return vec![format!("**{name}**: right click a message, then Apps\n")],
+        _ => {}
+    }
+    let link = |path: &str| match id {
+        Some(id) => format!("</{path}:{id}>"),
+        None => format!("`/{path}`"),
+    };
+    if action.subs.is_empty() {
+        return vec![format!("{}: {}\n", link(name), action.description(language))];
+    }
+    let mut all = Vec::new();
+    for sub in action.subs.iter() {
+        let path = format!("{name} {}", sub.path);
+        all.push(format!("{}: {}\n", link(path.as_str()), sub.option.description(language)));
+    }
+    all
+}

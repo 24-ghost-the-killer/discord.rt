@@ -1,0 +1,126 @@
+//! Who may use a command, and what the user hears if something goes wrong.
+
+use crate::framework::{Action, Call, Framework};
+use crate::framework::call::only_in_servers;
+use crate::framework::cooldown::Usage;
+use crate::framework::register::owners_of;
+use crate::interaction::{InteractionKind, Reply};
+use crate::{Error, permissions};
+use std::time::{Duration, Instant};
+
+impl Framework {
+    pub(super) fn checked(
+        &self,
+        call: &Call<'_>,
+        action: Option<(usize, &Action)>,
+        run: impl Fn(&Call<'_>) -> Result<(), Error> + Drop,
+    ) -> Result<(), Error> {
+        if let Some((_, action)) = action {
+            self.check(call, action)?;
+        }
+        if let Some(before) = &self.before {
+            if !before(call)? {
+                return Ok(());
+            }
+        }
+        if let Some((index, action)) = action {
+            let it = call.interaction;
+            let by = Usage { user_id: it.user.id, guild_id: it.guild_id, channel_id: it.channel_id };
+            if let Err(wait) = self.counters.take(index, action.cooldowns.as_slice(), by, Instant::now()) {
+                return Err(Error::Say(format!("That is too often. Try again in {}.", in_words(wait))));
+            }
+        }
+        run(call)
+    }
+
+    pub(super) fn check(&self, call: &Call<'_>, action: &Action) -> Result<(), Error> {
+        let it = call.interaction;
+        if action.is_for_servers && it.guild_id.is_none() {
+            return Err(only_in_servers());
+        }
+        let theirs = it.member.as_ref().and_then(|it| it.permissions).unwrap_or(0);
+        if !permissions::allows(theirs, action.needs) {
+            return Err(lacks("You need", action.needs, theirs));
+        }
+        let ours = it.bot_permissions.unwrap_or(0);
+        if !permissions::allows(ours, action.bot_needs) {
+            return Err(lacks("I need", action.bot_needs, ours));
+        }
+        if action.is_for_owner && !self.is_owner(call)? {
+            return Err(Error::Say("Only the bot's owner can do that.".to_string()));
+        }
+        Ok(())
+    }
+
+    fn is_owner(&self, call: &Call<'_>) -> Result<bool, Error> {
+        let id = call.interaction.user.id;
+        if !self.owners.is_empty() {
+            return Ok(self.owners.contains(&id));
+        }
+        if let Some(owners) = &self.known.lock().owners {
+            return Ok(owners.contains(&id));
+        }
+        let owners = owners_of(&call.context.rest.application()?);
+        let is_owner = owners.contains(&id);
+        self.known.lock().owners = Some(owners);
+        Ok(is_owner)
+    }
+
+    pub(super) fn finish(&self, call: &Call<'_>, result: Result<(), Error>) {
+        match &result {
+            Err(error) => match &self.on_error {
+                Some(on_error) => on_error(call, error),
+                None => tell(call, error),
+            },
+            Ok(()) if call.has_answer() => {}
+            // Without an answer, Discord shows an error to the user.
+            Ok(()) if call.interaction.kind == InteractionKind::Component => {
+                if let Err(error) = call.answer(&Reply::Nothing) {
+                    warn(call, &error);
+                }
+            }
+            Ok(()) => {
+                let text = format!("{} was never answered. Use the functions of Call for that", call.interaction.name);
+                call.context.log().warning(text.as_str());
+            }
+        }
+        if let Some(after) = &self.after {
+            after(call, &result);
+        }
+    }
+}
+
+/// What happens to an error if the bot has no function for that.
+fn tell(call: &Call<'_>, error: &Error) {
+    let text = match error {
+        Error::Say(text) => text.as_str(),
+        error => {
+            warn(call, error);
+            "That didn't work."
+        }
+    };
+    if let Err(error) = call.whisper(text) {
+        warn(call, &error);
+    }
+}
+
+fn warn(call: &Call<'_>, error: &Error) {
+    call.context.log().warning(format!("{} went wrong: {error}", call.interaction.name).as_str());
+}
+
+fn lacks(who: &str, needed: u64, have: u64) -> Error {
+    let missing = permissions::names(needed & !have);
+    let word = if missing.len() == 1 { "permission" } else { "permissions" };
+    Error::Say(format!("{who} the {word} {}.", missing.join(", ")))
+}
+
+fn in_words(wait: Duration) -> String {
+    // It rounds up, so that the time is really over then.
+    let seconds = wait.as_secs().saturating_add(if wait.subsec_nanos() > 0 { 1 } else { 0 });
+    let (count, word) = match seconds {
+        0..=99 => (seconds, "second"),
+        100..=5999 => (seconds.div_ceil(60), "minute"),
+        _ => (seconds.div_ceil(3600), "hour"),
+    };
+    format!("{count} {word}{}", if count == 1 { "" } else { "s" })
+}

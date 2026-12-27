@@ -19,9 +19,7 @@
 
 #![targets("x86_64-linux")]
 
-mod action;
 mod cache;
-mod call;
 mod client;
 mod collector;
 mod component;
@@ -49,9 +47,7 @@ mod token;
 pub mod types;
 mod web;
 
-pub use action::{Action, Cooldown};
 pub use cache::{Cache, Store};
-pub use call::{Call, FromOption};
 pub use client::{Activity, ActivityKind, Client, Context, OnlineStatus, Presence, Stopper, UserPresence};
 pub use collector::{Collect, Collecting, Collector, EndReason};
 pub use component::{
@@ -62,7 +58,7 @@ pub use endpoint::{Endpoint, PublicKey};
 pub use error::Error;
 pub use event::{AutoModHit, Event, PollVote, VoiceEffect, VoiceInfo};
 pub use format::{TimeStyle, bold, code_block, created_at, data_uri, emoji_link, escape, spoiler, timestamp};
-pub use framework::Framework;
+pub use framework::{Action, Call, Cooldown, Framework, FromOption};
 pub use interaction::{Command, CommandOption, InstalledOn, Interaction, InteractionKind, OptionKind, Place, Reply};
 pub use json::Value;
 pub use log::LogLevel;
