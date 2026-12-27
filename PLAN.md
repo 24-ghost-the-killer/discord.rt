@@ -17,7 +17,13 @@
 3. **DAVE**, done and proved: `library/dave` has the frames, the keys, and which message comes when. `//tests/dave` runs whole calls with a pretend voice server.
 4. **The voice gateway and UDP**, done: `library/voice` has the steps, the packets and the Ogg files, and is proved. `library/discord_voice` has the connections and threads, and isn't. `discord_mock` has a voice server, and `//tests/calls` runs whole calls with it.
 5. **Playing files** in Opus, done, with a queue, pause, skip, stop and events. On 27 December 2026 the user ran `/voicetest` on the real Discord, and its 14 checks passed: the bot joined, the call was encrypted, and both tunes ran to their end. The user heard both tunes, and the privacy code in Discord's app was the same as the bot's. `/testall` passed there too, with 324 checks at 324abab.
-6. **Opus itself**, to change the volume, to make sound and to understand it: not started. The user wants volume, mixing, MP3 files and listening as 2.1, **and says when it starts**.
+
+**2.1 is in progress on `version-2.1`,** all in Rattle again. The user said go on 27 December 2026.
+
+1. **Opus**, done and proved: `library/opus` unpacks all kinds of packets and packs those for music. The samples and the packets were compared with the fixed-point reference of RFC 6716 with RFC 8251, and are the same: 300 streams, 90 more with spare copies, with losses of three kinds, and 160 ways to pack. `//tests/opus` keeps small ones of these. The official test vectors (71 MB) weren't tried.
+2. **Volume, mixing and sound from the bot's own code**, done. Files that need no change still go out as they are.
+3. **Listening**, done, only to users whom the bot's code names. It has never been tried on the real Discord. How to ask for one user's sound (opcode 15 with the number of that sound) isn't in Discord's documents, so that is what may go wrong there. `/listentest` of the example bot tries it.
+4. **MP3 files**, not started. They need a decoder and a change to 48000 samples a second.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 

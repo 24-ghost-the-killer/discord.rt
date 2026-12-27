@@ -194,6 +194,6 @@ fn plays_something(bot: fn(&Voice, Client)) {
 
 `heard` has the packets that the users in the channel could decrypt. The test fails if they couldn't, or if a packet wasn't encrypted. `speak` lets a user say something, and `is_listened_to` tells whether the bot asked for it. `break_voice`, `leave_voice` and `stop_encryption` show what your bot does when things go wrong.
 
-On the real Discord, `/voicetest` of [the example bot](../examples/bot) joins your channel and plays a tune.
+On the real Discord, `/voicetest` of [the example bot](../examples/bot) joins your channel and plays a tune. `/listentest` listens to you for 5 seconds, and plays that back.
 
 [VOICE_PLAN.md](VOICE_PLAN.md) has the plan from before, with the other way that it recommended.

@@ -1,4 +1,4 @@
-//! Joins the voice channel of whoever asks, plays a tune there twice, and leaves.
+//! Joins the voice channel of whoever asks, plays a tune there three times, and leaves. Another test listens to them.
 
 use crate::report::Report;
 use crate::state::State;
@@ -9,6 +9,25 @@ use std::time::{Duration, Instant};
 use tones::TONES;
 
 const NAME: &str = "The voice test";
+const LISTENING: &str = "The listening test";
+/// Samples a second, for both channels.
+const SECOND: usize = 96000;
+
+/// A bell: a tone that fades out in one second.
+fn bell() -> Track {
+    let mut at = 0u32;
+    Track::samples(move || {
+        if at >= 48000 {
+            return None;
+        }
+        let start = at;
+        at += 960;
+        Some((0..1920u32).map(|i| {
+            let time = (start + i / 2) as f64 / 48000.0;
+            ((time * 1320.0 * std::f64::consts::TAU).sin() * 9000.0 * (1.0 - time)) as i16
+        }).collect())
+    })
+}
 
 fn wait_until(most: Duration, is_true: impl Fn() -> bool + Drop) -> bool {
     let until = Instant::now() + most;
@@ -28,16 +47,7 @@ fn is_quiet(call: &VoiceCall) -> bool {
 pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -> Report {
     let Some(guild_id) = interaction.guild_id else { return Report::only_in_servers(NAME) };
     let mut report = Report::new(NAME);
-    let there = context.cache.voice(guild_id, interaction.user.id).and_then(|it| it.channel_id);
-    let Some(channel_id) = there else {
-        report.expect("you are in a voice channel. Join one, and use /voicetest again", false);
-        return report.end();
-    };
-    let start = Instant::now();
-    let Some(call) = report.check("join", state.voice.join(context, guild_id, channel_id)) else { return report.end() };
-    println!("Joined the voice channel after {} ms.", start.elapsed().as_millis());
-    report.expect("join: the bot is in your channel", call.channel_id() == channel_id);
-    report.expect("join: the server says that you are there", wait_until(Duration::from_secs(5), || call.users().contains(&interaction.user.id)));
+    let Some(call) = come(context, state, interaction, guild_id, &mut report) else { return report.end() };
     // The others have to let the bot into their group first.
     let has_code = wait_until(Duration::from_secs(10), || call.privacy_code().is_some());
     report.expect("the call is encrypted from end to end", has_code && call.is_encrypted());
@@ -62,15 +72,74 @@ pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -
         call.resume();
         report.expect("resume: the tune ends", wait_until(Duration::from_secs(15), || is_quiet(&call)));
     }
+    if report.check("play quietly", call.play(Track::bytes(TONES.to_vec()).volume(20))).is_some() {
+        thread::sleep(Duration::from_millis(900));
+        let is_over = report.check("play a bell over it", call.play_over(bell())).is_some();
+        report.expect("volume: the tune goes on under the bell", is_over && call.playing().is_some());
+        thread::sleep(Duration::from_millis(900));
+        call.set_volume(200);
+        report.expect("volume: both tracks end", wait_until(Duration::from_secs(15), || is_quiet(&call)) && call.volume() == 200);
+    }
     report.expect("the call still lasts", !call.is_over());
+    leave(context, &call, guild_id, &mut report);
+    let question = "did you hear a tune three times? The second one had a pause in it, and the third was quiet, got louder, and had a bell over it";
+    report.expect(format!("{question}. Only you can tell").as_str(), true);
+    report.end()
+}
+
+/// Listens to whoever used the command, who agreed by that, and plays back what they said.
+pub(crate) fn listen(context: &Context, state: &State, interaction: &Interaction) -> Report {
+    let Some(guild_id) = interaction.guild_id else { return Report::only_in_servers(LISTENING) };
+    let mut report = Report::new(LISTENING);
+    let Some(call) = come(context, state, interaction, guild_id, &mut report) else { return report.end() };
+    let user_id = interaction.user.id;
+    let _ = wait_until(Duration::from_secs(10), || call.privacy_code().is_some());
+    report.expect("nobody is heard who didn't agree", call.listening_to().is_empty());
+    if report.check("listen to you", call.listen_to(user_id)).is_some() {
+        report.expect("listen: to nobody else", call.listening_to() == vec![user_id]);
+        // The bell says that it's time to talk. The 5 seconds start after it.
+        let _ = report.check("a bell to start", call.play(bell()));
+        let _ = wait_until(Duration::from_secs(8), || is_quiet(&call));
+        state.start_keeping(guild_id);
+        thread::sleep(Duration::from_secs(5));
+        call.stop_listening_to(user_id);
+        let said = state.stop_keeping(guild_id);
+        report.expect("stop: the bot listens to nobody", call.listening_to().is_empty());
+        let loudest = said.iter().map(|it| it.unsigned_abs()).max().unwrap_or(0);
+        println!("Heard {} ms, the loudest sample is {loudest}.", said.len() / (SECOND / 1000));
+        report.expect("listen: something came. If not, did you talk after the bell?", said.len() > SECOND / 2);
+        report.expect("listen: it isn't silent", loudest > 300);
+        let mut left = Some(said);
+        let _ = report.check("play it back", call.play(Track::samples(move || left.take())));
+        report.expect("play it back: it ends", wait_until(Duration::from_secs(15), || is_quiet(&call)));
+        report.expect("did you hear yourself? Only you can tell", true);
+    }
+    leave(context, &call, guild_id, &mut report);
+    report.end()
+}
+
+/// Joins the channel of whoever asks.
+fn come(context: &Context, state: &State, interaction: &Interaction, guild_id: u64, report: &mut Report) -> Option<VoiceCall> {
+    let there = context.cache.voice(guild_id, interaction.user.id).and_then(|it| it.channel_id);
+    let Some(channel_id) = there else {
+        report.expect("you are in a voice channel. Join one, and use the command again", false);
+        return None;
+    };
+    let start = Instant::now();
+    let call = report.check("join", state.voice.join(context, guild_id, channel_id))?;
+    println!("Joined the voice channel after {} ms.", start.elapsed().as_millis());
+    report.expect("join: the bot is in your channel", call.channel_id() == channel_id);
+    report.expect("join: the server says that you are there", wait_until(Duration::from_secs(5), || call.users().contains(&interaction.user.id)));
+    Some(call)
+}
+
+fn leave(context: &Context, call: &VoiceCall, guild_id: u64, report: &mut Report) {
     call.leave();
     let is_gone = wait_until(Duration::from_secs(5), || match context.cache.me() {
         Some(me) => context.cache.voice(guild_id, me.id).is_none(),
         None => false,
     });
     report.expect("leave: Discord says that the bot is gone", is_gone);
-    report.expect("did you hear a tune twice, the second time with a pause in it? Only you can tell", true);
-    report.end()
 }
 
 /// Discord's apps show the code in groups of five digits.

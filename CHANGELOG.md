@@ -11,6 +11,7 @@
 - **Sound from your own code:** `Track::samples`.
 - **Listening,** only to users who agreed: `Voice::on_sound`, `VoiceCall::listen_to`, `stop_listening_to` and `listening_to`. It has only been tried with the pretend Discord, and Discord doesn't promise that bots can hear.
 - **`library/opus`,** a decoder and an encoder for Opus in Rattle. It gives the same numbers as the reference, and is proved to have no undefined behavior.
+- `/listentest` in the example bot, and volume and a bell in `/voicetest`.
 - `speak`, `is_listened_to` and `is_listening` in `discord_mock`.
 
 ### Changed

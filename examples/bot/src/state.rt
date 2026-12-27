@@ -2,9 +2,10 @@
 
 use discord_rt::{Context, Error, Event, LimitServer, Secret, SharedLimits};
 use discord_voice::Voice;
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub(crate) const LIMITS_ADDRESS: &str = "127.0.0.1:7071";
@@ -22,18 +23,38 @@ pub(crate) struct State {
     /// How to reach the limit server of the tests, once it runs.
     limits: Mutex<Option<SharedLimits>>,
     pub(crate) voice: Voice,
+    /// What `/listentest` heard in each server, only while it runs.
+    said: Arc<Mutex<BTreeMap<u64, Vec<i16>>>>,
 }
 
 impl State {
     pub(crate) fn new() -> State {
+        let said: Arc<Mutex<BTreeMap<u64, Vec<i16>>>> = Arc::new(Mutex::new(BTreeMap::new()));
+        let to = said.clone();
+        let voice = Voice::new().on_sound(move |call, heard| {
+            if let Some(all) = to.lock().get_mut(&call.guild_id()) {
+                all.extend_from_slice(heard.samples.as_slice());
+            }
+        });
         State {
             seen: Mutex::new(Vec::new()),
             guilds: Mutex::new(Vec::new()),
             found: Mutex::new(Vec::new()),
             is_testing: Mutex::new(false),
             limits: Mutex::new(None),
-            voice: Voice::new(),
+            voice,
+            said,
         }
+    }
+
+    /// Keeps what is heard in this server from now on.
+    pub(crate) fn start_keeping(&self, guild_id: u64) {
+        let _ = self.said.lock().insert(guild_id, Vec::new());
+    }
+
+    /// Gives what was heard, and keeps nothing any more.
+    pub(crate) fn stop_keeping(&self, guild_id: u64) -> Vec<i16> {
+        self.said.lock().remove(&guild_id).unwrap_or(Vec::new())
     }
 
     /// Whether the tests may start, which they may only once at a time.

@@ -70,7 +70,7 @@ fn command(context: &Context, state: &State, interaction: &Interaction) -> Resul
     let rest = &context.rest;
     let name = interaction.name.as_str();
     let needed = match name {
-        "testall" | "selftest" | "messagetest" | "servertest" | "cachetest" | "datatest" | "voicetest" | "status" | "role" | "kick" | "ban" | "unban" | "stop" => ADMINISTRATOR,
+        "testall" | "selftest" | "messagetest" | "servertest" | "cachetest" | "datatest" | "voicetest" | "listentest" | "status" | "role" | "kick" | "ban" | "unban" | "stop" => ADMINISTRATOR,
         "purge" => MANAGE_MESSAGES,
         _ => 0,
     };
@@ -180,6 +180,7 @@ fn command(context: &Context, state: &State, interaction: &Interaction) -> Resul
         "selftest" => test(context, state, interaction, selftest::run),
         "messagetest" => test(context, state, interaction, messagetest::run),
         "voicetest" => test(context, state, interaction, voicetest::run),
+        "listentest" => test(context, state, interaction, voicetest::listen),
         "servertest" => test(context, state, interaction, servertest::run),
         "cachetest" => test(context, state, interaction, cachetest::run),
         "datatest" => test(context, state, interaction, datatest::run),

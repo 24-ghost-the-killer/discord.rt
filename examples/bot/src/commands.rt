@@ -4,8 +4,8 @@ use discord_rt::permissions::{ADMINISTRATOR, MANAGE_MESSAGES};
 use discord_rt::{Command, CommandOption, Embed, NewMessage, OptionKind};
 
 /// The names of all commands below.
-pub(crate) const NAMES: [&str; 39] = [
-    "info", "options", "help", "testall", "selftest", "messagetest", "servertest", "cachetest", "datatest", "voicetest", "permissions", "status", "ping", "events", "echo", "roll", "color", "fruit", "buttons", "menus",
+pub(crate) const NAMES: [&str; 40] = [
+    "info", "options", "help", "testall", "selftest", "messagetest", "servertest", "cachetest", "datatest", "voicetest", "listentest", "permissions", "status", "ping", "events", "echo", "roll", "color", "fruit", "buttons", "menus",
     "layout", "survey", "form", "slow", "file", "mention", "dm", "raw", "purge", "role", "kick", "ban", "unban", "stop", "Show user",
     "Quote message", "cookie", "owner", "vote",
 ];
@@ -74,7 +74,9 @@ fn own() -> Vec<Command> {
             .needs_permissions(ADMINISTRATOR),
         Command::slash("datatest", "Tries the fields of what Discord sends, long lists, and old values")
             .needs_permissions(ADMINISTRATOR),
-        Command::slash("voicetest", "Joins your voice channel, and plays a tune twice")
+        Command::slash("voicetest", "Joins your voice channel, and plays a tune three times")
+            .needs_permissions(ADMINISTRATOR),
+        Command::slash("listentest", "You agree that the bot listens to you for 5 seconds. It plays that back, and keeps nothing")
             .needs_permissions(ADMINISTRATOR),
         Command::slash("permissions", "Shows what a member may do in this channel").option(user("Who")),
         Command::slash("status", "Changes what the bot is doing, in the list of members")
@@ -133,7 +135,7 @@ pub(crate) fn help() -> NewMessage {
         .title("What this bot can do")
         .color(0x5865f2)
         .field("Start here", "`/testall` tries most of the library by itself, and writes a report. Its parts are `/selftest`, `/messagetest`, `/servertest`, `/cachetest` and `/datatest`", false)
-        .field("Voice", "`/voicetest` joins the voice channel that you are in, and plays a tune", false)
+        .field("Voice", "`/voicetest` joins the voice channel that you are in, and plays a tune. `/listentest` listens to you for 5 seconds, plays that back, and forgets it", false)
         .field("Answers", "`/ping` `/echo` `/roll` `/color` `/file` `/mention` `/dm` `/slow` `/raw` `/events`", false)
         .field("Input", "`/options` `/fruit` `/buttons` `/menus` `/form`", false)
         .field("Components V2", "`/layout` `/survey`", false)
