@@ -103,6 +103,7 @@ pub(crate) fn name_of(event: &Event) -> &'static str {
         Event::EntitlementCreated(_) => "EntitlementCreated",
         Event::EntitlementChanged(_) => "EntitlementChanged",
         Event::EntitlementDeleted(_) => "EntitlementDeleted",
-        Event::Other { .. } => "Other",
+        Event::Lost { .. } => "Lost",
+        _ => "Other",
     }
 }

@@ -75,6 +75,7 @@ The terminal shows each event as it comes: edit or delete a message, add a react
 | `Missing Permissions (50013)` for a role, a kick or a ban | In the server's settings, move the bot's role above the role or the member. Nobody can kick the server's owner |
 | `Missing Permissions (50013)` in `/servertest` | Open the link in the terminal again, and accept the new permissions |
 | `Missing Access (50001)` | The bot can't see that channel |
+| `the handlers are too slow` | Events came faster than the bot could handle them. [The guide](../../docs/GUIDE.md) says what to do about slow handlers |
 | No commands | Read what the terminal says about your server. `GUILD_ID` has to be its id |
 
 The library has no voice yet, so there is nothing to try for that. The bot starts as many shards as Discord wants, which is one for a small bot.
