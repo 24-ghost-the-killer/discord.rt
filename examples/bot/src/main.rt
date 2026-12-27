@@ -6,9 +6,12 @@ mod blocks;
 mod cachetest;
 mod commands;
 mod interactions;
+mod messagetest;
 mod picture;
+mod report;
 mod selftest;
 mod servertest;
+mod sound;
 mod state;
 
 use discord_rt::permissions::*;
@@ -17,12 +20,13 @@ use state::State;
 
 /// What the bot may do in a server: see channels, send messages, files and embeds, read the history, react, manage
 /// messages, pins and roles, change its nickname, kick and ban. `/servertest` also manages channels, the server, webhooks, emojis, events and
-/// threads, makes invites and polls, and reads the audit log.
+/// threads, makes invites and polls, and reads the audit log. `/messagetest` sends spoken and voice messages.
 const PERMISSIONS: u64 = CREATE_INSTANT_INVITE | KICK_MEMBERS | BAN_MEMBERS | MANAGE_CHANNELS | MANAGE_GUILD
     | ADD_REACTIONS | VIEW_AUDIT_LOG | VIEW_CHANNEL | SEND_MESSAGES | MANAGE_MESSAGES | EMBED_LINKS
     | ATTACH_FILES | READ_MESSAGE_HISTORY | CHANGE_NICKNAME | MANAGE_NICKNAMES | MANAGE_ROLES | MANAGE_WEBHOOKS
     | MANAGE_GUILD_EXPRESSIONS | MANAGE_EVENTS | MANAGE_THREADS | CREATE_PUBLIC_THREADS
-    | SEND_MESSAGES_IN_THREADS | CREATE_GUILD_EXPRESSIONS | CREATE_EVENTS | SEND_POLLS | PIN_MESSAGES;
+    | SEND_MESSAGES_IN_THREADS | CREATE_GUILD_EXPRESSIONS | CREATE_EVENTS | SEND_POLLS | PIN_MESSAGES
+    | SEND_TTS_MESSAGES | SEND_VOICE_MESSAGES;
 
 fn run() -> Result<(), Error> {
     let wanted = intents::GUILDS
@@ -150,7 +154,7 @@ fn register(context: &Context, guild: &Guild) -> Result<(), Error> {
     if !old.is_empty() {
         println!("Removed old commands from {}:{old}", guild.name);
     }
-    println!("The commands are ready in {}. Try /selftest there.", guild.name);
+    println!("The commands are ready in {}. Try /testall there.", guild.name);
 
     // Commands for all servers show up here too, such as those of another program that used the same bot.
     let old = old_commands(context, format!("/applications/{}/commands", me.id).as_str(), |_| false)?;

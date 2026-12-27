@@ -9,11 +9,25 @@ pub(crate) struct State {
     seen: Mutex<Vec<(&'static str, u64)>>,
     /// The servers that have the commands already.
     guilds: Mutex<Vec<u64>>,
+    /// Whether `/testall` runs. Two at once would count each other's events.
+    is_testing: Mutex<bool>,
 }
 
 impl State {
     pub(crate) fn new() -> State {
-        State { seen: Mutex::new(Vec::new()), guilds: Mutex::new(Vec::new()) }
+        State { seen: Mutex::new(Vec::new()), guilds: Mutex::new(Vec::new()), is_testing: Mutex::new(false) }
+    }
+
+    /// Whether the tests may start, which they may only once at a time.
+    pub(crate) fn start_testing(&self) -> bool {
+        let mut is_testing = self.is_testing.lock();
+        let may_start = !*is_testing;
+        *is_testing = true;
+        may_start
+    }
+
+    pub(crate) fn stop_testing(&self) {
+        *self.is_testing.lock() = false;
     }
 
     pub(crate) fn count(&self, event: &Event) {

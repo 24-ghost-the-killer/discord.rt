@@ -27,8 +27,14 @@ echo "Building $name..."
 "$root/toolchain/run.sh" bazel build --color=no --curses=no --noshow_progress "//examples/$name"
 "$root/toolchain/run.sh" bash -c 'mkdir -p build && cp -fL "bazel-bin/examples/$1/$1" "build/$1"' _ "$name"
 
+# `/testall` writes its report here.
+mkdir -p "$root/build/report"
+version=$(git -C "$root" describe --tags --always --dirty 2> /dev/null || echo unknown)
+
 echo "Starting it. Ctrl-C stops it."
 terminal=()
 [ -t 0 ] && [ -t 1 ] && terminal=(--interactive --tty)
 exec docker run --rm --init --name discord-rt-bot --platform linux/amd64 --memory 512m \
-  ${terminal[@]+"${terminal[@]}"} --env-file "$env" -v "$root/build/$name:/bot:ro" discord-rt-toolchain /bot
+  ${terminal[@]+"${terminal[@]}"} --env-file "$env" \
+  --env LIBRARY_VERSION="$version" --env REPORT_FILE="$root/build/report/report.md" \
+  -v "$root/build/$name:/bot:ro" -v "$root/build/report:/report" discord-rt-toolchain /bot

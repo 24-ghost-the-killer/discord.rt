@@ -4,8 +4,8 @@ use discord_rt::permissions::{ADMINISTRATOR, MANAGE_MESSAGES};
 use discord_rt::{Command, CommandOption, Embed, NewMessage, OptionKind};
 
 /// The names of all commands below.
-pub(crate) const NAMES: [&str; 32] = [
-    "info", "options", "help", "selftest", "servertest", "cachetest", "permissions", "status", "ping", "events", "echo", "roll", "color", "fruit", "buttons", "menus",
+pub(crate) const NAMES: [&str; 34] = [
+    "info", "options", "help", "testall", "selftest", "messagetest", "servertest", "cachetest", "permissions", "status", "ping", "events", "echo", "roll", "color", "fruit", "buttons", "menus",
     "layout", "survey", "form", "slow", "file", "mention", "dm", "raw", "purge", "role", "kick", "ban", "unban", "stop", "Show user",
     "Quote message",
 ];
@@ -55,6 +55,9 @@ pub(crate) fn all() -> Vec<Command> {
     let purge = CommandOption::new(OptionKind::Integer, "count", "How many of the newest messages, from 2 to 100");
     vec![
         Command::slash("help", "Lists what this bot can do").translated("da", "hjælp", "Viser, hvad botten kan"),
+        Command::slash("testall", "Runs all the tests, and writes a report as a file").needs_permissions(ADMINISTRATOR),
+        Command::slash("messagetest", "Tries every kind of message. It deletes them again")
+            .needs_permissions(ADMINISTRATOR),
         Command::slash("selftest", "Tries the library's functions one by one, and shows which work")
             .needs_permissions(ADMINISTRATOR),
         Command::slash("servertest", "Tries what manages a server. It deletes all it makes")
@@ -116,7 +119,7 @@ pub(crate) fn help() -> NewMessage {
     let embed = Embed::new()
         .title("What this bot can do")
         .color(0x5865f2)
-        .field("Start here", "`/selftest`, `/servertest` and `/cachetest` try most of the library by themselves", false)
+        .field("Start here", "`/testall` tries most of the library by itself, and writes a report. Its parts are `/selftest`, `/messagetest`, `/servertest` and `/cachetest`", false)
         .field("Answers", "`/ping` `/echo` `/roll` `/color` `/file` `/mention` `/dm` `/slow` `/raw` `/events`", false)
         .field("Input", "`/options` `/fruit` `/buttons` `/menus` `/form`", false)
         .field("Components V2", "`/layout` `/survey`", false)

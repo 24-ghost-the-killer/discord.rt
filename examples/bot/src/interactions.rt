@@ -3,7 +3,9 @@
 use crate::blocks;
 use crate::cachetest;
 use crate::commands::help;
+use crate::messagetest;
 use crate::picture::PICTURE;
+use crate::report::{self, Report};
 use crate::selftest;
 use crate::servertest;
 use crate::state::State;
@@ -52,11 +54,21 @@ fn may(interaction: &Interaction, permission: u64) -> bool {
     permissions::allows(permissions, permission)
 }
 
+fn test(
+    context: &Context,
+    state: &State,
+    interaction: &Interaction,
+    run: fn(&Context, &State, &Interaction) -> Report,
+) -> Result<(), Error> {
+    context.rest.answer(interaction, &Reply::Later { is_hidden: false })?;
+    done(context.rest.edit_answer(interaction, &run(context, state, interaction).into_message()))
+}
+
 fn command(context: &Context, state: &State, interaction: &Interaction) -> Result<(), Error> {
     let rest = &context.rest;
     let name = interaction.name.as_str();
     let needed = match name {
-        "selftest" | "servertest" | "cachetest" | "status" | "role" | "kick" | "ban" | "unban" | "stop" => ADMINISTRATOR,
+        "testall" | "selftest" | "messagetest" | "servertest" | "cachetest" | "status" | "role" | "kick" | "ban" | "unban" | "stop" => ADMINISTRATOR,
         "purge" => MANAGE_MESSAGES,
         _ => 0,
     };
@@ -163,17 +175,20 @@ fn command(context: &Context, state: &State, interaction: &Interaction) -> Resul
             context.stopper.stop();
             Ok(())
         }
-        "selftest" => {
-            rest.answer(interaction, &Reply::Later { is_hidden: false })?;
-            done(rest.edit_answer(interaction, &selftest::run(rest, state, interaction)))
-        }
-        "servertest" => {
-            rest.answer(interaction, &Reply::Later { is_hidden: false })?;
-            done(rest.edit_answer(interaction, &servertest::run(rest, state, interaction)))
-        }
-        "cachetest" => {
-            rest.answer(interaction, &Reply::Later { is_hidden: false })?;
-            done(rest.edit_answer(interaction, &cachetest::run(context, state, interaction)))
+        "selftest" => test(context, state, interaction, selftest::run),
+        "messagetest" => test(context, state, interaction, messagetest::run),
+        "servertest" => test(context, state, interaction, servertest::run),
+        "cachetest" => test(context, state, interaction, cachetest::run),
+        "testall" => {
+            if !state.start_testing() {
+                return rest.answer(interaction, &hidden("The tests are running already."));
+            }
+            let result = match rest.answer(interaction, &Reply::Later { is_hidden: false }) {
+                Ok(()) => report::run_all(context, state, interaction),
+                Err(error) => Err(error),
+            };
+            state.stop_testing();
+            result
         }
         "purge" => later(rest, interaction, purge),
         "dm" => later(rest, interaction, direct_message),

@@ -33,10 +33,14 @@ It builds the bot, starts it, and prints a link. Open the link to add the bot to
 
 ## 4. Try it
 
-Start with `/selftest`, in a channel that the bot can see. It sends, edits, reacts to and deletes messages of its own, and shows what works.
+Start with `/testall`, in a channel that the bot can see. It runs the four tests below one after the other, which takes a few minutes, and deletes what it makes.
+
+**Then it writes `build/report/report.md`**, and attaches the same file to its answer. The report says what failed and why, and lists every check. It has names of your channels in it, but no token. If something failed, the terminal may say more.
 
 | Command | What it tries |
 |---|---|
+| `/testall` | All four tests below, with a report |
+| `/messagetest` | 30 checks of forwarded, silent, spoken and voice messages, stickers, replies and embeds |
 | `/selftest` | 64 checks of messages, blocks, reactions, files, channels, members, errors and events |
 | `/servertest` | 78 checks of channels, threads, roles, polls, pins, invites, webhooks, planned events, AutoMod, emojis, stickers and the audit log. It deletes all it makes |
 | `/cachetest` | 29 checks or more that compare what the bot remembers with what Discord says: channels, roles, members, messages and permissions |
@@ -64,7 +68,7 @@ Start with `/selftest`, in a channel that the bot can see. It sends, edits, reac
 
 The terminal shows each event as it comes: edit or delete a message, add a reaction, change a channel, or let somebody join. To see the bot reconnect, turn your network off for a minute.
 
-`/servertest` needs more permissions than earlier versions of this bot had. If the bot is in your server already, open the link in the terminal once more and accept.
+`/servertest` and `/messagetest` need more permissions than earlier versions of this bot had. If the bot is in your server already, open the link in the terminal once more and accept.
 
 ## If something doesn't work
 
@@ -73,7 +77,7 @@ The terminal shows each event as it comes: edit or delete a message, add a react
 | `Discord doesn't accept the token` | Reset the token in the portal, and put the new one in `.env` |
 | `Discord ended the connection for good` | Turn both intents on, as in step 1 |
 | `Missing Permissions (50013)` for a role, a kick or a ban | In the server's settings, move the bot's role above the role or the member. Nobody can kick the server's owner |
-| `Missing Permissions (50013)` in `/servertest` | Open the link in the terminal again, and accept the new permissions |
+| `Missing Permissions (50013)` in `/servertest` or `/messagetest` | Open the link in the terminal again, and accept the new permissions |
 | `Missing Access (50001)` | The bot can't see that channel |
 | `the handlers are too slow` | Events came faster than the bot could handle them. [The guide](../../docs/GUIDE.md) says what to do about slow handlers |
 | No commands | Read what the terminal says about your server. `GUILD_ID` has to be its id |
