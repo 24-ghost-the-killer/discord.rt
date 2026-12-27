@@ -13,6 +13,7 @@ pub struct ParseError {
 }
 
 /// Reads one JSON value, with nothing but space around it.
+#[never_panics]
 pub fn parse(text: &str) -> Result<Value, ParseError> {
     let mut parser = Parser { bytes: text.as_bytes(), at: 0 };
     parser.skip_space();
@@ -31,19 +32,23 @@ struct Parser<'a> {
 }
 
 impl Parser<'_> {
+    #[never_panics]
     fn error(&self, message: &'static str) -> ParseError {
         ParseError { at: self.at, message }
     }
 
+    #[never_panics]
     fn peek(&self) -> Option<u8> {
         self.bytes.get(self.at).copied()
     }
 
+    #[never_panics]
     fn advance(&mut self) {
         self.at = self.at.saturating_add(1);
     }
 
     /// Moves past this byte, if it comes next.
+    #[never_panics]
     fn takes(&mut self, byte: u8) -> bool {
         let is_next = self.peek() == Some(byte);
         if is_next {
@@ -52,12 +57,14 @@ impl Parser<'_> {
         is_next
     }
 
+    #[never_panics]
     fn skip_space(&mut self) {
         while let Some(b' ' | b'\n' | b'\r' | b'\t') = self.peek() {
             self.advance();
         }
     }
 
+    #[never_panics]
     fn value(&mut self, depth: usize) -> Result<Value, ParseError> {
         match self.peek() {
             Some(b'n') => self.word("null", Value::Null),
@@ -73,6 +80,7 @@ impl Parser<'_> {
         }
     }
 
+    #[never_panics]
     fn word(&mut self, word: &str, value: Value) -> Result<Value, ParseError> {
         for byte in word.as_bytes().iter() {
             if !self.takes(*byte) {
@@ -82,6 +90,7 @@ impl Parser<'_> {
         Ok(value)
     }
 
+    #[never_panics]
     fn array(&mut self, depth: usize) -> Result<Value, ParseError> {
         let mut items = Vec::new();
         self.advance();
@@ -102,6 +111,7 @@ impl Parser<'_> {
         }
     }
 
+    #[never_panics]
     fn object(&mut self, depth: usize) -> Result<Value, ParseError> {
         let mut fields = Vec::new();
         self.advance();
@@ -132,6 +142,7 @@ impl Parser<'_> {
         }
     }
 
+    #[never_panics]
     fn digits(&mut self, out: &mut String) -> Result<(), ParseError> {
         let mut is_empty = true;
         while let Some(byte @ b'0'..=b'9') = self.peek() {
@@ -142,6 +153,7 @@ impl Parser<'_> {
         if is_empty { Err(self.error("a digit is missing")) } else { Ok(()) }
     }
 
+    #[never_panics]
     fn number(&mut self) -> Result<Value, ParseError> {
         let mut out = String::new();
         if self.takes(b'-') {
@@ -168,6 +180,7 @@ impl Parser<'_> {
         Ok(Value::Number(out))
     }
 
+    #[never_panics]
     fn text(&mut self) -> Result<String, ParseError> {
         let mut out: Vec<u8> = Vec::new();
         self.advance();
@@ -197,6 +210,7 @@ impl Parser<'_> {
         }
     }
 
+    #[never_panics]
     fn escape(&mut self) -> Result<char, ParseError> {
         let c = match self.peek() {
             Some(b'"') => '"',
@@ -218,6 +232,7 @@ impl Parser<'_> {
     }
 
     /// The part after `\u`. Half of a pair without the other becomes U+FFFD.
+    #[never_panics]
     fn unicode(&mut self) -> Result<char, ParseError> {
         let first = self.four_digits()?;
         if first & 0xfc00 == 0xd800 {
@@ -235,6 +250,7 @@ impl Parser<'_> {
         Ok(to_char(first))
     }
 
+    #[never_panics]
     fn four_digits(&mut self) -> Result<u32, ParseError> {
         let mut code = 0u32;
         for _ in 0..4 {
@@ -250,6 +266,7 @@ impl Parser<'_> {
     }
 }
 
+#[never_panics]
 fn to_char(code: u32) -> char {
     match char::from_u32(code) {
         Some(c) => c,

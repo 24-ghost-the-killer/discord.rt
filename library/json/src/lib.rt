@@ -10,9 +10,12 @@
 mod parser;
 mod printer;
 
+use std::fmt::{self, Debug, Formatter};
+
 pub use parser::{MAX_DEPTH, ParseError, parse};
 
-#[derive(Clone, Debug, Drop)]
+#[derive(Clone, Drop)]
+#[never_panics]
 pub enum Value {
     Null,
     Bool(bool),
@@ -24,6 +27,13 @@ pub enum Value {
     Object(Vec<(String, Value)>),
 }
 
+/// Shows it as JSON.
+impl Debug for Value {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.to_json().as_str())
+    }
+}
+
 static NULL: Value = Value::Null;
 
 impl Value {
@@ -32,11 +42,13 @@ impl Value {
     /// ```rattle
     /// let payload = Value::object().with("op", Value::from_u64(1)).with("d", Value::Null);
     /// ```
+    #[never_panics]
     pub fn object() -> Value {
         Value::Object(Vec::new())
     }
 
     /// Adds a field to an object. Anything else stays as it is.
+    #[never_panics]
     pub fn with(mut self, name: &str, value: Value) -> Value {
         if let Value::Object(fields) = &mut self {
             fields.push((name.to_string(), value));
@@ -45,6 +57,7 @@ impl Value {
     }
 
     /// Adds a field if there is a value for it.
+    #[never_panics]
     pub fn with_some(self, name: &str, value: Option<Value>) -> Value {
         match value {
             Some(value) => self.with(name, value),
@@ -52,24 +65,29 @@ impl Value {
         }
     }
 
+    #[never_panics]
     pub fn from_u64(number: u64) -> Value {
         Value::Number(number.to_string())
     }
 
+    #[never_panics]
     pub fn from_i64(number: i64) -> Value {
         Value::Number(number.to_string())
     }
 
+    #[never_panics]
     pub fn from_text(text: &str) -> Value {
         Value::Text(text.to_string())
     }
 
     /// One of Discord's ids, which it writes as numbers in quotes.
+    #[never_panics]
     pub fn from_id(id: u64) -> Value {
         Value::Text(id.to_string())
     }
 
     /// An object's field. It is `Null` if there is none, or if this is no object.
+    #[never_panics]
     pub fn get(&self, name: &str) -> &Value {
         if let Value::Object(fields) = self {
             // As in most parsers, the last of two equal names wins.
@@ -82,11 +100,13 @@ impl Value {
         &NULL
     }
 
+    #[never_panics]
     pub fn is_null(&self) -> bool {
         matches!(self, Value::Null)
     }
 
     /// An array's items. There are none if this is no array.
+    #[never_panics]
     pub fn items(&self) -> &[Value] {
         match self {
             Value::Array(items) => items.as_slice(),
@@ -95,6 +115,7 @@ impl Value {
     }
 
     /// An object's fields. There are none if this is no object.
+    #[never_panics]
     pub fn fields(&self) -> &[(String, Value)] {
         match self {
             Value::Object(fields) => fields.as_slice(),
@@ -102,6 +123,7 @@ impl Value {
         }
     }
 
+    #[never_panics]
     pub fn as_text(&self) -> Option<&str> {
         match self {
             Value::Text(text) => Some(text.as_str()),
@@ -109,6 +131,7 @@ impl Value {
         }
     }
 
+    #[never_panics]
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Value::Bool(it) => Some(*it),
@@ -116,6 +139,7 @@ impl Value {
         }
     }
 
+    #[never_panics]
     pub fn as_u64(&self) -> Option<u64> {
         match self {
             Value::Number(text) => text.parse::<u64>().ok(),
@@ -123,6 +147,7 @@ impl Value {
         }
     }
 
+    #[never_panics]
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             Value::Number(text) => text.parse::<i64>().ok(),
@@ -131,6 +156,7 @@ impl Value {
     }
 
     /// One of Discord's ids, which it writes as numbers in quotes.
+    #[never_panics]
     pub fn as_id(&self) -> Option<u64> {
         match self {
             Value::Text(text) => text.parse::<u64>().ok(),

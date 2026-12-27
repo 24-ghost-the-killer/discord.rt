@@ -4,6 +4,7 @@ use crate::Value;
 
 impl Value {
     /// The value as JSON, on one line.
+    #[never_panics]
     pub fn to_json(&self) -> String {
         let mut out = String::new();
         write(self, &mut out);
@@ -11,6 +12,7 @@ impl Value {
     }
 }
 
+#[never_panics]
 fn write(value: &Value, out: &mut String) {
     match value {
         Value::Null => out.push_str("null"),
@@ -47,6 +49,7 @@ fn write(value: &Value, out: &mut String) {
     }
 }
 
+#[never_panics]
 fn write_text(text: &str, out: &mut String) {
     out.push('"');
     for c in text.chars() {
@@ -70,6 +73,7 @@ fn write_text(text: &str, out: &mut String) {
     out.push('"');
 }
 
+#[never_panics]
 fn hex_digit(digit: u32) -> char {
     match char::from_digit(digit, 16) {
         Some(c) => c,
