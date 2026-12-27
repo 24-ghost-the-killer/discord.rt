@@ -42,7 +42,6 @@ mod login;
 mod model;
 mod network;
 mod outside;
-mod parts;
 pub mod permissions;
 mod poll;
 mod presence;
@@ -77,12 +76,12 @@ pub use layout::{
 pub use log::LogLevel;
 pub use login::{LinkedAccount, Login, UserToken};
 pub use model::{
-    Attachment, Channel, CommandKind, CommandPermissions, CommandRule, CommandRuleKind, Emoji, Guild, Member, Message, Reaction,
-    RegisteredCommand, Role, User,
+    Attachment, Channel, CommandKind, CommandPermissions, CommandRule, CommandRuleKind, EmbedField, Emoji, Forwarded,
+    Guild, Member, Message, MessageEmbed, MessageKind, MessageReference, Reaction, ReactionCount, RegisteredCommand,
+    Role, User,
 };
 pub use network::Tunnel;
 pub use outside::Store;
-pub use parts::{EmbedField, Forwarded, MessageEmbed, MessageKind, MessageReference, ReactionCount};
 pub use poll::NewPoll;
 pub use presence::{Activity, ActivityKind, OnlineStatus, Presence, UserPresence};
 pub use rest::{AGENT, Rest, Sender};

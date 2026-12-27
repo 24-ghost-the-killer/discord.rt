@@ -1,0 +1,49 @@
+//! Reactions to a message.
+
+use crate::model::Emoji;
+use json::Value;
+
+#[derive(Clone, Debug, Drop)]
+pub struct Reaction {
+    pub user_id: u64,
+    pub channel_id: u64,
+    pub message_id: u64,
+    pub guild_id: Option<u64>,
+    pub emoji: Emoji,
+}
+
+impl Reaction {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let reaction = Reaction::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<Reaction> {
+        Some(Reaction {
+            user_id: value.get("user_id").as_id()?,
+            channel_id: value.get("channel_id").as_id()?,
+            message_id: value.get("message_id").as_id()?,
+            guild_id: value.get("guild_id").as_id(),
+            emoji: Emoji::from_json(value.get("emoji"))?,
+        })
+    }
+}
+
+/// How often a message got one emoji.
+#[derive(Clone, Debug, Drop)]
+pub struct ReactionCount {
+    pub emoji: Emoji,
+    pub count: u64,
+    /// Whether the bot is among them.
+    pub is_mine: bool,
+}
+
+impl ReactionCount {
+    pub(crate) fn from_json(value: &Value) -> Option<ReactionCount> {
+        Some(ReactionCount {
+            emoji: Emoji::from_json(value.get("emoji"))?,
+            count: value.get("count").as_u64()?,
+            is_mine: value.get("me").as_bool() == Some(true),
+        })
+    }
+}

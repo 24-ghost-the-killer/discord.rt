@@ -1,0 +1,51 @@
+//! Emojis, in texts and as reactions.
+
+use crate::model::text;
+use json::Value;
+
+/// An emoji. One of Discord's own has no id, and its name is the character itself.
+#[derive(Clone, Debug, Drop)]
+pub struct Emoji {
+    pub id: Option<u64>,
+    pub name: String,
+}
+
+impl Emoji {
+    /// One of the usual emojis, such as `Emoji::unicode("\u{1f44d}")`.
+    ///
+    /// ```rattle
+    /// rest.react(channel_id, message_id, &Emoji::unicode("\u{1f980}"))?;
+    /// ```
+    pub fn unicode(character: &str) -> Emoji {
+        Emoji { id: None, name: character.to_string() }
+    }
+
+    /// A server's own emoji.
+    ///
+    /// ```rattle
+    /// rest.react(channel_id, message_id, &Emoji::custom("crab", emoji_id))?;
+    /// ```
+    pub fn custom(name: &str, id: u64) -> Emoji {
+        Emoji { id: Some(id), name: name.to_string() }
+    }
+
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let emoji = Emoji::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<Emoji> {
+        if value.is_null() {
+            return None;
+        }
+        Some(Emoji { id: value.get("id").as_id(), name: text(value, "name") })
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        let id = match self.id {
+            Some(id) => Some(Value::from_id(id)),
+            None => None,
+        };
+        Value::object().with("name", Value::from_text(self.name.as_str())).with_some("id", id)
+    }
+}

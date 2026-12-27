@@ -1,0 +1,43 @@
+//! Files of a message.
+
+use crate::generated::read::decimal;
+use crate::model::{maybe_text, text};
+use json::Value;
+
+#[derive(Clone, Debug, Drop)]
+pub struct Attachment {
+    pub id: u64,
+    pub filename: String,
+    pub size: u64,
+    pub url: String,
+    /// What kind of file it is, such as `image/png`. Discord goes by its name, so don't trust it.
+    pub content_type: Option<String>,
+    /// The text for those who can't see the picture.
+    pub description: Option<String>,
+    /// Only pictures and videos have them.
+    pub width: Option<u64>,
+    pub height: Option<u64>,
+    /// How long a sound or a video is.
+    pub seconds: Option<f64>,
+}
+
+impl Attachment {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let file = Attachment::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<Attachment> {
+        Some(Attachment {
+            id: value.get("id").as_id()?,
+            filename: text(value, "filename"),
+            size: value.get("size").as_u64().unwrap_or(0),
+            url: text(value, "url"),
+            content_type: maybe_text(value, "content_type"),
+            description: maybe_text(value, "description"),
+            width: value.get("width").as_u64(),
+            height: value.get("height").as_u64(),
+            seconds: decimal(value.get("duration_secs")),
+        })
+    }
+}

@@ -1,0 +1,88 @@
+//! Channels, threads and categories.
+
+use crate::generated::enums::ChannelKind;
+use crate::generated::models::PermissionOverwrite;
+use crate::model::{flag, ids, list, maybe_text, number};
+use json::Value;
+
+#[derive(Clone, Debug, Drop)]
+pub struct Channel {
+    pub id: u64,
+    pub kind: ChannelKind,
+    pub guild_id: Option<u64>,
+    pub name: Option<String>,
+    pub topic: Option<String>,
+    pub parent_id: Option<u64>,
+    /// Channels with the same position are sorted by their ids.
+    pub position: i64,
+    pub is_age_restricted: bool,
+    /// How many seconds each user has to wait between two messages.
+    pub slowmode: u64,
+    /// It may be deleted by now.
+    pub last_message_id: Option<u64>,
+    /// How many can be in a voice channel, or 0 for no limit.
+    pub user_limit: u64,
+    /// Who made the thread.
+    pub owner_id: Option<u64>,
+    /// These are only for threads. Discord stops counting at 50 members.
+    pub is_archived: bool,
+    pub is_locked: bool,
+    pub member_count: Option<u64>,
+    pub message_count: Option<u64>,
+    /// The tags of a post in a forum.
+    pub tags: Vec<u64>,
+    pub flags: u64,
+    pub raw: Value,
+}
+
+impl Channel {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let channel = Channel::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<Channel> {
+        Some(Channel {
+            id: value.get("id").as_id()?,
+            kind: ChannelKind::from_json(value.get("type"))?,
+            guild_id: value.get("guild_id").as_id(),
+            name: maybe_text(value, "name"),
+            topic: maybe_text(value, "topic"),
+            parent_id: value.get("parent_id").as_id(),
+            position: value.get("position").as_i64().unwrap_or(0),
+            is_age_restricted: flag(value, "nsfw"),
+            slowmode: number(value, "rate_limit_per_user"),
+            last_message_id: value.get("last_message_id").as_id(),
+            user_limit: number(value, "user_limit"),
+            owner_id: value.get("owner_id").as_id(),
+            is_archived: flag(value.get("thread_metadata"), "archived"),
+            is_locked: flag(value.get("thread_metadata"), "locked"),
+            member_count: value.get("member_count").as_u64(),
+            message_count: value.get("message_count").as_u64(),
+            tags: ids(value, "applied_tags"),
+            flags: number(value, "flags"),
+            raw: value.clone(),
+        })
+    }
+
+    /// What the channel allows and denies to single roles and members, besides what the server does.
+    /// `Context::permissions` works out what somebody may do.
+    ///
+    /// ```rattle
+    /// for it in channel.overwrites().iter() {
+    ///     println!("{} may {:?}", it.id, permissions::names(it.allow));
+    /// }
+    /// ```
+    pub fn overwrites(&self) -> Vec<PermissionOverwrite> {
+        list(&self.raw, "permission_overwrites", PermissionOverwrite::from_json)
+    }
+
+    /// Text that shows as a link to the channel.
+    ///
+    /// ```rattle
+    /// println!("{}", channel.mention());
+    /// ```
+    pub fn mention(&self) -> String {
+        format!("<#{}>", self.id)
+    }
+}

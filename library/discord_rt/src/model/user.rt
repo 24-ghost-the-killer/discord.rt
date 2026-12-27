@@ -1,0 +1,66 @@
+//! Users, and bots too.
+
+use crate::model::{color, flag, maybe_text, number, text};
+use json::Value;
+
+#[derive(Clone, Debug, Drop)]
+pub struct User {
+    pub id: u64,
+    pub username: String,
+    /// The name that Discord shows, if the user chose one.
+    pub global_name: Option<String>,
+    pub is_bot: bool,
+    /// Discord itself, which writes some messages.
+    pub is_system: bool,
+    /// Names the picture, and `avatar_link` gives its address.
+    pub avatar: Option<String>,
+    /// Only `Rest::user` gives it, as it does the color.
+    pub banner: Option<String>,
+    pub accent_color: Option<u32>,
+    /// The badges, as Discord's documentation of user flags lists them.
+    pub flags: u64,
+    pub raw: Value,
+}
+
+impl User {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let user = User::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<User> {
+        Some(User {
+            id: value.get("id").as_id()?,
+            username: text(value, "username"),
+            global_name: maybe_text(value, "global_name"),
+            is_bot: flag(value, "bot"),
+            is_system: flag(value, "system"),
+            avatar: maybe_text(value, "avatar"),
+            banner: maybe_text(value, "banner"),
+            accent_color: color(value.get("accent_color")),
+            flags: number(value, "public_flags"),
+            raw: value.clone(),
+        })
+    }
+
+    /// The name to show: the one that the user chose, or else the username. In a server, `Member::nick` comes first.
+    ///
+    /// ```rattle
+    /// println!("Hello {}", interaction.user.name());
+    /// ```
+    pub fn name(&self) -> &str {
+        match &self.global_name {
+            Some(name) => name.as_str(),
+            None => self.username.as_str(),
+        }
+    }
+
+    /// Text that shows as the user's name. It only notifies them if the message allows it.
+    ///
+    /// ```rattle
+    /// println!("{}", interaction.user.mention());
+    /// ```
+    pub fn mention(&self) -> String {
+        format!("<@{}>", self.id)
+    }
+}

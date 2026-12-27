@@ -1,0 +1,71 @@
+//! What a server knows about a user.
+
+use crate::model::{User, flag, ids, maybe_text, number};
+use crate::time::is_ahead;
+use json::Value;
+
+#[derive(Clone, Debug, Drop)]
+pub struct Member {
+    /// Some events leave it out, since they have it elsewhere.
+    pub user: Option<User>,
+    pub nick: Option<String>,
+    pub roles: Vec<u64>,
+    /// Only interactions have it: what the member may do in that channel.
+    pub permissions: Option<u64>,
+    /// The picture for this server only. `avatar_link` gives its address.
+    pub avatar: Option<String>,
+    pub joined_at: Option<String>,
+    /// Since when the member boosts the server.
+    pub boosts_since: Option<String>,
+    /// When the timeout ends. It may be over already, and `is_in_timeout` tells.
+    pub timeout_until: Option<String>,
+    /// Muted or deafened in voice by a moderator.
+    pub is_mute: bool,
+    pub is_deaf: bool,
+    /// They haven't agreed to the server's rules yet.
+    pub is_pending: bool,
+    pub flags: u64,
+    pub raw: Value,
+}
+
+impl Member {
+    /// Whether the member is in a timeout now, and so can't write or speak.
+    ///
+    /// ```rattle
+    /// if member.is_in_timeout() {
+    ///     return Ok(());
+    /// }
+    /// ```
+    pub fn is_in_timeout(&self) -> bool {
+        match &self.timeout_until {
+            Some(until) => is_ahead(until.as_str()),
+            None => false,
+        }
+    }
+
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let member = Member::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<Member> {
+        if value.is_null() {
+            return None;
+        }
+        Some(Member {
+            user: User::from_json(value.get("user")),
+            nick: maybe_text(value, "nick"),
+            roles: ids(value, "roles"),
+            permissions: value.get("permissions").as_id(),
+            avatar: maybe_text(value, "avatar"),
+            joined_at: maybe_text(value, "joined_at"),
+            boosts_since: maybe_text(value, "premium_since"),
+            timeout_until: maybe_text(value, "communication_disabled_until"),
+            is_mute: flag(value, "mute"),
+            is_deaf: flag(value, "deaf"),
+            is_pending: flag(value, "pending"),
+            flags: number(value, "flags"),
+            raw: value.clone(),
+        })
+    }
+}

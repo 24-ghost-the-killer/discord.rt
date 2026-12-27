@@ -1,0 +1,218 @@
+//! Messages that came from Discord.
+
+use crate::generated::read::{items, owned};
+use crate::model::{
+    Attachment, Channel, Member, MessageEmbed, ReactionCount, User, flag, ids, list, maybe_text, number, text,
+};
+use json::Value;
+
+#[derive(Clone, Debug, Drop)]
+pub struct Message {
+    pub id: u64,
+    pub channel_id: u64,
+    pub guild_id: Option<u64>,
+    /// An edit's event may leave it out.
+    pub author: Option<User>,
+    /// The author's roles and nickname in the server. It has no `user`.
+    pub member: Option<Member>,
+    /// It is empty without the intent `MESSAGE_CONTENT`, except in direct messages and mentions of the bot.
+    pub content: String,
+    pub attachments: Vec<Attachment>,
+    pub mentions: Vec<User>,
+    /// A webhook wrote it, and not a user.
+    pub webhook_id: Option<u64>,
+    pub kind: MessageKind,
+    pub sent_at: String,
+    pub edited_at: Option<String>,
+    /// Like `content`, they are empty without the intent `MESSAGE_CONTENT`.
+    pub embeds: Vec<MessageEmbed>,
+    pub reactions: Vec<ReactionCount>,
+    pub mentions_everyone: bool,
+    pub mentioned_roles: Vec<u64>,
+    pub is_pinned: bool,
+    /// The message that this one is about, such as the one that it replies to.
+    pub reference: Option<MessageReference>,
+    /// The whole message that this one replies to. It is `None` if it is deleted, or if Discord left it out.
+    pub replied_to: Option<Box<Message>>,
+    /// What a forward has in it.
+    pub forwarded: Option<Forwarded>,
+    pub stickers: Vec<u64>,
+    /// The thread that started from this message.
+    pub thread: Option<Channel>,
+    /// The bot that answered a command with this message, or that has its webhook.
+    pub application_id: Option<u64>,
+    /// As Discord's documentation of message flags lists them, such as `1 << 13` for a voice message.
+    pub flags: u64,
+    pub raw: Value,
+}
+
+impl Message {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let message = Message::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<Message> {
+        Some(Message {
+            id: value.get("id").as_id()?,
+            channel_id: value.get("channel_id").as_id()?,
+            guild_id: value.get("guild_id").as_id(),
+            author: User::from_json(value.get("author")),
+            member: Member::from_json(value.get("member")),
+            content: text(value, "content"),
+            attachments: list(value, "attachments", Attachment::from_json),
+            mentions: list(value, "mentions", User::from_json),
+            webhook_id: value.get("webhook_id").as_id(),
+            kind: MessageKind::from_json(value.get("type")),
+            sent_at: text(value, "timestamp"),
+            edited_at: maybe_text(value, "edited_timestamp"),
+            embeds: list(value, "embeds", MessageEmbed::from_json),
+            reactions: list(value, "reactions", ReactionCount::from_json),
+            mentions_everyone: flag(value, "mention_everyone"),
+            mentioned_roles: ids(value, "mention_roles"),
+            is_pinned: flag(value, "pinned"),
+            reference: MessageReference::from_json(value.get("message_reference")),
+            replied_to: match Message::from_json(value.get("referenced_message")) {
+                Some(message) => Some(Box::new(message)),
+                None => None,
+            },
+            forwarded: list(value, "message_snapshots", Forwarded::from_json).pop(),
+            stickers: list(value, "sticker_items", |it| it.get("id").as_id()),
+            thread: Channel::from_json(value.get("thread")),
+            application_id: value.get("application_id").as_id(),
+            flags: number(value, "flags"),
+            raw: value.clone(),
+        })
+    }
+
+    /// The address of the message, for a link or a button. In a direct message, it only works for those in it.
+    ///
+    /// ```rattle
+    /// let button = Button::link(message.link().as_str(), "Show it");
+    /// ```
+    pub fn link(&self) -> String {
+        let place = match self.guild_id {
+            Some(id) => id.to_string(),
+            None => "@me".to_string(),
+        };
+        format!("https://discord.com/channels/{place}/{}/{}", self.channel_id, self.id)
+    }
+
+    /// Whether a bot or a webhook wrote it. Most bots ignore those, so that two bots can't answer each other forever.
+    ///
+    /// ```rattle
+    /// if message.is_from_bot() {
+    ///     return Ok(());
+    /// }
+    /// ```
+    pub fn is_from_bot(&self) -> bool {
+        let is_bot = match &self.author {
+            Some(author) => author.is_bot,
+            None => false,
+        };
+        is_bot || self.webhook_id.is_some()
+    }
+}
+
+/// Why a message is there. Most are `Normal` or `Reply`, and Discord itself wrote many of the others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageKind {
+    Normal,
+    Reply,
+    /// The answer to a slash command.
+    SlashCommand,
+    /// The answer to a command from a user's or a message's menu.
+    MenuCommand,
+    MemberJoined,
+    Boost,
+    /// Boosts brought the server to this level, from 1 to 3.
+    BoostLevel(u64),
+    /// Somebody pinned a message.
+    Pinned,
+    ThreadCreated,
+    /// The first message of a thread, which shows the message that it started from.
+    ThreadStarter,
+    AutoMod,
+    PollResult,
+    StageStarted,
+    StageEnded,
+    StageSpeaker,
+    StageTopic,
+    /// Any other, with its number in Discord's documentation.
+    Other(u64),
+}
+
+impl MessageKind {
+    pub(crate) fn from_json(value: &Value) -> MessageKind {
+        match value.as_u64().unwrap_or(0) {
+            0 => MessageKind::Normal,
+            6 => MessageKind::Pinned,
+            7 => MessageKind::MemberJoined,
+            8 => MessageKind::Boost,
+            9 => MessageKind::BoostLevel(1),
+            10 => MessageKind::BoostLevel(2),
+            11 => MessageKind::BoostLevel(3),
+            18 => MessageKind::ThreadCreated,
+            19 => MessageKind::Reply,
+            20 => MessageKind::SlashCommand,
+            21 => MessageKind::ThreadStarter,
+            23 => MessageKind::MenuCommand,
+            24 => MessageKind::AutoMod,
+            27 => MessageKind::StageStarted,
+            28 => MessageKind::StageEnded,
+            29 => MessageKind::StageSpeaker,
+            31 => MessageKind::StageTopic,
+            46 => MessageKind::PollResult,
+            other => MessageKind::Other(other),
+        }
+    }
+}
+
+/// The message that a reply, a forward or a note about a pin is about.
+#[derive(Clone, Copy, Debug)]
+pub struct MessageReference {
+    pub message_id: Option<u64>,
+    pub channel_id: Option<u64>,
+    pub guild_id: Option<u64>,
+    pub is_forward: bool,
+}
+
+impl MessageReference {
+    pub(crate) fn from_json(value: &Value) -> Option<MessageReference> {
+        if value.is_null() {
+            return None;
+        }
+        Some(MessageReference {
+            message_id: value.get("message_id").as_id(),
+            channel_id: value.get("channel_id").as_id(),
+            guild_id: value.get("guild_id").as_id(),
+            is_forward: value.get("type").as_u64() == Some(1),
+        })
+    }
+}
+
+/// What a forwarded message said when it was forwarded. Discord doesn't say who wrote it.
+#[derive(Clone, Debug, Drop)]
+pub struct Forwarded {
+    pub content: String,
+    pub attachments: Vec<Attachment>,
+    pub embeds: Vec<MessageEmbed>,
+    pub sent_at: Option<String>,
+    pub raw: Value,
+}
+
+impl Forwarded {
+    pub(crate) fn from_json(value: &Value) -> Option<Forwarded> {
+        let message = value.get("message");
+        if message.is_null() {
+            return None;
+        }
+        Some(Forwarded {
+            content: text(message, "content"),
+            attachments: items(message.get("attachments"), Attachment::from_json),
+            embeds: items(message.get("embeds"), MessageEmbed::from_json),
+            sent_at: owned(message.get("timestamp")),
+            raw: message.clone(),
+        })
+    }
+}

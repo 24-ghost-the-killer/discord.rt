@@ -1,0 +1,155 @@
+//! Commands as Discord has them, and who may use them.
+
+use crate::model::{Channel, Message, Role, User, list, text};
+use json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandKind {
+    Slash,
+    /// An entry in the menu of a user.
+    User,
+    /// An entry in the menu of a message.
+    Message,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+/// A command that Discord has from this bot.
+#[derive(Clone, Debug, Drop)]
+pub struct RegisteredCommand {
+    pub id: u64,
+    pub name: String,
+    pub kind: CommandKind,
+    /// No server if it is for all of them.
+    pub guild_id: Option<u64>,
+    pub raw: Value,
+}
+
+impl RegisteredCommand {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let command = RegisteredCommand::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<RegisteredCommand> {
+        Some(RegisteredCommand {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            kind: match value.get("type").as_u64().unwrap_or(1) {
+                1 => CommandKind::Slash,
+                2 => CommandKind::User,
+                3 => CommandKind::Message,
+                other => CommandKind::Other(other),
+            },
+            guild_id: value.get("guild_id").as_id(),
+            raw: value.clone(),
+        })
+    }
+
+    /// Text that shows as a link to the command.
+    ///
+    /// ```rattle
+    /// let all = rest.commands(rest.me()?.id, None)?;
+    /// for command in all.iter() {
+    ///     println!("{}", command.mention());
+    /// }
+    /// ```
+    pub fn mention(&self) -> String {
+        format!("</{}:{}>", self.name, self.id)
+    }
+}
+
+/// Who may use a command in one server. The server's own settings decide this.
+#[derive(Clone, Debug, Drop)]
+pub struct CommandPermissions {
+    /// The command, or the bot's application. That one is for all commands that have no rules of their own.
+    pub id: u64,
+    pub application_id: u64,
+    pub guild_id: u64,
+    pub rules: Vec<CommandRule>,
+}
+
+impl CommandPermissions {
+    pub(crate) fn from_json(value: &Value) -> Option<CommandPermissions> {
+        Some(CommandPermissions {
+            id: value.get("id").as_id()?,
+            application_id: value.get("application_id").as_id()?,
+            guild_id: value.get("guild_id").as_id()?,
+            rules: list(value, "permissions", CommandRule::from_json),
+        })
+    }
+}
+
+/// Whether a command is allowed for a role, for a user or in a channel.
+#[derive(Clone, Copy, Debug)]
+pub struct CommandRule {
+    /// The role, the user or the channel. The server's id as a role means everybody, and that id less 1 as a channel
+    /// means all channels.
+    pub id: u64,
+    pub kind: CommandRuleKind,
+    pub is_allowed: bool,
+}
+
+impl CommandRule {
+    /// For members with this role. The server's id as a role means everybody.
+    ///
+    /// ```rattle
+    /// let everybody_may_not = CommandRule::role(guild_id, false);
+    /// ```
+    pub fn role(id: u64, is_allowed: bool) -> CommandRule {
+        CommandRule { id, kind: CommandRuleKind::Role, is_allowed }
+    }
+
+    /// For one user.
+    ///
+    /// ```rattle
+    /// let they_may = CommandRule::user(user_id, true);
+    /// ```
+    pub fn user(id: u64, is_allowed: bool) -> CommandRule {
+        CommandRule { id, kind: CommandRuleKind::User, is_allowed }
+    }
+
+    /// In this channel. The server's id less 1 means all channels.
+    ///
+    /// ```rattle
+    /// let only_here = [CommandRule::channel(guild_id - 1, false), CommandRule::channel(channel_id, true)];
+    /// ```
+    pub fn channel(id: u64, is_allowed: bool) -> CommandRule {
+        CommandRule { id, kind: CommandRuleKind::Channel, is_allowed }
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        let kind = match self.kind {
+            CommandRuleKind::Role => 1,
+            CommandRuleKind::User => 2,
+            CommandRuleKind::Channel => 3,
+            CommandRuleKind::Other(kind) => kind,
+        };
+        Value::object()
+            .with("id", Value::from_id(self.id))
+            .with("type", Value::from_u64(kind))
+            .with("permission", Value::Bool(self.is_allowed))
+    }
+
+    fn from_json(value: &Value) -> Option<CommandRule> {
+        Some(CommandRule {
+            id: value.get("id").as_id()?,
+            kind: match value.get("type").as_u64()? {
+                1 => CommandRuleKind::Role,
+                2 => CommandRuleKind::User,
+                3 => CommandRuleKind::Channel,
+                other => CommandRuleKind::Other(other),
+            },
+            is_allowed: value.get("permission").as_bool()?,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandRuleKind {
+    Role,
+    User,
+    Channel,
+    /// One that this library doesn't know.
+    Other(u64),
+}
