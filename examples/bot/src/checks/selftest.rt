@@ -2,7 +2,7 @@
 
 use crate::blocks;
 use crate::picture::PICTURE;
-use crate::report::Report;
+use crate::checks::report::Report;
 use crate::state::State;
 use discord_rt::{Block, Command, Container, Context, Embed, Emoji, Error, Interaction, NewMessage, Value};
 

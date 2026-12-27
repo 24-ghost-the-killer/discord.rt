@@ -1,7 +1,7 @@
 //! Joins the voice channel of whoever asks, plays a tune there three times and another one from an MP3 file, and leaves. Another
 //! test listens to them.
 
-use crate::report::Report;
+use crate::checks::report::Report;
 use crate::state::State;
 use discord_rt::{Context, Interaction};
 use discord_voice::{Track, VoiceCall};

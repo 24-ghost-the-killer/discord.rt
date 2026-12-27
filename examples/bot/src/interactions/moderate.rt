@@ -1,0 +1,50 @@
+//! What moderators can do.
+
+use crate::interactions::{channel_of, guild_of};
+use discord_rt::{Error, Interaction, NewMessage, Rest};
+
+pub(super) fn purge(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let channel_id = channel_of(interaction)?;
+    let count = interaction.option("count").as_u64().unwrap_or(0).clamp(2, 100) as u32;
+    let mut ids: Vec<u64> = Vec::new();
+    for message in rest.messages(channel_id, count)?.iter() {
+        ids.push(message.id);
+    }
+    rest.delete_messages(channel_id, ids.as_slice())?;
+    Ok(NewMessage::text(format!("Deleted {} messages.", ids.len()).as_str()))
+}
+
+pub(super) fn moderate(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let guild_id = guild_of(interaction)?;
+    let user_id = match interaction.option("user").as_id().or(interaction.option("id").as_id()) {
+        Some(id) => id,
+        None => return Err(Error::Invalid("that is no user's id")),
+    };
+    let what = match interaction.name.as_str() {
+        "kick" => {
+            rest.kick(guild_id, user_id)?;
+            "was kicked"
+        }
+        "ban" => {
+            rest.ban(guild_id, user_id, 0)?;
+            "was banned"
+        }
+        "unban" => {
+            rest.unban(guild_id, user_id)?;
+            "may join again"
+        }
+        _ => {
+            let Some(role_id) = interaction.option("role").as_id() else {
+                return Err(Error::Invalid("no role was given"));
+            };
+            if interaction.subcommand().unwrap_or(String::new()).as_str() == "add" {
+                rest.add_role(guild_id, user_id, role_id)?;
+                "got the role"
+            } else {
+                rest.remove_role(guild_id, user_id, role_id)?;
+                "lost the role"
+            }
+        }
+    };
+    Ok(NewMessage::text(format!("<@{user_id}> {what}.").as_str()))
+}

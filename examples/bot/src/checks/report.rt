@@ -1,7 +1,7 @@
 //! What the tests found, for Discord and for `report.md`.
 
 use crate::state::State;
-use crate::{cachetest, datatest, messagetest, selftest, servertest};
+use crate::checks::{cachetest, datatest, messagetest, selftest, servertest};
 use discord_rt::{Context, Embed, Error, Interaction, NewMessage, time_after};
 use std::time::{Duration, Instant};
 

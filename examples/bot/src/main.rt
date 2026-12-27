@@ -4,18 +4,12 @@
 
 mod actions;
 mod blocks;
-mod cachetest;
+mod checks;
 mod commands;
-mod datatest;
 mod interactions;
-mod messagetest;
 mod picture;
-mod report;
-mod selftest;
-mod servertest;
 mod sound;
 mod state;
-mod voicetest;
 
 use discord_rt::permissions::*;
 use discord_rt::{Client, Context, Emoji, Error, Event, Framework, Guild, Message, NewMessage, Presence, Token, intents};

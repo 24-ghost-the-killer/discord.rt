@@ -1,7 +1,7 @@
 //! Tries the fields of what Discord sends, the long lists, and what handlers get to know about the time before a change.
 
 use crate::picture::PICTURE;
-use crate::report::Report;
+use crate::checks::report::Report;
 use crate::state::{LIMITS_ADDRESS, State};
 use discord_rt::types::*;
 use discord_rt::{

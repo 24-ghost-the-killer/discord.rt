@@ -1,7 +1,7 @@
 //! Tries every kind of message on the real Discord, and deletes them again.
 
 use crate::picture::PICTURE;
-use crate::report::Report;
+use crate::checks::report::Report;
 use crate::sound::SOUND;
 use crate::state::State;
 use discord_rt::{Context, Embed, Error, Interaction, Message, NewMessage, Reply, Rest, Value, time_after};

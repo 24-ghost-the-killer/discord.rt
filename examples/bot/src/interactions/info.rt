@@ -1,0 +1,85 @@
+//! What the bot shows about users, servers and messages.
+
+use crate::interactions::{BLURPLE, channel_of, guild_of};
+use discord_rt::{Embed, Error, Interaction, NewMessage, Rest, User};
+
+pub(super) fn info(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let guild_id = guild_of(interaction)?;
+    let what = interaction.subcommand().unwrap_or(String::new());
+    let embed = Embed::new().color(BLURPLE);
+    let embed = match what.as_str() {
+        "server" => {
+            let guild = rest.guild(guild_id)?;
+            embed
+                .title(guild.name.as_str())
+                .field("Id", guild.id.to_string().as_str(), true)
+                .field("Roles", guild.roles.len().to_string().as_str(), true)
+                .field("Owner", format!("<@{}>", guild.owner_id.unwrap_or(0)).as_str(), true)
+        }
+        "channel" => {
+            let channel = rest.channel(channel_of(interaction)?)?;
+            let topic = channel.topic.unwrap_or("It has none.".to_string());
+            embed
+                .title(channel.name.unwrap_or("A channel".to_string()).as_str())
+                .field("Id", channel.id.to_string().as_str(), true)
+                .field("Kind", format!("{:?}", channel.kind).as_str(), true)
+                .field("Topic", if topic.is_empty() { "It has none." } else { topic.as_str() }, false)
+        }
+        "user" => {
+            let Some(id) = interaction.option("user").as_id() else { return Err(Error::Invalid("no user was given")) };
+            let member = rest.member(guild_id, id)?;
+            about_user(&rest.user(id)?).field("Roles", member.roles.len().to_string().as_str(), true)
+        }
+        "list roles" => {
+            let mut text = String::new();
+            for role in rest.guild_roles(guild_id)?.iter().take(40) {
+                text.push_str(format!("<@&{}> at {}\n", role.id, role.position).as_str());
+            }
+            embed.title("Roles").description(text.as_str())
+        }
+        "list channels" => {
+            let mut text = String::new();
+            for channel in rest.guild_channels(guild_id)?.iter().take(40) {
+                text.push_str(format!("<#{}>, {:?}\n", channel.id, channel.kind).as_str());
+            }
+            embed.title("Channels").description(text.as_str())
+        }
+        _ => return Err(Error::Invalid("there is no such subcommand")),
+    };
+    Ok(NewMessage::new().embed(embed))
+}
+
+fn about_user(user: &User) -> Embed {
+    let shown = match &user.global_name {
+        Some(name) => name.as_str(),
+        None => user.username.as_str(),
+    };
+    Embed::new()
+        .color(BLURPLE)
+        .title(shown)
+        .field("Name", user.username.as_str(), true)
+        .field("Id", user.id.to_string().as_str(), true)
+        .field("Bot", if user.is_bot { "Yes" } else { "No" }, true)
+}
+
+pub(super) fn show_user(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let Some(id) = interaction.target_id else { return Err(Error::Invalid("no user was given")) };
+    Ok(NewMessage::new().embed(about_user(&rest.user(id)?)))
+}
+
+pub(super) fn quote(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let Some(id) = interaction.target_id else { return Err(Error::Invalid("no message was given")) };
+    let message = rest.message(channel_of(interaction)?, id)?;
+    let author = match &message.author {
+        Some(author) => author.username.as_str(),
+        None => "Somebody",
+    };
+    let text = if message.content.is_empty() { "(no text)" } else { message.content.as_str() };
+    Ok(NewMessage::new().embed(Embed::new().color(BLURPLE).author(author).description(text)))
+}
+
+pub(super) fn raw(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let path = format!("/guilds/{}/emojis", guild_of(interaction)?);
+    let emojis = rest.call("GET", path.as_str(), None)?;
+    Ok(NewMessage::text(format!("This server has {} emojis of its own.", emojis.items().len()).as_str()))
+}

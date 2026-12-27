@@ -1,0 +1,9 @@
+//! What the bot tests on the real Discord, and the report about it.
+
+pub(crate) mod cachetest;
+pub(crate) mod datatest;
+pub(crate) mod messagetest;
+pub(crate) mod report;
+pub(crate) mod selftest;
+pub(crate) mod servertest;
+pub(crate) mod voicetest;

@@ -1,7 +1,7 @@
 //! Tries the functions that manage a server. It makes everything it needs, and deletes it again.
 
 use crate::picture::PICTURE;
-use crate::report::Report;
+use crate::checks::report::Report;
 use crate::state::State;
 use discord_rt::types::*;
 use discord_rt::{Context, Error, Interaction, NewMessage, NewPoll, Rest, Sender, data_uri, time_after};

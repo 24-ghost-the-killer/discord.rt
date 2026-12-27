@@ -1,0 +1,93 @@
+//! What a user can choose, press and fill in.
+
+use discord_rt::{
+    Button, ButtonStyle, Component, Emoji, Error, Interaction, Modal, NewMessage, Reply, Rest, Select, TextInput,
+};
+
+const FRUITS: [&str; 10] =
+    ["Apple", "Apricot", "Banana", "Blueberry", "Cherry", "Grape", "Lemon", "Mango", "Orange", "Pear"];
+
+// ---- Input
+
+pub(super) fn show_options(interaction: &Interaction) -> NewMessage {
+    let mut text = "What came:".to_string();
+    for name in ["text", "integer", "number", "boolean", "user", "channel", "role", "mentionable", "attachment"] {
+        let value = interaction.option(name);
+        if value.is_null() {
+            continue;
+        }
+        let shown = match (name, value.as_text()) {
+            ("text", Some(text)) => text.chars().take(200).collect::<String>(),
+            ("user", Some(id)) => format!("<@{id}>"),
+            ("channel", Some(id)) => format!("<#{id}>"),
+            ("role", Some(id)) => format!("<@&{id}>"),
+            ("attachment", Some(_)) => match interaction.attachment(name) {
+                Some(file) => format!("{}, {} bytes", file.filename, file.size),
+                None => "?".to_string(),
+            },
+            _ => value.to_json(),
+        };
+        text.push_str(format!("\n`{name}`: {shown}").as_str());
+    }
+    NewMessage::text(text.as_str()).hidden()
+}
+
+pub(super) fn suggest(rest: &Rest, interaction: &Interaction) -> Result<(), Error> {
+    if let Some((name, _)) = interaction.focused() {
+        if name.as_str() == "count" {
+            let numbers = vec![("One".to_string(), 1), ("A dozen".to_string(), 12)];
+            return rest.answer(interaction, &Reply::NumberSuggestions(numbers));
+        }
+        if name.as_str() == "weight" {
+            let numbers = vec![("Half a kilo".to_string(), 0.5), ("A pound".to_string(), 0.45359237)];
+            return rest.answer(interaction, &Reply::DecimalSuggestions(numbers));
+        }
+    }
+    let typed = match interaction.focused() {
+        Some((_, text)) => text.to_lowercase(),
+        None => String::new(),
+    };
+    let mut all: Vec<(String, String)> = Vec::new();
+    for fruit in FRUITS {
+        if fruit.to_lowercase().contains(typed.as_str()) {
+            all.push((fruit.to_string(), fruit.to_string()));
+        }
+    }
+    rest.answer(interaction, &Reply::Suggestions(all))
+}
+
+pub(super) fn buttons(count: u64) -> NewMessage {
+    let button = |style, id: &str, label: &str| Component::Button(Button::new(style, id, label));
+    let up = Button::new(ButtonStyle::Primary, format!("count {}", count.saturating_add(1)).as_str(), "Count")
+        .emoji(&Emoji::unicode("\u{1f44d}"));
+    NewMessage::text(format!("Counted to {count}.").as_str())
+        .row(vec![
+            Component::Button(up),
+            button(ButtonStyle::Secondary, "nothing", "Do nothing"),
+            button(ButtonStyle::Success, "form", "Open a form"),
+            button(ButtonStyle::Danger, "remove", "Remove the buttons"),
+        ])
+        .row(vec![
+            Component::Button(Button::link("https://github.com/24-ghost-the-killer/discord.rt", "Open a page")),
+            Component::Button(Button::new(ButtonStyle::Secondary, "off", "Turned off").disabled()),
+        ])
+}
+
+pub(super) fn menus() -> NewMessage {
+    let mut fruits = Select::texts("menu fruits").placeholder("Up to three fruits").between(1, 3);
+    for fruit in FRUITS {
+        fruits = fruits.option(fruit, fruit);
+    }
+    NewMessage::text("Choose something.")
+        .row(vec![Component::Select(fruits)])
+        .row(vec![Component::Select(Select::users("menu users").placeholder("A user"))])
+        .row(vec![Component::Select(Select::roles("menu roles").placeholder("A role"))])
+        .row(vec![Component::Select(Select::channels("menu channels").placeholder("A channel"))])
+        .row(vec![Component::Select(Select::mentionables("menu anyone").placeholder("A user or a role"))])
+}
+
+pub(super) fn form() -> Modal {
+    Modal::new("feedback", "A form")
+        .input(TextInput::line("title", "Title"))
+        .input(TextInput::paragraph("text", "More about it").optional())
+}

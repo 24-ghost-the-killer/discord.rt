@@ -1,6 +1,6 @@
 //! Compares what the bot remembers with what Discord says.
 
-use crate::report::Report;
+use crate::checks::report::Report;
 use crate::state::State;
 use discord_rt::permissions::{self, ADMINISTRATOR, ALL};
 use discord_rt::types::*;
