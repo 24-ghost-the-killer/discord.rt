@@ -1,0 +1,185 @@
+//! Puts all sounds that play into one. If there is only one, and as loud as it is in its file, its packets go out as they
+//! are. Otherwise everything is unpacked, added up, and packed again.
+
+use crate::track::{Source, Track};
+use discord_rt::Error;
+use opus::{Decoder, Encoder};
+use std::collections::VecDeque;
+
+/// 20 ms of both channels.
+const FRAME: usize = 1920;
+/// A packet begins with the last 2.5 ms of the one before, so what comes out of a decoder is late by that.
+const LATE: usize = 240;
+/// Bits a second for what is packed again. It has to be more than what most files have, so that nobody hears it.
+const RATE: u32 = 128_000;
+/// So many packets are enough for a decoder to know what was before.
+const RECENT: usize = 10;
+/// No change of the loudness.
+const ONE: i64 = 1 << 15;
+
+/// A sound that plays.
+#[derive(Drop)]
+pub(crate) struct Playing {
+    pub(crate) number: u64,
+    track: Track,
+    /// The last packets that went out as they are.
+    recent: VecDeque<Vec<u8>>,
+    /// It is there once the sound has to be unpacked, and stays until its end.
+    decoder: Option<Decoder>,
+    /// Samples that come next.
+    ready: VecDeque<i16>,
+    /// How loud it was last. It glides to what is wanted, or there would be a click.
+    gain: Option<i64>,
+    has_ended: bool,
+}
+
+impl Playing {
+    pub(crate) fn new(number: u64, track: Track) -> Playing {
+        Playing { number, track, recent: VecDeque::new(), decoder: None, ready: VecDeque::new(), gain: None, has_ended: false }
+    }
+
+    /// Whether its packets can go out as they are.
+    pub(crate) fn is_plain(&self, volume: u32) -> bool {
+        matches!(self.track.source, Source::Packets(_)) && self.decoder.is_none() && self.track.volume == 100 && volume == 100
+    }
+
+    /// The next packet of a plain sound.
+    pub(crate) fn packet(&mut self) -> Result<Option<Vec<u8>>, Error> {
+        let Source::Packets(next) = &mut self.track.source else { return Ok(None) };
+        let packet = next()?;
+        if let Some(packet) = &packet {
+            if self.recent.len() >= RECENT {
+                let _ = self.recent.pop_front();
+            }
+            self.recent.push_back(packet.clone());
+        }
+        Ok(packet)
+    }
+
+    /// Gets ready to be unpacked. In the middle of the sound, it gives a decoder that heard the same as the listeners, and
+    /// takes what comes next, by which a packer starts earlier.
+    fn unpack(&mut self) -> Result<Option<(Decoder, Vec<i16>)>, Error> {
+        if self.decoder.is_some() || matches!(self.track.source, Source::Samples(_)) {
+            return Ok(None);
+        }
+        let mut decoder = Decoder::new();
+        for packet in self.recent.iter() {
+            let _ = decoder.decode(packet.as_slice());
+        }
+        self.decoder = Some(decoder.clone());
+        if self.recent.is_empty() {
+            return Ok(None);
+        }
+        self.recent.clear();
+        self.gain = Some(ONE);
+        self.fill(LATE)?;
+        let next = (0..LATE).map(|_| self.ready.pop_front().unwrap_or(0)).collect();
+        Ok(Some((decoder, next)))
+    }
+
+    /// Reads on until there are so many samples, or the sound is over.
+    fn fill(&mut self, count: usize) -> Result<(), Error> {
+        while self.ready.len() < count && !self.has_ended {
+            let samples = match &mut self.track.source {
+                Source::Samples(next) => next()?,
+                Source::Packets(next) => match (next()?, &mut self.decoder) {
+                    (Some(packet), Some(decoder)) => {
+                        let sound = decoder.decode(packet.as_slice());
+                        Some(sound.ok_or(Error::Invalid("this is no packet of Opus"))?)
+                    }
+                    _ => None,
+                },
+            };
+            match samples {
+                Some(samples) if !samples.is_empty() => self.ready.extend(samples),
+                _ => self.has_ended = true,
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds 20 ms to `sum`. At the end of the sound it can be less.
+    fn add_to(&mut self, sum: &mut [i64], volume: u32) -> Result<(), Error> {
+        self.fill(sum.len())?;
+        let wanted = self.track.volume as i64 * volume as i64 * ONE / 10_000;
+        let before = self.gain.unwrap_or(wanted);
+        self.gain = Some(wanted);
+        for (i, it) in sum.iter_mut().enumerate() {
+            let Some(sample) = self.ready.pop_front() else { break };
+            let gain = before + (wanted - before) * (i as i64 / 2) / (FRAME as i64 / 2);
+            *it += sample as i64 * gain;
+        }
+        Ok(())
+    }
+
+    /// Whether all of it is played.
+    pub(crate) fn is_done(&self) -> bool {
+        self.has_ended && self.ready.is_empty()
+    }
+}
+
+#[derive(Drop)]
+pub(crate) struct Mixer {
+    encoder: Encoder,
+    /// Whether the last packet came from the encoder.
+    is_mixing: bool,
+    /// How much everything is made quieter, since it would be too loud otherwise.
+    limit: i64,
+}
+
+impl Mixer {
+    pub(crate) fn new() -> Mixer {
+        Mixer { encoder: Encoder::new(RATE), is_mixing: false, limit: ONE }
+    }
+
+    /// Something else went out than what this packed.
+    pub(crate) fn interrupt(&mut self) {
+        self.is_mixing = false;
+    }
+
+    /// A packet with 20 ms of all sounds. Those that can't be played come back with the reason.
+    pub(crate) fn mix(&mut self, all: &mut [&mut Playing], volume: u32) -> (Vec<u8>, Vec<(u64, Error)>) {
+        let mut sum = vec![0i64; FRAME];
+        let mut failed = Vec::new();
+        let mut before = None;
+        for it in all.iter_mut() {
+            let result = it.unpack().and_then(|heard| {
+                if heard.is_some() {
+                    before = heard;
+                }
+                it.add_to(sum.as_mut_slice(), volume)
+            });
+            if let Err(error) = result {
+                failed.push((it.number, error));
+            }
+        }
+        if !self.is_mixing {
+            // The listeners heard another packer until now.
+            self.is_mixing = true;
+            self.encoder = Encoder::new(RATE);
+            self.limit = ONE;
+            let (decoder, next) = before.unwrap_or_else(|| (Decoder::new(), vec![0; LATE]));
+            self.encoder.follow(&decoder, next.as_slice());
+        }
+        let samples = self.limit(sum.as_slice());
+        // It is `None` only for another count of samples, and this is a packet without sound.
+        let packet = self.encoder.encode(samples.as_slice()).unwrap_or_else(|| vec![0xf8, 0xff, 0xfe]);
+        (packet, failed)
+    }
+
+    /// Several sounds together can be too loud. Then all get quieter at once, and slowly louder again.
+    fn limit(&mut self, sum: &[i64]) -> Vec<i16> {
+        let peak = sum.iter().map(|it| it.abs() >> 15).max().unwrap_or(0);
+        let most = if peak > 32767 { 32767 * ONE / peak } else { ONE };
+        let before = self.limit;
+        self.limit = most.min(before + ONE / 100).min(ONE);
+        sum.iter()
+            .enumerate()
+            .map(|(i, it)| {
+                // It is down after 2.5 ms.
+                let gain = before + (self.limit - before) * (i as i64 / 2).min(120) / 120;
+                ((*it >> 15) * gain >> 15).clamp(-32768, 32767) as i16
+            })
+            .collect()
+    }
+}

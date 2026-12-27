@@ -4,6 +4,7 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 # targets that can run at the same time.
 _PARTS = [
     "breaking",
+    "mixing",
     "moving",
     "people",
     "playing",
@@ -22,6 +23,7 @@ _PARTS = [
             "//library/discord_mock",
             "//library/discord_rt",
             "//library/discord_voice",
+            "//library/opus",
             "//library/voice",
             "//tests/voice:tones",
             "@rattle//library/std",

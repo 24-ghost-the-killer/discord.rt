@@ -5,11 +5,23 @@ use std::io::{Cursor, Read};
 use std::marker::Unconditional;
 use voice::Ogg;
 
-type Next = Box<dyn FnMut() -> Result<Option<Vec<u8>>, Error> + Unconditional + Drop + Send>;
+type Next<T> = Box<dyn FnMut() -> Result<Option<Vec<T>>, Error> + Unconditional + Drop + Send>;
+
+#[derive(Drop)]
+pub(crate) enum Source {
+    /// Packets of Opus, which can go out as they are.
+    Packets(Next<u8>),
+    /// Samples, 48000 a second, for the left and the right channel in turn.
+    Samples(Next<i16>),
+}
 
 /// Something to play. It is read while it plays, so a long file takes no memory.
 #[derive(Drop)]
-pub struct Track(Next);
+pub struct Track {
+    pub(crate) source: Source,
+    /// In percent.
+    pub(crate) volume: u32,
+}
 
 impl Track {
     /// A file with Opus in it, such as `.opus` and some `.ogg`. It gives an error if the file isn't there. If something else
@@ -43,7 +55,7 @@ impl Track {
     pub fn read<R: Read + Unconditional + Drop + Send + 'static>(mut source: R) -> Track {
         let mut ogg = Ogg::new();
         let mut buffer = vec![0u8; 8192];
-        Track(Box::new(move || loop {
+        Track::new(Source::Packets(Box::new(move || loop {
             match ogg.next() {
                 Ok(Some(packet)) => return Ok(Some(packet)),
                 Ok(None) => {}
@@ -54,7 +66,7 @@ impl Track {
                 Ok(count) => ogg.push(buffer.get(..count).unwrap_or(&[])),
                 Err(error) => return Err(Error::Connection(error.to_string())),
             }
-        }))
+        })))
     }
 
     /// Packets of Opus from your own code, one at each call, until it gives `None`. Discord wants 48000 samples a second and
@@ -72,11 +84,39 @@ impl Track {
     where
         F: FnMut() -> Option<Vec<u8>> + Unconditional + Drop + Send + 'static,
     {
-        Track(Box::new(move || Ok(next())))
+        Track::new(Source::Packets(Box::new(move || Ok(next()))))
     }
 
-    pub(crate) fn next(&mut self) -> Result<Option<Vec<u8>>, Error> {
-        (self.0)()
+    /// Samples from your own code, until it gives `None`: 48000 a second, the left and the right channel in turn. It can give
+    /// as many at once as it likes. Nothing in a vector ends the sound too.
+    ///
+    /// ```rattle
+    /// // A second of a deep buzz.
+    /// let mut left = 50;
+    /// let track = Track::samples(move || {
+    ///     left -= 1;
+    ///     if left < 0 { return None; }
+    ///     Some((0..1920).map(|i| if i % 960 < 480 { 2000 } else { -2000 }).collect())
+    /// });
+    /// ```
+    pub fn samples<F>(mut next: F) -> Track
+    where
+        F: FnMut() -> Option<Vec<i16>> + Unconditional + Drop + Send + 'static,
+    {
+        Track::new(Source::Samples(Box::new(move || Ok(next()))))
+    }
+
+    /// Makes this sound louder or quieter. 100 is as it is in the file, 50 is half of that, and 200 is the most.
+    ///
+    /// ```rattle
+    /// let track = Track::file("song.ogg")?.volume(30);
+    /// ```
+    pub fn volume(self, percent: u32) -> Track {
+        Track { volume: percent.min(200), ..self }
+    }
+
+    fn new(source: Source) -> Track {
+        Track { source, volume: 100 }
     }
 }
 

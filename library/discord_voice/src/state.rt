@@ -91,8 +91,16 @@ pub(crate) struct Desk {
     /// How many samples of it went out.
     pub(crate) played: u64,
     pub(crate) is_paused: bool,
+    /// Sounds that start at once, over what plays.
+    pub(crate) over: Waiting,
+    /// How many of them play already.
+    pub(crate) playing_over: usize,
+    /// In percent.
+    pub(crate) volume: u32,
     /// The one that plays has to end.
     pub(crate) is_skipped: bool,
+    /// Those over it too.
+    pub(crate) is_stopped: bool,
     pub(crate) is_over: bool,
     /// Nothing goes out without a line.
     pub(crate) line: Option<Line>,
@@ -149,7 +157,11 @@ impl Inner {
             current: None,
             played: 0,
             is_paused: false,
+            over: VecDeque::new(),
+            playing_over: 0,
+            volume: 100,
             is_skipped: false,
+            is_stopped: false,
             is_over: false,
             line: None,
             outgoing: Outgoing::nothing(),

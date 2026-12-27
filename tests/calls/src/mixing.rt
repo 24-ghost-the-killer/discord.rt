@@ -1,0 +1,204 @@
+//! Louder, quieter, and several sounds at once. What the others hear is unpacked and measured.
+
+#![targets("x86_64-linux")]
+#![allow(dead_code)]
+
+mod support;
+
+use discord_voice::{Track, TrackEnd, VoiceEvent};
+use opus::Decoder;
+use support::*;
+use tones::TONES;
+
+/// `count` times 20 ms of a tone. The loudness is that of its highest sample.
+fn tone(hertz: f64, loudness: f64, count: u32) -> Track {
+    let mut at = 0u32;
+    Track::samples(move || {
+        if at == count {
+            return None;
+        }
+        let start = at * 960;
+        at += 1;
+        Some((0..1920u32).map(|i| sample(hertz, loudness, start + i / 2)).collect())
+    })
+}
+
+fn sample(hertz: f64, loudness: f64, at: u32) -> i16 {
+    ((at as f64 / 48000.0 * hertz * std::f64::consts::TAU).sin() * loudness) as i16
+}
+
+/// The samples of the left channel, of all packets one after the other.
+fn unpack(packets: &[Vec<u8>]) -> Vec<f64> {
+    let mut decoder = Decoder::new();
+    let mut all = Vec::new();
+    for packet in packets.iter() {
+        for pair in decoder.decode(packet.as_slice()).unwrap().chunks_exact(2) {
+            all.push(pair[0] as f64);
+        }
+    }
+    all
+}
+
+/// How loud one tone is in some samples.
+fn loudness(samples: &[f64], hertz: f64) -> f64 {
+    let (mut a, mut b) = (0.0f64, 0.0f64);
+    for (i, it) in samples.iter().enumerate() {
+        let angle = i as f64 / 48000.0 * hertz * std::f64::consts::TAU;
+        a += it * angle.cos();
+        b += it * angle.sin();
+    }
+    (a * a + b * b).sqrt() * 2.0 / samples.len() as f64
+}
+
+fn is_near(what: &str, found: f64, wanted: f64, by: f64) {
+    if (found - wanted).abs() > by {
+        eprintln!("{what} is {found}, not {wanted}");
+        panic!("{what}");
+    }
+}
+
+/// So many milliseconds, from a place in the middle on.
+fn part(samples: &[f64], from: usize, length: usize) -> &[f64] {
+    &samples[from * 48..(from + length) * 48]
+}
+
+fn wait_for_silence(bot: &Bot) -> Vec<Vec<u8>> {
+    wait_for("it is over", || bot.heard().iter().rev().take(5).filter(|it| it.as_slice() == SILENCE).count() == 5);
+    bot.heard()
+}
+
+#[test]
+fn louder_and_quieter() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    assert_eq!(call.volume(), 100);
+    // Too much is the most.
+    call.set_volume(900);
+    assert_eq!(call.volume(), 200);
+    call.set_volume(100);
+    let _ = call.play(tone(500.0, 8000.0, 25).volume(50)).unwrap();
+    let _ = call.play(tone(500.0, 8000.0, 25).volume(0)).unwrap();
+    let last = call.play(tone(500.0, 8000.0, 50)).unwrap();
+    wait_for("the last one plays", || call.playing().is_some_and(|(it, at)| it == last && at.as_millis() >= 460));
+    call.set_volume(150);
+    assert!(matches!(bot.wait_for_end(last), TrackEnd::Finished));
+    let samples = unpack(wait_for_silence(&bot).as_slice());
+    is_near("half", loudness(part(&samples, 100, 300), 500.0), 4000.0, 80.0);
+    is_near("nothing", loudness(part(&samples, 600, 300), 500.0), 0.0, 20.0);
+    is_near("all", loudness(part(&samples, 1100, 300), 500.0), 8000.0, 160.0);
+    is_near("more", loudness(part(&samples, 1650, 300), 500.0), 12000.0, 240.0);
+}
+
+#[test]
+fn one_over_another() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    let file = call.play(Track::bytes(TONES.to_vec())).unwrap();
+    wait_for("the file plays", || call.playing().is_some_and(|(_, at)| at.as_millis() >= 600));
+    let bell = call.play_over(tone(3100.0, 6000.0, 20)).unwrap();
+    assert!(matches!(bot.wait_for_end(bell), TrackEnd::Finished));
+    // The file goes on, and its place counts on.
+    assert!(call.playing().is_some_and(|(it, at)| it == file && at.as_millis() >= 1000));
+    assert!(matches!(bot.wait_for_end(file), TrackEnd::Finished));
+    let heard = wait_for_silence(&bot);
+    let original = packets();
+    // Until the bell, packets go out as they are in the file.
+    let same = heard.iter().zip(original.iter()).take_while(|(one, two)| one == two).count();
+    assert!(same >= 28 && same < 45);
+    let (samples, wanted) = (unpack(heard.as_slice()), unpack(original.as_slice()));
+    let start = same * 20;
+    is_near("no bell before", loudness(part(&samples, start - 200, 180), 3100.0), 0.0, 40.0);
+    is_near("the bell", loudness(part(&samples, start + 60, 300), 3100.0), 6000.0, 150.0);
+    is_near("no bell after", loudness(part(&samples, start + 440, 300), 3100.0), 0.0, 40.0);
+    // What was packed twice is still the same sound, also where that starts, which is the place for clicks.
+    let bell = |i: usize| if i < start * 48 || i >= (start + 400) * 48 { 0.0 } else { sample(3100.0, 6000.0, (i - start * 48) as u32) as f64 };
+    for (what, from, length) in [("before", start - 100, 95), ("the start", start - 5, 20), ("the bell", start + 20, 370), ("after", start + 420, 500)] {
+        let most = (from * 48..(from + length) * 48)
+            // The bell is new, so it comes 2.5 ms later.
+            .map(|i| (samples[i] - wanted[i] - bell(i - 120)).abs())
+            .fold(0.0f64, |most, it| most.max(it));
+        eprintln!("{what}: it differs by {most}");
+        assert!(most < if what == "before" { 1.0 } else if what == "the start" { 3500.0 } else { 1500.0 });
+    }
+}
+
+/// Something silent over a file makes it go through the packer. Nobody should hear when that starts.
+#[test]
+fn nobody_hears_the_change() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    let file = call.play(Track::bytes(TONES.to_vec())).unwrap();
+    wait_for("the file plays", || call.playing().is_some_and(|(_, at)| at.as_millis() >= 600));
+    let _ = call.play_over(tone(500.0, 0.0, 5)).unwrap();
+    assert!(matches!(bot.wait_for_end(file), TrackEnd::Finished));
+    let heard = wait_for_silence(&bot);
+    let original = packets();
+    let same = heard.iter().zip(original.iter()).take_while(|(one, two)| one == two).count();
+    assert!(same >= 28 && same < 45);
+    let (samples, wanted) = (unpack(heard.as_slice()), unpack(original.as_slice()));
+    for from in 0..20 {
+        let from = (same * 20 - 10 + from * 5) * 48;
+        let (mut most, mut loudest) = (0.0f64, 0.0f64);
+        for i in from..from + 240 {
+            most = most.max((samples[i] - wanted[i]).abs());
+            loudest = loudest.max(wanted[i].abs());
+        }
+        eprintln!("at {} ms it differs by {most} of {loudest}", from / 48);
+        assert!(most < loudest / 6.0);
+    }
+}
+
+#[test]
+fn too_loud_together() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    let one = call.play(tone(400.0, 30000.0, 40)).unwrap();
+    let _ = call.play_over(tone(1000.0, 30000.0, 40)).unwrap();
+    let _ = call.play_over(tone(1700.0, 30000.0, 40)).unwrap();
+    let _ = bot.wait_for_end(one);
+    let samples = unpack(wait_for_silence(&bot).as_slice());
+    let middle = part(&samples, 200, 400);
+    let found = loudness(middle, 1000.0);
+    // All three are as loud as each other, and nothing else comes in, as it would if the tops were cut off.
+    assert!(found > 9000.0 && found < 13000.0);
+    is_near("the first", loudness(middle, 400.0), found, 500.0);
+    is_near("the third", loudness(middle, 1700.0), found, 500.0);
+    is_near("what isn't there", loudness(middle, 2400.0), 0.0, 100.0);
+}
+
+#[test]
+fn ends_the_right_one() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    // Over nothing, it plays alone.
+    let alone = call.play_over(tone(500.0, 5000.0, 5)).unwrap();
+    assert!(matches!(bot.wait_for_end(alone), TrackEnd::Finished));
+    let main = call.play(tone(500.0, 5000.0, 500)).unwrap();
+    let over = call.play_over(tone(900.0, 5000.0, 500)).unwrap();
+    wait_for("both play", || bot.has(|it| matches!(it, VoiceEvent::Started { track } if *track == over)));
+    call.skip();
+    assert!(matches!(bot.wait_for_end(main), TrackEnd::Stopped));
+    assert!(call.playing().is_none());
+    assert!(!bot.has(|it| matches!(it, VoiceEvent::Ended { track, .. } if *track == over)));
+    // A broken sound ends alone.
+    let broken = call.play_over(Track::bytes(vec![1; 5000])).unwrap();
+    assert!(matches!(bot.wait_for_end(broken), TrackEnd::Failed(_)));
+    for _ in 0..15 {
+        let _ = call.play_over(tone(900.0, 100.0, 500)).unwrap();
+    }
+    assert!(call.play_over(tone(900.0, 100.0, 500)).is_err());
+    call.stop();
+    assert!(matches!(bot.wait_for_end(over), TrackEnd::Stopped));
+    let last = call.play_over(tone(900.0, 100.0, 5)).unwrap();
+    assert!(matches!(bot.wait_for_end(last), TrackEnd::Finished));
+}

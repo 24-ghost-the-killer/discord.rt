@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 const UNTIL_JOINED: Duration = Duration::from_secs(45);
 /// How many sounds may wait in one call.
 const MAX_WAITING: usize = 10000;
+const MAX_OVER: usize = 16;
 
 type Handler = Box<dyn Fn(&VoiceCall, &VoiceEvent) + Unconditional + Drop + Send + Sync>;
 
@@ -234,22 +235,60 @@ impl VoiceCall {
     /// println!("Track {number} comes next");
     /// ```
     pub fn play(&self, track: Track) -> Result<u64, Error> {
+        self.add(track, false)
+    }
+
+    /// Plays a sound at once, over the one that plays now, such as a bell or a voice. The other one goes on. It gives the
+    /// number of the sound. Up to 16 sounds can play over another. If nothing plays, this is heard alone.
+    ///
+    /// ```rattle
+    /// let _ = call.play(Track::file("song.ogg")?.volume(40))?;
+    /// let _ = call.play_over(Track::file("bell.ogg")?)?;
+    /// ```
+    pub fn play_over(&self, track: Track) -> Result<u64, Error> {
+        self.add(track, true)
+    }
+
+    fn add(&self, track: Track, is_over_others: bool) -> Result<u64, Error> {
         let mut desk = self.0.desk.lock();
         if desk.is_over || self.is_over() {
             return Err(Error::Refused("the call is over".to_string()));
+        }
+        if is_over_others && desk.over.len() + desk.playing_over >= MAX_OVER {
+            return Err(Error::Limit("16 sounds play over another already".to_string()));
         }
         if desk.waiting.len() >= MAX_WAITING {
             return Err(Error::Limit("10000 sounds wait already".to_string()));
         }
         desk.last_number = desk.last_number.saturating_add(1);
         let number = desk.last_number;
-        desk.waiting.push_back((number, track));
+        let row = if is_over_others { &mut desk.over } else { &mut desk.waiting };
+        row.push_back((number, track));
         drop(desk);
         self.0.desk_changed.notify_all();
         Ok(number)
     }
 
-    /// Ends the sound that plays now. The next one starts.
+    /// Makes everything in this call louder or quieter, from now on. 100 is as it is in the files, 50 is half of that, and
+    /// 200 is the most. `Track::volume` is for one sound, and both count.
+    ///
+    /// ```rattle
+    /// call.set_volume(50);
+    /// ```
+    pub fn set_volume(&self, percent: u32) {
+        self.0.change_desk(|it| it.volume = percent.min(200));
+    }
+
+    /// What `set_volume` set, or 100.
+    ///
+    /// ```rattle
+    /// call.set_volume(call.volume() + 10);
+    /// ```
+    pub fn volume(&self) -> u32 {
+        self.0.desk.lock().volume
+    }
+
+    /// Ends the sound that plays now. The next one starts. Sounds from `play_over` go on.
     ///
     /// ```rattle
     /// call.skip();
@@ -258,7 +297,7 @@ impl VoiceCall {
         self.0.change_desk(|it| it.is_skipped = it.current.is_some());
     }
 
-    /// Ends the sound that plays now, and forgets those that wait. The bot stays in the channel.
+    /// Ends all sounds that play now, and forgets those that wait. The bot stays in the channel.
     ///
     /// ```rattle
     /// call.stop();
@@ -266,6 +305,8 @@ impl VoiceCall {
     pub fn stop(&self) {
         self.0.change_desk(|it| {
             it.waiting.clear();
+            it.over.clear();
+            it.is_stopped = true;
             it.is_skipped = it.current.is_some();
             it.is_paused = false;
         });

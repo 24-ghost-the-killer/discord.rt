@@ -43,6 +43,7 @@
 
 mod call;
 mod connection;
+mod mixer;
 mod player;
 mod socket;
 mod state;

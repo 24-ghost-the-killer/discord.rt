@@ -1,6 +1,6 @@
 //! The thread that sends sound, one packet at a time and at the right moment.
 
-use crate::track::Track;
+use crate::mixer::{Mixer, Playing};
 use crate::state::{Desk, Inner, TrackEnd, VoiceEvent};
 use discord_rt::{Error, LogLevel};
 use std::thread;
@@ -23,81 +23,187 @@ struct Player<'a> {
     call: &'a Inner,
     /// When the next packet is due.
     due: Instant,
+    /// The sound from `play`, and those from `play_over`.
+    main: Option<Playing>,
+    over: Vec<Playing>,
+    mixer: Mixer,
+    /// The last packet had sound.
+    is_loud: bool,
 }
 
 /// Runs until the call is over.
 pub(crate) fn run(call: &Inner) {
-    let mut player = Player { call, due: Instant::now() };
-    loop {
-        let (number, track) = {
-            let mut desk = call.desk_changed.wait_while(call.desk.lock(), |it| it.waiting.is_empty() && !it.is_over);
-            if desk.is_over {
-                return;
-            }
-            let Some((number, track)) = desk.waiting.pop_front() else { continue };
-            desk.current = Some(number);
-            desk.played = 0;
-            desk.is_skipped = false;
-            desk.wants_to_speak = true;
-            (number, track)
-        };
-        call.tell(VoiceEvent::Started { track: number });
-        let why = player.play(track);
-        if let TrackEnd::Failed(error) = &why {
-            call.log(LogLevel::Warning, format!("track {number} can't be played: {error}").as_str());
-        }
-        let is_last = {
-            let mut desk = call.desk.lock();
-            desk.current = None;
-            desk.waiting.is_empty()
-        };
-        if is_last {
-            player.fall_silent();
-        }
-        call.tell(VoiceEvent::Ended { track: number, why });
-        call.desk_changed.notify_all();
+    let mut player =
+        Player { call, due: Instant::now(), main: None, over: Vec::new(), mixer: Mixer::new(), is_loud: false };
+    while player.look_at_desk() {
+        player.step();
     }
+    if let Some(main) = player.main.take() {
+        player.end(main.number, TrackEnd::Stopped);
+    }
+    player.end_over(TrackEnd::Stopped);
 }
 
 impl<'a> Player<'a> {
-    fn play(&mut self, mut track: Track) -> TrackEnd {
-        self.due = self.due.max(Instant::now());
+    /// Takes what is new, and waits as long as there is nothing to play. It gives `false` once the call is over.
+    fn look_at_desk(&mut self) -> bool {
         loop {
-            let packet = match track.next() {
-                Ok(Some(packet)) => packet,
-                Ok(None) => return TrackEnd::Finished,
-                Err(error) => return TrackEnd::Failed(error),
-            };
-            let Some(count) = samples(packet.as_slice()) else {
-                return TrackEnd::Failed(Error::Invalid("this is no packet of Opus"));
-            };
-            loop {
-                if !self.wait_for_line() {
-                    return TrackEnd::Stopped;
-                }
-                // The line can break in the last moment. The packet then waits for the next one.
-                if self.send(packet.as_slice(), count) {
-                    break;
+            let mut desk = self.call.desk.lock();
+            if desk.is_over {
+                return false;
+            }
+            if desk.is_stopped && !self.over.is_empty() {
+                drop(desk);
+                self.end_over(TrackEnd::Stopped);
+                continue;
+            }
+            if desk.is_skipped {
+                desk.is_skipped = false;
+                if let Some(main) = self.main.take() {
+                    desk.current = None;
+                    drop(desk);
+                    self.end(main.number, TrackEnd::Stopped);
+                    continue;
                 }
             }
-            let mut desk = self.call.desk.lock();
+            desk.is_stopped = false;
+            if self.main.is_none() {
+                if let Some((number, track)) = desk.waiting.pop_front() {
+                    desk.current = Some(number);
+                    desk.played = 0;
+                    self.main = Some(Playing::new(number, track));
+                    self.start(desk, number);
+                    continue;
+                }
+            }
+            if let Some((number, track)) = desk.over.pop_front() {
+                desk.playing_over += 1;
+                self.over.push(Playing::new(number, track));
+                self.start(desk, number);
+                continue;
+            }
+            if self.main.is_some() || !self.over.is_empty() {
+                return true;
+            }
+            let is_nothing = |it: &mut Desk| it.waiting.is_empty() && it.over.is_empty() && !it.is_over;
+            drop(self.call.desk_changed.wait_while(desk, is_nothing));
+        }
+    }
+
+    fn start(&mut self, mut desk: std::sync::MutexGuard<'_, Desk>, number: u64) {
+        desk.wants_to_speak = true;
+        drop(desk);
+        if !self.is_loud {
+            self.due = self.due.max(Instant::now());
+        }
+        self.call.tell(VoiceEvent::Started { track: number });
+    }
+
+    /// Says that a sound is over. If it was the last, the silence comes first.
+    fn end(&mut self, number: u64, why: TrackEnd) {
+        if let TrackEnd::Failed(error) = &why {
+            self.call.log(LogLevel::Warning, format!("track {number} can't be played: {error}").as_str());
+        }
+        let is_last = {
+            let desk = self.call.desk.lock();
+            self.main.is_none() && self.over.is_empty() && desk.waiting.is_empty() && desk.over.is_empty()
+        };
+        if is_last {
+            self.fall_silent();
+        }
+        self.call.tell(VoiceEvent::Ended { track: number, why });
+        self.call.desk_changed.notify_all();
+    }
+
+    fn end_main(&mut self, why: TrackEnd) {
+        if let Some(main) = self.main.take() {
+            self.call.desk.lock().current = None;
+            self.end(main.number, why);
+        }
+    }
+
+    fn end_over(&mut self, why: TrackEnd) {
+        while let Some(it) = self.over.pop() {
+            self.call.desk.lock().playing_over -= 1;
+            self.end(it.number, why.clone());
+        }
+    }
+
+    /// Makes the next packet, and sends it.
+    fn step(&mut self) {
+        let volume = self.call.desk.lock().volume;
+        if self.over.is_empty() {
+            if let Some(main) = self.main.as_mut().filter(|it| it.is_plain(volume)) {
+                let packet = match main.packet() {
+                    Ok(Some(packet)) => packet,
+                    Ok(None) => return self.end_main(TrackEnd::Finished),
+                    Err(error) => return self.end_main(TrackEnd::Failed(error)),
+                };
+                let Some(count) = samples(packet.as_slice()) else {
+                    return self.end_main(TrackEnd::Failed(Error::Invalid("this is no packet of Opus")));
+                };
+                self.mixer.interrupt();
+                self.send_in_time(packet.as_slice(), count);
+                return;
+            }
+        }
+        let mut all: Vec<&mut Playing> = self.main.iter_mut().chain(self.over.iter_mut()).collect();
+        let (packet, failed) = self.mixer.mix(all.as_mut_slice(), volume);
+        self.send_in_time(packet.as_slice(), 960);
+        let ends = |it: &Playing| match failed.iter().find(|(number, _)| *number == it.number) {
+            Some((_, error)) => Some(TrackEnd::Failed(error.clone())),
+            None if it.is_done() => Some(TrackEnd::Finished),
+            None => None,
+        };
+        if let Some(why) = self.main.as_ref().and_then(ends) {
+            self.end_main(why);
+        }
+        let mut i = 0;
+        while let Some(it) = self.over.get(i) {
+            match ends(it) {
+                Some(why) => {
+                    let it = self.over.remove(i);
+                    self.call.desk.lock().playing_over -= 1;
+                    self.end(it.number, why);
+                }
+                None => i += 1,
+            }
+        }
+    }
+
+    /// Sends a packet when it is due. If the sound is to end meanwhile, the packet is left out.
+    fn send_in_time(&mut self, packet: &[u8], count: u32) {
+        loop {
+            if !self.wait_for_line() {
+                return;
+            }
+            // The line can break in the last moment. The packet then waits for the next one.
+            if self.send(packet, count) {
+                break;
+            }
+        }
+        self.is_loud = true;
+        let mut desk = self.call.desk.lock();
+        if desk.current.is_some() {
             desk.played = desk.played.saturating_add(count as u64);
         }
     }
 
-    /// Waits until a packet can go out. It gives `false` if the sound is to end.
+    /// Waits until a packet can go out. It gives `false` if a sound is to end.
     fn wait_for_line(&mut self) -> bool {
         let mut since = Instant::now();
         let mut has_waited = false;
         loop {
             let desk = self.call.desk.lock();
-            if desk.is_skipped || desk.is_over {
+            if desk.is_skipped || desk.is_stopped || desk.is_over {
                 return false;
             }
             if desk.is_paused {
                 drop(desk);
                 self.fall_silent();
-                let mut desk = self.call.desk_changed.wait_while(self.call.desk.lock(), |it| it.is_paused && !it.is_skipped && !it.is_over);
+                let mut desk = self.call.desk_changed.wait_while(self.call.desk.lock(), |it| {
+                    it.is_paused && !it.is_skipped && !it.is_stopped && !it.is_over
+                });
                 desk.wants_to_speak = true;
                 since = Instant::now();
                 has_waited = true;
@@ -119,14 +225,16 @@ impl<'a> Player<'a> {
         true
     }
 
-    /// Ends a sound as Discord wants it.
+    /// Ends the sound as Discord wants it.
     fn fall_silent(&mut self) {
+        self.mixer.interrupt();
+        self.is_loud = false;
         for _ in 0..5 {
             thread::sleep(self.due.saturating_duration_since(Instant::now()));
             let _ = self.send(SILENCE, 960);
         }
         let mut desk = self.call.desk.lock();
-        if desk.waiting.is_empty() || desk.is_paused {
+        if (desk.waiting.is_empty() && desk.over.is_empty()) || desk.is_paused {
             desk.wants_to_speak = false;
         }
     }
