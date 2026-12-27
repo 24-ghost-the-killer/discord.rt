@@ -1,0 +1,326 @@
+//! What to play when a packet with music is lost: the sound goes on with the pitch that it had.
+
+use crate::int::{Cells, Int};
+use crate::maths::{fraction, long15, mul, q15, q31, square_root, whole_log2};
+use crate::tables::WINDOW;
+
+const ORDER: Int = Int(24);
+/// How much of the last sound it looks at.
+const PERIOD: Int = Int(1024);
+const HISTORY: Int = Int(2048);
+const OVERLAP: Int = Int(120);
+
+/// A sample of the sound that is kept, in 16 bits.
+fn sample(x: Int) -> Int {
+    x.round(12).low()
+}
+
+/// How much samples are like those `0` to `order` before them.
+fn likeness(x: &Cells, count: Int, order: Int, has_window: bool) -> Cells {
+    let mut y = x.clone();
+    let mut i = Int(0);
+    while has_window && i.0 < OVERLAP.0 {
+        y[i] = q15(x[i], WINDOW.at(i));
+        y[count - i - 1] = q15(x[count - i - 1], WINDOW.at(i));
+        i += 1;
+    }
+    let mut sum = Int(0);
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        sum += mul(y[i], y[i]) >> 9;
+        i += 1;
+    }
+    let by = (whole_log2(sum + 1 + count) - 19) / 2;
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        y[i] = y[i].shift(by).low();
+        i += 1;
+    }
+    let mut result = Cells::new((order + 1).index());
+    let mut lag = Int(0);
+    while lag.0 <= order.0 {
+        let mut sum = Int(0);
+        let mut i = lag;
+        while i.0 < count.0 {
+            sum += y[i] * y[i - lag];
+            i += 1;
+        }
+        result[lag] = sum;
+        lag += 1;
+    }
+    // A bit of noise, and a bit less of what is further away, keep the filter stable.
+    let zero = Int(0);
+    result[zero] += 10;
+    result[zero] = result[zero] + (result[zero] >> 13);
+    let mut i = Int(1);
+    while i.0 <= order.0 {
+        result[i] = result[i] - long15(i * i * 2, result[i]);
+        i += 1;
+    }
+    result
+}
+
+/// The filter that tells a sample best from those before it.
+fn best_filter(likeness: &Cells, order: Int) -> Cells {
+    let mut filter = Cells::new(24);
+    let mut error = likeness[Int(0)];
+    let mut i = Int(0);
+    while error.0 != 0 && i.0 < order.0 {
+        let mut sum = Int(0);
+        let mut j = Int(0);
+        while j.0 < i.0 {
+            sum += q31(filter[j], likeness[i - j]);
+            j += 1;
+        }
+        sum += likeness[i + 1] >> 3;
+        let r = -fraction(sum << 3, error);
+        filter[i] = r >> 3;
+        let mut j = Int(0);
+        while j.0 < ((i + 1) >> 1).0 {
+            let (a, b) = (filter[j], filter[i - 1 - j]);
+            filter[j] = a + q31(r, b);
+            filter[i - 1 - j] = b + q31(r, a);
+            j += 1;
+        }
+        error = error - q31(q31(r, r), error);
+        if error.0 < (likeness[Int(0)] >> 10).0 {
+            break;
+        }
+        i += 1;
+    }
+    let mut i = Int(0);
+    while i.0 < order.0 {
+        filter[i] = filter[i].round(16).low();
+        i += 1;
+    }
+    filter
+}
+
+/// Takes away what the filter can tell. `before` has the samples before the first, the newest first.
+fn take_away(x: &mut Cells, count: Int, filter: &Cells, order: Int, before: &Cells) {
+    let old = x.clone();
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        let mut sum = old[i] << 12;
+        let mut j = Int(0);
+        while j.0 < order.0 {
+            sum += mul(filter[j], if i.0 > j.0 { old[i - 1 - j] } else { before[j - i] });
+            j += 1;
+        }
+        x[i] = sample(sum);
+        i += 1;
+    }
+}
+
+/// The other way: adds it again.
+fn put_back(x: &mut Cells, count: Int, filter: &Cells, order: Int, before: &Cells) {
+    let mut new = Cells::new(count.index());
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        let mut sum = x[i];
+        let mut j = Int(0);
+        while j.0 < order.0 {
+            sum = sum - mul(filter[j], if i.0 > j.0 { new[i - 1 - j] } else { before[j - i] });
+            j += 1;
+        }
+        new[i] = sample(sum);
+        x[i] = sum;
+        i += 1;
+    }
+}
+
+/// The two best places in a row of likenesses.
+fn best_two(likeness: &Cells, y: &Cells, count: Int, places: Int, by: i32, most: Int) -> (Int, Int) {
+    let shift = whole_log2(most) - 14;
+    let (mut num, mut den, mut at) = ((Int(-1), Int(-1)), (Int(0), Int(0)), (Int(0), Int(1)));
+    let mut energy = Int(1);
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        energy += mul(y[i], y[i]);
+        i += 1;
+    }
+    let mut i = Int(0);
+    while i.0 < places.0 {
+        if likeness[i].0 > 0 {
+            let it = likeness[i].shift(shift).low();
+            let it = q15(it, it);
+            if long15(it, den.1).0 > long15(num.1, energy).0 {
+                if long15(it, den.0).0 > long15(num.0, energy).0 {
+                    (num, den, at) = ((it, num.0), (energy, den.0), (i, at.0));
+                } else {
+                    (num, den, at) = ((num.0, it), (den.0, energy), (at.0, i));
+                }
+            }
+        }
+        energy += (mul(y[i + count], y[i + count]) >> by) - (mul(y[i], y[i]) >> by);
+        energy = energy.max(Int(1));
+        i += 1;
+    }
+    at
+}
+
+/// After how many samples the sound repeats.
+pub(crate) fn find_pitch(left: &Cells, right: &Cells) -> Int {
+    const MOST: Int = Int(720);
+    const PLACES: Int = Int(620);
+    let half = HISTORY >> 1;
+    let mut x = Cells::new(half.index());
+    for sound in [left, right] {
+        let mut i = Int(0);
+        while i.0 < half.0 {
+            let around = if i.0 == 0 { sound[Int(1)] } else { sound[i * 2 - 1] + sound[i * 2 + 1] };
+            x[i] = (x[i] + ((((around >> 1) + sound[i * 2]) >> 1) >> 15)).low();
+            i += 1;
+        }
+    }
+    let mut filter = best_filter(&likeness(&x, half, Int(4), false), Int(4));
+    let mut weaker = Int(32767);
+    let mut i = Int(0);
+    while i.0 < 4 {
+        weaker = q15(Int(29491), weaker);
+        filter[i] = q15(filter[i], weaker);
+        i += 1;
+    }
+    let nothing = Cells::new(4);
+    take_away(&mut x, half, &filter, Int(4), &nothing);
+    filter[Int(0)] = Int(3277);
+    take_away(&mut x, half, &filter, Int(1), &nothing);
+
+    // First with every fourth sample, and then more exactly near the two best places.
+    let count = HISTORY - MOST;
+    let mut rough = Cells::new(((count + PLACES) >> 2).index());
+    let mut most = Int(1);
+    let mut j = Int(0);
+    while j.0 < rough.len().0 {
+        rough[j] = x[j * 2];
+        most = most.max(rough[j].abs());
+        j += 1;
+    }
+    let start = MOST >> 1;
+    let mut new = Cells::new((count >> 2).index());
+    let mut j = Int(0);
+    while j.0 < new.len().0 {
+        new[j] = x[start + j * 2];
+        most = most.max(new[j].abs());
+        j += 1;
+    }
+    let by = (whole_log2(most) - 11).max(Int(0));
+    let mut j = Int(0);
+    while j.0 < rough.len().0 {
+        rough[j] = rough[j] >> by;
+        new[j] = new[j] >> by;
+        j += 1;
+    }
+    let by = (by * 2).0;
+    let mut likeness = Cells::new((PLACES >> 1).index());
+    let mut most = Int(1);
+    let mut i = Int(0);
+    while i.0 < (PLACES >> 2).0 {
+        let mut sum = Int(0);
+        let mut j = Int(0);
+        while j.0 < (count >> 2).0 {
+            sum += mul(new[j], rough[i + j]);
+            j += 1;
+        }
+        likeness[i] = sum.max(Int(-1));
+        most = most.max(sum);
+        i += 1;
+    }
+    let (one, two) = best_two(&likeness, &rough, count >> 2, PLACES >> 2, 0, most);
+    let mut most = Int(1);
+    let mut i = Int(0);
+    while i.0 < (PLACES >> 1).0 {
+        likeness[i] = Int(0);
+        if (i - one * 2).abs().0 <= 2 || (i - two * 2).abs().0 <= 2 {
+            let mut sum = Int(0);
+            let mut j = Int(0);
+            while j.0 < (count >> 1).0 {
+                sum += mul(x[start + j], x[i + j]) >> by;
+                j += 1;
+            }
+            likeness[i] = sum.max(Int(-1));
+            most = most.max(sum);
+        }
+        i += 1;
+    }
+    let (one, _) = best_two(&likeness, &x, count >> 1, PLACES >> 1, by, most);
+    let mut offset = Int(0);
+    if one.0 > 0 && one.0 < ((PLACES >> 1) - 1).0 {
+        let (a, b, c) = (likeness[one - 1], likeness[one], likeness[one + 1]);
+        if (c - a).0 > long15(Int(22938), b - a).0 {
+            offset = Int(1);
+        } else if (a - c).0 > long15(Int(22938), b - c).0 {
+            offset = Int(-1);
+        }
+    }
+    MOST - (one * 2 - offset)
+}
+
+/// How a channel could go on, for `count` samples. The filter is made for the first lost packet, and stays for the next.
+pub(crate) fn go_on(sound: &Cells, filter: &mut Cells, pitch: Int, is_first: bool, count: Int) -> Cells {
+    let start = HISTORY - PERIOD;
+    let mut x = Cells::new(PERIOD.index());
+    let mut i = Int(0);
+    while i.0 < PERIOD.0 {
+        x[i] = sample(sound[start + i]);
+        i += 1;
+    }
+    if is_first {
+        *filter = best_filter(&likeness(&x, PERIOD, ORDER, true), ORDER);
+    }
+    let mut before = Cells::new(24);
+    let mut i = Int(0);
+    while i.0 < ORDER.0 {
+        before[i] = x[PERIOD - 1 - i];
+        i += 1;
+    }
+    let old = x.clone();
+    take_away(&mut x, PERIOD, filter, ORDER, &before);
+
+    // Whether it gets quieter.
+    let period = pitch.min(PERIOD / 2);
+    let (mut last, mut before_last) = (Int(1), Int(1));
+    let mut i = Int(0);
+    while i.0 < period.0 {
+        let (a, b) = (x[PERIOD - period + i], x[PERIOD - period * 2 + i]);
+        last += mul(a, a) >> 8;
+        before_last += mul(b, b) >> 8;
+        i += 1;
+    }
+    let mut gain = square_root(fraction(last.min(before_last) >> 1, before_last)).low();
+    let mut new = Cells::new(count.index());
+    let mut offset = PERIOD - pitch;
+    let mut old_energy = Int(0);
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        if (offset + i).0 >= PERIOD.0 {
+            offset = offset - pitch;
+            gain = q15(gain, gain);
+        }
+        let pulse = q15(gain, x[offset + i]) << 12;
+        new[i] = if is_first { long15(Int(32767), pulse) } else { long15(Int(26214), pulse) };
+        old_energy += mul(old[offset + i], old[offset + i]) >> 8;
+        i += 1;
+    }
+    put_back(&mut new, count, filter, ORDER, &before);
+
+    // It must never get louder.
+    let mut energy = Int(0);
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        let it = sample(new[i]);
+        energy += mul(it, it) >> 8;
+        i += 1;
+    }
+    if old_energy.0 <= (energy >> 2).0 {
+        new.clear(Int(0), count);
+    } else if old_energy.0 < energy.0 {
+        let ratio = square_root(fraction((old_energy >> 1) + 1, energy + 1)).low();
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            new[i] = long15(ratio, new[i]);
+            i += 1;
+        }
+    }
+    new
+}

@@ -17,12 +17,27 @@ fn main() {
     let mut decoder = Decoder::new();
     let (mut at, mut count, mut wrong, mut broken) = (0usize, 0u32, 0u32, 0u32);
     let mut out = Vec::new();
+    // How packets get lost: 1 some, 2 the same but with the copy in the next, 3 many in a row.
+    let how = std::env::args().nth(1).map(|it| it.parse::<u32>().unwrap()).unwrap_or(0);
+    let mut last = 960usize;
     let start = Instant::now();
     while at + 8 <= file.len() {
         let size = number(file.as_slice(), at);
         let range = number(file.as_slice(), at + 4);
-        match decoder.decode(&file.as_slice()[at + 8..at + 8 + size]) {
+        let packet = &file.as_slice()[at + 8..at + 8 + size];
+        let next = at + 8 + size;
+        let is_lost = if how == 3 { count % 40 >= 28 } else { how != 0 && (count * 7 + 3) % 11 == 0 };
+        let sound = if !is_lost {
+            decoder.decode(packet)
+        } else if how == 2 && next + 8 <= file.len() {
+            let size = number(file.as_slice(), next);
+            decoder.recover(&file.as_slice()[next + 8..next + 8 + size])
+        } else {
+            Some(decoder.guess(last))
+        };
+        match sound {
             Some(sound) => {
+                last = sound.len() / 2;
                 for sample in sound.iter() {
                     out.extend_from_slice(&sample.to_le_bytes());
                 }

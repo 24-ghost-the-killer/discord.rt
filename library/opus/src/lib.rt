@@ -9,6 +9,7 @@ mod decoder;
 mod energy;
 mod filter;
 mod fourier;
+mod guess;
 mod int;
 mod maths;
 mod packet;
