@@ -261,3 +261,19 @@ fn reads_forms_with_labels() {
     let files = it.files("files");
     assert!(files.len() == 1 && files.first().unwrap().filename.as_str() == "a.png");
 }
+
+#[test]
+fn reads_what_is_deleted_at_once() {
+    let data = json::parse("{\"ids\":[\"1\",\"2\"],\"channel_id\":\"3\"}").unwrap();
+    let Event::MessagesDeleted { ids, channel_id, guild_id } = Event::from_json("MESSAGE_DELETE_BULK", &data) else {
+        panic!()
+    };
+    assert!(ids.as_slice() == [1, 2].as_slice() && channel_id == 3 && guild_id.is_none());
+
+    let all = json::parse("{\"message_id\":\"1\",\"channel_id\":\"3\",\"guild_id\":\"4\"}").unwrap();
+    let cleared = Event::from_json("MESSAGE_REACTION_REMOVE_ALL", &all);
+    assert!(matches!(cleared, Event::ReactionsCleared { message_id: 1, guild_id: Some(4), emoji: None, .. }));
+    let one = all.with("emoji", json::parse("{\"id\":null,\"name\":\"x\"}").unwrap());
+    let cleared = Event::from_json("MESSAGE_REACTION_REMOVE_EMOJI", &one);
+    assert!(matches!(cleared, Event::ReactionsCleared { emoji: Some(_), .. }));
+}

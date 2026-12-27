@@ -37,7 +37,7 @@ Start with `/selftest`, in a channel that the bot can see. It sends, edits, reac
 
 | Command | What it tries |
 |---|---|
-| `/selftest` | 38 checks of messages, blocks, reactions, files, channels, members, errors and events |
+| `/selftest` | 40 checks of messages, blocks, reactions, files, channels, members, errors and events |
 | `/help` `/ping` `/events` | An embed, editing an answer, and which events came |
 | `/echo` | Text, hidden answers. `@everyone` in it pings nobody |
 | `/roll` `/color` `/options` | Every kind of option, choices, and an embed with all its parts |

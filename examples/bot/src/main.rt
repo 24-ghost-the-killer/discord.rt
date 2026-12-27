@@ -68,12 +68,14 @@ fn handle(context: &Context, state: &State, event: &Event) -> Result<(), Error> 
         Event::Message(message) => return take_message(context, message),
         Event::MessageEdited(message) => println!("Message {} was edited.", message.id),
         Event::MessageDeleted { id, .. } => println!("Message {id} was deleted."),
+        Event::MessagesDeleted { ids, .. } => println!("{} messages were deleted at once.", ids.len()),
         Event::ReactionAdded(reaction) => {
             println!("User {} added {} to message {}.", reaction.user_id, reaction.emoji.name, reaction.message_id);
         }
         Event::ReactionRemoved(reaction) => {
             println!("User {} took {} off message {}.", reaction.user_id, reaction.emoji.name, reaction.message_id);
         }
+        Event::ReactionsCleared { message_id, .. } => println!("The reactions to message {message_id} were cleared."),
         Event::Interaction(interaction) => {
             if is_for_testing(interaction.guild_id) {
                 interactions::handle(context, state, interaction);

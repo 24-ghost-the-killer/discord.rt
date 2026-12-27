@@ -1,5 +1,5 @@
 use crate::interact::Interaction;
-use crate::model::{Channel, Guild, Member, Message, Reaction, User};
+use crate::model::{Channel, Emoji, Guild, Member, Message, Reaction, User};
 use json::Value;
 
 /// Something that happened on Discord.
@@ -10,8 +10,12 @@ pub enum Event {
     Message(Message),
     MessageEdited(Message),
     MessageDeleted { id: u64, channel_id: u64, guild_id: Option<u64> },
+    /// Many messages were deleted at once, as `Rest::delete_messages` does. They don't come as `MessageDeleted` too.
+    MessagesDeleted { ids: Vec<u64>, channel_id: u64, guild_id: Option<u64> },
     ReactionAdded(Reaction),
     ReactionRemoved(Reaction),
+    /// All reactions to a message were removed at once, or all with one emoji.
+    ReactionsCleared { message_id: u64, channel_id: u64, guild_id: Option<u64>, emoji: Option<Emoji> },
     /// A command, a button, a menu or a form. It has to be answered within 3 seconds.
     Interaction(Interaction),
     /// The bot is in this server. These come after `Ready`, and when the bot joins one.
@@ -47,6 +51,19 @@ fn known(name: &str, data: &Value) -> Option<Event> {
             id: data.get("id").as_id()?,
             channel_id: data.get("channel_id").as_id()?,
             guild_id,
+        },
+        "MESSAGE_DELETE_BULK" => {
+            let mut ids = Vec::new();
+            for id in data.get("ids").items().iter() {
+                ids.push(id.as_id()?);
+            }
+            Event::MessagesDeleted { ids, channel_id: data.get("channel_id").as_id()?, guild_id }
+        }
+        "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" => Event::ReactionsCleared {
+            message_id: data.get("message_id").as_id()?,
+            channel_id: data.get("channel_id").as_id()?,
+            guild_id,
+            emoji: Emoji::from_json(data.get("emoji")),
         },
         "MESSAGE_REACTION_ADD" => Event::ReactionAdded(Reaction::from_json(data)?),
         "MESSAGE_REACTION_REMOVE" => Event::ReactionRemoved(Reaction::from_json(data)?),

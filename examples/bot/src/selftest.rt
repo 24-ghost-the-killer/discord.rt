@@ -46,7 +46,9 @@ impl Report {
     }
 }
 
-const EVENTS: [&str; 5] = ["Message", "MessageEdited", "MessageDeleted", "ReactionAdded", "ReactionRemoved"];
+const EVENTS: [&str; 7] = [
+    "Message", "MessageEdited", "MessageDeleted", "MessagesDeleted", "ReactionAdded", "ReactionRemoved", "ReactionsCleared",
+];
 
 pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewMessage {
     let (Some(guild_id), Some(channel_id)) = (interaction.guild_id, interaction.channel_id) else {
