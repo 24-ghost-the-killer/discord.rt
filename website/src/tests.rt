@@ -1,0 +1,82 @@
+use crate::{joined, make, page_name};
+
+const CODE: &str = "//! A crate.\n\npub mod open;\nmod shut;\n\npub use shut::{Used, helper};\n\n\
+/// A thing. It has more.\n///\n/// ```rattle\n/// let it = Thing::new(\"<b>\");\n/// ```\n#[derive(Drop)]\npub struct Thing {\n\
+    /// Its name.\n    pub name: String,\n    /// Nobody's business.\n    secret: u64,\n}\n\n\
+impl Thing {\n    /// Makes one, or a `Used`.\n    pub fn new(name: &str) -> Thing {\n        todo\n    }\n\n    fn hidden(&self) {}\n\n\
+    /// Two lines.\n    pub fn long<F>(\n        run: F,\n    ) -> Thing\n    where\n        F: Fn(),\n    {\n    }\n}\n";
+const SHUT: &str = "/// Used.\npub enum Used {\n    /// One.\n    One(u64),\n    Two,\n}\n\npub struct Unseen;\n\npub fn helper(it: u64) -> u64 {\n    it\n}\n\n\
+/// Closed.\npub struct Closed(u64);\n";
+
+fn file(path: &str, text: &str) -> (String, String) {
+    (path.to_string(), text.to_string())
+}
+
+fn page(pages: &Vec<(String, String)>, name: &str) -> String {
+    pages.iter().find(|it| it.0.as_str() == name).unwrap().1.clone()
+}
+
+fn one(markdown: &str) -> String {
+    let pages = make(&[file("README.md", markdown)], |path| path == "examples/ping").unwrap();
+    let page = page(&pages, "index.html");
+    page.split_once("All pages</a></p>\n").unwrap().1.split_once("</main>").unwrap().0.to_string()
+}
+
+#[test]
+fn writes_markdown() {
+    assert_eq!(one("# A `b` & <c>\n\nOne\ntwo **bold `x|y`** 3 < 4.\n").as_str(),
+        "<h1 id=\"a-b--c\">A <code>b</code> &amp; &lt;c&gt;</h1>\n<p>One two <strong>bold <code>x|y</code></strong> 3 &lt; 4.</p>\n");
+    assert_eq!(one("```sh\na <b>\n\n# no heading\n```\nAfter").as_str(), "<pre><code>a &lt;b&gt;\n\n# no heading</code></pre>\n<p>After</p>\n");
+    assert_eq!(one("- one\n  - inner\n  - more\n- two\n\n1. first\n2. second").as_str(),
+        "<ul>\n<li>one<ul>\n<li>inner</li>\n<li>more</li></ul>\n</li>\n<li>two</li></ul>\n<ol>\n<li>first</li>\n<li>second</li></ol>\n");
+    assert_eq!(one("| A | B |\n|---|---|\n| `x|y` | **z** |").as_str(),
+        "<div class=\"table\"><table>\n<tr><th>A</th><th>B</th></tr>\n<tr><td><code>x|y</code></td><td><strong>z</strong></td></tr>\n</table></div>\n");
+    // Nothing in a document can become a tag or leave its attribute.
+    assert_eq!(one("[a\"<i>](https://x/\"onclick=y) `</code><script>`").as_str(),
+        "<p><a href=\"https://x/&quot;onclick=y\">a&quot;&lt;i&gt;</a> <code>&lt;/code&gt;&lt;script&gt;</code></p>\n");
+}
+
+#[test]
+fn follows_links() {
+    let files = [
+        file("README.md", "# Home\n\n[g](docs/GUIDE.md#more) [p](examples/ping)"),
+        file("docs/GUIDE.md", "# Guide\n\n[h](../README.md) [b](../examples/bot/README.md)"),
+        file("examples/bot/README.md", "# Bot"),
+    ];
+    let pages = make(&files, |path| path == "examples/ping").unwrap();
+    let home = page(&pages, "index.html");
+    assert!(home.contains("<a href=\"guide.html#more\">g</a>") && home.contains("/blob/main/examples/ping\">p</a>"));
+    assert!(home.contains("<a href=\"index.html\" aria-current=\"page\">Home</a>"));
+    assert!(page(&pages, "guide.html").contains("<a href=\"index.html\">h</a> <a href=\"examples-bot.html\">b</a>"));
+
+    for wrong in ["[x](GONE.md)", "[x](../../up.md)", "[x](javascript:alert)", "| a | b |\n|---|---|\n| c |"] {
+        assert!(make(&[file("docs/A.md", wrong)], |_| false).is_err());
+    }
+    assert!(make(&[file("docs/A.md", "# A"), file("a.md", "# A")], |_| false).is_err());
+    assert!(page_name("docs/LARGE_BOTS.md").as_str() == "large_bots.html" && joined("a/b", "../c.md").unwrap().as_str() == "a/c.md");
+}
+
+#[test]
+fn shows_what_is_public() {
+    let files = [
+        file("README.md", "# Home\n\n`Thing::new` and `Used`, but not `Unseen`."),
+        file("library/one/src/lib.rt", CODE),
+        file("library/one/src/shut.rt", SHUT),
+        file("library/one/src/open.rt", "/// Free.\npub const LIMIT: u64 = 5;\n"),
+    ];
+    let pages = make(&files, |_| false).unwrap();
+    let home = page(&pages, "index.html");
+    assert!(home.contains("<a href=\"api-Thing.html#new\"><code>Thing::new</code></a>") && home.contains("not <code>Unseen</code>"));
+    let list = page(&pages, "reference.html");
+    for name in ["api-Thing", "api-Used", "module-one", "module-open"] {
+        assert!(list.contains(format!("{name}.html").as_str()));
+    }
+    assert!(!list.contains("Unseen") && !list.contains("Closed") && list.contains("<td>A thing.</td>"));
+    assert!(page(&pages, "module-one.html").contains("<p>A crate.</p>") && page(&pages, "module-one.html").contains("pub fn helper(it: u64) -&gt; u64"));
+    assert!(page(&pages, "module-open.html").contains("<section id=\"LIMIT\">") && page(&pages, "module-open.html").contains("LIMIT: u64 = 5;"));
+    let thing = page(&pages, "api-Thing.html");
+    assert!(thing.contains("pub name: String") && !thing.contains("secret") && !thing.contains("hidden"));
+    assert!(thing.contains("let it = Thing::new(&quot;&lt;b&gt;&quot;);"));
+    assert!(thing.contains("<pre><code>pub fn long&lt;F&gt;(\n    run: F,\n) -&gt; Thing\nwhere\n    F: Fn(),</code></pre>"));
+    assert!(page(&pages, "api-Used.html").contains("    /// One.\n    One(u64),\n    Two,\n}"));
+}

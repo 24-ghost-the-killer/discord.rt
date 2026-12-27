@@ -1,0 +1,244 @@
+//! The pages of the website.
+
+#![targets("x86_64-linux")]
+
+mod api;
+mod markdown;
+
+use api::{Exports, Item, Method};
+use markdown::{Links, escape};
+use std::collections::{BTreeMap, BTreeSet};
+
+const REPOSITORY: &str = "https://github.com/24-ghost-the-killer/discord.rt/blob/main/";
+
+const STYLE: &str = "\
+:root { color-scheme: light dark; --back: #fff; --text: #1d2125; --soft: #5b636b; --line: #e1e4e8; --code: #f5f6f8; --link: #3b49c4 }
+@media (prefers-color-scheme: dark) { :root { --back: #16181c; --text: #dfe3e8; --soft: #98a1ab; --line: #2c3138; --code: #1f2329; --link: #9aa5ff } }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--back); color: var(--text); font: 16px/1.6 system-ui, sans-serif }
+a { color: var(--link); text-decoration: none }
+a:hover { text-decoration: underline }
+nav { padding: 1.5rem; border-top: 1px solid var(--line) }
+nav a { display: block; padding: .15rem 0 }
+nav a[aria-current] { font-weight: 600; color: var(--text) }
+main { max-width: 52rem; min-width: 0; padding: 1.5rem 2rem 4rem }
+h1, h2, h3, h4 { line-height: 1.25; margin: 2rem 0 .75rem }
+h1 { margin-top: 0 }
+code { font: .875em ui-monospace, monospace; background: var(--code); border-radius: 4px; padding: .1em .3em }
+pre { background: var(--code); border-radius: 8px; padding: 1rem; overflow-x: auto }
+pre code { padding: 0; background: none }
+.table { overflow-x: auto }
+table { border-collapse: collapse }
+th, td { text-align: left; vertical-align: top; padding: .4rem .8rem .4rem 0; border-bottom: 1px solid var(--line) }
+section { border-top: 1px solid var(--line); margin-top: 1.5rem }
+section h3 { margin-top: 1rem }
+.soft { color: var(--soft) }
+@media (min-width: 60rem) { body { display: grid; grid-template-columns: 16rem 1fr } nav { position: sticky; top: 0; height: 100vh; overflow-y: auto; border: 0; border-right: 1px solid var(--line); grid-row: 1 } main { grid-column: 2 } .to-menu { display: none } }
+";
+
+/// The page of a document, such as `guide.html` for `docs/GUIDE.md`.
+fn page_name(path: &str) -> String {
+    let path = path.strip_suffix(".md").unwrap_or(path);
+    if path == "README" {
+        return "index.html".to_string();
+    }
+    let path = path.strip_prefix("docs/").unwrap_or(path);
+    let path = path.strip_suffix("/README").unwrap_or(path);
+    format!("{}.html", path.replace('/', "-").to_lowercase())
+}
+
+/// A module may have the name of a type in small letters, and not every disk tells those apart.
+fn item_page(item: &Item) -> String {
+    let kind = if item.code.is_empty() { "module" } else { "api" };
+    format!("{kind}-{}.html", item.name)
+}
+
+/// The path from the repository's folder, for a link in a document of `folder`.
+fn joined(folder: &str, target: &str) -> Option<String> {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in folder.split('/').chain(target.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                let _ = parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    Some(parts.join("/"))
+}
+
+#[derive(Drop)]
+struct Site<'a, F: Fn(&str) -> bool + Drop> {
+    folder: &'a str,
+    documents: &'a [String],
+    /// The page of each type, and of each function as `Type::name`.
+    names: &'a BTreeMap<String, String>,
+    is_there: &'a F,
+}
+
+impl<F: Fn(&str) -> bool + Drop> Links for Site<'_, F> {
+    fn address(&self, target: &str) -> Option<String> {
+        if target.starts_with("https://") {
+            return Some(target.to_string());
+        }
+        let (path, place) = match target.split_once('#') {
+            Some((path, place)) => (path, format!("#{place}")),
+            None => (target, String::new()),
+        };
+        if path.is_empty() {
+            return Some(place);
+        }
+        let path = joined(self.folder, path)?;
+        if self.documents.contains(&path) {
+            return Some(format!("{}{place}", page_name(path.as_str())));
+        }
+        if (self.is_there)(path.as_str()) { Some(format!("{REPOSITORY}{path}{place}")) } else { None }
+    }
+
+    fn code(&self, name: &str) -> Option<String> {
+        let name = name.split('(').next().unwrap_or(name);
+        self.names.get(&name.to_string()).cloned()
+    }
+}
+
+fn layout(title: &str, current: &str, menu: &[(String, String)], content: &str) -> String {
+    let mut out = format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{} · discord.rt</title>\n\
+         <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n<main>\n<p class=\"to-menu\"><a href=\"#menu\">All pages</a></p>\n{content}</main>\n<nav id=\"menu\">\n",
+        escape(title)
+    );
+    for (page, name) in menu.iter() {
+        let mark = if page.as_str() == current { " aria-current=\"page\"" } else { "" };
+        out.push_str(format!("<a href=\"{page}\"{mark}>{}</a>\n", escape(name.as_str())).as_str());
+    }
+    out.push_str("</nav>\n</body>\n</html>\n");
+    out
+}
+
+/// The first sentence of a comment.
+fn summary(comment: &str) -> String {
+    let paragraph = comment.split("\n\n").next().unwrap_or("").replace('\n', " ");
+    match paragraph.split_once(". ") {
+        Some((first, _)) => format!("{first}."),
+        None => paragraph,
+    }
+}
+
+/// Makes all pages, with their names, out of the paths and texts of the files. `is_there` says whether the repository has
+/// a file or folder. A link that goes nowhere is an error.
+pub fn make(files: &[(String, String)], is_there: impl Fn(&str) -> bool + Drop) -> Result<Vec<(String, String)>, String> {
+    let mut documents = Vec::new();
+    let mut exports: BTreeMap<String, Exports> = BTreeMap::new();
+    for (path, text) in files.iter() {
+        if path.ends_with(".md") {
+            documents.push(path.clone());
+        } else if let Some(folder) = path.strip_suffix("/src/lib.rt") {
+            let _ = exports.insert(folder.to_string(), Exports::of(text.as_str()));
+        }
+    }
+
+    let (mut items, mut methods): (Vec<Item>, Vec<(String, Method)>) = (Vec::new(), Vec::new());
+    for (path, text) in files.iter() {
+        if !path.ends_with(".rt") {
+            continue;
+        }
+        let Some((folder, _)) = path.split_once("/src/") else { return Err(format!("{path} is in no crate")) };
+        let Some(exports) = exports.get(&folder.to_string()) else { return Err(format!("{folder} has no lib.rt")) };
+        let crate_name = folder.rsplit_once('/').map(|it| it.1).unwrap_or(folder);
+        api::read(crate_name, path.as_str(), text.as_str(), exports, &mut items, &mut methods);
+    }
+    items.sort_by(|one, other| one.name.to_lowercase().cmp(&other.name.to_lowercase()));
+    for (owner, method) in methods {
+        if let Some(item) = items.iter_mut().find(|it| it.name == owner) {
+            item.methods.push(method);
+        }
+    }
+
+    let mut names = BTreeMap::new();
+    for item in items.iter() {
+        let page = item_page(item);
+        for method in item.methods.iter() {
+            let place = format!("{page}#{}", method.name);
+            if item.code.is_empty() {
+                let _ = names.insert(method.name.clone(), place.clone());
+            }
+            let _ = names.insert(format!("{}::{}", item.name, method.name), place);
+        }
+        let _ = names.insert(item.name.clone(), page);
+    }
+
+    let mut menu = Vec::new();
+    for (path, text) in files.iter() {
+        if path.ends_with(".md") {
+            menu.push((page_name(path.as_str()), markdown::title(text.as_str()).to_string()));
+        }
+    }
+    menu.push(("reference.html".to_string(), "All types and functions".to_string()));
+
+    let mut pages = vec![("style.css".to_string(), STYLE.to_string())];
+    let mut problems = Vec::new();
+    for (path, text) in files.iter() {
+        if !path.ends_with(".md") {
+            continue;
+        }
+        let folder = path.rsplit_once('/').map(|it| it.0).unwrap_or("");
+        let site = Site { folder, documents: documents.as_slice(), names: &names, is_there: &is_there };
+        let mut wrong = Vec::new();
+        let content = markdown::html(text.as_str(), 0, &site, &mut wrong);
+        for problem in wrong.iter() {
+            problems.push(format!("{path}: {problem}"));
+        }
+        let name = page_name(path.as_str());
+        let page = layout(markdown::title(text.as_str()), name.as_str(), menu.as_slice(), content.as_str());
+        pages.push((name, page));
+    }
+
+    let site = Site { folder: "docs", documents: documents.as_slice(), names: &names, is_there: &is_there };
+    let mut list = "<h1>All types and functions</h1>\n".to_string();
+    let mut crates: Vec<String> = Vec::new();
+    for item in items.iter() {
+        if !crates.contains(&item.crate_name) {
+            crates.push(item.crate_name.clone());
+        }
+    }
+    crates.sort();
+    for crate_name in crates.iter() {
+        list.push_str(format!("<h2 id=\"{crate_name}\">{crate_name}</h2>\n<div class=\"table\"><table>\n").as_str());
+        for item in items.iter().filter(|it| it.crate_name == *crate_name) {
+            let first = markdown::inline(summary(item.comment.as_str()).as_str(), &site, &mut problems);
+            let (page, name) = (item_page(item), &item.name);
+            list.push_str(format!("<tr><td><a href=\"{page}\"><code>{name}</code></a></td><td>{first}</td></tr>\n").as_str());
+        }
+        list.push_str("</table></div>\n");
+    }
+    pages.push(("reference.html".to_string(), layout("All types and functions", "reference.html", menu.as_slice(), list.as_str())));
+    for item in items.iter() {
+        let mut content = format!("<h1>{}</h1>\n<p class=\"soft\">In the crate <code>{}</code></p>\n", item.name, item.crate_name);
+        if !item.code.is_empty() {
+            content.push_str(format!("<pre><code>{}</code></pre>\n", escape(item.code.as_str())).as_str());
+        }
+        content.push_str(markdown::html(item.comment.as_str(), 1, &site, &mut problems).as_str());
+        for method in item.methods.iter() {
+            content.push_str(format!("<section id=\"{0}\">\n<h3>{0}</h3>\n", method.name).as_str());
+            content.push_str(format!("<pre><code>{}</code></pre>\n", escape(method.code.as_str())).as_str());
+            content.push_str(markdown::html(method.comment.as_str(), 3, &site, &mut problems).as_str());
+            content.push_str("</section>\n");
+        }
+        let name = item_page(item);
+        let page = layout(item.name.as_str(), "reference.html", menu.as_slice(), content.as_str());
+        pages.push((name, page));
+    }
+    let mut used = BTreeSet::new();
+    for (name, _) in pages.iter() {
+        // Not every disk tells `A` from `a`.
+        if !used.insert(name.to_lowercase()) {
+            problems.push(format!("two pages have the name {name}"));
+        }
+    }
+    if problems.is_empty() { Ok(pages) } else { Err(problems.join("\n")) }
+}
+
+#[cfg(test)]
+mod tests;
