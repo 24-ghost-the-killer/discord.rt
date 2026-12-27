@@ -1,15 +1,15 @@
 # Plan: complete discord.rt, 1.0.1 to 2.0
 
-**Status:** 1.0.1 is on `main` with the tags `v1.0.0` and `v1.0.1`. The release page on GitHub needs the user's click, since `gh` isn't installed. `TLS.md` still waits for the answer to question 1.
+**Status:** 1.0.1 is on `main` with the tags `v1.0.0` and `v1.0.1`. The release page on GitHub needs the user's click, since `gh` isn't installed.
 
-**1.1 has started on `version-1.1`.** Done: messages and embeds, and `/messagetest` and `/testall` in the example bot. `/testall` runs all tests and writes `build/report/report.md`, which the user can hand over; it says too that no tunnel was used. On 27 December 2026 all 207 checks passed on the real Discord, at 03b42ff. `/survey` failed there, since a form holds 5 parts and not 40 as the OpenAPI file says; fixed, but not tried there again yet. Next, in this order: events, old values, data, helpers, running, `/selftest` checks, documents and `PARITY.md`. The version in `MODULE.bazel` and the User-Agent changes at the end.
+**1.1 has started on `version-1.1`.** Done: messages and embeds, and `/messagetest` and `/testall` in the example bot. `/testall` runs all tests and writes `build/report/report.md`, which the user can hand over; it says too that no tunnel was used. On 27 December 2026 all 207 checks passed on the real Discord, at 03b42ff. `/survey` failed there, since a form holds 5 parts and not 40 as the OpenAPI file says; fixed in 230c554, with which `/testall` passed there again. Next, in this order: events, old values, data, helpers, running, `/selftest` checks, documents and `PARITY.md`. The version in `MODULE.bazel` and the User-Agent changes at the end.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 
 ## Your 1.0.1 list, checked in the code
 - **Done, nothing left:** 2 (own workers for interactions), 7 (`bootstrap.sh`), 8 (CI) and 9 (use from another project).
 - **Done, please confirm the choice:** 3 (queue limit). A full queue loses the newest event, warns, and tells the handler with `Event::Lost`. The shard never waits for the queue, so heartbeats go on.
-- **Partly done:** 1 (changelog is there, `main` can move forward), 10 (the guide explains panics, `HOSTING.md` is missing), 11 (stunnel is recommended, `TLS.md` waits for your answer).
+- **Partly done:** 1 (changelog is there, `main` can move forward), 10 (the guide explains panics, `HOSTING.md` is missing), 11 (stunnel is recommended, and `TLS.md` says that it works with the real Discord).
 - **Confirmed and open:** 4, 5, 6 and 12.
 - **One more that I found:** the count of refused requests has the same flaw as the global limit. Around a window's edge it allows up to 18,000 in 10 minutes, and Discord bans an address at 10,000.
 - **A correction:** my last plan said that Rattle has no UDP. It does (`std::net::UdpSocket`). That matters for voice.
@@ -91,7 +91,7 @@
 - The Mac was short of memory during my last tests. I run heavy checks one after another, and let GitHub do the full run when you allow a push.
 
 ## Questions for you
-1. **Did you run `/selftest` without a tunnel?** I have to ask before `TLS.md` changes. The example bot has no tunnel in its code, so I think yes.
+1. **Did you run `/selftest` without a tunnel?** Answered: yes, with no tunnel. `TLS.md` says so now.
 2. **How should people report security problems?** I recommend GitHub's private reports. You would turn them on in the repository's settings, under Security.
 3. **Should 059e61b get the tag `v1.0.0`?** I recommend it, so that the changelog has something to compare with.
 4. **Is the `Context` right for old values?** The other way would be new events beside the old ones, but then handlers would get each change twice.

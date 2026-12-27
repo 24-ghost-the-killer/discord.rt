@@ -34,4 +34,4 @@ By hand, and so not part of the repository's tests, it also passed:
 - a server that breaks the protocol in more than thirty ways
 - connections to a few public websites with the system's roots
 
-It has not been tried with the real Discord.
+It also works with the real Discord. On 27 December 2026, the example bot ran `/testall` there twice without a tunnel, and all 207 checks passed both times. They use the API and the gateway, for about a minute each time. That shows that it connects and works, and not that it is secure: still, no expert has reviewed it.
