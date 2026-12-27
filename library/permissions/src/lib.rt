@@ -82,7 +82,7 @@ pub struct Overwrite {
 /// Whether `have` includes all of `needed`. An administrator may do everything, also what is new on Discord.
 ///
 /// ```rattle
-/// if !allows(have, KICK_MEMBERS) { return; }
+/// assert!(permissions::allows(ADMINISTRATOR, KICK_MEMBERS));
 /// ```
 #[total]
 pub fn allows(have: u64, needed: u64) -> bool
@@ -93,6 +93,11 @@ pub fn allows(have: u64, needed: u64) -> bool
 }
 
 /// Takes away what is denied, and then adds what is allowed. So if both have a bit, it is allowed.
+///
+/// ```rattle
+/// let have = permissions::apply(VIEW_CHANNEL | SEND_MESSAGES, SEND_MESSAGES, ADD_REACTIONS);
+/// assert!(have == VIEW_CHANNEL | ADD_REACTIONS);
+/// ```
 #[total]
 pub fn apply(have: u64, deny: u64, allow: u64) -> u64
     ensures { (i : ℕ) → test_bit result i ≡ (test_bit have i && not (test_bit deny i)) || test_bit allow i }
@@ -101,6 +106,11 @@ pub fn apply(have: u64, deny: u64, allow: u64) -> u64
 }
 
 /// What a member may do in the whole server, from the permissions of `@everyone` and of the member's roles.
+///
+/// ```rattle
+/// let have = permissions::in_server(false, VIEW_CHANNEL, &[SEND_MESSAGES, KICK_MEMBERS]);
+/// assert!(permissions::allows(have, KICK_MEMBERS));
+/// ```
 #[total]
 pub fn in_server(is_owner: bool, everyone: u64, roles: &[u64]) -> u64
     ensures { is_owner ≡ true → result ≡ 0x1f7fffffffffff }
@@ -119,6 +129,12 @@ pub fn in_server(is_owner: bool, everyone: u64, roles: &[u64]) -> u64
 ///
 /// A thread has none of its own: ask for its parent channel; its messages need `SEND_MESSAGES_IN_THREADS`. This says what Discord's
 /// settings add up to. `usable` also takes away what is no use without something else.
+///
+/// ```rattle
+/// let muted = permissions::Overwrite { id: role_id, is_member: false, allow: 0, deny: SEND_MESSAGES };
+/// let have = permissions::in_channel(VIEW_CHANNEL | SEND_MESSAGES, &[muted], guild_id, user_id, &[role_id]);
+/// assert!(have == VIEW_CHANNEL);
+/// ```
 #[total]
 pub fn in_channel(server: u64, overwrites: &[Overwrite], server_id: u64, member_id: u64, roles: &[u64]) -> u64
     ensures { bit_and server 8 ≡ 8 → result ≡ 0x1f7fffffffffff }
@@ -158,6 +174,11 @@ fn contains(all: &[u64], id: u64) -> bool {
 
 /// Takes away what a member can't use: nothing works in a channel that they can't see, and without `SEND_MESSAGES`
 /// they can't add files, links or pings to a message. `is_in_thread` asks for `SEND_MESSAGES_IN_THREADS` instead.
+///
+/// ```rattle
+/// // Without seeing the channel, sending there is no use.
+/// assert!(permissions::usable(SEND_MESSAGES, false) == 0);
+/// ```
 #[total]
 pub fn usable(have: u64, is_in_thread: bool) -> u64
     ensures { bit_and have 8 ≡ 8 → result ≡ have }
@@ -176,6 +197,10 @@ pub fn usable(have: u64, is_in_thread: bool) -> u64
 }
 
 /// What is left to a member who is timed out. Administrators can't be.
+///
+/// ```rattle
+/// assert!(permissions::in_timeout(VIEW_CHANNEL | SEND_MESSAGES) == VIEW_CHANNEL);
+/// ```
 #[total]
 pub fn in_timeout(have: u64) -> u64
     ensures { bit_and have 8 ≡ 8 → result ≡ have }

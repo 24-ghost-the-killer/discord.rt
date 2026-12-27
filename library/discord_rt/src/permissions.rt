@@ -2,13 +2,16 @@
 //!
 //! ```rattle
 //! let have = context.permissions(message.channel_id, author.id)?;
-//! if permissions::allows(have, permissions::MANAGE_MESSAGES) { .. }
+//! if permissions::allows(have, permissions::MANAGE_MESSAGES) {
+//!     println!("They may delete messages.");
+//! }
 //! ```
 //!
 //! The arithmetic is a crate of its own, which is proved.
 
 pub use ::permissions::*;
 
+use crate::generated::enums::ChannelKind;
 use crate::model::{Channel, Member};
 use crate::time::is_ahead;
 use json::Value;
@@ -21,7 +24,7 @@ pub(crate) fn is_hidden(channel: &Channel) -> bool {
 }
 
 pub(crate) fn is_thread(channel: &Channel) -> bool {
-    matches!(channel.kind, 10 | 11 | 12)
+    matches!(channel.kind, ChannelKind::AnnouncementThread | ChannelKind::PublicThread | ChannelKind::PrivateThread)
 }
 
 /// What a member may do in a channel. For a thread, `channel` is the one that it is in.
@@ -52,7 +55,8 @@ fn overwrite(value: &Value) -> Option<Overwrite> {
 /// The names of the permissions in a number, as Discord's documentation has them.
 ///
 /// ```rattle
-/// let text = permissions::names(needed).join(", "); // "KICK_MEMBERS, BAN_MEMBERS"
+/// let text = permissions::names(KICK_MEMBERS | BAN_MEMBERS).join(", ");
+/// assert!(text.as_str() == "KICK_MEMBERS, BAN_MEMBERS");
 /// ```
 pub fn names(have: u64) -> Vec<&'static str> {
     let mut names = Vec::new();

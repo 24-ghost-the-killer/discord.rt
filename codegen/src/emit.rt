@@ -19,7 +19,14 @@ pub struct Writer<'a> {
     skipped: u32,
     /// Fields that stay as plain JSON.
     raw: Vec<String>,
+    /// How an example makes a value of each type.
+    values: BTreeMap<String, String>,
 }
+
+/// It stands around the name of a type in an example.
+const MARK: char = '\u{1}';
+
+const FROM_JSON: &str = "    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.\n    ///\n";
 
 /// One input of an endpoint's function.
 #[derive(Clone, Debug, Drop)]
@@ -38,6 +45,7 @@ impl<'a> Writer<'a> {
             endpoints: Vec::new(),
             todo: Vec::new(),
             skipped: 0,
+            values: BTreeMap::new(),
             raw: Vec::new(),
         }
     }
@@ -199,7 +207,9 @@ impl<'a> Writer<'a> {
             body.push_str(format!("            {member}: {reader},\n").as_str());
         }
         head.push_str("}\n\n");
-        head.push_str(format!("impl {name} {{\n    pub fn from_json(value: &Value) -> Option<{name}> {{\n").as_str());
+        head.push_str(format!("impl {name} {{\n{}    \
+            /// ```rattle\n    /// let read = {name}::from_json(&value);\n    /// ```\n    \
+            pub fn from_json(value: &Value) -> Option<{name}> {{\n", FROM_JSON).as_str());
         if !can_fail {
             head.push_str("        if value.is_null() {\n            return None;\n        }\n");
         }
@@ -215,6 +225,7 @@ impl<'a> Writer<'a> {
         }
         let fields = self.fields(Side::Request, name, schemas)?;
         let text = builder(name, doc, fields.as_slice());
+        self.values.insert(name.to_string(), example_new(name, fields.as_slice()));
         self.requests.insert(name.to_string(), text);
         Ok(())
     }
@@ -223,6 +234,9 @@ impl<'a> Writer<'a> {
         if self.enums.contains_key(&name.to_string()) {
             return;
         }
+        let first = self.spec.schema(schema).get("oneOf").items().first();
+        let title = first.map(|it| camel(it.get("title").as_text().unwrap_or(""))).unwrap_or(String::new());
+        self.values.insert(name.to_string(), format!("{name}::{title}"));
         let mut names = String::new();
         let mut reads = String::new();
         let mut writes = String::new();
@@ -239,9 +253,9 @@ impl<'a> Writer<'a> {
         let text = format!(
             "/// Discord's `{schema}`.\n#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum {name} {{\n{names}    \
             /// One that this library doesn't know.\n    Other(u64),\n}}\n\nimpl {name} {{\n    \
-            pub fn from_number(number: u64) -> {name} {{\n        match number {{\n{reads}            \
+            pub(crate) fn from_number(number: u64) -> {name} {{\n        match number {{\n{reads}            \
             other => {name}::Other(other),\n        }}\n    }}\n\n    \
-            pub fn number(self) -> u64 {{\n        match self {{\n{writes}            \
+            pub(crate) fn number(self) -> u64 {{\n        match self {{\n{writes}            \
             {name}::Other(number) => number,\n        }}\n    }}\n\n    \
             pub(crate) fn from_json(value: &Value) -> Option<{name}> {{\n        \
             Some({name}::from_number(value.as_u64()?))\n    }}\n}}\n\n\
@@ -313,7 +327,7 @@ impl<'a> Writer<'a> {
         }
         let mut examples: Vec<String> = Vec::new();
         for input in inputs.iter() {
-            examples.push(if input.kind == Kind::Text { format!("\"{}\"", input.name) } else { input.name.clone() });
+            examples.push(example_of(&input.kind, input.name.as_str()));
         }
         let mut address = "path.as_str()".to_string();
         if !schema.fields().is_empty() {
@@ -383,9 +397,9 @@ impl<'a> Writer<'a> {
                     Kind::Model(name.to_string())
                 }
             };
-            let name = answer_type(&kind);
-            examples.push(format!("&[{name}::new(..)]"));
-            inputs.push(Input { name: "all".to_string(), kind: Kind::Many(Box::new(kind)) });
+            let kind = Kind::Many(Box::new(kind));
+            examples.push(example_of(&kind, "all"));
+            inputs.push(Input { name: "all".to_string(), kind });
             return Ok("Some(values(all))".to_string());
         }
         // Some take one of several types. `names.json` may choose which of them.
@@ -427,6 +441,7 @@ impl<'a> Writer<'a> {
             return Err(format!("two types are called {name}"));
         }
         examples.push(format!("&{}", example_new(name.as_str(), fields.as_slice())));
+        self.values.insert(name.clone(), example_new(name.as_str(), fields.as_slice()));
         inputs.push(Input { name: "settings".to_string(), kind: Kind::Model(name) });
         Ok("Some(settings.to_value())".to_string())
     }
@@ -501,8 +516,26 @@ impl<'a> Writer<'a> {
         format!(
             "{HEAD}use crate::generated::write::*;\nuse crate::generated::enums::*;\n\
             use json::Value;\n\n{}",
-            joined(&self.requests)
+            self.with_values(joined(&self.requests).as_str())
         )
+    }
+
+    /// Puts examples of other types where `example_of` left their names.
+    fn with_values(&self, text: &str) -> String {
+        let mut out = String::new();
+        let mut is_name = false;
+        for part in text.split(MARK) {
+            if is_name {
+                match self.values.get(&part.to_string()) {
+                    Some(value) => out.push_str(self.with_values(value.as_str()).as_str()),
+                    None => out.push_str(part),
+                }
+            } else {
+                out.push_str(part);
+            }
+            is_name = !is_name;
+        }
+        out
     }
 
     pub fn endpoints(&self) -> String {
@@ -511,7 +544,7 @@ impl<'a> Writer<'a> {
             use crate::generated::enums::*;\nuse crate::generated::models::*;\nuse crate::generated::requests::*;\n\
             use crate::model::*;\nuse crate::route::encode;\nuse crate::{{Error, Rest}};\nuse json::Value;\n\n\
             impl Rest {{\n{}}}\n",
-            self.endpoints.join("\n")
+            self.with_values(self.endpoints.join("\n").as_str())
         )
     }
 
@@ -664,22 +697,34 @@ fn builder(name: &str, doc: &str, fields: &[Field]) -> String {
         } else {
             setters.push_str(
                 format!(
-                    "    pub fn {member}(self, {member}: {kind}) -> {name} {{\n        \
+                    "    /// Sets Discord's `{}`.\n    ///\n    /// ```rattle\n    /// let settings = {}.{member}({});\n    \
+                    /// ```\n    pub fn {member}(self, {member}: {kind}) -> {name} {{\n        \
                     self.set(\"{}\", {write})\n    }}\n\n",
+                    field.name,
+                    example_new(name, fields),
+                    example_of(&field.kind, member.as_str()),
                     field.name
                 )
                 .as_str(),
             );
         }
     }
+    let example = example_new(name, fields);
+    let about = if inputs.is_empty() {
+        "Nothing is set at first."
+    } else {
+        "This is what Discord requires. The functions below set the rest."
+    };
     let mut signature = format!("    pub fn new({}) -> {name} {{", inputs.join(", "));
     if signature.len() > WIDTH {
         signature = format!("    pub fn new(\n        {},\n    ) -> {name} {{", inputs.join(",\n        "));
     }
     format!(
-        "{doc}\n#[derive(Clone, Debug, Drop)]\npub struct {name} {{\n    value: Value,\n}}\n\nimpl {name} {{\n\
+        "{doc}\n#[derive(Clone, Debug, Drop)]\npub struct {name} {{\n    value: Value,\n}}\n\nimpl {name} {{\n    \
+        /// {about}\n    ///\n    /// ```rattle\n    /// let settings = {example};\n    /// ```\n\
         {signature}\n        let value = {start};\n        {name} {{ value }}\n    }}\n\n{setters}    \
-        /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.\n    \
+        /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.\n    ///\n    \
+        /// ```rattle\n    /// let settings = {example}.set(\"new_field\", Value::Null);\n    /// ```\n    \
         pub fn set(self, field: &str, value: Value) -> {name} {{\n        \
         {name} {{ value: self.value.with(field, value) }}\n    }}\n}}\n\nimpl ToValue for {name} {{\n    \
         fn to_value(&self) -> Value {{\n        self.value.clone()\n    }}\n}}\n"
@@ -698,9 +743,27 @@ fn example_new(name: &str, fields: &[Field]) -> String {
 
 fn example_of(kind: &Kind, name: &str) -> String {
     match kind {
+        Kind::Text if name.ends_with("_time") || name.ends_with("_until") || name.ends_with("_timestamp") => {
+            "\"2027-01-31T12:00:00+00:00\"".to_string()
+        }
         Kind::Text => format!("\"{name}\""),
         Kind::Flag => "true".to_string(),
-        Kind::Model(_) | Kind::Many(_) => format!("&{name}"),
+        Kind::Bits if name.contains("flags") => "1 << 2".to_string(),
+        Kind::Bits => "permissions::VIEW_CHANNEL".to_string(),
+        Kind::Whole | Kind::Signed if !name.ends_with("_id") => "5".to_string(),
+        Kind::Decimal => "0.5".to_string(),
+        Kind::Raw => "Value::Null".to_string(),
+        Kind::Id if name == "before" || name == "after" => "last_id".to_string(),
+        Kind::Id if name == "id" => "other_id".to_string(),
+        Kind::Enum(other) => format!("{MARK}{other}{MARK}"),
+        Kind::Model(other) => format!("&{MARK}{other}{MARK}"),
+        Kind::Many(inner) => match inner.as_ref() {
+            Kind::Model(other) => format!("&[{MARK}{other}{MARK}]"),
+            Kind::Id if name.contains("channel") => "&[channel_id]".to_string(),
+            Kind::Id if name.contains("user") => "&[user_id]".to_string(),
+            Kind::Id => "&[role_id]".to_string(),
+            inner => format!("&[{}]", example_of(inner, name)),
+        },
         _ => name.to_string(),
     }
 }

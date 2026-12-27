@@ -1,5 +1,6 @@
 //! What Discord sends. A model has the fields that bots use most, and `raw` has all of them.
 
+use crate::generated::enums::ChannelKind;
 use json::Value;
 
 fn text(value: &Value, name: &str) -> String {
@@ -42,6 +43,11 @@ pub struct User {
 }
 
 impl User {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let user = User::from_json(&value);
+    /// ```
     pub fn from_json(value: &Value) -> Option<User> {
         Some(User {
             id: value.get("id").as_id()?,
@@ -53,6 +59,10 @@ impl User {
     }
 
     /// Text that shows as the user's name. It only notifies them if the message allows it.
+    ///
+    /// ```rattle
+    /// println!("{}", interaction.user.mention());
+    /// ```
     pub fn mention(&self) -> String {
         format!("<@{}>", self.id)
     }
@@ -70,6 +80,11 @@ pub struct Member {
 }
 
 impl Member {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let member = Member::from_json(&value);
+    /// ```
     pub fn from_json(value: &Value) -> Option<Member> {
         if value.is_null() {
             return None;
@@ -94,6 +109,11 @@ pub struct Role {
 }
 
 impl Role {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let role = Role::from_json(&value);
+    /// ```
     pub fn from_json(value: &Value) -> Option<Role> {
         Some(Role {
             id: value.get("id").as_id()?,
@@ -103,13 +123,21 @@ impl Role {
             raw: value.clone(),
         })
     }
+
+    /// Text that shows as the role's name. It only notifies its members if the message allows it.
+    ///
+    /// ```rattle
+    /// println!("{}", role.mention());
+    /// ```
+    pub fn mention(&self) -> String {
+        format!("<@&{}>", self.id)
+    }
 }
 
 #[derive(Clone, Debug, Drop)]
 pub struct Channel {
     pub id: u64,
-    /// Discord's number for the kind of channel, such as 0 for text and 2 for voice.
-    pub kind: u64,
+    pub kind: ChannelKind,
     pub guild_id: Option<u64>,
     pub name: Option<String>,
     pub topic: Option<String>,
@@ -118,10 +146,15 @@ pub struct Channel {
 }
 
 impl Channel {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let channel = Channel::from_json(&value);
+    /// ```
     pub fn from_json(value: &Value) -> Option<Channel> {
         Some(Channel {
             id: value.get("id").as_id()?,
-            kind: value.get("type").as_u64()?,
+            kind: ChannelKind::from_json(value.get("type"))?,
             guild_id: value.get("guild_id").as_id(),
             name: maybe_text(value, "name"),
             topic: maybe_text(value, "topic"),
@@ -129,6 +162,26 @@ impl Channel {
             raw: value.clone(),
         })
     }
+
+    /// Text that shows as a link to the channel.
+    ///
+    /// ```rattle
+    /// println!("{}", channel.mention());
+    /// ```
+    pub fn mention(&self) -> String {
+        format!("<#{}>", self.id)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandKind {
+    Slash,
+    /// An entry in the menu of a user.
+    User,
+    /// An entry in the menu of a message.
+    Message,
+    /// One that this library doesn't know.
+    Other(u64),
 }
 
 /// A command that Discord has from this bot.
@@ -136,25 +189,41 @@ impl Channel {
 pub struct RegisteredCommand {
     pub id: u64,
     pub name: String,
-    /// 1 for a slash command, 2 for an entry in the menu of a user, and 3 for one of a message.
-    pub kind: u64,
+    pub kind: CommandKind,
     /// No server if it is for all of them.
     pub guild_id: Option<u64>,
     pub raw: Value,
 }
 
 impl RegisteredCommand {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let command = RegisteredCommand::from_json(&value);
+    /// ```
     pub fn from_json(value: &Value) -> Option<RegisteredCommand> {
         Some(RegisteredCommand {
             id: value.get("id").as_id()?,
             name: text(value, "name"),
-            kind: value.get("type").as_u64().unwrap_or(1),
+            kind: match value.get("type").as_u64().unwrap_or(1) {
+                1 => CommandKind::Slash,
+                2 => CommandKind::User,
+                3 => CommandKind::Message,
+                other => CommandKind::Other(other),
+            },
             guild_id: value.get("guild_id").as_id(),
             raw: value.clone(),
         })
     }
 
     /// Text that shows as a link to the command.
+    ///
+    /// ```rattle
+    /// let all = rest.commands(rest.me()?.id, None)?;
+    /// for command in all.iter() {
+    ///     println!("{}", command.mention());
+    /// }
+    /// ```
     pub fn mention(&self) -> String {
         format!("</{}:{}>", self.name, self.id)
     }
@@ -173,6 +242,11 @@ pub struct Guild {
 }
 
 impl Guild {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let guild = Guild::from_json(&value);
+    /// ```
     pub fn from_json(value: &Value) -> Option<Guild> {
         Some(Guild {
             id: value.get("id").as_id()?,
@@ -194,15 +268,28 @@ pub struct Emoji {
 
 impl Emoji {
     /// One of the usual emojis, such as `Emoji::unicode("\u{1f44d}")`.
+    ///
+    /// ```rattle
+    /// rest.react(channel_id, message_id, &Emoji::unicode("\u{1f980}"))?;
+    /// ```
     pub fn unicode(character: &str) -> Emoji {
         Emoji { id: None, name: character.to_string() }
     }
 
     /// A server's own emoji.
+    ///
+    /// ```rattle
+    /// rest.react(channel_id, message_id, &Emoji::custom("crab", emoji_id))?;
+    /// ```
     pub fn custom(name: &str, id: u64) -> Emoji {
         Emoji { id: Some(id), name: name.to_string() }
     }
 
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let emoji = Emoji::from_json(&value);
+    /// ```
     pub fn from_json(value: &Value) -> Option<Emoji> {
         if value.is_null() {
             return None;
@@ -228,6 +315,11 @@ pub struct Attachment {
 }
 
 impl Attachment {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let file = Attachment::from_json(&value);
+    /// ```
     pub fn from_json(value: &Value) -> Option<Attachment> {
         Some(Attachment {
             id: value.get("id").as_id()?,
@@ -257,6 +349,11 @@ pub struct Message {
 }
 
 impl Message {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let message = Message::from_json(&value);
+    /// ```
     pub fn from_json(value: &Value) -> Option<Message> {
         Some(Message {
             id: value.get("id").as_id()?,
@@ -273,6 +370,12 @@ impl Message {
     }
 
     /// Whether a bot or a webhook wrote it. Most bots ignore those, so that two bots can't answer each other forever.
+    ///
+    /// ```rattle
+    /// if message.is_from_bot() {
+    ///     return Ok(());
+    /// }
+    /// ```
     pub fn is_from_bot(&self) -> bool {
         let is_bot = match &self.author {
             Some(author) => author.is_bot,
@@ -292,6 +395,11 @@ pub struct Reaction {
 }
 
 impl Reaction {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let reaction = Reaction::from_json(&value);
+    /// ```
     pub fn from_json(value: &Value) -> Option<Reaction> {
         Some(Reaction {
             user_id: value.get("user_id").as_id()?,

@@ -116,6 +116,11 @@ pub struct Stopper(Arc<AtomicBool>);
 
 impl Stopper {
     /// Makes `Client::run` return, within about a second.
+    ///
+    /// ```rattle
+    /// let stopper = client.stopper();
+    /// stopper.stop();
+    /// ```
     pub fn stop(&self) {
         self.0.store(true, Ordering::Release);
     }
@@ -143,6 +148,10 @@ pub struct Client {
 
 impl Client {
     /// A bot that gets the events of these `intents`.
+    ///
+    /// ```rattle
+    /// let client = Client::new(Token::from_env()?, intents::GUILDS | intents::GUILD_MESSAGES);
+    /// ```
     pub fn new(token: Token, intents: u64) -> Client {
         let stopper = Stopper(Arc::new(AtomicBool::new(false)));
         Client {
@@ -169,6 +178,10 @@ impl Client {
     }
 
     /// How the bot shows from the start.
+    ///
+    /// ```rattle
+    /// let client = client.presence(Presence::online().playing("chess"));
+    /// ```
     pub fn presence(mut self, presence: Presence) -> Client {
         self.presence = Some(presence);
         self
@@ -187,12 +200,20 @@ impl Client {
     }
 
     /// How many members the cache keeps at most, over all servers. It is 100000 at first, which can take some 200 MB.
+    ///
+    /// ```rattle
+    /// let client = client.cached_members(5000);
+    /// ```
     pub fn cached_members(mut self, most: usize) -> Client {
         self.max_members = most;
         self
     }
 
     /// How many of the newest messages the cache keeps. At first it keeps none.
+    ///
+    /// ```rattle
+    /// let client = client.cached_messages(1000);
+    /// ```
     pub fn cached_messages(mut self, most: usize) -> Client {
         self.max_messages = most;
         self
@@ -205,6 +226,14 @@ impl Client {
     }
 
     /// Something to end the bot with, for a signal handler or another thread.
+    ///
+    /// ```rattle
+    /// let stopper = client.stopper();
+    /// std::thread::spawn(move || {
+    ///     std::thread::sleep(Duration::from_secs(3600));
+    ///     stopper.stop();
+    /// });
+    /// ```
     pub fn stopper(&self) -> Stopper {
         self.stopper.clone()
     }
@@ -214,6 +243,14 @@ impl Client {
     ///
     /// Handlers run on four threads, so a slow one doesn't hold up the others, and two events may be handled in
     /// another order than they came.
+    ///
+    /// ```rattle
+    /// client.run(|context, event| {
+    ///     if let Event::Ready(me) = event {
+    ///         println!("Online as {}", me.username);
+    ///     }
+    /// })?;
+    /// ```
     pub fn run<H>(self, handler: H) -> Result<(), Error>
     where
         H: Fn(&Context, &Event) + Send + Sync + Unconditional + Drop + 'static,

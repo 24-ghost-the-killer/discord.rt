@@ -38,6 +38,11 @@ pub struct NewMessage {
 }
 
 impl NewMessage {
+    /// A message with nothing in it yet.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::new().embed(Embed::new().title("News"));
+    /// ```
     pub fn new() -> NewMessage {
         NewMessage {
             content: None,
@@ -55,18 +60,33 @@ impl NewMessage {
         }
     }
 
+    /// A message with this text, which may have 2000 characters.
+    ///
+    /// ```rattle
+    /// rest.send_message(channel_id, &NewMessage::text("Hello, **world**!"))?;
+    /// ```
     pub fn text(content: &str) -> NewMessage {
         let mut message = NewMessage::new();
         message.content = Some(content.to_string());
         message
     }
 
+    /// Adds an embed. There may be 10.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::new().embed(Embed::new().title("One")).embed(Embed::new().title("Two"));
+    /// ```
     pub fn embed(mut self, embed: Embed) -> NewMessage {
         self.embeds.push(embed.into_value());
         self
     }
 
     /// Adds a row with up to five buttons, or one menu. Discord takes five rows.
+    ///
+    /// ```rattle
+    /// let button = Button::new(ButtonStyle::Success, "yes", "Yes");
+    /// let message = NewMessage::text("Sure?").row(vec![Component::Button(button)]);
+    /// ```
     pub fn row(mut self, components: Vec<Component>) -> NewMessage {
         let mut rows = self.rows.take().unwrap_or(Vec::new());
         rows.push(Component::row(components));
@@ -75,12 +95,20 @@ impl NewMessage {
     }
 
     /// Removes all buttons and menus, in an edit.
+    ///
+    /// ```rattle
+    /// rest.answer(interaction, &Reply::Update(NewMessage::text("You chose.").no_rows()))?;
+    /// ```
     pub fn no_rows(mut self) -> NewMessage {
         self.rows = Some(Vec::new());
         self
     }
 
     /// Adds a part that takes the full width.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::new().block(Block::text("# News")).block(Block::line());
+    /// ```
     pub fn block(mut self, block: Block) -> NewMessage {
         let Block(value) = block;
         self.blocks.push(value);
@@ -88,60 +116,102 @@ impl NewMessage {
     }
 
     /// Adds a box with blocks in it.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::new().container(Container::new().color(0x57f287).block(Block::text("Done")));
+    /// ```
     pub fn container(mut self, container: Container) -> NewMessage {
         self.blocks.push(container.into_value());
         self
     }
 
     /// Adds 1 to 10 items that users can open and close.
+    ///
+    /// ```rattle
+    /// let item = CollapsibleItem::new("More", vec![Block::text("Here it is.")]);
+    /// let message = NewMessage::new().collapsible(vec![item]);
+    /// ```
     pub fn collapsible(mut self, items: Vec<CollapsibleItem>) -> NewMessage {
         self.blocks.push(CollapsibleItem::join(items));
         self
     }
 
     /// Adds a file. An embed can show it as `attachment://NAME`. With blocks, it needs `Block::file` or `Media::file`.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::text("The list").file("list.txt", b"One\nTwo\n".to_vec());
+    /// ```
     pub fn file(mut self, name: &str, bytes: Vec<u8>) -> NewMessage {
         self.files.push((name.to_string(), bytes));
         self
     }
 
     /// Removes the files that a message had, in an edit. New ones from `file` stay.
+    ///
+    /// ```rattle
+    /// rest.edit_message(channel_id, message_id, &NewMessage::text("The file is gone.").no_files())?;
+    /// ```
     pub fn no_files(mut self) -> NewMessage {
         self.drops_files = true;
         self
     }
 
     /// Adds a poll. A message with one can't be edited later.
+    ///
+    /// ```rattle
+    /// let poll = NewPoll::new("Pizza or pasta?").answer("Pizza").answer("Pasta");
+    /// rest.send_message(channel_id, &NewMessage::new().poll(poll))?;
+    /// ```
     pub fn poll(mut self, poll: NewPoll) -> NewMessage {
         self.poll = Some(poll.to_value());
         self
     }
 
     /// Lets the message notify this user.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::text(format!("Hello <@{user_id}>!").as_str()).allow_user(user_id);
+    /// ```
     pub fn allow_user(mut self, id: u64) -> NewMessage {
         self.users.push(Value::from_id(id));
         self
     }
 
     /// Lets the message notify this role.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::text(format!("<@&{role_id}>, it starts!").as_str()).allow_role(role_id);
+    /// ```
     pub fn allow_role(mut self, id: u64) -> NewMessage {
         self.roles.push(Value::from_id(id));
         self
     }
 
     /// Lets `@everyone` and `@here` work.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::text("@everyone, it starts!").allow_everyone();
+    /// ```
     pub fn allow_everyone(mut self) -> NewMessage {
         self.allows_everyone = true;
         self
     }
 
     /// Makes it a reply to this message, which has to be in the same channel.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::text("Yes").reply_to(message_id);
+    /// ```
     pub fn reply_to(mut self, message_id: u64) -> NewMessage {
         self.reply_to = Some(message_id);
         self
     }
 
     /// Shows it only to the user that it answers. This works only for answers to interactions.
+    ///
+    /// ```rattle
+    /// rest.answer(interaction, &Reply::Message(NewMessage::text("Only you see this.").hidden()))?;
+    /// ```
     pub fn hidden(mut self) -> NewMessage {
         self.is_hidden = true;
         self
@@ -231,6 +301,11 @@ pub struct Embed {
 }
 
 impl Embed {
+    /// An empty embed. It needs at least one part.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").description("Sunny").color(0xffcc00);
+    /// ```
     pub fn new() -> Embed {
         Embed { value: Value::object(), fields: Vec::new() }
     }
@@ -240,41 +315,85 @@ impl Embed {
         Embed { value: old.with(name, value), fields }
     }
 
+    /// The large text at the top, with up to 256 characters.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather");
+    /// ```
     pub fn title(self, title: &str) -> Embed {
         self.set("title", Value::from_text(title))
     }
 
+    /// The main text, with up to 4096 characters.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().description("It will be **sunny**.");
+    /// ```
     pub fn description(self, text: &str) -> Embed {
         self.set("description", Value::from_text(text))
     }
 
     /// Where the title leads.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").url("https://example.com/weather");
+    /// ```
     pub fn url(self, url: &str) -> Embed {
         self.set("url", Value::from_text(url))
     }
 
     /// The color of its edge, such as `0x5865f2`.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").color(0x57f287);
+    /// ```
     pub fn color(self, color: u32) -> Embed {
         self.set("color", Value::from_u64(color as u64))
     }
 
+    /// A large picture, from a link or from a file of the message.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::new()
+    ///     .embed(Embed::new().image("attachment://cat.png"))
+    ///     .file("cat.png", std::fs::read("cat.png").unwrap());
+    /// ```
     pub fn image(self, url: &str) -> Embed {
         self.set("image", Value::object().with("url", Value::from_text(url)))
     }
 
+    /// A small picture at the side.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").thumbnail("https://example.com/sun.png");
+    /// ```
     pub fn thumbnail(self, url: &str) -> Embed {
         self.set("thumbnail", Value::object().with("url", Value::from_text(url)))
     }
 
+    /// The small text above the title.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().author("The weather service").title("Weather");
+    /// ```
     pub fn author(self, name: &str) -> Embed {
         self.set("author", Value::object().with("name", Value::from_text(name)))
     }
 
+    /// The small text at the bottom.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").footer("Updated each hour");
+    /// ```
     pub fn footer(self, text: &str) -> Embed {
         self.set("footer", Value::object().with("text", Value::from_text(text)))
     }
 
     /// Adds a field. Up to three that are inline stand side by side.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").field("Wind", "5 km/h", true).field("Rain", "None", true);
+    /// ```
     pub fn field(mut self, name: &str, text: &str, is_inline: bool) -> Embed {
         let field = Value::object()
             .with("name", Value::from_text(name))

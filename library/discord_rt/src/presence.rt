@@ -13,47 +13,93 @@ pub struct Presence {
 }
 
 impl Presence {
+    /// A green dot.
+    ///
+    /// ```rattle
+    /// let presence = Presence::online().playing("chess");
+    /// ```
     pub fn online() -> Presence {
         Presence { status: "online", activity: None }
     }
 
+    /// A yellow moon.
+    ///
+    /// ```rattle
+    /// let presence = Presence::idle();
+    /// ```
     pub fn idle() -> Presence {
         Presence { status: "idle", activity: None }
     }
 
+    /// A red sign.
+    ///
+    /// ```rattle
+    /// let presence = Presence::do_not_disturb().saying("Repairing things");
+    /// ```
     pub fn do_not_disturb() -> Presence {
         Presence { status: "dnd", activity: None }
     }
 
     /// The bot shows as offline, and works as always.
+    ///
+    /// ```rattle
+    /// context.set_presence(&Presence::invisible());
+    /// ```
     pub fn invisible() -> Presence {
         Presence { status: "invisible", activity: None }
     }
 
     /// Shows as "Playing" and the name. Each of these replaces the one before.
+    ///
+    /// ```rattle
+    /// let presence = Presence::online().playing("chess");
+    /// ```
     pub fn playing(self, name: &str) -> Presence {
         self.doing(0, name)
     }
 
+    /// Shows as "Listening to" and the name.
+    ///
+    /// ```rattle
+    /// let presence = Presence::online().listening_to("music");
+    /// ```
     pub fn listening_to(self, name: &str) -> Presence {
         self.doing(2, name)
     }
 
+    /// Shows as "Watching" and the name.
+    ///
+    /// ```rattle
+    /// let presence = Presence::online().watching("the logs");
+    /// ```
     pub fn watching(self, name: &str) -> Presence {
         self.doing(3, name)
     }
 
+    /// Shows as "Competing in" and the name.
+    ///
+    /// ```rattle
+    /// let presence = Presence::online().competing_in("a tournament");
+    /// ```
     pub fn competing_in(self, name: &str) -> Presence {
         self.doing(5, name)
     }
 
     /// The link has to lead to Twitch or YouTube.
+    ///
+    /// ```rattle
+    /// let presence = Presence::online().streaming("Chess", "https://www.twitch.tv/example");
+    /// ```
     pub fn streaming(mut self, name: &str, url: &str) -> Presence {
         self.activity = Some(activity(1, name).with("url", Value::from_text(url)));
         self
     }
 
     /// Any text of your own.
+    ///
+    /// ```rattle
+    /// let presence = Presence::online().saying("Try /help");
+    /// ```
     pub fn saying(mut self, text: &str) -> Presence {
         self.activity = Some(activity(4, "Custom Status").with("state", Value::from_text(text)));
         self

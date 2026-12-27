@@ -16,11 +16,19 @@ pub struct Tunnel {
 
 impl Tunnel {
     /// The tunnel at `127.0.0.1`, with port 4430 for `discord.com` and 4431 for `gateway.discord.gg`.
+    ///
+    /// ```rattle
+    /// let client = client.tunnel(Tunnel::new());
+    /// ```
     pub fn new() -> Tunnel {
         Tunnel::on_ports(4430, 4431)
     }
 
     /// The same with other ports.
+    ///
+    /// ```rattle
+    /// let client = client.tunnel(Tunnel::on_ports(9080, 9443));
+    /// ```
     pub fn on_ports(rest: u16, gateway: u16) -> Tunnel {
         let here = IpAddr::from([127u8, 0, 0, 1]);
         Tunnel { rest: SocketAddr::new(here, rest), gateway: SocketAddr::new(here, gateway) }

@@ -15,16 +15,30 @@ pub struct NewPoll {
 }
 
 impl NewPoll {
+    /// A poll with this question, which lasts a day. It needs answers.
+    ///
+    /// ```rattle
+    /// let poll = NewPoll::new("Pizza or pasta?").answer("Pizza").answer("Pasta");
+    /// ```
     pub fn new(question: &str) -> NewPoll {
         let question = Value::object().with("text", Value::from_text(question));
         NewPoll { value: Value::object().with("question", question), answers: Vec::new() }
     }
 
+    /// Adds an answer. There may be 10.
+    ///
+    /// ```rattle
+    /// let poll = NewPoll::new("Sure?").answer("Yes").answer("No");
+    /// ```
     pub fn answer(self, text: &str) -> NewPoll {
         self.add(text, None)
     }
 
     /// The same with an emoji in front of the text.
+    ///
+    /// ```rattle
+    /// let poll = NewPoll::new("Lunch?").answer_with(&Emoji::unicode("\u{1f355}"), "Pizza");
+    /// ```
     pub fn answer_with(self, emoji: &Emoji, text: &str) -> NewPoll {
         // Discord takes either the id or the name.
         let emoji = match emoji.id {
@@ -41,11 +55,19 @@ impl NewPoll {
     }
 
     /// How long it runs, up to 768 hours.
+    ///
+    /// ```rattle
+    /// let poll = NewPoll::new("Sure?").answer("Yes").answer("No").hours(2);
+    /// ```
     pub fn hours(self, hours: u64) -> NewPoll {
         self.set("duration", Value::from_u64(hours))
     }
 
     /// Lets users choose several answers.
+    ///
+    /// ```rattle
+    /// let poll = NewPoll::new("Which days?").answer("Monday").answer("Friday").several();
+    /// ```
     pub fn several(self) -> NewPoll {
         self.set("allow_multiselect", Value::Bool(true))
     }

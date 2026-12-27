@@ -11,6 +11,9 @@
 //! })?;
 //! ```
 //!
+//! `Client` is where a bot starts, `Rest` does things on Discord, and `Event` says what happened there. `docs/GUIDE.md`
+//! shows how they work together. New versions add variants to enums, so end each `match` with `_`.
+//!
 //! It encrypts its connections itself, with its own TLS 1.3 client, which no expert has reviewed. `Tunnel` is the way
 //! to let another program do that.
 
@@ -60,7 +63,7 @@ pub use json::Value;
 pub use layout::{
     Block, CollapsibleItem, Container, Media, MenuAction, OverflowMenu, Section, ThumbnailSize,
 };
-pub use model::{Attachment, Channel, Emoji, Guild, Member, Message, Reaction, RegisteredCommand, Role, User};
+pub use model::{Attachment, Channel, CommandKind, Emoji, Guild, Member, Message, Reaction, RegisteredCommand, Role, User};
 pub use poll::NewPoll;
 pub use presence::Presence;
 pub use rest::Rest;

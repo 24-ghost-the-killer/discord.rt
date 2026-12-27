@@ -1,6 +1,7 @@
 //! What needs no connection.
 
 use crate::interact::{Interaction, InteractionKind};
+use crate::types::ChannelKind;
 use crate::rest::millis;
 use crate::route::{encode, route_of};
 use crate::{
@@ -217,7 +218,7 @@ fn builds_menus_and_forms() {
     let form = Modal::new("f", "Form")
         .text("Read this")
         .input(TextInput::line("name", "Name").description("d").placeholder("p").value("v").length(1, 9).optional())
-        .field(Field::select("Where", Select::channels("where").channel_kinds(&[0, 5]).preselect_channel(3)))
+        .field(Field::select("Where", Select::channels("where").channel_kinds(&[ChannelKind::GuildText, ChannelKind::GuildAnnouncement]).preselect_channel(3)))
         .field(Field::choose_one("one", "One", choices()))
         .field(Field::choose_many("many", "Many", choices()).optional().between(0, 2))
         .field(Field::checkbox("box", "Box", true))
@@ -292,7 +293,7 @@ fn removes_old_files_in_an_edit() {
 fn builds_commands() {
     let count = CommandOption::new(OptionKind::Integer, "count", "c").between(-1, 9).number_choice("one", 1);
     let text = CommandOption::new(OptionKind::Text, "text", "t").length(1, 5).translated("da", "tekst", "T");
-    let place = CommandOption::new(OptionKind::Channel, "place", "p").channel_kinds(&[0, 5]);
+    let place = CommandOption::new(OptionKind::Channel, "place", "p").channel_kinds(&[ChannelKind::GuildText, ChannelKind::GuildAnnouncement]);
     let file = CommandOption::new(OptionKind::Attachment, "file", "f").file_kinds(&["image"]);
     let command = Command::slash("say", "Says")
         .only_in(&[Place::Server, Place::DirectMessage, Place::OtherDirectMessage])
@@ -331,7 +332,7 @@ fn finds_what_ids_stand_for() {
     );
     assert!(it.resolved_user(5).unwrap().username.as_str() == "ann" && it.resolved_user(6).is_none());
     assert!(it.resolved_member(5).unwrap().nick.as_deref() == Some("A"));
-    assert!(it.resolved_role(6).unwrap().name.as_str() == "mod" && it.resolved_channel(7).unwrap().kind == 0);
+    assert!(it.resolved_role(6).unwrap().name.as_str() == "mod" && it.resolved_channel(7).unwrap().kind == ChannelKind::GuildText);
     assert!(it.resolved_message(8).unwrap().content.as_str() == "hi");
     assert!(it.attachment("file").unwrap().filename.as_str() == "a.png" && it.attachment("other").is_none());
     assert!(it.language.as_deref() == Some("da") && it.bot_permissions == Some(32));

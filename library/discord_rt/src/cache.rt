@@ -76,11 +76,19 @@ impl Cache {
     }
 
     /// The bot itself.
+    ///
+    /// ```rattle
+    /// let is_mine = message.author.as_ref().map(|it| it.id) == cache.me().map(|it| it.id);
+    /// ```
     pub fn me(&self) -> Option<User> {
         self.0.lock().me.clone()
     }
 
     /// The ids of all servers that the bot is in.
+    ///
+    /// ```rattle
+    /// println!("The bot is in {} servers", cache.guild_ids().len());
+    /// ```
     pub fn guild_ids(&self) -> Vec<u64> {
         let mut ids = Vec::new();
         for id in self.0.lock().servers.keys() {
@@ -90,6 +98,12 @@ impl Cache {
     }
 
     /// A server with its roles, and its channels without threads. Its `raw` lacks the lists that change on their own.
+    ///
+    /// ```rattle
+    /// if let Some(guild) = cache.guild(guild_id) {
+    ///     println!("{} has {} roles", guild.name, guild.roles.len());
+    /// }
+    /// ```
     pub fn guild(&self, id: u64) -> Option<Guild> {
         let state = self.0.lock();
         let server = state.servers.get(&id)?;
@@ -107,11 +121,21 @@ impl Cache {
 
     /// A channel, or a thread that isn't archived. Of a channel that the bot can't see, only the id, the kind and the
     /// parent are right.
+    ///
+    /// ```rattle
+    /// let name = cache.channel(channel_id).and_then(|it| it.name);
+    /// ```
     pub fn channel(&self, id: u64) -> Option<Channel> {
         self.0.lock().channel(id).cloned()
     }
 
     /// The threads in a channel that aren't archived.
+    ///
+    /// ```rattle
+    /// for thread in cache.threads(channel_id).iter() {
+    ///     println!("{}", thread.mention());
+    /// }
+    /// ```
     pub fn threads(&self, channel_id: u64) -> Vec<Channel> {
         let state = self.0.lock();
         let mut threads = Vec::new();
@@ -126,15 +150,31 @@ impl Cache {
     }
 
     /// The role `@everyone` has the server's own id.
+    ///
+    /// ```rattle
+    /// let everyone = cache.role(guild_id, guild_id);
+    /// ```
     pub fn role(&self, guild_id: u64, role_id: u64) -> Option<Role> {
         self.0.lock().servers.get(&guild_id)?.roles.get(&role_id).cloned()
     }
 
+    /// A member that the bot has heard of. `None` doesn't mean that they aren't in the server.
+    ///
+    /// ```rattle
+    /// let member = match cache.member(guild_id, user_id) {
+    ///     Some(member) => member,
+    ///     None => rest.member(guild_id, user_id)?,
+    /// };
+    /// ```
     pub fn member(&self, guild_id: u64, user_id: u64) -> Option<Member> {
         Member::from_json(self.0.lock().servers.get(&guild_id)?.members.get(&user_id)?)
     }
 
     /// The members that the bot has heard of, which may not be all.
+    ///
+    /// ```rattle
+    /// println!("{} members are known", cache.members(guild_id).len());
+    /// ```
     pub fn members(&self, guild_id: u64) -> Vec<Member> {
         let state = self.0.lock();
         let mut members = Vec::new();
@@ -149,12 +189,26 @@ impl Cache {
     }
 
     /// Where a member is in voice. It needs the intent `GUILD_VOICE_STATES`.
+    ///
+    /// ```rattle
+    /// if let Some(voice) = cache.voice(guild_id, user_id) {
+    ///     println!("They are in {:?}", voice.channel_id);
+    /// }
+    /// ```
     pub fn voice(&self, guild_id: u64, user_id: u64) -> Option<VoiceState> {
         self.0.lock().servers.get(&guild_id)?.voices.get(&user_id).cloned()
     }
 
     /// One of the newest messages, if `Client::cached_messages` turned that on. A deleted message stays until newer
     /// ones take its place, so that `Event::MessageDeleted` can look it up.
+    ///
+    /// ```rattle
+    /// if let Event::MessageDeleted { id, .. } = event {
+    ///     if let Some(old) = cache.message(*id) {
+    ///         println!("Deleted: {}", old.content);
+    ///     }
+    /// }
+    /// ```
     pub fn message(&self, id: u64) -> Option<Message> {
         self.0.lock().messages.get(&id).cloned()
     }
@@ -176,6 +230,12 @@ impl Cache {
     }
 
     /// The same for a member from elsewhere, such as `Message::member`.
+    ///
+    /// ```rattle
+    /// if let (Some(author), Some(member)) = (&message.author, &message.member) {
+    ///     let have = cache.permissions_of(message.channel_id, author.id, member);
+    /// }
+    /// ```
     pub fn permissions_of(&self, channel_id: u64, user_id: u64, member: &Member) -> Option<u64> {
         let state = self.0.lock();
         let server = state.server_of(channel_id)?;
@@ -195,6 +255,13 @@ impl Cache {
 
     /// Whether a member's highest role is above another's. A bot can only kick, ban, time out and rename those below it.
     /// Nobody is above the owner, or above themselves.
+    ///
+    /// ```rattle
+    /// let me = cache.me().map(|it| it.id).unwrap_or(0);
+    /// if cache.is_above(guild_id, me, user_id) == Some(false) {
+    ///     println!("The bot can't kick them");
+    /// }
+    /// ```
     pub fn is_above(&self, guild_id: u64, user_id: u64, other_id: u64) -> Option<bool> {
         let (member, other) = (self.member(guild_id, user_id)?, self.member(guild_id, other_id)?);
         let state = self.0.lock();

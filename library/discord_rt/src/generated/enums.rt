@@ -16,7 +16,7 @@ pub enum AfkTimeout {
 }
 
 impl AfkTimeout {
-    pub fn from_number(number: u64) -> AfkTimeout {
+    pub(crate) fn from_number(number: u64) -> AfkTimeout {
         match number {
             60 => AfkTimeout::OneMinute,
             300 => AfkTimeout::FiveMinutes,
@@ -27,7 +27,7 @@ impl AfkTimeout {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             AfkTimeout::OneMinute => 60,
             AfkTimeout::FiveMinutes => 300,
@@ -61,7 +61,7 @@ pub enum ApplicationContentFilter {
 }
 
 impl ApplicationContentFilter {
-    pub fn from_number(number: u64) -> ApplicationContentFilter {
+    pub(crate) fn from_number(number: u64) -> ApplicationContentFilter {
         match number {
             0 => ApplicationContentFilter::Inherit,
             1 => ApplicationContentFilter::Always,
@@ -69,7 +69,7 @@ impl ApplicationContentFilter {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             ApplicationContentFilter::Inherit => 0,
             ApplicationContentFilter::Always => 1,
@@ -97,14 +97,14 @@ pub enum ApplicationKind {
 }
 
 impl ApplicationKind {
-    pub fn from_number(number: u64) -> ApplicationKind {
+    pub(crate) fn from_number(number: u64) -> ApplicationKind {
         match number {
             4 => ApplicationKind::GuildRoleSubscriptions,
             other => ApplicationKind::Other(other),
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             ApplicationKind::GuildRoleSubscriptions => 4,
             ApplicationKind::Other(number) => number,
@@ -138,7 +138,7 @@ pub enum ArchiveAfter {
 }
 
 impl ArchiveAfter {
-    pub fn from_number(number: u64) -> ArchiveAfter {
+    pub(crate) fn from_number(number: u64) -> ArchiveAfter {
         match number {
             60 => ArchiveAfter::OneHour,
             1440 => ArchiveAfter::OneDay,
@@ -148,7 +148,7 @@ impl ArchiveAfter {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             ArchiveAfter::OneHour => 60,
             ArchiveAfter::OneDay => 1440,
@@ -260,7 +260,7 @@ pub enum AuditLogAction {
 }
 
 impl AuditLogAction {
-    pub fn from_number(number: u64) -> AuditLogAction {
+    pub(crate) fn from_number(number: u64) -> AuditLogAction {
         match number {
             1 => AuditLogAction::GuildUpdate,
             10 => AuditLogAction::ChannelCreate,
@@ -344,7 +344,7 @@ impl AuditLogAction {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             AuditLogAction::GuildUpdate => 1,
             AuditLogAction::ChannelCreate => 10,
@@ -455,7 +455,7 @@ pub enum AutoModActionKind {
 }
 
 impl AutoModActionKind {
-    pub fn from_number(number: u64) -> AutoModActionKind {
+    pub(crate) fn from_number(number: u64) -> AutoModActionKind {
         match number {
             1 => AutoModActionKind::BlockMessage,
             2 => AutoModActionKind::FlagToChannel,
@@ -465,7 +465,7 @@ impl AutoModActionKind {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             AutoModActionKind::BlockMessage => 1,
             AutoModActionKind::FlagToChannel => 2,
@@ -498,7 +498,7 @@ pub enum AutoModEvent {
 }
 
 impl AutoModEvent {
-    pub fn from_number(number: u64) -> AutoModEvent {
+    pub(crate) fn from_number(number: u64) -> AutoModEvent {
         match number {
             1 => AutoModEvent::MessageSend,
             2 => AutoModEvent::GuildMemberJoinOrUpdate,
@@ -506,7 +506,7 @@ impl AutoModEvent {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             AutoModEvent::MessageSend => 1,
             AutoModEvent::GuildMemberJoinOrUpdate => 2,
@@ -539,7 +539,7 @@ pub enum AutoModPreset {
 }
 
 impl AutoModPreset {
-    pub fn from_number(number: u64) -> AutoModPreset {
+    pub(crate) fn from_number(number: u64) -> AutoModPreset {
         match number {
             1 => AutoModPreset::Profanity,
             2 => AutoModPreset::SexualContent,
@@ -548,7 +548,7 @@ impl AutoModPreset {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             AutoModPreset::Profanity => 1,
             AutoModPreset::SexualContent => 2,
@@ -586,7 +586,7 @@ pub enum AutoModTriggerKind {
 }
 
 impl AutoModTriggerKind {
-    pub fn from_number(number: u64) -> AutoModTriggerKind {
+    pub(crate) fn from_number(number: u64) -> AutoModTriggerKind {
         match number {
             1 => AutoModTriggerKind::Keyword,
             3 => AutoModTriggerKind::MlSpam,
@@ -597,7 +597,7 @@ impl AutoModTriggerKind {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             AutoModTriggerKind::Keyword => 1,
             AutoModTriggerKind::MlSpam => 3,
@@ -651,7 +651,7 @@ pub enum ChannelKind {
 }
 
 impl ChannelKind {
-    pub fn from_number(number: u64) -> ChannelKind {
+    pub(crate) fn from_number(number: u64) -> ChannelKind {
         match number {
             1 => ChannelKind::Dm,
             3 => ChannelKind::GroupDm,
@@ -669,7 +669,7 @@ impl ChannelKind {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             ChannelKind::Dm => 1,
             ChannelKind::GroupDm => 3,
@@ -712,7 +712,7 @@ pub enum ContentFilter {
 }
 
 impl ContentFilter {
-    pub fn from_number(number: u64) -> ContentFilter {
+    pub(crate) fn from_number(number: u64) -> ContentFilter {
         match number {
             0 => ContentFilter::Disabled,
             1 => ContentFilter::MembersWithoutRoles,
@@ -721,7 +721,7 @@ impl ContentFilter {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             ContentFilter::Disabled => 0,
             ContentFilter::MembersWithoutRoles => 1,
@@ -751,7 +751,7 @@ pub enum EntitlementKind {
 }
 
 impl EntitlementKind {
-    pub fn from_number(number: u64) -> EntitlementKind {
+    pub(crate) fn from_number(number: u64) -> EntitlementKind {
         match number {
             8 => EntitlementKind::ApplicationSubscription,
             10 => EntitlementKind::QuestReward,
@@ -759,7 +759,7 @@ impl EntitlementKind {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             EntitlementKind::ApplicationSubscription => 8,
             EntitlementKind::QuestReward => 10,
@@ -790,7 +790,7 @@ pub enum EntitlementOwner {
 }
 
 impl EntitlementOwner {
-    pub fn from_number(number: u64) -> EntitlementOwner {
+    pub(crate) fn from_number(number: u64) -> EntitlementOwner {
         match number {
             1 => EntitlementOwner::Guild,
             2 => EntitlementOwner::User,
@@ -798,7 +798,7 @@ impl EntitlementOwner {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             EntitlementOwner::Guild => 1,
             EntitlementOwner::User => 2,
@@ -831,7 +831,7 @@ pub enum EventWebhooksStatus {
 }
 
 impl EventWebhooksStatus {
-    pub fn from_number(number: u64) -> EventWebhooksStatus {
+    pub(crate) fn from_number(number: u64) -> EventWebhooksStatus {
         match number {
             1 => EventWebhooksStatus::Disabled,
             2 => EventWebhooksStatus::Enabled,
@@ -840,7 +840,7 @@ impl EventWebhooksStatus {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             EventWebhooksStatus::Disabled => 1,
             EventWebhooksStatus::Enabled => 2,
@@ -872,7 +872,7 @@ pub enum ExpireBehavior {
 }
 
 impl ExpireBehavior {
-    pub fn from_number(number: u64) -> ExpireBehavior {
+    pub(crate) fn from_number(number: u64) -> ExpireBehavior {
         match number {
             0 => ExpireBehavior::RemoveRole,
             1 => ExpireBehavior::Kick,
@@ -880,7 +880,7 @@ impl ExpireBehavior {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             ExpireBehavior::RemoveRole => 0,
             ExpireBehavior::Kick => 1,
@@ -917,7 +917,7 @@ pub enum ExpireGracePeriod {
 }
 
 impl ExpireGracePeriod {
-    pub fn from_number(number: u64) -> ExpireGracePeriod {
+    pub(crate) fn from_number(number: u64) -> ExpireGracePeriod {
         match number {
             1 => ExpireGracePeriod::OneDay,
             3 => ExpireGracePeriod::ThreeDays,
@@ -928,7 +928,7 @@ impl ExpireGracePeriod {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             ExpireGracePeriod::OneDay => 1,
             ExpireGracePeriod::ThreeDays => 3,
@@ -964,7 +964,7 @@ pub enum ForumLayout {
 }
 
 impl ForumLayout {
-    pub fn from_number(number: u64) -> ForumLayout {
+    pub(crate) fn from_number(number: u64) -> ForumLayout {
         match number {
             0 => ForumLayout::Default,
             1 => ForumLayout::List,
@@ -973,7 +973,7 @@ impl ForumLayout {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             ForumLayout::Default => 0,
             ForumLayout::List => 1,
@@ -1005,7 +1005,7 @@ pub enum Frequency {
 }
 
 impl Frequency {
-    pub fn from_number(number: u64) -> Frequency {
+    pub(crate) fn from_number(number: u64) -> Frequency {
         match number {
             3 => Frequency::Daily,
             2 => Frequency::Weekly,
@@ -1015,7 +1015,7 @@ impl Frequency {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             Frequency::Daily => 3,
             Frequency::Weekly => 2,
@@ -1052,7 +1052,7 @@ pub enum FulfillmentStatus {
 }
 
 impl FulfillmentStatus {
-    pub fn from_number(number: u64) -> FulfillmentStatus {
+    pub(crate) fn from_number(number: u64) -> FulfillmentStatus {
         match number {
             0 => FulfillmentStatus::Unknown,
             1 => FulfillmentStatus::FulfillmentNotNeeded,
@@ -1066,7 +1066,7 @@ impl FulfillmentStatus {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             FulfillmentStatus::Unknown => 0,
             FulfillmentStatus::FulfillmentNotNeeded => 1,
@@ -1102,7 +1102,7 @@ pub enum InviteKind {
 }
 
 impl InviteKind {
-    pub fn from_number(number: u64) -> InviteKind {
+    pub(crate) fn from_number(number: u64) -> InviteKind {
         match number {
             0 => InviteKind::Guild,
             1 => InviteKind::GroupDm,
@@ -1111,7 +1111,7 @@ impl InviteKind {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             InviteKind::Guild => 0,
             InviteKind::GroupDm => 1,
@@ -1142,7 +1142,7 @@ pub enum InviteTarget {
 }
 
 impl InviteTarget {
-    pub fn from_number(number: u64) -> InviteTarget {
+    pub(crate) fn from_number(number: u64) -> InviteTarget {
         match number {
             1 => InviteTarget::Stream,
             2 => InviteTarget::EmbeddedApplication,
@@ -1151,7 +1151,7 @@ impl InviteTarget {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             InviteTarget::Stream => 1,
             InviteTarget::EmbeddedApplication => 2,
@@ -1191,7 +1191,7 @@ pub enum Month {
 }
 
 impl Month {
-    pub fn from_number(number: u64) -> Month {
+    pub(crate) fn from_number(number: u64) -> Month {
         match number {
             1 => Month::January,
             2 => Month::February,
@@ -1209,7 +1209,7 @@ impl Month {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             Month::January => 1,
             Month::February => 2,
@@ -1248,7 +1248,7 @@ pub enum NewMemberActionKind {
 }
 
 impl NewMemberActionKind {
-    pub fn from_number(number: u64) -> NewMemberActionKind {
+    pub(crate) fn from_number(number: u64) -> NewMemberActionKind {
         match number {
             0 => NewMemberActionKind::View,
             1 => NewMemberActionKind::Talk,
@@ -1256,7 +1256,7 @@ impl NewMemberActionKind {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             NewMemberActionKind::View => 0,
             NewMemberActionKind::Talk => 1,
@@ -1287,7 +1287,7 @@ pub enum NotificationSetting {
 }
 
 impl NotificationSetting {
-    pub fn from_number(number: u64) -> NotificationSetting {
+    pub(crate) fn from_number(number: u64) -> NotificationSetting {
         match number {
             0 => NotificationSetting::AllMessages,
             1 => NotificationSetting::OnlyMentions,
@@ -1295,7 +1295,7 @@ impl NotificationSetting {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             NotificationSetting::AllMessages => 0,
             NotificationSetting::OnlyMentions => 1,
@@ -1326,7 +1326,7 @@ pub enum NsfwLevel {
 }
 
 impl NsfwLevel {
-    pub fn from_number(number: u64) -> NsfwLevel {
+    pub(crate) fn from_number(number: u64) -> NsfwLevel {
         match number {
             0 => NsfwLevel::Default,
             1 => NsfwLevel::Explicit,
@@ -1336,7 +1336,7 @@ impl NsfwLevel {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             NsfwLevel::Default => 0,
             NsfwLevel::Explicit => 1,
@@ -1369,7 +1369,7 @@ pub enum OnboardingMode {
 }
 
 impl OnboardingMode {
-    pub fn from_number(number: u64) -> OnboardingMode {
+    pub(crate) fn from_number(number: u64) -> OnboardingMode {
         match number {
             0 => OnboardingMode::OnboardingDefault,
             1 => OnboardingMode::OnboardingAdvanced,
@@ -1377,7 +1377,7 @@ impl OnboardingMode {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             OnboardingMode::OnboardingDefault => 0,
             OnboardingMode::OnboardingAdvanced => 1,
@@ -1408,7 +1408,7 @@ pub enum OnboardingPromptKind {
 }
 
 impl OnboardingPromptKind {
-    pub fn from_number(number: u64) -> OnboardingPromptKind {
+    pub(crate) fn from_number(number: u64) -> OnboardingPromptKind {
         match number {
             0 => OnboardingPromptKind::MultipleChoice,
             1 => OnboardingPromptKind::Dropdown,
@@ -1416,7 +1416,7 @@ impl OnboardingPromptKind {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             OnboardingPromptKind::MultipleChoice => 0,
             OnboardingPromptKind::Dropdown => 1,
@@ -1445,7 +1445,7 @@ pub enum OverwriteKind {
 }
 
 impl OverwriteKind {
-    pub fn from_number(number: u64) -> OverwriteKind {
+    pub(crate) fn from_number(number: u64) -> OverwriteKind {
         match number {
             0 => OverwriteKind::Role,
             1 => OverwriteKind::Member,
@@ -1453,7 +1453,7 @@ impl OverwriteKind {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             OverwriteKind::Role => 0,
             OverwriteKind::Member => 1,
@@ -1496,7 +1496,7 @@ pub enum RoleConnectionKind {
 }
 
 impl RoleConnectionKind {
-    pub fn from_number(number: u64) -> RoleConnectionKind {
+    pub(crate) fn from_number(number: u64) -> RoleConnectionKind {
         match number {
             1 => RoleConnectionKind::IntegerLessThanEqual,
             2 => RoleConnectionKind::IntegerGreaterThanEqual,
@@ -1510,7 +1510,7 @@ impl RoleConnectionKind {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             RoleConnectionKind::IntegerLessThanEqual => 1,
             RoleConnectionKind::IntegerGreaterThanEqual => 2,
@@ -1547,7 +1547,7 @@ pub enum ScheduledEventAnswer {
 }
 
 impl ScheduledEventAnswer {
-    pub fn from_number(number: u64) -> ScheduledEventAnswer {
+    pub(crate) fn from_number(number: u64) -> ScheduledEventAnswer {
         match number {
             0 => ScheduledEventAnswer::Uninterested,
             1 => ScheduledEventAnswer::Interested,
@@ -1555,7 +1555,7 @@ impl ScheduledEventAnswer {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             ScheduledEventAnswer::Uninterested => 0,
             ScheduledEventAnswer::Interested => 1,
@@ -1586,7 +1586,7 @@ pub enum ScheduledEventKind {
 }
 
 impl ScheduledEventKind {
-    pub fn from_number(number: u64) -> ScheduledEventKind {
+    pub(crate) fn from_number(number: u64) -> ScheduledEventKind {
         match number {
             0 => ScheduledEventKind::None,
             1 => ScheduledEventKind::StageInstance,
@@ -1596,7 +1596,7 @@ impl ScheduledEventKind {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             ScheduledEventKind::None => 0,
             ScheduledEventKind::StageInstance => 1,
@@ -1627,14 +1627,14 @@ pub enum ScheduledEventPrivacy {
 }
 
 impl ScheduledEventPrivacy {
-    pub fn from_number(number: u64) -> ScheduledEventPrivacy {
+    pub(crate) fn from_number(number: u64) -> ScheduledEventPrivacy {
         match number {
             2 => ScheduledEventPrivacy::GuildOnly,
             other => ScheduledEventPrivacy::Other(other),
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             ScheduledEventPrivacy::GuildOnly => 2,
             ScheduledEventPrivacy::Other(number) => number,
@@ -1664,7 +1664,7 @@ pub enum ScheduledEventStatus {
 }
 
 impl ScheduledEventStatus {
-    pub fn from_number(number: u64) -> ScheduledEventStatus {
+    pub(crate) fn from_number(number: u64) -> ScheduledEventStatus {
         match number {
             1 => ScheduledEventStatus::Scheduled,
             2 => ScheduledEventStatus::Active,
@@ -1674,7 +1674,7 @@ impl ScheduledEventStatus {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             ScheduledEventStatus::Scheduled => 1,
             ScheduledEventStatus::Active => 2,
@@ -1707,7 +1707,7 @@ pub enum SortOrder {
 }
 
 impl SortOrder {
-    pub fn from_number(number: u64) -> SortOrder {
+    pub(crate) fn from_number(number: u64) -> SortOrder {
         match number {
             0 => SortOrder::LatestActivity,
             1 => SortOrder::CreationDate,
@@ -1715,7 +1715,7 @@ impl SortOrder {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             SortOrder::LatestActivity => 0,
             SortOrder::CreationDate => 1,
@@ -1746,7 +1746,7 @@ pub enum StagePrivacy {
 }
 
 impl StagePrivacy {
-    pub fn from_number(number: u64) -> StagePrivacy {
+    pub(crate) fn from_number(number: u64) -> StagePrivacy {
         match number {
             1 => StagePrivacy::Public,
             2 => StagePrivacy::GuildOnly,
@@ -1754,7 +1754,7 @@ impl StagePrivacy {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             StagePrivacy::Public => 1,
             StagePrivacy::GuildOnly => 2,
@@ -1785,7 +1785,7 @@ pub enum StickerFormat {
 }
 
 impl StickerFormat {
-    pub fn from_number(number: u64) -> StickerFormat {
+    pub(crate) fn from_number(number: u64) -> StickerFormat {
         match number {
             1 => StickerFormat::Png,
             2 => StickerFormat::Apng,
@@ -1795,7 +1795,7 @@ impl StickerFormat {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             StickerFormat::Png => 1,
             StickerFormat::Apng => 2,
@@ -1828,7 +1828,7 @@ pub enum StickerKind {
 }
 
 impl StickerKind {
-    pub fn from_number(number: u64) -> StickerKind {
+    pub(crate) fn from_number(number: u64) -> StickerKind {
         match number {
             1 => StickerKind::Standard,
             2 => StickerKind::Guild,
@@ -1836,7 +1836,7 @@ impl StickerKind {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             StickerKind::Standard => 1,
             StickerKind::Guild => 2,
@@ -1869,7 +1869,7 @@ pub enum SubscriptionStatus {
 }
 
 impl SubscriptionStatus {
-    pub fn from_number(number: u64) -> SubscriptionStatus {
+    pub(crate) fn from_number(number: u64) -> SubscriptionStatus {
         match number {
             0 => SubscriptionStatus::Active,
             1 => SubscriptionStatus::Inactive,
@@ -1878,7 +1878,7 @@ impl SubscriptionStatus {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             SubscriptionStatus::Active => 0,
             SubscriptionStatus::Inactive => 1,
@@ -1914,7 +1914,7 @@ pub enum TargetUsersStatus {
 }
 
 impl TargetUsersStatus {
-    pub fn from_number(number: u64) -> TargetUsersStatus {
+    pub(crate) fn from_number(number: u64) -> TargetUsersStatus {
         match number {
             0 => TargetUsersStatus::Unspecified,
             1 => TargetUsersStatus::Processing,
@@ -1924,7 +1924,7 @@ impl TargetUsersStatus {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             TargetUsersStatus::Unspecified => 0,
             TargetUsersStatus::Processing => 1,
@@ -1957,7 +1957,7 @@ pub enum TeamMembership {
 }
 
 impl TeamMembership {
-    pub fn from_number(number: u64) -> TeamMembership {
+    pub(crate) fn from_number(number: u64) -> TeamMembership {
         match number {
             1 => TeamMembership::Invited,
             2 => TeamMembership::Accepted,
@@ -1965,7 +1965,7 @@ impl TeamMembership {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             TeamMembership::Invited => 1,
             TeamMembership::Accepted => 2,
@@ -2002,7 +2002,7 @@ pub enum VerificationLevel {
 }
 
 impl VerificationLevel {
-    pub fn from_number(number: u64) -> VerificationLevel {
+    pub(crate) fn from_number(number: u64) -> VerificationLevel {
         match number {
             0 => VerificationLevel::None,
             1 => VerificationLevel::Low,
@@ -2013,7 +2013,7 @@ impl VerificationLevel {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             VerificationLevel::None => 0,
             VerificationLevel::Low => 1,
@@ -2047,7 +2047,7 @@ pub enum VideoQuality {
 }
 
 impl VideoQuality {
-    pub fn from_number(number: u64) -> VideoQuality {
+    pub(crate) fn from_number(number: u64) -> VideoQuality {
         match number {
             1 => VideoQuality::Auto,
             2 => VideoQuality::Full,
@@ -2055,7 +2055,7 @@ impl VideoQuality {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             VideoQuality::Auto => 1,
             VideoQuality::Full => 2,
@@ -2088,7 +2088,7 @@ pub enum WebhookKind {
 }
 
 impl WebhookKind {
-    pub fn from_number(number: u64) -> WebhookKind {
+    pub(crate) fn from_number(number: u64) -> WebhookKind {
         match number {
             1 => WebhookKind::GuildIncoming,
             2 => WebhookKind::ChannelFollower,
@@ -2097,7 +2097,7 @@ impl WebhookKind {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             WebhookKind::GuildIncoming => 1,
             WebhookKind::ChannelFollower => 2,
@@ -2132,7 +2132,7 @@ pub enum Weekday {
 }
 
 impl Weekday {
-    pub fn from_number(number: u64) -> Weekday {
+    pub(crate) fn from_number(number: u64) -> Weekday {
         match number {
             0 => Weekday::Monday,
             1 => Weekday::Tuesday,
@@ -2145,7 +2145,7 @@ impl Weekday {
         }
     }
 
-    pub fn number(self) -> u64 {
+    pub(crate) fn number(self) -> u64 {
         match self {
             Weekday::Monday => 0,
             Weekday::Tuesday => 1,

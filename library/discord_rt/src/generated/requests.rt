@@ -11,33 +11,67 @@ pub struct AddMember {
 }
 
 impl AddMember {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = AddMember::new("access_token");
+    /// ```
     pub fn new(access_token: &str) -> AddMember {
         let value = Value::object()
             .with("access_token", Value::from_text(access_token));
         AddMember { value }
     }
 
+    /// Sets Discord's `nick`.
+    ///
+    /// ```rattle
+    /// let settings = AddMember::new("access_token").nick("nick");
+    /// ```
     pub fn nick(self, nick: &str) -> AddMember {
         self.set("nick", Value::from_text(nick))
     }
 
+    /// Sets Discord's `roles`.
+    ///
+    /// ```rattle
+    /// let settings = AddMember::new("access_token").roles(&[role_id]);
+    /// ```
     pub fn roles(self, roles: &[u64]) -> AddMember {
         self.set("roles", ids(roles))
     }
 
+    /// Sets Discord's `mute`.
+    ///
+    /// ```rattle
+    /// let settings = AddMember::new("access_token").mute(true);
+    /// ```
     pub fn mute(self, mute: bool) -> AddMember {
         self.set("mute", Value::Bool(mute))
     }
 
+    /// Sets Discord's `deaf`.
+    ///
+    /// ```rattle
+    /// let settings = AddMember::new("access_token").deaf(true);
+    /// ```
     pub fn deaf(self, deaf: bool) -> AddMember {
         self.set("deaf", Value::Bool(deaf))
     }
 
+    /// Sets Discord's `flags`.
+    ///
+    /// ```rattle
+    /// let settings = AddMember::new("access_token").flags(5);
+    /// ```
     pub fn flags(self, flags: u64) -> AddMember {
         self.set("flags", Value::from_u64(flags))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = AddMember::new("access_token").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> AddMember {
         AddMember { value: self.value.with(field, value) }
     }
@@ -56,36 +90,75 @@ pub struct AuditLogQuery {
 }
 
 impl AuditLogQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = AuditLogQuery::new();
+    /// ```
     pub fn new() -> AuditLogQuery {
         let value = Value::object();
         AuditLogQuery { value }
     }
 
+    /// Sets Discord's `user_id`.
+    ///
+    /// ```rattle
+    /// let settings = AuditLogQuery::new().user_id(user_id);
+    /// ```
     pub fn user_id(self, user_id: u64) -> AuditLogQuery {
         self.set("user_id", Value::from_id(user_id))
     }
 
+    /// Sets Discord's `target_id`.
+    ///
+    /// ```rattle
+    /// let settings = AuditLogQuery::new().target_id(target_id);
+    /// ```
     pub fn target_id(self, target_id: u64) -> AuditLogQuery {
         self.set("target_id", Value::from_id(target_id))
     }
 
+    /// Sets Discord's `action_type`.
+    ///
+    /// ```rattle
+    /// let settings = AuditLogQuery::new().action_type(AuditLogAction::GuildUpdate);
+    /// ```
     pub fn action_type(self, action_type: AuditLogAction) -> AuditLogQuery {
         self.set("action_type", Value::from_u64(action_type.number()))
     }
 
+    /// Sets Discord's `before`.
+    ///
+    /// ```rattle
+    /// let settings = AuditLogQuery::new().before(last_id);
+    /// ```
     pub fn before(self, before: u64) -> AuditLogQuery {
         self.set("before", Value::from_id(before))
     }
 
+    /// Sets Discord's `after`.
+    ///
+    /// ```rattle
+    /// let settings = AuditLogQuery::new().after(last_id);
+    /// ```
     pub fn after(self, after: u64) -> AuditLogQuery {
         self.set("after", Value::from_id(after))
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = AuditLogQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> AuditLogQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = AuditLogQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> AuditLogQuery {
         AuditLogQuery { value: self.value.with(field, value) }
     }
@@ -104,17 +177,31 @@ pub struct BanAll {
 }
 
 impl BanAll {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = BanAll::new(&[user_id]);
+    /// ```
     pub fn new(user_ids: &[u64]) -> BanAll {
         let value = Value::object()
             .with("user_ids", ids(user_ids));
         BanAll { value }
     }
 
+    /// Sets Discord's `delete_message_seconds`.
+    ///
+    /// ```rattle
+    /// let settings = BanAll::new(&[user_id]).delete_message_seconds(5);
+    /// ```
     pub fn delete_message_seconds(self, delete_message_seconds: u64) -> BanAll {
         self.set("delete_message_seconds", Value::from_u64(delete_message_seconds))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = BanAll::new(&[user_id]).set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> BanAll {
         BanAll { value: self.value.with(field, value) }
     }
@@ -133,24 +220,48 @@ pub struct BansQuery {
 }
 
 impl BansQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = BansQuery::new();
+    /// ```
     pub fn new() -> BansQuery {
         let value = Value::object();
         BansQuery { value }
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = BansQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> BansQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
+    /// Sets Discord's `before`.
+    ///
+    /// ```rattle
+    /// let settings = BansQuery::new().before(last_id);
+    /// ```
     pub fn before(self, before: u64) -> BansQuery {
         self.set("before", Value::from_id(before))
     }
 
+    /// Sets Discord's `after`.
+    ///
+    /// ```rattle
+    /// let settings = BansQuery::new().after(last_id);
+    /// ```
     pub fn after(self, after: u64) -> BansQuery {
         self.set("after", Value::from_id(after))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = BansQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> BansQuery {
         BansQuery { value: self.value.with(field, value) }
     }
@@ -169,28 +280,57 @@ pub struct ChannelPlace {
 }
 
 impl ChannelPlace {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = ChannelPlace::new();
+    /// ```
     pub fn new() -> ChannelPlace {
         let value = Value::object();
         ChannelPlace { value }
     }
 
+    /// Sets Discord's `id`.
+    ///
+    /// ```rattle
+    /// let settings = ChannelPlace::new().id(other_id);
+    /// ```
     pub fn id(self, id: u64) -> ChannelPlace {
         self.set("id", Value::from_id(id))
     }
 
+    /// Sets Discord's `position`.
+    ///
+    /// ```rattle
+    /// let settings = ChannelPlace::new().position(5);
+    /// ```
     pub fn position(self, position: u64) -> ChannelPlace {
         self.set("position", Value::from_u64(position))
     }
 
+    /// Sets Discord's `parent_id`.
+    ///
+    /// ```rattle
+    /// let settings = ChannelPlace::new().parent_id(parent_id);
+    /// ```
     pub fn parent_id(self, parent_id: u64) -> ChannelPlace {
         self.set("parent_id", Value::from_id(parent_id))
     }
 
+    /// Sets Discord's `lock_permissions`.
+    ///
+    /// ```rattle
+    /// let settings = ChannelPlace::new().lock_permissions(true);
+    /// ```
     pub fn lock_permissions(self, lock_permissions: bool) -> ChannelPlace {
         self.set("lock_permissions", Value::Bool(lock_permissions))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = ChannelPlace::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> ChannelPlace {
         ChannelPlace { value: self.value.with(field, value) }
     }
@@ -209,16 +349,30 @@ pub struct CountEventUsersQuery {
 }
 
 impl CountEventUsersQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = CountEventUsersQuery::new();
+    /// ```
     pub fn new() -> CountEventUsersQuery {
         let value = Value::object();
         CountEventUsersQuery { value }
     }
 
+    /// Sets Discord's `guild_scheduled_event_exception_ids`.
+    ///
+    /// ```rattle
+    /// let settings = CountEventUsersQuery::new().guild_scheduled_event_exception_ids(&[role_id]);
+    /// ```
     pub fn guild_scheduled_event_exception_ids(self, guild_scheduled_event_exception_ids: &[u64]) -> CountEventUsersQuery {
         self.set("guild_scheduled_event_exception_ids", ids(guild_scheduled_event_exception_ids))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CountEventUsersQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CountEventUsersQuery {
         CountEventUsersQuery { value: self.value.with(field, value) }
     }
@@ -237,20 +391,39 @@ pub struct CountPruneQuery {
 }
 
 impl CountPruneQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = CountPruneQuery::new();
+    /// ```
     pub fn new() -> CountPruneQuery {
         let value = Value::object();
         CountPruneQuery { value }
     }
 
+    /// Sets Discord's `days`.
+    ///
+    /// ```rattle
+    /// let settings = CountPruneQuery::new().days(5);
+    /// ```
     pub fn days(self, days: u64) -> CountPruneQuery {
         self.set("days", Value::from_u64(days))
     }
 
+    /// Sets Discord's `include_roles`.
+    ///
+    /// ```rattle
+    /// let settings = CountPruneQuery::new().include_roles(&[role_id]);
+    /// ```
     pub fn include_roles(self, include_roles: &[u64]) -> CountPruneQuery {
         self.set("include_roles", ids(include_roles))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CountPruneQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CountPruneQuery {
         CountPruneQuery { value: self.value.with(field, value) }
     }
@@ -269,6 +442,11 @@ pub struct CreateAutoModRule {
 }
 
 impl CreateAutoModRule {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = CreateAutoModRule::new("name", AutoModEvent::MessageSend, AutoModTriggerKind::Keyword);
+    /// ```
     pub fn new(name: &str, event_type: AutoModEvent, trigger_type: AutoModTriggerKind) -> CreateAutoModRule {
         let value = Value::object()
             .with("name", Value::from_text(name))
@@ -277,27 +455,56 @@ impl CreateAutoModRule {
         CreateAutoModRule { value }
     }
 
+    /// Sets Discord's `actions`.
+    ///
+    /// ```rattle
+    /// let settings = CreateAutoModRule::new("name", AutoModEvent::MessageSend, AutoModTriggerKind::Keyword).actions(&[NewAutoModAction::new(AutoModActionKind::BlockMessage)]);
+    /// ```
     pub fn actions(self, actions: &[NewAutoModAction]) -> CreateAutoModRule {
         self.set("actions", values(actions))
     }
 
+    /// Sets Discord's `enabled`.
+    ///
+    /// ```rattle
+    /// let settings = CreateAutoModRule::new("name", AutoModEvent::MessageSend, AutoModTriggerKind::Keyword).enabled(true);
+    /// ```
     pub fn enabled(self, enabled: bool) -> CreateAutoModRule {
         self.set("enabled", Value::Bool(enabled))
     }
 
+    /// Sets Discord's `exempt_roles`.
+    ///
+    /// ```rattle
+    /// let settings = CreateAutoModRule::new("name", AutoModEvent::MessageSend, AutoModTriggerKind::Keyword).exempt_roles(&[role_id]);
+    /// ```
     pub fn exempt_roles(self, exempt_roles: &[u64]) -> CreateAutoModRule {
         self.set("exempt_roles", ids(exempt_roles))
     }
 
+    /// Sets Discord's `exempt_channels`.
+    ///
+    /// ```rattle
+    /// let settings = CreateAutoModRule::new("name", AutoModEvent::MessageSend, AutoModTriggerKind::Keyword).exempt_channels(&[channel_id]);
+    /// ```
     pub fn exempt_channels(self, exempt_channels: &[u64]) -> CreateAutoModRule {
         self.set("exempt_channels", ids(exempt_channels))
     }
 
+    /// Sets Discord's `trigger_metadata`.
+    ///
+    /// ```rattle
+    /// let settings = CreateAutoModRule::new("name", AutoModEvent::MessageSend, AutoModTriggerKind::Keyword).trigger_metadata(&NewAutoModTrigger::new());
+    /// ```
     pub fn trigger_metadata(self, trigger_metadata: &NewAutoModTrigger) -> CreateAutoModRule {
         self.set("trigger_metadata", trigger_metadata.to_value())
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateAutoModRule::new("name", AutoModEvent::MessageSend, AutoModTriggerKind::Keyword).set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CreateAutoModRule {
         CreateAutoModRule { value: self.value.with(field, value) }
     }
@@ -316,85 +523,184 @@ pub struct CreateChannel {
 }
 
 impl CreateChannel {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name");
+    /// ```
     pub fn new(name: &str) -> CreateChannel {
         let value = Value::object()
             .with("name", Value::from_text(name));
         CreateChannel { value }
     }
 
+    /// Sets Discord's `type`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").kind(ChannelKind::Dm);
+    /// ```
     pub fn kind(self, kind: ChannelKind) -> CreateChannel {
         self.set("type", Value::from_u64(kind.number()))
     }
 
+    /// Sets Discord's `position`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").position(5);
+    /// ```
     pub fn position(self, position: u64) -> CreateChannel {
         self.set("position", Value::from_u64(position))
     }
 
+    /// Sets Discord's `topic`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").topic("topic");
+    /// ```
     pub fn topic(self, topic: &str) -> CreateChannel {
         self.set("topic", Value::from_text(topic))
     }
 
+    /// Sets Discord's `bitrate`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").bitrate(5);
+    /// ```
     pub fn bitrate(self, bitrate: u64) -> CreateChannel {
         self.set("bitrate", Value::from_u64(bitrate))
     }
 
+    /// Sets Discord's `user_limit`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").user_limit(5);
+    /// ```
     pub fn user_limit(self, user_limit: u64) -> CreateChannel {
         self.set("user_limit", Value::from_u64(user_limit))
     }
 
+    /// Sets Discord's `nsfw`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").nsfw(true);
+    /// ```
     pub fn nsfw(self, nsfw: bool) -> CreateChannel {
         self.set("nsfw", Value::Bool(nsfw))
     }
 
+    /// Sets Discord's `rate_limit_per_user`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").rate_limit_per_user(5);
+    /// ```
     pub fn rate_limit_per_user(self, rate_limit_per_user: u64) -> CreateChannel {
         self.set("rate_limit_per_user", Value::from_u64(rate_limit_per_user))
     }
 
+    /// Sets Discord's `parent_id`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").parent_id(parent_id);
+    /// ```
     pub fn parent_id(self, parent_id: u64) -> CreateChannel {
         self.set("parent_id", Value::from_id(parent_id))
     }
 
+    /// Sets Discord's `permission_overwrites`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").permission_overwrites(&[NewPermissionOverwrite::new(other_id, OverwriteKind::Role)]);
+    /// ```
     pub fn permission_overwrites(self, permission_overwrites: &[NewPermissionOverwrite]) -> CreateChannel {
         self.set("permission_overwrites", values(permission_overwrites))
     }
 
+    /// Sets Discord's `rtc_region`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").rtc_region("rtc_region");
+    /// ```
     pub fn rtc_region(self, rtc_region: &str) -> CreateChannel {
         self.set("rtc_region", Value::from_text(rtc_region))
     }
 
+    /// Sets Discord's `video_quality_mode`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").video_quality_mode(VideoQuality::Auto);
+    /// ```
     pub fn video_quality_mode(self, video_quality_mode: VideoQuality) -> CreateChannel {
         self.set("video_quality_mode", Value::from_u64(video_quality_mode.number()))
     }
 
+    /// Sets Discord's `default_auto_archive_duration`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").default_auto_archive_duration(ArchiveAfter::OneHour);
+    /// ```
     pub fn default_auto_archive_duration(self, default_auto_archive_duration: ArchiveAfter) -> CreateChannel {
         self.set("default_auto_archive_duration", Value::from_u64(default_auto_archive_duration.number()))
     }
 
+    /// Sets Discord's `default_reaction_emoji`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").default_reaction_emoji(&NewDefaultReaction::new());
+    /// ```
     pub fn default_reaction_emoji(self, default_reaction_emoji: &NewDefaultReaction) -> CreateChannel {
         self.set("default_reaction_emoji", default_reaction_emoji.to_value())
     }
 
+    /// Sets Discord's `default_thread_rate_limit_per_user`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").default_thread_rate_limit_per_user(5);
+    /// ```
     pub fn default_thread_rate_limit_per_user(self, default_thread_rate_limit_per_user: u64) -> CreateChannel {
         self.set("default_thread_rate_limit_per_user", Value::from_u64(default_thread_rate_limit_per_user))
     }
 
+    /// Sets Discord's `default_sort_order`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").default_sort_order(SortOrder::LatestActivity);
+    /// ```
     pub fn default_sort_order(self, default_sort_order: SortOrder) -> CreateChannel {
         self.set("default_sort_order", Value::from_u64(default_sort_order.number()))
     }
 
+    /// Sets Discord's `default_forum_layout`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").default_forum_layout(ForumLayout::Default);
+    /// ```
     pub fn default_forum_layout(self, default_forum_layout: ForumLayout) -> CreateChannel {
         self.set("default_forum_layout", Value::from_u64(default_forum_layout.number()))
     }
 
+    /// Sets Discord's `default_tag_setting`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").default_tag_setting("default_tag_setting");
+    /// ```
     pub fn default_tag_setting(self, default_tag_setting: &str) -> CreateChannel {
         self.set("default_tag_setting", Value::from_text(default_tag_setting))
     }
 
+    /// Sets Discord's `available_tags`.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").available_tags(&[NewForumTag::new("name")]);
+    /// ```
     pub fn available_tags(self, available_tags: &[NewForumTag]) -> CreateChannel {
         self.set("available_tags", values(available_tags))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateChannel::new("name").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CreateChannel {
         CreateChannel { value: self.value.with(field, value) }
     }
@@ -413,25 +719,49 @@ pub struct CreateEventException {
 }
 
 impl CreateEventException {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = CreateEventException::new("2027-01-31T12:00:00+00:00");
+    /// ```
     pub fn new(original_scheduled_start_time: &str) -> CreateEventException {
         let value = Value::object()
             .with("original_scheduled_start_time", Value::from_text(original_scheduled_start_time));
         CreateEventException { value }
     }
 
+    /// Sets Discord's `scheduled_start_time`.
+    ///
+    /// ```rattle
+    /// let settings = CreateEventException::new("2027-01-31T12:00:00+00:00").scheduled_start_time("2027-01-31T12:00:00+00:00");
+    /// ```
     pub fn scheduled_start_time(self, scheduled_start_time: &str) -> CreateEventException {
         self.set("scheduled_start_time", Value::from_text(scheduled_start_time))
     }
 
+    /// Sets Discord's `scheduled_end_time`.
+    ///
+    /// ```rattle
+    /// let settings = CreateEventException::new("2027-01-31T12:00:00+00:00").scheduled_end_time("2027-01-31T12:00:00+00:00");
+    /// ```
     pub fn scheduled_end_time(self, scheduled_end_time: &str) -> CreateEventException {
         self.set("scheduled_end_time", Value::from_text(scheduled_end_time))
     }
 
+    /// Sets Discord's `is_canceled`.
+    ///
+    /// ```rattle
+    /// let settings = CreateEventException::new("2027-01-31T12:00:00+00:00").is_canceled(true);
+    /// ```
     pub fn is_canceled(self, is_canceled: bool) -> CreateEventException {
         self.set("is_canceled", Value::Bool(is_canceled))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateEventException::new("2027-01-31T12:00:00+00:00").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CreateEventException {
         CreateEventException { value: self.value.with(field, value) }
     }
@@ -450,6 +780,11 @@ pub struct CreateGuildEmoji {
 }
 
 impl CreateGuildEmoji {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = CreateGuildEmoji::new("name", "image");
+    /// ```
     pub fn new(name: &str, image: &str) -> CreateGuildEmoji {
         let value = Value::object()
             .with("name", Value::from_text(name))
@@ -457,11 +792,20 @@ impl CreateGuildEmoji {
         CreateGuildEmoji { value }
     }
 
+    /// Sets Discord's `roles`.
+    ///
+    /// ```rattle
+    /// let settings = CreateGuildEmoji::new("name", "image").roles(&[role_id]);
+    /// ```
     pub fn roles(self, roles: &[u64]) -> CreateGuildEmoji {
         self.set("roles", ids(roles))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateGuildEmoji::new("name", "image").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CreateGuildEmoji {
         CreateGuildEmoji { value: self.value.with(field, value) }
     }
@@ -480,48 +824,102 @@ pub struct CreateInvite {
 }
 
 impl CreateInvite {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = CreateInvite::new();
+    /// ```
     pub fn new() -> CreateInvite {
         let value = Value::object();
         CreateInvite { value }
     }
 
+    /// Sets Discord's `max_age`.
+    ///
+    /// ```rattle
+    /// let settings = CreateInvite::new().max_age(5);
+    /// ```
     pub fn max_age(self, max_age: u64) -> CreateInvite {
         self.set("max_age", Value::from_u64(max_age))
     }
 
+    /// Sets Discord's `temporary`.
+    ///
+    /// ```rattle
+    /// let settings = CreateInvite::new().temporary(true);
+    /// ```
     pub fn temporary(self, temporary: bool) -> CreateInvite {
         self.set("temporary", Value::Bool(temporary))
     }
 
+    /// Sets Discord's `max_uses`.
+    ///
+    /// ```rattle
+    /// let settings = CreateInvite::new().max_uses(5);
+    /// ```
     pub fn max_uses(self, max_uses: u64) -> CreateInvite {
         self.set("max_uses", Value::from_u64(max_uses))
     }
 
+    /// Sets Discord's `unique`.
+    ///
+    /// ```rattle
+    /// let settings = CreateInvite::new().unique(true);
+    /// ```
     pub fn unique(self, unique: bool) -> CreateInvite {
         self.set("unique", Value::Bool(unique))
     }
 
+    /// Sets Discord's `target_user_id`.
+    ///
+    /// ```rattle
+    /// let settings = CreateInvite::new().target_user_id(target_user_id);
+    /// ```
     pub fn target_user_id(self, target_user_id: u64) -> CreateInvite {
         self.set("target_user_id", Value::from_id(target_user_id))
     }
 
+    /// Sets Discord's `target_application_id`.
+    ///
+    /// ```rattle
+    /// let settings = CreateInvite::new().target_application_id(target_application_id);
+    /// ```
     pub fn target_application_id(self, target_application_id: u64) -> CreateInvite {
         self.set("target_application_id", Value::from_id(target_application_id))
     }
 
+    /// Sets Discord's `target_type`.
+    ///
+    /// ```rattle
+    /// let settings = CreateInvite::new().target_type(InviteTarget::Stream);
+    /// ```
     pub fn target_type(self, target_type: InviteTarget) -> CreateInvite {
         self.set("target_type", Value::from_u64(target_type.number()))
     }
 
+    /// Sets Discord's `role_ids`.
+    ///
+    /// ```rattle
+    /// let settings = CreateInvite::new().role_ids(&[role_id]);
+    /// ```
     pub fn role_ids(self, role_ids: &[u64]) -> CreateInvite {
         self.set("role_ids", ids(role_ids))
     }
 
+    /// Sets Discord's `target_user_ids`.
+    ///
+    /// ```rattle
+    /// let settings = CreateInvite::new().target_user_ids(&[user_id]);
+    /// ```
     pub fn target_user_ids(self, target_user_ids: &[u64]) -> CreateInvite {
         self.set("target_user_ids", ids(target_user_ids))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateInvite::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CreateInvite {
         CreateInvite { value: self.value.with(field, value) }
     }
@@ -540,44 +938,93 @@ pub struct CreateRole {
 }
 
 impl CreateRole {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = CreateRole::new();
+    /// ```
     pub fn new() -> CreateRole {
         let value = Value::object();
         CreateRole { value }
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = CreateRole::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> CreateRole {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `permissions`.
+    ///
+    /// ```rattle
+    /// let settings = CreateRole::new().permissions(permissions::VIEW_CHANNEL);
+    /// ```
     pub fn permissions(self, permissions: u64) -> CreateRole {
         self.set("permissions", Value::from_id(permissions))
     }
 
+    /// Sets Discord's `color`.
+    ///
+    /// ```rattle
+    /// let settings = CreateRole::new().color(5);
+    /// ```
     pub fn color(self, color: u64) -> CreateRole {
         self.set("color", Value::from_u64(color))
     }
 
+    /// Sets Discord's `colors`.
+    ///
+    /// ```rattle
+    /// let settings = CreateRole::new().colors(&NewRoleColors::new());
+    /// ```
     pub fn colors(self, colors: &NewRoleColors) -> CreateRole {
         self.set("colors", colors.to_value())
     }
 
+    /// Sets Discord's `hoist`.
+    ///
+    /// ```rattle
+    /// let settings = CreateRole::new().hoist(true);
+    /// ```
     pub fn hoist(self, hoist: bool) -> CreateRole {
         self.set("hoist", Value::Bool(hoist))
     }
 
+    /// Sets Discord's `mentionable`.
+    ///
+    /// ```rattle
+    /// let settings = CreateRole::new().mentionable(true);
+    /// ```
     pub fn mentionable(self, mentionable: bool) -> CreateRole {
         self.set("mentionable", Value::Bool(mentionable))
     }
 
+    /// Sets Discord's `icon`.
+    ///
+    /// ```rattle
+    /// let settings = CreateRole::new().icon("icon");
+    /// ```
     pub fn icon(self, icon: &str) -> CreateRole {
         self.set("icon", Value::from_text(icon))
     }
 
+    /// Sets Discord's `unicode_emoji`.
+    ///
+    /// ```rattle
+    /// let settings = CreateRole::new().unicode_emoji("unicode_emoji");
+    /// ```
     pub fn unicode_emoji(self, unicode_emoji: &str) -> CreateRole {
         self.set("unicode_emoji", Value::from_text(unicode_emoji))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateRole::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CreateRole {
         CreateRole { value: self.value.with(field, value) }
     }
@@ -596,6 +1043,11 @@ pub struct CreateScheduledEvent {
 }
 
 impl CreateScheduledEvent {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = CreateScheduledEvent::new("name", "2027-01-31T12:00:00+00:00", ScheduledEventPrivacy::GuildOnly, ScheduledEventKind::None);
+    /// ```
     pub fn new(
         name: &str,
         scheduled_start_time: &str,
@@ -610,31 +1062,65 @@ impl CreateScheduledEvent {
         CreateScheduledEvent { value }
     }
 
+    /// Sets Discord's `description`.
+    ///
+    /// ```rattle
+    /// let settings = CreateScheduledEvent::new("name", "2027-01-31T12:00:00+00:00", ScheduledEventPrivacy::GuildOnly, ScheduledEventKind::None).description("description");
+    /// ```
     pub fn description(self, description: &str) -> CreateScheduledEvent {
         self.set("description", Value::from_text(description))
     }
 
+    /// Sets Discord's `image`.
+    ///
+    /// ```rattle
+    /// let settings = CreateScheduledEvent::new("name", "2027-01-31T12:00:00+00:00", ScheduledEventPrivacy::GuildOnly, ScheduledEventKind::None).image("image");
+    /// ```
     pub fn image(self, image: &str) -> CreateScheduledEvent {
         self.set("image", Value::from_text(image))
     }
 
+    /// Sets Discord's `scheduled_end_time`.
+    ///
+    /// ```rattle
+    /// let settings = CreateScheduledEvent::new("name", "2027-01-31T12:00:00+00:00", ScheduledEventPrivacy::GuildOnly, ScheduledEventKind::None).scheduled_end_time("2027-01-31T12:00:00+00:00");
+    /// ```
     pub fn scheduled_end_time(self, scheduled_end_time: &str) -> CreateScheduledEvent {
         self.set("scheduled_end_time", Value::from_text(scheduled_end_time))
     }
 
+    /// Sets Discord's `channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = CreateScheduledEvent::new("name", "2027-01-31T12:00:00+00:00", ScheduledEventPrivacy::GuildOnly, ScheduledEventKind::None).channel_id(channel_id);
+    /// ```
     pub fn channel_id(self, channel_id: u64) -> CreateScheduledEvent {
         self.set("channel_id", Value::from_id(channel_id))
     }
 
+    /// Sets Discord's `recurrence_rule`.
+    ///
+    /// ```rattle
+    /// let settings = CreateScheduledEvent::new("name", "2027-01-31T12:00:00+00:00", ScheduledEventPrivacy::GuildOnly, ScheduledEventKind::None).recurrence_rule(&NewRecurrenceRule::new("start", Frequency::Daily));
+    /// ```
     pub fn recurrence_rule(self, recurrence_rule: &NewRecurrenceRule) -> CreateScheduledEvent {
         self.set("recurrence_rule", recurrence_rule.to_value())
     }
 
+    /// Sets Discord's `entity_metadata`.
+    ///
+    /// ```rattle
+    /// let settings = CreateScheduledEvent::new("name", "2027-01-31T12:00:00+00:00", ScheduledEventPrivacy::GuildOnly, ScheduledEventKind::None).entity_metadata(&NewScheduledEventPlace::new());
+    /// ```
     pub fn entity_metadata(self, entity_metadata: &NewScheduledEventPlace) -> CreateScheduledEvent {
         self.set("entity_metadata", entity_metadata.to_value())
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateScheduledEvent::new("name", "2027-01-31T12:00:00+00:00", ScheduledEventPrivacy::GuildOnly, ScheduledEventKind::None).set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CreateScheduledEvent {
         CreateScheduledEvent { value: self.value.with(field, value) }
     }
@@ -653,6 +1139,11 @@ pub struct CreateSound {
 }
 
 impl CreateSound {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = CreateSound::new("name", "sound");
+    /// ```
     pub fn new(name: &str, sound: &str) -> CreateSound {
         let value = Value::object()
             .with("name", Value::from_text(name))
@@ -660,19 +1151,38 @@ impl CreateSound {
         CreateSound { value }
     }
 
+    /// Sets Discord's `volume`.
+    ///
+    /// ```rattle
+    /// let settings = CreateSound::new("name", "sound").volume(0.5);
+    /// ```
     pub fn volume(self, volume: f64) -> CreateSound {
         self.set("volume", from_decimal(volume))
     }
 
+    /// Sets Discord's `emoji_id`.
+    ///
+    /// ```rattle
+    /// let settings = CreateSound::new("name", "sound").emoji_id(emoji_id);
+    /// ```
     pub fn emoji_id(self, emoji_id: u64) -> CreateSound {
         self.set("emoji_id", Value::from_id(emoji_id))
     }
 
+    /// Sets Discord's `emoji_name`.
+    ///
+    /// ```rattle
+    /// let settings = CreateSound::new("name", "sound").emoji_name("emoji_name");
+    /// ```
     pub fn emoji_name(self, emoji_name: &str) -> CreateSound {
         self.set("emoji_name", Value::from_text(emoji_name))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateSound::new("name", "sound").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CreateSound {
         CreateSound { value: self.value.with(field, value) }
     }
@@ -691,17 +1201,31 @@ pub struct CreateTemplate {
 }
 
 impl CreateTemplate {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = CreateTemplate::new("name");
+    /// ```
     pub fn new(name: &str) -> CreateTemplate {
         let value = Value::object()
             .with("name", Value::from_text(name));
         CreateTemplate { value }
     }
 
+    /// Sets Discord's `description`.
+    ///
+    /// ```rattle
+    /// let settings = CreateTemplate::new("name").description("description");
+    /// ```
     pub fn description(self, description: &str) -> CreateTemplate {
         self.set("description", Value::from_text(description))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateTemplate::new("name").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CreateTemplate {
         CreateTemplate { value: self.value.with(field, value) }
     }
@@ -720,29 +1244,58 @@ pub struct CreateThread {
 }
 
 impl CreateThread {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = CreateThread::new("name");
+    /// ```
     pub fn new(name: &str) -> CreateThread {
         let value = Value::object()
             .with("name", Value::from_text(name));
         CreateThread { value }
     }
 
+    /// Sets Discord's `auto_archive_duration`.
+    ///
+    /// ```rattle
+    /// let settings = CreateThread::new("name").auto_archive_duration(ArchiveAfter::OneHour);
+    /// ```
     pub fn auto_archive_duration(self, auto_archive_duration: ArchiveAfter) -> CreateThread {
         self.set("auto_archive_duration", Value::from_u64(auto_archive_duration.number()))
     }
 
+    /// Sets Discord's `rate_limit_per_user`.
+    ///
+    /// ```rattle
+    /// let settings = CreateThread::new("name").rate_limit_per_user(5);
+    /// ```
     pub fn rate_limit_per_user(self, rate_limit_per_user: u64) -> CreateThread {
         self.set("rate_limit_per_user", Value::from_u64(rate_limit_per_user))
     }
 
+    /// Sets Discord's `type`.
+    ///
+    /// ```rattle
+    /// let settings = CreateThread::new("name").kind(ChannelKind::Dm);
+    /// ```
     pub fn kind(self, kind: ChannelKind) -> CreateThread {
         self.set("type", Value::from_u64(kind.number()))
     }
 
+    /// Sets Discord's `invitable`.
+    ///
+    /// ```rattle
+    /// let settings = CreateThread::new("name").invitable(true);
+    /// ```
     pub fn invitable(self, invitable: bool) -> CreateThread {
         self.set("invitable", Value::Bool(invitable))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateThread::new("name").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CreateThread {
         CreateThread { value: self.value.with(field, value) }
     }
@@ -761,21 +1314,40 @@ pub struct CreateThreadFromMessage {
 }
 
 impl CreateThreadFromMessage {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = CreateThreadFromMessage::new("name");
+    /// ```
     pub fn new(name: &str) -> CreateThreadFromMessage {
         let value = Value::object()
             .with("name", Value::from_text(name));
         CreateThreadFromMessage { value }
     }
 
+    /// Sets Discord's `auto_archive_duration`.
+    ///
+    /// ```rattle
+    /// let settings = CreateThreadFromMessage::new("name").auto_archive_duration(ArchiveAfter::OneHour);
+    /// ```
     pub fn auto_archive_duration(self, auto_archive_duration: ArchiveAfter) -> CreateThreadFromMessage {
         self.set("auto_archive_duration", Value::from_u64(auto_archive_duration.number()))
     }
 
+    /// Sets Discord's `rate_limit_per_user`.
+    ///
+    /// ```rattle
+    /// let settings = CreateThreadFromMessage::new("name").rate_limit_per_user(5);
+    /// ```
     pub fn rate_limit_per_user(self, rate_limit_per_user: u64) -> CreateThreadFromMessage {
         self.set("rate_limit_per_user", Value::from_u64(rate_limit_per_user))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateThreadFromMessage::new("name").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CreateThreadFromMessage {
         CreateThreadFromMessage { value: self.value.with(field, value) }
     }
@@ -794,17 +1366,31 @@ pub struct CreateWebhook {
 }
 
 impl CreateWebhook {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = CreateWebhook::new("name");
+    /// ```
     pub fn new(name: &str) -> CreateWebhook {
         let value = Value::object()
             .with("name", Value::from_text(name));
         CreateWebhook { value }
     }
 
+    /// Sets Discord's `avatar`.
+    ///
+    /// ```rattle
+    /// let settings = CreateWebhook::new("name").avatar("avatar");
+    /// ```
     pub fn avatar(self, avatar: &str) -> CreateWebhook {
         self.set("avatar", Value::from_text(avatar))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateWebhook::new("name").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> CreateWebhook {
         CreateWebhook { value: self.value.with(field, value) }
     }
@@ -823,20 +1409,39 @@ pub struct DecideJoinRequest {
 }
 
 impl DecideJoinRequest {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = DecideJoinRequest::new();
+    /// ```
     pub fn new() -> DecideJoinRequest {
         let value = Value::object();
         DecideJoinRequest { value }
     }
 
+    /// Sets Discord's `action`.
+    ///
+    /// ```rattle
+    /// let settings = DecideJoinRequest::new().action("action");
+    /// ```
     pub fn action(self, action: &str) -> DecideJoinRequest {
         self.set("action", Value::from_text(action))
     }
 
+    /// Sets Discord's `rejection_reason`.
+    ///
+    /// ```rattle
+    /// let settings = DecideJoinRequest::new().rejection_reason("rejection_reason");
+    /// ```
     pub fn rejection_reason(self, rejection_reason: &str) -> DecideJoinRequest {
         self.set("rejection_reason", Value::from_text(rejection_reason))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = DecideJoinRequest::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> DecideJoinRequest {
         DecideJoinRequest { value: self.value.with(field, value) }
     }
@@ -855,48 +1460,102 @@ pub struct EntitlementsQuery {
 }
 
 impl EntitlementsQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = EntitlementsQuery::new();
+    /// ```
     pub fn new() -> EntitlementsQuery {
         let value = Value::object();
         EntitlementsQuery { value }
     }
 
+    /// Sets Discord's `user_id`.
+    ///
+    /// ```rattle
+    /// let settings = EntitlementsQuery::new().user_id(user_id);
+    /// ```
     pub fn user_id(self, user_id: u64) -> EntitlementsQuery {
         self.set("user_id", Value::from_id(user_id))
     }
 
+    /// Sets Discord's `sku_ids`.
+    ///
+    /// ```rattle
+    /// let settings = EntitlementsQuery::new().sku_ids(&[role_id]);
+    /// ```
     pub fn sku_ids(self, sku_ids: &[u64]) -> EntitlementsQuery {
         self.set("sku_ids", ids(sku_ids))
     }
 
+    /// Sets Discord's `guild_id`.
+    ///
+    /// ```rattle
+    /// let settings = EntitlementsQuery::new().guild_id(guild_id);
+    /// ```
     pub fn guild_id(self, guild_id: u64) -> EntitlementsQuery {
         self.set("guild_id", Value::from_id(guild_id))
     }
 
+    /// Sets Discord's `before`.
+    ///
+    /// ```rattle
+    /// let settings = EntitlementsQuery::new().before(last_id);
+    /// ```
     pub fn before(self, before: u64) -> EntitlementsQuery {
         self.set("before", Value::from_id(before))
     }
 
+    /// Sets Discord's `after`.
+    ///
+    /// ```rattle
+    /// let settings = EntitlementsQuery::new().after(last_id);
+    /// ```
     pub fn after(self, after: u64) -> EntitlementsQuery {
         self.set("after", Value::from_id(after))
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = EntitlementsQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> EntitlementsQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
+    /// Sets Discord's `exclude_ended`.
+    ///
+    /// ```rattle
+    /// let settings = EntitlementsQuery::new().exclude_ended(true);
+    /// ```
     pub fn exclude_ended(self, exclude_ended: bool) -> EntitlementsQuery {
         self.set("exclude_ended", Value::Bool(exclude_ended))
     }
 
+    /// Sets Discord's `exclude_deleted`.
+    ///
+    /// ```rattle
+    /// let settings = EntitlementsQuery::new().exclude_deleted(true);
+    /// ```
     pub fn exclude_deleted(self, exclude_deleted: bool) -> EntitlementsQuery {
         self.set("exclude_deleted", Value::Bool(exclude_deleted))
     }
 
+    /// Sets Discord's `only_active`.
+    ///
+    /// ```rattle
+    /// let settings = EntitlementsQuery::new().only_active(true);
+    /// ```
     pub fn only_active(self, only_active: bool) -> EntitlementsQuery {
         self.set("only_active", Value::Bool(only_active))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = EntitlementsQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> EntitlementsQuery {
         EntitlementsQuery { value: self.value.with(field, value) }
     }
@@ -915,24 +1574,48 @@ pub struct EventExceptionUsersQuery {
 }
 
 impl EventExceptionUsersQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = EventExceptionUsersQuery::new();
+    /// ```
     pub fn new() -> EventExceptionUsersQuery {
         let value = Value::object();
         EventExceptionUsersQuery { value }
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = EventExceptionUsersQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> EventExceptionUsersQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
+    /// Sets Discord's `before`.
+    ///
+    /// ```rattle
+    /// let settings = EventExceptionUsersQuery::new().before(last_id);
+    /// ```
     pub fn before(self, before: u64) -> EventExceptionUsersQuery {
         self.set("before", Value::from_id(before))
     }
 
+    /// Sets Discord's `after`.
+    ///
+    /// ```rattle
+    /// let settings = EventExceptionUsersQuery::new().after(last_id);
+    /// ```
     pub fn after(self, after: u64) -> EventExceptionUsersQuery {
         self.set("after", Value::from_id(after))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = EventExceptionUsersQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> EventExceptionUsersQuery {
         EventExceptionUsersQuery { value: self.value.with(field, value) }
     }
@@ -951,24 +1634,48 @@ pub struct EventUsersQuery {
 }
 
 impl EventUsersQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = EventUsersQuery::new();
+    /// ```
     pub fn new() -> EventUsersQuery {
         let value = Value::object();
         EventUsersQuery { value }
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = EventUsersQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> EventUsersQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
+    /// Sets Discord's `before`.
+    ///
+    /// ```rattle
+    /// let settings = EventUsersQuery::new().before(last_id);
+    /// ```
     pub fn before(self, before: u64) -> EventUsersQuery {
         self.set("before", Value::from_id(before))
     }
 
+    /// Sets Discord's `after`.
+    ///
+    /// ```rattle
+    /// let settings = EventUsersQuery::new().after(last_id);
+    /// ```
     pub fn after(self, after: u64) -> EventUsersQuery {
         self.set("after", Value::from_id(after))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = EventUsersQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> EventUsersQuery {
         EventUsersQuery { value: self.value.with(field, value) }
     }
@@ -987,24 +1694,48 @@ pub struct InviteQuery {
 }
 
 impl InviteQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = InviteQuery::new();
+    /// ```
     pub fn new() -> InviteQuery {
         let value = Value::object();
         InviteQuery { value }
     }
 
+    /// Sets Discord's `guild_scheduled_event_id`.
+    ///
+    /// ```rattle
+    /// let settings = InviteQuery::new().guild_scheduled_event_id(guild_scheduled_event_id);
+    /// ```
     pub fn guild_scheduled_event_id(self, guild_scheduled_event_id: u64) -> InviteQuery {
         self.set("guild_scheduled_event_id", Value::from_id(guild_scheduled_event_id))
     }
 
+    /// Sets Discord's `target_channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = InviteQuery::new().target_channel_id(target_channel_id);
+    /// ```
     pub fn target_channel_id(self, target_channel_id: u64) -> InviteQuery {
         self.set("target_channel_id", Value::from_id(target_channel_id))
     }
 
+    /// Sets Discord's `target_message_id`.
+    ///
+    /// ```rattle
+    /// let settings = InviteQuery::new().target_message_id(target_message_id);
+    /// ```
     pub fn target_message_id(self, target_message_id: u64) -> InviteQuery {
         self.set("target_message_id", Value::from_id(target_message_id))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = InviteQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> InviteQuery {
         InviteQuery { value: self.value.with(field, value) }
     }
@@ -1023,28 +1754,57 @@ pub struct JoinRequestsQuery {
 }
 
 impl JoinRequestsQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = JoinRequestsQuery::new();
+    /// ```
     pub fn new() -> JoinRequestsQuery {
         let value = Value::object();
         JoinRequestsQuery { value }
     }
 
+    /// Sets Discord's `status`.
+    ///
+    /// ```rattle
+    /// let settings = JoinRequestsQuery::new().status("status");
+    /// ```
     pub fn status(self, status: &str) -> JoinRequestsQuery {
         self.set("status", Value::from_text(status))
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = JoinRequestsQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> JoinRequestsQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
+    /// Sets Discord's `before`.
+    ///
+    /// ```rattle
+    /// let settings = JoinRequestsQuery::new().before(last_id);
+    /// ```
     pub fn before(self, before: u64) -> JoinRequestsQuery {
         self.set("before", Value::from_id(before))
     }
 
+    /// Sets Discord's `after`.
+    ///
+    /// ```rattle
+    /// let settings = JoinRequestsQuery::new().after(last_id);
+    /// ```
     pub fn after(self, after: u64) -> JoinRequestsQuery {
         self.set("after", Value::from_id(after))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = JoinRequestsQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> JoinRequestsQuery {
         JoinRequestsQuery { value: self.value.with(field, value) }
     }
@@ -1063,20 +1823,39 @@ pub struct MembersQuery {
 }
 
 impl MembersQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = MembersQuery::new();
+    /// ```
     pub fn new() -> MembersQuery {
         let value = Value::object();
         MembersQuery { value }
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = MembersQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> MembersQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
+    /// Sets Discord's `after`.
+    ///
+    /// ```rattle
+    /// let settings = MembersQuery::new().after(last_id);
+    /// ```
     pub fn after(self, after: u64) -> MembersQuery {
         self.set("after", Value::from_id(after))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = MembersQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> MembersQuery {
         MembersQuery { value: self.value.with(field, value) }
     }
@@ -1095,28 +1874,57 @@ pub struct MyGuildsQuery {
 }
 
 impl MyGuildsQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = MyGuildsQuery::new();
+    /// ```
     pub fn new() -> MyGuildsQuery {
         let value = Value::object();
         MyGuildsQuery { value }
     }
 
+    /// Sets Discord's `before`.
+    ///
+    /// ```rattle
+    /// let settings = MyGuildsQuery::new().before(last_id);
+    /// ```
     pub fn before(self, before: u64) -> MyGuildsQuery {
         self.set("before", Value::from_id(before))
     }
 
+    /// Sets Discord's `after`.
+    ///
+    /// ```rattle
+    /// let settings = MyGuildsQuery::new().after(last_id);
+    /// ```
     pub fn after(self, after: u64) -> MyGuildsQuery {
         self.set("after", Value::from_id(after))
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = MyGuildsQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> MyGuildsQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
+    /// Sets Discord's `shard`.
+    ///
+    /// ```rattle
+    /// let settings = MyGuildsQuery::new().shard(5);
+    /// ```
     pub fn shard(self, shard: u64) -> MyGuildsQuery {
         self.set("shard", Value::from_u64(shard))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = MyGuildsQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> MyGuildsQuery {
         MyGuildsQuery { value: self.value.with(field, value) }
     }
@@ -1135,20 +1943,39 @@ pub struct MyPrivateArchivedThreadsQuery {
 }
 
 impl MyPrivateArchivedThreadsQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = MyPrivateArchivedThreadsQuery::new();
+    /// ```
     pub fn new() -> MyPrivateArchivedThreadsQuery {
         let value = Value::object();
         MyPrivateArchivedThreadsQuery { value }
     }
 
+    /// Sets Discord's `before`.
+    ///
+    /// ```rattle
+    /// let settings = MyPrivateArchivedThreadsQuery::new().before(last_id);
+    /// ```
     pub fn before(self, before: u64) -> MyPrivateArchivedThreadsQuery {
         self.set("before", Value::from_id(before))
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = MyPrivateArchivedThreadsQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> MyPrivateArchivedThreadsQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = MyPrivateArchivedThreadsQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> MyPrivateArchivedThreadsQuery {
         MyPrivateArchivedThreadsQuery { value: self.value.with(field, value) }
     }
@@ -1167,17 +1994,31 @@ pub struct NewAutoModAction {
 }
 
 impl NewAutoModAction {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModAction::new(AutoModActionKind::BlockMessage);
+    /// ```
     pub fn new(kind: AutoModActionKind) -> NewAutoModAction {
         let value = Value::object()
             .with("type", Value::from_u64(kind.number()));
         NewAutoModAction { value }
     }
 
+    /// Sets Discord's `metadata`.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModAction::new(AutoModActionKind::BlockMessage).metadata(&NewAutoModActionDetails::new());
+    /// ```
     pub fn metadata(self, metadata: &NewAutoModActionDetails) -> NewAutoModAction {
         self.set("metadata", metadata.to_value())
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModAction::new(AutoModActionKind::BlockMessage).set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewAutoModAction {
         NewAutoModAction { value: self.value.with(field, value) }
     }
@@ -1196,24 +2037,48 @@ pub struct NewAutoModActionDetails {
 }
 
 impl NewAutoModActionDetails {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModActionDetails::new();
+    /// ```
     pub fn new() -> NewAutoModActionDetails {
         let value = Value::object();
         NewAutoModActionDetails { value }
     }
 
+    /// Sets Discord's `custom_message`.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModActionDetails::new().custom_message("custom_message");
+    /// ```
     pub fn custom_message(self, custom_message: &str) -> NewAutoModActionDetails {
         self.set("custom_message", Value::from_text(custom_message))
     }
 
+    /// Sets Discord's `channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModActionDetails::new().channel_id(channel_id);
+    /// ```
     pub fn channel_id(self, channel_id: u64) -> NewAutoModActionDetails {
         self.set("channel_id", Value::from_id(channel_id))
     }
 
+    /// Sets Discord's `duration_seconds`.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModActionDetails::new().duration_seconds(5);
+    /// ```
     pub fn duration_seconds(self, duration_seconds: u64) -> NewAutoModActionDetails {
         self.set("duration_seconds", Value::from_u64(duration_seconds))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModActionDetails::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewAutoModActionDetails {
         NewAutoModActionDetails { value: self.value.with(field, value) }
     }
@@ -1232,36 +2097,75 @@ pub struct NewAutoModTrigger {
 }
 
 impl NewAutoModTrigger {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModTrigger::new();
+    /// ```
     pub fn new() -> NewAutoModTrigger {
         let value = Value::object();
         NewAutoModTrigger { value }
     }
 
+    /// Sets Discord's `allow_list`.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModTrigger::new().allow_list(&["allow_list"]);
+    /// ```
     pub fn allow_list(self, allow_list: &[&str]) -> NewAutoModTrigger {
         self.set("allow_list", texts(allow_list))
     }
 
+    /// Sets Discord's `presets`.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModTrigger::new().presets(&[AutoModPreset::Profanity]);
+    /// ```
     pub fn presets(self, presets: &[AutoModPreset]) -> NewAutoModTrigger {
         self.set("presets", values(presets))
     }
 
+    /// Sets Discord's `keyword_filter`.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModTrigger::new().keyword_filter(&["keyword_filter"]);
+    /// ```
     pub fn keyword_filter(self, keyword_filter: &[&str]) -> NewAutoModTrigger {
         self.set("keyword_filter", texts(keyword_filter))
     }
 
+    /// Sets Discord's `regex_patterns`.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModTrigger::new().regex_patterns(&["regex_patterns"]);
+    /// ```
     pub fn regex_patterns(self, regex_patterns: &[&str]) -> NewAutoModTrigger {
         self.set("regex_patterns", texts(regex_patterns))
     }
 
+    /// Sets Discord's `mention_total_limit`.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModTrigger::new().mention_total_limit(5);
+    /// ```
     pub fn mention_total_limit(self, mention_total_limit: u64) -> NewAutoModTrigger {
         self.set("mention_total_limit", Value::from_u64(mention_total_limit))
     }
 
+    /// Sets Discord's `mention_raid_protection_enabled`.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModTrigger::new().mention_raid_protection_enabled(true);
+    /// ```
     pub fn mention_raid_protection_enabled(self, mention_raid_protection_enabled: bool) -> NewAutoModTrigger {
         self.set("mention_raid_protection_enabled", Value::Bool(mention_raid_protection_enabled))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewAutoModTrigger::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewAutoModTrigger {
         NewAutoModTrigger { value: self.value.with(field, value) }
     }
@@ -1280,20 +2184,39 @@ pub struct NewDefaultReaction {
 }
 
 impl NewDefaultReaction {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = NewDefaultReaction::new();
+    /// ```
     pub fn new() -> NewDefaultReaction {
         let value = Value::object();
         NewDefaultReaction { value }
     }
 
+    /// Sets Discord's `emoji_id`.
+    ///
+    /// ```rattle
+    /// let settings = NewDefaultReaction::new().emoji_id(emoji_id);
+    /// ```
     pub fn emoji_id(self, emoji_id: u64) -> NewDefaultReaction {
         self.set("emoji_id", Value::from_id(emoji_id))
     }
 
+    /// Sets Discord's `emoji_name`.
+    ///
+    /// ```rattle
+    /// let settings = NewDefaultReaction::new().emoji_name("emoji_name");
+    /// ```
     pub fn emoji_name(self, emoji_name: &str) -> NewDefaultReaction {
         self.set("emoji_name", Value::from_text(emoji_name))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewDefaultReaction::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewDefaultReaction {
         NewDefaultReaction { value: self.value.with(field, value) }
     }
@@ -1312,29 +2235,58 @@ pub struct NewForumTag {
 }
 
 impl NewForumTag {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = NewForumTag::new("name");
+    /// ```
     pub fn new(name: &str) -> NewForumTag {
         let value = Value::object()
             .with("name", Value::from_text(name));
         NewForumTag { value }
     }
 
+    /// Sets Discord's `emoji_id`.
+    ///
+    /// ```rattle
+    /// let settings = NewForumTag::new("name").emoji_id(emoji_id);
+    /// ```
     pub fn emoji_id(self, emoji_id: u64) -> NewForumTag {
         self.set("emoji_id", Value::from_id(emoji_id))
     }
 
+    /// Sets Discord's `emoji_name`.
+    ///
+    /// ```rattle
+    /// let settings = NewForumTag::new("name").emoji_name("emoji_name");
+    /// ```
     pub fn emoji_name(self, emoji_name: &str) -> NewForumTag {
         self.set("emoji_name", Value::from_text(emoji_name))
     }
 
+    /// Sets Discord's `moderated`.
+    ///
+    /// ```rattle
+    /// let settings = NewForumTag::new("name").moderated(true);
+    /// ```
     pub fn moderated(self, moderated: bool) -> NewForumTag {
         self.set("moderated", Value::Bool(moderated))
     }
 
+    /// Sets Discord's `id`.
+    ///
+    /// ```rattle
+    /// let settings = NewForumTag::new("name").id(other_id);
+    /// ```
     pub fn id(self, id: u64) -> NewForumTag {
         self.set("id", Value::from_id(id))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewForumTag::new("name").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewForumTag {
         NewForumTag { value: self.value.with(field, value) }
     }
@@ -1353,20 +2305,39 @@ pub struct NewInstallSettings {
 }
 
 impl NewInstallSettings {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = NewInstallSettings::new();
+    /// ```
     pub fn new() -> NewInstallSettings {
         let value = Value::object();
         NewInstallSettings { value }
     }
 
+    /// Sets Discord's `scopes`.
+    ///
+    /// ```rattle
+    /// let settings = NewInstallSettings::new().scopes(&["scopes"]);
+    /// ```
     pub fn scopes(self, scopes: &[&str]) -> NewInstallSettings {
         self.set("scopes", texts(scopes))
     }
 
+    /// Sets Discord's `permissions`.
+    ///
+    /// ```rattle
+    /// let settings = NewInstallSettings::new().permissions(permissions::VIEW_CHANNEL);
+    /// ```
     pub fn permissions(self, permissions: u64) -> NewInstallSettings {
         self.set("permissions", Value::from_id(permissions))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewInstallSettings::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewInstallSettings {
         NewInstallSettings { value: self.value.with(field, value) }
     }
@@ -1385,6 +2356,11 @@ pub struct NewNthWeekday {
 }
 
 impl NewNthWeekday {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = NewNthWeekday::new(5, Weekday::Monday);
+    /// ```
     pub fn new(n: u64, day: Weekday) -> NewNthWeekday {
         let value = Value::object()
             .with("n", Value::from_u64(n))
@@ -1393,6 +2369,10 @@ impl NewNthWeekday {
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewNthWeekday::new(5, Weekday::Monday).set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewNthWeekday {
         NewNthWeekday { value: self.value.with(field, value) }
     }
@@ -1411,41 +2391,85 @@ pub struct NewOnboardingOption {
 }
 
 impl NewOnboardingOption {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingOption::new("title");
+    /// ```
     pub fn new(title: &str) -> NewOnboardingOption {
         let value = Value::object()
             .with("title", Value::from_text(title));
         NewOnboardingOption { value }
     }
 
+    /// Sets Discord's `id`.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingOption::new("title").id(other_id);
+    /// ```
     pub fn id(self, id: u64) -> NewOnboardingOption {
         self.set("id", Value::from_id(id))
     }
 
+    /// Sets Discord's `description`.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingOption::new("title").description("description");
+    /// ```
     pub fn description(self, description: &str) -> NewOnboardingOption {
         self.set("description", Value::from_text(description))
     }
 
+    /// Sets Discord's `emoji_id`.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingOption::new("title").emoji_id(emoji_id);
+    /// ```
     pub fn emoji_id(self, emoji_id: u64) -> NewOnboardingOption {
         self.set("emoji_id", Value::from_id(emoji_id))
     }
 
+    /// Sets Discord's `emoji_name`.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingOption::new("title").emoji_name("emoji_name");
+    /// ```
     pub fn emoji_name(self, emoji_name: &str) -> NewOnboardingOption {
         self.set("emoji_name", Value::from_text(emoji_name))
     }
 
+    /// Sets Discord's `emoji_animated`.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingOption::new("title").emoji_animated(true);
+    /// ```
     pub fn emoji_animated(self, emoji_animated: bool) -> NewOnboardingOption {
         self.set("emoji_animated", Value::Bool(emoji_animated))
     }
 
+    /// Sets Discord's `role_ids`.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingOption::new("title").role_ids(&[role_id]);
+    /// ```
     pub fn role_ids(self, role_ids: &[u64]) -> NewOnboardingOption {
         self.set("role_ids", ids(role_ids))
     }
 
+    /// Sets Discord's `channel_ids`.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingOption::new("title").channel_ids(&[channel_id]);
+    /// ```
     pub fn channel_ids(self, channel_ids: &[u64]) -> NewOnboardingOption {
         self.set("channel_ids", ids(channel_ids))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingOption::new("title").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewOnboardingOption {
         NewOnboardingOption { value: self.value.with(field, value) }
     }
@@ -1464,6 +2488,11 @@ pub struct NewOnboardingPrompt {
 }
 
 impl NewOnboardingPrompt {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingPrompt::new("title", &[NewOnboardingOption::new("title")], other_id);
+    /// ```
     pub fn new(title: &str, options: &[NewOnboardingOption], id: u64) -> NewOnboardingPrompt {
         let value = Value::object()
             .with("title", Value::from_text(title))
@@ -1472,23 +2501,47 @@ impl NewOnboardingPrompt {
         NewOnboardingPrompt { value }
     }
 
+    /// Sets Discord's `single_select`.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingPrompt::new("title", &[NewOnboardingOption::new("title")], other_id).single_select(true);
+    /// ```
     pub fn single_select(self, single_select: bool) -> NewOnboardingPrompt {
         self.set("single_select", Value::Bool(single_select))
     }
 
+    /// Sets Discord's `required`.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingPrompt::new("title", &[NewOnboardingOption::new("title")], other_id).required(true);
+    /// ```
     pub fn required(self, required: bool) -> NewOnboardingPrompt {
         self.set("required", Value::Bool(required))
     }
 
+    /// Sets Discord's `in_onboarding`.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingPrompt::new("title", &[NewOnboardingOption::new("title")], other_id).in_onboarding(true);
+    /// ```
     pub fn in_onboarding(self, in_onboarding: bool) -> NewOnboardingPrompt {
         self.set("in_onboarding", Value::Bool(in_onboarding))
     }
 
+    /// Sets Discord's `type`.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingPrompt::new("title", &[NewOnboardingOption::new("title")], other_id).kind(OnboardingPromptKind::MultipleChoice);
+    /// ```
     pub fn kind(self, kind: OnboardingPromptKind) -> NewOnboardingPrompt {
         self.set("type", Value::from_u64(kind.number()))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewOnboardingPrompt::new("title", &[NewOnboardingOption::new("title")], other_id).set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewOnboardingPrompt {
         NewOnboardingPrompt { value: self.value.with(field, value) }
     }
@@ -1507,6 +2560,11 @@ pub struct NewPermissionOverwrite {
 }
 
 impl NewPermissionOverwrite {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = NewPermissionOverwrite::new(other_id, OverwriteKind::Role);
+    /// ```
     pub fn new(id: u64, kind: OverwriteKind) -> NewPermissionOverwrite {
         let value = Value::object()
             .with("id", Value::from_id(id))
@@ -1514,15 +2572,29 @@ impl NewPermissionOverwrite {
         NewPermissionOverwrite { value }
     }
 
+    /// Sets Discord's `allow`.
+    ///
+    /// ```rattle
+    /// let settings = NewPermissionOverwrite::new(other_id, OverwriteKind::Role).allow(permissions::VIEW_CHANNEL);
+    /// ```
     pub fn allow(self, allow: u64) -> NewPermissionOverwrite {
         self.set("allow", Value::from_id(allow))
     }
 
+    /// Sets Discord's `deny`.
+    ///
+    /// ```rattle
+    /// let settings = NewPermissionOverwrite::new(other_id, OverwriteKind::Role).deny(permissions::VIEW_CHANNEL);
+    /// ```
     pub fn deny(self, deny: u64) -> NewPermissionOverwrite {
         self.set("deny", Value::from_id(deny))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewPermissionOverwrite::new(other_id, OverwriteKind::Role).set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewPermissionOverwrite {
         NewPermissionOverwrite { value: self.value.with(field, value) }
     }
@@ -1541,6 +2613,11 @@ pub struct NewRecurrenceRule {
 }
 
 impl NewRecurrenceRule {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = NewRecurrenceRule::new("start", Frequency::Daily);
+    /// ```
     pub fn new(start: &str, frequency: Frequency) -> NewRecurrenceRule {
         let value = Value::object()
             .with("start", Value::from_text(start))
@@ -1548,39 +2625,83 @@ impl NewRecurrenceRule {
         NewRecurrenceRule { value }
     }
 
+    /// Sets Discord's `end`.
+    ///
+    /// ```rattle
+    /// let settings = NewRecurrenceRule::new("start", Frequency::Daily).end("end");
+    /// ```
     pub fn end(self, end: &str) -> NewRecurrenceRule {
         self.set("end", Value::from_text(end))
     }
 
+    /// Sets Discord's `interval`.
+    ///
+    /// ```rattle
+    /// let settings = NewRecurrenceRule::new("start", Frequency::Daily).interval(5);
+    /// ```
     pub fn interval(self, interval: u64) -> NewRecurrenceRule {
         self.set("interval", Value::from_u64(interval))
     }
 
+    /// Sets Discord's `by_weekday`.
+    ///
+    /// ```rattle
+    /// let settings = NewRecurrenceRule::new("start", Frequency::Daily).by_weekday(&[Weekday::Monday]);
+    /// ```
     pub fn by_weekday(self, by_weekday: &[Weekday]) -> NewRecurrenceRule {
         self.set("by_weekday", values(by_weekday))
     }
 
+    /// Sets Discord's `by_n_weekday`.
+    ///
+    /// ```rattle
+    /// let settings = NewRecurrenceRule::new("start", Frequency::Daily).by_n_weekday(&[NewNthWeekday::new(5, Weekday::Monday)]);
+    /// ```
     pub fn by_n_weekday(self, by_n_weekday: &[NewNthWeekday]) -> NewRecurrenceRule {
         self.set("by_n_weekday", values(by_n_weekday))
     }
 
+    /// Sets Discord's `by_month`.
+    ///
+    /// ```rattle
+    /// let settings = NewRecurrenceRule::new("start", Frequency::Daily).by_month(&[Month::January]);
+    /// ```
     pub fn by_month(self, by_month: &[Month]) -> NewRecurrenceRule {
         self.set("by_month", values(by_month))
     }
 
+    /// Sets Discord's `by_month_day`.
+    ///
+    /// ```rattle
+    /// let settings = NewRecurrenceRule::new("start", Frequency::Daily).by_month_day(&[5]);
+    /// ```
     pub fn by_month_day(self, by_month_day: &[i64]) -> NewRecurrenceRule {
         self.set("by_month_day", values(by_month_day))
     }
 
+    /// Sets Discord's `by_year_day`.
+    ///
+    /// ```rattle
+    /// let settings = NewRecurrenceRule::new("start", Frequency::Daily).by_year_day(&[5]);
+    /// ```
     pub fn by_year_day(self, by_year_day: &[i64]) -> NewRecurrenceRule {
         self.set("by_year_day", values(by_year_day))
     }
 
+    /// Sets Discord's `count`.
+    ///
+    /// ```rattle
+    /// let settings = NewRecurrenceRule::new("start", Frequency::Daily).count(5);
+    /// ```
     pub fn count(self, count: u64) -> NewRecurrenceRule {
         self.set("count", Value::from_u64(count))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewRecurrenceRule::new("start", Frequency::Daily).set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewRecurrenceRule {
         NewRecurrenceRule { value: self.value.with(field, value) }
     }
@@ -1599,24 +2720,48 @@ pub struct NewRoleColors {
 }
 
 impl NewRoleColors {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = NewRoleColors::new();
+    /// ```
     pub fn new() -> NewRoleColors {
         let value = Value::object();
         NewRoleColors { value }
     }
 
+    /// Sets Discord's `primary_color`.
+    ///
+    /// ```rattle
+    /// let settings = NewRoleColors::new().primary_color(5);
+    /// ```
     pub fn primary_color(self, primary_color: u64) -> NewRoleColors {
         self.set("primary_color", Value::from_u64(primary_color))
     }
 
+    /// Sets Discord's `secondary_color`.
+    ///
+    /// ```rattle
+    /// let settings = NewRoleColors::new().secondary_color(5);
+    /// ```
     pub fn secondary_color(self, secondary_color: u64) -> NewRoleColors {
         self.set("secondary_color", Value::from_u64(secondary_color))
     }
 
+    /// Sets Discord's `tertiary_color`.
+    ///
+    /// ```rattle
+    /// let settings = NewRoleColors::new().tertiary_color(5);
+    /// ```
     pub fn tertiary_color(self, tertiary_color: u64) -> NewRoleColors {
         self.set("tertiary_color", Value::from_u64(tertiary_color))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewRoleColors::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewRoleColors {
         NewRoleColors { value: self.value.with(field, value) }
     }
@@ -1635,6 +2780,11 @@ pub struct NewRoleConnection {
 }
 
 impl NewRoleConnection {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = NewRoleConnection::new(RoleConnectionKind::IntegerLessThanEqual, "key", "name", "description");
+    /// ```
     pub fn new(kind: RoleConnectionKind, key: &str, name: &str, description: &str) -> NewRoleConnection {
         let value = Value::object()
             .with("type", Value::from_u64(kind.number()))
@@ -1644,15 +2794,29 @@ impl NewRoleConnection {
         NewRoleConnection { value }
     }
 
+    /// Sets Discord's `name_localizations`.
+    ///
+    /// ```rattle
+    /// let settings = NewRoleConnection::new(RoleConnectionKind::IntegerLessThanEqual, "key", "name", "description").name_localizations(Value::Null);
+    /// ```
     pub fn name_localizations(self, name_localizations: Value) -> NewRoleConnection {
         self.set("name_localizations", name_localizations)
     }
 
+    /// Sets Discord's `description_localizations`.
+    ///
+    /// ```rattle
+    /// let settings = NewRoleConnection::new(RoleConnectionKind::IntegerLessThanEqual, "key", "name", "description").description_localizations(Value::Null);
+    /// ```
     pub fn description_localizations(self, description_localizations: Value) -> NewRoleConnection {
         self.set("description_localizations", description_localizations)
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewRoleConnection::new(RoleConnectionKind::IntegerLessThanEqual, "key", "name", "description").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewRoleConnection {
         NewRoleConnection { value: self.value.with(field, value) }
     }
@@ -1671,16 +2835,30 @@ pub struct NewScheduledEventPlace {
 }
 
 impl NewScheduledEventPlace {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = NewScheduledEventPlace::new();
+    /// ```
     pub fn new() -> NewScheduledEventPlace {
         let value = Value::object();
         NewScheduledEventPlace { value }
     }
 
+    /// Sets Discord's `location`.
+    ///
+    /// ```rattle
+    /// let settings = NewScheduledEventPlace::new().location("location");
+    /// ```
     pub fn location(self, location: &str) -> NewScheduledEventPlace {
         self.set("location", Value::from_text(location))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewScheduledEventPlace::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewScheduledEventPlace {
         NewScheduledEventPlace { value: self.value.with(field, value) }
     }
@@ -1699,6 +2877,11 @@ pub struct NewWelcomeChannel {
 }
 
 impl NewWelcomeChannel {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = NewWelcomeChannel::new(channel_id, "description");
+    /// ```
     pub fn new(channel_id: u64, description: &str) -> NewWelcomeChannel {
         let value = Value::object()
             .with("channel_id", Value::from_id(channel_id))
@@ -1706,15 +2889,29 @@ impl NewWelcomeChannel {
         NewWelcomeChannel { value }
     }
 
+    /// Sets Discord's `emoji_id`.
+    ///
+    /// ```rattle
+    /// let settings = NewWelcomeChannel::new(channel_id, "description").emoji_id(emoji_id);
+    /// ```
     pub fn emoji_id(self, emoji_id: u64) -> NewWelcomeChannel {
         self.set("emoji_id", Value::from_id(emoji_id))
     }
 
+    /// Sets Discord's `emoji_name`.
+    ///
+    /// ```rattle
+    /// let settings = NewWelcomeChannel::new(channel_id, "description").emoji_name("emoji_name");
+    /// ```
     pub fn emoji_name(self, emoji_name: &str) -> NewWelcomeChannel {
         self.set("emoji_name", Value::from_text(emoji_name))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewWelcomeChannel::new(channel_id, "description").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> NewWelcomeChannel {
         NewWelcomeChannel { value: self.value.with(field, value) }
     }
@@ -1733,20 +2930,39 @@ pub struct PinsQuery {
 }
 
 impl PinsQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = PinsQuery::new();
+    /// ```
     pub fn new() -> PinsQuery {
         let value = Value::object();
         PinsQuery { value }
     }
 
+    /// Sets Discord's `before`.
+    ///
+    /// ```rattle
+    /// let settings = PinsQuery::new().before("before");
+    /// ```
     pub fn before(self, before: &str) -> PinsQuery {
         self.set("before", Value::from_text(before))
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = PinsQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> PinsQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = PinsQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> PinsQuery {
         PinsQuery { value: self.value.with(field, value) }
     }
@@ -1765,17 +2981,31 @@ pub struct PlaySound {
 }
 
 impl PlaySound {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = PlaySound::new(sound_id);
+    /// ```
     pub fn new(sound_id: u64) -> PlaySound {
         let value = Value::object()
             .with("sound_id", Value::from_id(sound_id));
         PlaySound { value }
     }
 
+    /// Sets Discord's `source_guild_id`.
+    ///
+    /// ```rattle
+    /// let settings = PlaySound::new(sound_id).source_guild_id(source_guild_id);
+    /// ```
     pub fn source_guild_id(self, source_guild_id: u64) -> PlaySound {
         self.set("source_guild_id", Value::from_id(source_guild_id))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = PlaySound::new(sound_id).set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> PlaySound {
         PlaySound { value: self.value.with(field, value) }
     }
@@ -1794,20 +3024,39 @@ pub struct PollVotersQuery {
 }
 
 impl PollVotersQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = PollVotersQuery::new();
+    /// ```
     pub fn new() -> PollVotersQuery {
         let value = Value::object();
         PollVotersQuery { value }
     }
 
+    /// Sets Discord's `after`.
+    ///
+    /// ```rattle
+    /// let settings = PollVotersQuery::new().after(last_id);
+    /// ```
     pub fn after(self, after: u64) -> PollVotersQuery {
         self.set("after", Value::from_id(after))
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = PollVotersQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> PollVotersQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = PollVotersQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> PollVotersQuery {
         PollVotersQuery { value: self.value.with(field, value) }
     }
@@ -1826,20 +3075,39 @@ pub struct PrivateArchivedThreadsQuery {
 }
 
 impl PrivateArchivedThreadsQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = PrivateArchivedThreadsQuery::new();
+    /// ```
     pub fn new() -> PrivateArchivedThreadsQuery {
         let value = Value::object();
         PrivateArchivedThreadsQuery { value }
     }
 
+    /// Sets Discord's `before`.
+    ///
+    /// ```rattle
+    /// let settings = PrivateArchivedThreadsQuery::new().before("before");
+    /// ```
     pub fn before(self, before: &str) -> PrivateArchivedThreadsQuery {
         self.set("before", Value::from_text(before))
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = PrivateArchivedThreadsQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> PrivateArchivedThreadsQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = PrivateArchivedThreadsQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> PrivateArchivedThreadsQuery {
         PrivateArchivedThreadsQuery { value: self.value.with(field, value) }
     }
@@ -1858,24 +3126,48 @@ pub struct Prune {
 }
 
 impl Prune {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = Prune::new();
+    /// ```
     pub fn new() -> Prune {
         let value = Value::object();
         Prune { value }
     }
 
+    /// Sets Discord's `days`.
+    ///
+    /// ```rattle
+    /// let settings = Prune::new().days(5);
+    /// ```
     pub fn days(self, days: u64) -> Prune {
         self.set("days", Value::from_u64(days))
     }
 
+    /// Sets Discord's `compute_prune_count`.
+    ///
+    /// ```rattle
+    /// let settings = Prune::new().compute_prune_count(true);
+    /// ```
     pub fn compute_prune_count(self, compute_prune_count: bool) -> Prune {
         self.set("compute_prune_count", Value::Bool(compute_prune_count))
     }
 
+    /// Sets Discord's `include_roles`.
+    ///
+    /// ```rattle
+    /// let settings = Prune::new().include_roles(&[role_id]);
+    /// ```
     pub fn include_roles(self, include_roles: &[u64]) -> Prune {
         self.set("include_roles", ids(include_roles))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = Prune::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> Prune {
         Prune { value: self.value.with(field, value) }
     }
@@ -1894,20 +3186,39 @@ pub struct PublicArchivedThreadsQuery {
 }
 
 impl PublicArchivedThreadsQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = PublicArchivedThreadsQuery::new();
+    /// ```
     pub fn new() -> PublicArchivedThreadsQuery {
         let value = Value::object();
         PublicArchivedThreadsQuery { value }
     }
 
+    /// Sets Discord's `before`.
+    ///
+    /// ```rattle
+    /// let settings = PublicArchivedThreadsQuery::new().before("before");
+    /// ```
     pub fn before(self, before: &str) -> PublicArchivedThreadsQuery {
         self.set("before", Value::from_text(before))
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = PublicArchivedThreadsQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> PublicArchivedThreadsQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = PublicArchivedThreadsQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> PublicArchivedThreadsQuery {
         PublicArchivedThreadsQuery { value: self.value.with(field, value) }
     }
@@ -1926,20 +3237,39 @@ pub struct RolePlace {
 }
 
 impl RolePlace {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = RolePlace::new();
+    /// ```
     pub fn new() -> RolePlace {
         let value = Value::object();
         RolePlace { value }
     }
 
+    /// Sets Discord's `id`.
+    ///
+    /// ```rattle
+    /// let settings = RolePlace::new().id(other_id);
+    /// ```
     pub fn id(self, id: u64) -> RolePlace {
         self.set("id", Value::from_id(id))
     }
 
+    /// Sets Discord's `position`.
+    ///
+    /// ```rattle
+    /// let settings = RolePlace::new().position(5);
+    /// ```
     pub fn position(self, position: u64) -> RolePlace {
         self.set("position", Value::from_u64(position))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = RolePlace::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> RolePlace {
         RolePlace { value: self.value.with(field, value) }
     }
@@ -1958,17 +3288,31 @@ pub struct SearchMembersQuery {
 }
 
 impl SearchMembersQuery {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = SearchMembersQuery::new("query");
+    /// ```
     pub fn new(query: &str) -> SearchMembersQuery {
         let value = Value::object()
             .with("query", Value::from_text(query));
         SearchMembersQuery { value }
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMembersQuery::new("query").limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> SearchMembersQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = SearchMembersQuery::new("query").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> SearchMembersQuery {
         SearchMembersQuery { value: self.value.with(field, value) }
     }
@@ -1987,108 +3331,237 @@ pub struct SearchMessagesQuery {
 }
 
 impl SearchMessagesQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new();
+    /// ```
     pub fn new() -> SearchMessagesQuery {
         let value = Value::object();
         SearchMessagesQuery { value }
     }
 
+    /// Sets Discord's `sort_by`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().sort_by("sort_by");
+    /// ```
     pub fn sort_by(self, sort_by: &str) -> SearchMessagesQuery {
         self.set("sort_by", Value::from_text(sort_by))
     }
 
+    /// Sets Discord's `sort_order`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().sort_order("sort_order");
+    /// ```
     pub fn sort_order(self, sort_order: &str) -> SearchMessagesQuery {
         self.set("sort_order", Value::from_text(sort_order))
     }
 
+    /// Sets Discord's `content`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().content("content");
+    /// ```
     pub fn content(self, content: &str) -> SearchMessagesQuery {
         self.set("content", Value::from_text(content))
     }
 
+    /// Sets Discord's `slop`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().slop(5);
+    /// ```
     pub fn slop(self, slop: u64) -> SearchMessagesQuery {
         self.set("slop", Value::from_u64(slop))
     }
 
+    /// Sets Discord's `author_id`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().author_id(&[role_id]);
+    /// ```
     pub fn author_id(self, author_id: &[u64]) -> SearchMessagesQuery {
         self.set("author_id", ids(author_id))
     }
 
+    /// Sets Discord's `author_type`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().author_type(&["author_type"]);
+    /// ```
     pub fn author_type(self, author_type: &[&str]) -> SearchMessagesQuery {
         self.set("author_type", texts(author_type))
     }
 
+    /// Sets Discord's `mentions`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().mentions(&[role_id]);
+    /// ```
     pub fn mentions(self, mentions: &[u64]) -> SearchMessagesQuery {
         self.set("mentions", ids(mentions))
     }
 
+    /// Sets Discord's `mentions_role_id`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().mentions_role_id(&[role_id]);
+    /// ```
     pub fn mentions_role_id(self, mentions_role_id: &[u64]) -> SearchMessagesQuery {
         self.set("mentions_role_id", ids(mentions_role_id))
     }
 
+    /// Sets Discord's `replied_to_user_id`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().replied_to_user_id(&[user_id]);
+    /// ```
     pub fn replied_to_user_id(self, replied_to_user_id: &[u64]) -> SearchMessagesQuery {
         self.set("replied_to_user_id", ids(replied_to_user_id))
     }
 
+    /// Sets Discord's `replied_to_message_id`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().replied_to_message_id(&[role_id]);
+    /// ```
     pub fn replied_to_message_id(self, replied_to_message_id: &[u64]) -> SearchMessagesQuery {
         self.set("replied_to_message_id", ids(replied_to_message_id))
     }
 
+    /// Sets Discord's `mention_everyone`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().mention_everyone(true);
+    /// ```
     pub fn mention_everyone(self, mention_everyone: bool) -> SearchMessagesQuery {
         self.set("mention_everyone", Value::Bool(mention_everyone))
     }
 
+    /// Sets Discord's `min_id`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().min_id(min_id);
+    /// ```
     pub fn min_id(self, min_id: u64) -> SearchMessagesQuery {
         self.set("min_id", Value::from_id(min_id))
     }
 
+    /// Sets Discord's `max_id`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().max_id(max_id);
+    /// ```
     pub fn max_id(self, max_id: u64) -> SearchMessagesQuery {
         self.set("max_id", Value::from_id(max_id))
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> SearchMessagesQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
+    /// Sets Discord's `offset`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().offset(5);
+    /// ```
     pub fn offset(self, offset: u64) -> SearchMessagesQuery {
         self.set("offset", Value::from_u64(offset))
     }
 
+    /// Sets Discord's `has`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().has(&["has"]);
+    /// ```
     pub fn has(self, has: &[&str]) -> SearchMessagesQuery {
         self.set("has", texts(has))
     }
 
+    /// Sets Discord's `link_hostname`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().link_hostname(&["link_hostname"]);
+    /// ```
     pub fn link_hostname(self, link_hostname: &[&str]) -> SearchMessagesQuery {
         self.set("link_hostname", texts(link_hostname))
     }
 
+    /// Sets Discord's `embed_provider`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().embed_provider(&["embed_provider"]);
+    /// ```
     pub fn embed_provider(self, embed_provider: &[&str]) -> SearchMessagesQuery {
         self.set("embed_provider", texts(embed_provider))
     }
 
+    /// Sets Discord's `embed_type`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().embed_type(&["embed_type"]);
+    /// ```
     pub fn embed_type(self, embed_type: &[&str]) -> SearchMessagesQuery {
         self.set("embed_type", texts(embed_type))
     }
 
+    /// Sets Discord's `attachment_extension`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().attachment_extension(&["attachment_extension"]);
+    /// ```
     pub fn attachment_extension(self, attachment_extension: &[&str]) -> SearchMessagesQuery {
         self.set("attachment_extension", texts(attachment_extension))
     }
 
+    /// Sets Discord's `attachment_filename`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().attachment_filename(&["attachment_filename"]);
+    /// ```
     pub fn attachment_filename(self, attachment_filename: &[&str]) -> SearchMessagesQuery {
         self.set("attachment_filename", texts(attachment_filename))
     }
 
+    /// Sets Discord's `pinned`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().pinned(true);
+    /// ```
     pub fn pinned(self, pinned: bool) -> SearchMessagesQuery {
         self.set("pinned", Value::Bool(pinned))
     }
 
+    /// Sets Discord's `include_nsfw`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().include_nsfw(true);
+    /// ```
     pub fn include_nsfw(self, include_nsfw: bool) -> SearchMessagesQuery {
         self.set("include_nsfw", Value::Bool(include_nsfw))
     }
 
+    /// Sets Discord's `channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().channel_id(&[channel_id]);
+    /// ```
     pub fn channel_id(self, channel_id: &[u64]) -> SearchMessagesQuery {
         self.set("channel_id", ids(channel_id))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = SearchMessagesQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> SearchMessagesQuery {
         SearchMessagesQuery { value: self.value.with(field, value) }
     }
@@ -2107,56 +3580,120 @@ pub struct SearchThreadsQuery {
 }
 
 impl SearchThreadsQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new();
+    /// ```
     pub fn new() -> SearchThreadsQuery {
         let value = Value::object();
         SearchThreadsQuery { value }
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> SearchThreadsQuery {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `slop`.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new().slop(5);
+    /// ```
     pub fn slop(self, slop: u64) -> SearchThreadsQuery {
         self.set("slop", Value::from_u64(slop))
     }
 
+    /// Sets Discord's `min_id`.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new().min_id(min_id);
+    /// ```
     pub fn min_id(self, min_id: u64) -> SearchThreadsQuery {
         self.set("min_id", Value::from_id(min_id))
     }
 
+    /// Sets Discord's `max_id`.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new().max_id(max_id);
+    /// ```
     pub fn max_id(self, max_id: u64) -> SearchThreadsQuery {
         self.set("max_id", Value::from_id(max_id))
     }
 
+    /// Sets Discord's `tag`.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new().tag(&[role_id]);
+    /// ```
     pub fn tag(self, tag: &[u64]) -> SearchThreadsQuery {
         self.set("tag", ids(tag))
     }
 
+    /// Sets Discord's `tag_setting`.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new().tag_setting("tag_setting");
+    /// ```
     pub fn tag_setting(self, tag_setting: &str) -> SearchThreadsQuery {
         self.set("tag_setting", Value::from_text(tag_setting))
     }
 
+    /// Sets Discord's `archived`.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new().archived(true);
+    /// ```
     pub fn archived(self, archived: bool) -> SearchThreadsQuery {
         self.set("archived", Value::Bool(archived))
     }
 
+    /// Sets Discord's `sort_by`.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new().sort_by("sort_by");
+    /// ```
     pub fn sort_by(self, sort_by: &str) -> SearchThreadsQuery {
         self.set("sort_by", Value::from_text(sort_by))
     }
 
+    /// Sets Discord's `sort_order`.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new().sort_order("sort_order");
+    /// ```
     pub fn sort_order(self, sort_order: &str) -> SearchThreadsQuery {
         self.set("sort_order", Value::from_text(sort_order))
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> SearchThreadsQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
+    /// Sets Discord's `offset`.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new().offset(5);
+    /// ```
     pub fn offset(self, offset: u64) -> SearchThreadsQuery {
         self.set("offset", Value::from_u64(offset))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = SearchThreadsQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> SearchThreadsQuery {
         SearchThreadsQuery { value: self.value.with(field, value) }
     }
@@ -2175,20 +3712,39 @@ pub struct SetIncidentActions {
 }
 
 impl SetIncidentActions {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = SetIncidentActions::new();
+    /// ```
     pub fn new() -> SetIncidentActions {
         let value = Value::object();
         SetIncidentActions { value }
     }
 
+    /// Sets Discord's `invites_disabled_until`.
+    ///
+    /// ```rattle
+    /// let settings = SetIncidentActions::new().invites_disabled_until("2027-01-31T12:00:00+00:00");
+    /// ```
     pub fn invites_disabled_until(self, invites_disabled_until: &str) -> SetIncidentActions {
         self.set("invites_disabled_until", Value::from_text(invites_disabled_until))
     }
 
+    /// Sets Discord's `dms_disabled_until`.
+    ///
+    /// ```rattle
+    /// let settings = SetIncidentActions::new().dms_disabled_until("2027-01-31T12:00:00+00:00");
+    /// ```
     pub fn dms_disabled_until(self, dms_disabled_until: &str) -> SetIncidentActions {
         self.set("dms_disabled_until", Value::from_text(dms_disabled_until))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = SetIncidentActions::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> SetIncidentActions {
         SetIncidentActions { value: self.value.with(field, value) }
     }
@@ -2207,28 +3763,57 @@ pub struct SetOnboarding {
 }
 
 impl SetOnboarding {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = SetOnboarding::new();
+    /// ```
     pub fn new() -> SetOnboarding {
         let value = Value::object();
         SetOnboarding { value }
     }
 
+    /// Sets Discord's `prompts`.
+    ///
+    /// ```rattle
+    /// let settings = SetOnboarding::new().prompts(&[NewOnboardingPrompt::new("title", &[NewOnboardingOption::new("title")], other_id)]);
+    /// ```
     pub fn prompts(self, prompts: &[NewOnboardingPrompt]) -> SetOnboarding {
         self.set("prompts", values(prompts))
     }
 
+    /// Sets Discord's `enabled`.
+    ///
+    /// ```rattle
+    /// let settings = SetOnboarding::new().enabled(true);
+    /// ```
     pub fn enabled(self, enabled: bool) -> SetOnboarding {
         self.set("enabled", Value::Bool(enabled))
     }
 
+    /// Sets Discord's `default_channel_ids`.
+    ///
+    /// ```rattle
+    /// let settings = SetOnboarding::new().default_channel_ids(&[channel_id]);
+    /// ```
     pub fn default_channel_ids(self, default_channel_ids: &[u64]) -> SetOnboarding {
         self.set("default_channel_ids", ids(default_channel_ids))
     }
 
+    /// Sets Discord's `mode`.
+    ///
+    /// ```rattle
+    /// let settings = SetOnboarding::new().mode(OnboardingMode::OnboardingDefault);
+    /// ```
     pub fn mode(self, mode: OnboardingMode) -> SetOnboarding {
         self.set("mode", Value::from_u64(mode.number()))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = SetOnboarding::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> SetOnboarding {
         SetOnboarding { value: self.value.with(field, value) }
     }
@@ -2247,21 +3832,40 @@ pub struct SetPermissions {
 }
 
 impl SetPermissions {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = SetPermissions::new(OverwriteKind::Role);
+    /// ```
     pub fn new(kind: OverwriteKind) -> SetPermissions {
         let value = Value::object()
             .with("type", Value::from_u64(kind.number()));
         SetPermissions { value }
     }
 
+    /// Sets Discord's `allow`.
+    ///
+    /// ```rattle
+    /// let settings = SetPermissions::new(OverwriteKind::Role).allow(permissions::VIEW_CHANNEL);
+    /// ```
     pub fn allow(self, allow: u64) -> SetPermissions {
         self.set("allow", Value::from_id(allow))
     }
 
+    /// Sets Discord's `deny`.
+    ///
+    /// ```rattle
+    /// let settings = SetPermissions::new(OverwriteKind::Role).deny(permissions::VIEW_CHANNEL);
+    /// ```
     pub fn deny(self, deny: u64) -> SetPermissions {
         self.set("deny", Value::from_id(deny))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = SetPermissions::new(OverwriteKind::Role).set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> SetPermissions {
         SetPermissions { value: self.value.with(field, value) }
     }
@@ -2280,16 +3884,30 @@ pub struct SetVoiceStatus {
 }
 
 impl SetVoiceStatus {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = SetVoiceStatus::new();
+    /// ```
     pub fn new() -> SetVoiceStatus {
         let value = Value::object();
         SetVoiceStatus { value }
     }
 
+    /// Sets Discord's `status`.
+    ///
+    /// ```rattle
+    /// let settings = SetVoiceStatus::new().status("status");
+    /// ```
     pub fn status(self, status: &str) -> SetVoiceStatus {
         self.set("status", Value::from_text(status))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = SetVoiceStatus::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> SetVoiceStatus {
         SetVoiceStatus { value: self.value.with(field, value) }
     }
@@ -2308,6 +3926,11 @@ pub struct StartStage {
 }
 
 impl StartStage {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = StartStage::new("topic", channel_id);
+    /// ```
     pub fn new(topic: &str, channel_id: u64) -> StartStage {
         let value = Value::object()
             .with("topic", Value::from_text(topic))
@@ -2315,19 +3938,38 @@ impl StartStage {
         StartStage { value }
     }
 
+    /// Sets Discord's `privacy_level`.
+    ///
+    /// ```rattle
+    /// let settings = StartStage::new("topic", channel_id).privacy_level(StagePrivacy::Public);
+    /// ```
     pub fn privacy_level(self, privacy_level: StagePrivacy) -> StartStage {
         self.set("privacy_level", Value::from_u64(privacy_level.number()))
     }
 
+    /// Sets Discord's `guild_scheduled_event_id`.
+    ///
+    /// ```rattle
+    /// let settings = StartStage::new("topic", channel_id).guild_scheduled_event_id(guild_scheduled_event_id);
+    /// ```
     pub fn guild_scheduled_event_id(self, guild_scheduled_event_id: u64) -> StartStage {
         self.set("guild_scheduled_event_id", Value::from_id(guild_scheduled_event_id))
     }
 
+    /// Sets Discord's `send_start_notification`.
+    ///
+    /// ```rattle
+    /// let settings = StartStage::new("topic", channel_id).send_start_notification(true);
+    /// ```
     pub fn send_start_notification(self, send_start_notification: bool) -> StartStage {
         self.set("send_start_notification", Value::Bool(send_start_notification))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = StartStage::new("topic", channel_id).set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> StartStage {
         StartStage { value: self.value.with(field, value) }
     }
@@ -2346,16 +3988,30 @@ pub struct SubscriptionQuery {
 }
 
 impl SubscriptionQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = SubscriptionQuery::new();
+    /// ```
     pub fn new() -> SubscriptionQuery {
         let value = Value::object();
         SubscriptionQuery { value }
     }
 
+    /// Sets Discord's `user_id`.
+    ///
+    /// ```rattle
+    /// let settings = SubscriptionQuery::new().user_id(user_id);
+    /// ```
     pub fn user_id(self, user_id: u64) -> SubscriptionQuery {
         self.set("user_id", Value::from_id(user_id))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = SubscriptionQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> SubscriptionQuery {
         SubscriptionQuery { value: self.value.with(field, value) }
     }
@@ -2374,28 +4030,57 @@ pub struct SubscriptionsQuery {
 }
 
 impl SubscriptionsQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = SubscriptionsQuery::new();
+    /// ```
     pub fn new() -> SubscriptionsQuery {
         let value = Value::object();
         SubscriptionsQuery { value }
     }
 
+    /// Sets Discord's `before`.
+    ///
+    /// ```rattle
+    /// let settings = SubscriptionsQuery::new().before(last_id);
+    /// ```
     pub fn before(self, before: u64) -> SubscriptionsQuery {
         self.set("before", Value::from_id(before))
     }
 
+    /// Sets Discord's `after`.
+    ///
+    /// ```rattle
+    /// let settings = SubscriptionsQuery::new().after(last_id);
+    /// ```
     pub fn after(self, after: u64) -> SubscriptionsQuery {
         self.set("after", Value::from_id(after))
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = SubscriptionsQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> SubscriptionsQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
+    /// Sets Discord's `user_id`.
+    ///
+    /// ```rattle
+    /// let settings = SubscriptionsQuery::new().user_id(user_id);
+    /// ```
     pub fn user_id(self, user_id: u64) -> SubscriptionsQuery {
         self.set("user_id", Value::from_id(user_id))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = SubscriptionsQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> SubscriptionsQuery {
         SubscriptionsQuery { value: self.value.with(field, value) }
     }
@@ -2414,20 +4099,39 @@ pub struct ThreadMembersQuery {
 }
 
 impl ThreadMembersQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = ThreadMembersQuery::new();
+    /// ```
     pub fn new() -> ThreadMembersQuery {
         let value = Value::object();
         ThreadMembersQuery { value }
     }
 
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = ThreadMembersQuery::new().limit(5);
+    /// ```
     pub fn limit(self, limit: u64) -> ThreadMembersQuery {
         self.set("limit", Value::from_u64(limit))
     }
 
+    /// Sets Discord's `after`.
+    ///
+    /// ```rattle
+    /// let settings = ThreadMembersQuery::new().after(last_id);
+    /// ```
     pub fn after(self, after: u64) -> ThreadMembersQuery {
         self.set("after", Value::from_id(after))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = ThreadMembersQuery::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> ThreadMembersQuery {
         ThreadMembersQuery { value: self.value.with(field, value) }
     }
@@ -2446,80 +4150,174 @@ pub struct UpdateApplication {
 }
 
 impl UpdateApplication {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new();
+    /// ```
     pub fn new() -> UpdateApplication {
         let value = Value::object();
         UpdateApplication { value }
     }
 
+    /// Sets Discord's `description`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().description(Value::Null);
+    /// ```
     pub fn description(self, description: Value) -> UpdateApplication {
         self.set("description", description)
     }
 
+    /// Sets Discord's `icon`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().icon("icon");
+    /// ```
     pub fn icon(self, icon: &str) -> UpdateApplication {
         self.set("icon", Value::from_text(icon))
     }
 
+    /// Sets Discord's `cover_image`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().cover_image("cover_image");
+    /// ```
     pub fn cover_image(self, cover_image: &str) -> UpdateApplication {
         self.set("cover_image", Value::from_text(cover_image))
     }
 
+    /// Sets Discord's `team_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().team_id(team_id);
+    /// ```
     pub fn team_id(self, team_id: u64) -> UpdateApplication {
         self.set("team_id", Value::from_id(team_id))
     }
 
+    /// Sets Discord's `flags`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().flags(5);
+    /// ```
     pub fn flags(self, flags: u64) -> UpdateApplication {
         self.set("flags", Value::from_u64(flags))
     }
 
+    /// Sets Discord's `interactions_endpoint_url`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().interactions_endpoint_url("interactions_endpoint_url");
+    /// ```
     pub fn interactions_endpoint_url(self, interactions_endpoint_url: &str) -> UpdateApplication {
         self.set("interactions_endpoint_url", Value::from_text(interactions_endpoint_url))
     }
 
+    /// Sets Discord's `explicit_content_filter`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().explicit_content_filter(ApplicationContentFilter::Inherit);
+    /// ```
     pub fn explicit_content_filter(self, explicit_content_filter: ApplicationContentFilter) -> UpdateApplication {
         self.set("explicit_content_filter", Value::from_u64(explicit_content_filter.number()))
     }
 
+    /// Sets Discord's `max_participants`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().max_participants(5);
+    /// ```
     pub fn max_participants(self, max_participants: i64) -> UpdateApplication {
         self.set("max_participants", Value::from_i64(max_participants))
     }
 
+    /// Sets Discord's `type`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().kind(ApplicationKind::GuildRoleSubscriptions);
+    /// ```
     pub fn kind(self, kind: ApplicationKind) -> UpdateApplication {
         self.set("type", Value::from_u64(kind.number()))
     }
 
+    /// Sets Discord's `tags`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().tags(&["tags"]);
+    /// ```
     pub fn tags(self, tags: &[&str]) -> UpdateApplication {
         self.set("tags", texts(tags))
     }
 
+    /// Sets Discord's `custom_install_url`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().custom_install_url("custom_install_url");
+    /// ```
     pub fn custom_install_url(self, custom_install_url: &str) -> UpdateApplication {
         self.set("custom_install_url", Value::from_text(custom_install_url))
     }
 
+    /// Sets Discord's `install_params`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().install_params(&NewInstallSettings::new());
+    /// ```
     pub fn install_params(self, install_params: &NewInstallSettings) -> UpdateApplication {
         self.set("install_params", install_params.to_value())
     }
 
+    /// Sets Discord's `role_connections_verification_url`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().role_connections_verification_url("role_connections_verification_url");
+    /// ```
     pub fn role_connections_verification_url(self, role_connections_verification_url: &str) -> UpdateApplication {
         self.set("role_connections_verification_url", Value::from_text(role_connections_verification_url))
     }
 
+    /// Sets Discord's `integration_types_config`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().integration_types_config(Value::Null);
+    /// ```
     pub fn integration_types_config(self, integration_types_config: Value) -> UpdateApplication {
         self.set("integration_types_config", integration_types_config)
     }
 
+    /// Sets Discord's `event_webhooks_status`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().event_webhooks_status(EventWebhooksStatus::Disabled);
+    /// ```
     pub fn event_webhooks_status(self, event_webhooks_status: EventWebhooksStatus) -> UpdateApplication {
         self.set("event_webhooks_status", Value::from_u64(event_webhooks_status.number()))
     }
 
+    /// Sets Discord's `event_webhooks_url`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().event_webhooks_url("event_webhooks_url");
+    /// ```
     pub fn event_webhooks_url(self, event_webhooks_url: &str) -> UpdateApplication {
         self.set("event_webhooks_url", Value::from_text(event_webhooks_url))
     }
 
+    /// Sets Discord's `event_webhooks_types`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().event_webhooks_types(&["event_webhooks_types"]);
+    /// ```
     pub fn event_webhooks_types(self, event_webhooks_types: &[&str]) -> UpdateApplication {
         self.set("event_webhooks_types", texts(event_webhooks_types))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateApplication {
         UpdateApplication { value: self.value.with(field, value) }
     }
@@ -2538,16 +4336,30 @@ pub struct UpdateApplicationEmoji {
 }
 
 impl UpdateApplicationEmoji {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplicationEmoji::new();
+    /// ```
     pub fn new() -> UpdateApplicationEmoji {
         let value = Value::object();
         UpdateApplicationEmoji { value }
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplicationEmoji::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> UpdateApplicationEmoji {
         self.set("name", Value::from_text(name))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplicationEmoji::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateApplicationEmoji {
         UpdateApplicationEmoji { value: self.value.with(field, value) }
     }
@@ -2566,44 +4378,93 @@ pub struct UpdateAutoModRule {
 }
 
 impl UpdateAutoModRule {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateAutoModRule::new();
+    /// ```
     pub fn new() -> UpdateAutoModRule {
         let value = Value::object();
         UpdateAutoModRule { value }
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateAutoModRule::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> UpdateAutoModRule {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `event_type`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateAutoModRule::new().event_type(AutoModEvent::MessageSend);
+    /// ```
     pub fn event_type(self, event_type: AutoModEvent) -> UpdateAutoModRule {
         self.set("event_type", Value::from_u64(event_type.number()))
     }
 
+    /// Sets Discord's `actions`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateAutoModRule::new().actions(&[NewAutoModAction::new(AutoModActionKind::BlockMessage)]);
+    /// ```
     pub fn actions(self, actions: &[NewAutoModAction]) -> UpdateAutoModRule {
         self.set("actions", values(actions))
     }
 
+    /// Sets Discord's `enabled`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateAutoModRule::new().enabled(true);
+    /// ```
     pub fn enabled(self, enabled: bool) -> UpdateAutoModRule {
         self.set("enabled", Value::Bool(enabled))
     }
 
+    /// Sets Discord's `exempt_roles`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateAutoModRule::new().exempt_roles(&[role_id]);
+    /// ```
     pub fn exempt_roles(self, exempt_roles: &[u64]) -> UpdateAutoModRule {
         self.set("exempt_roles", ids(exempt_roles))
     }
 
+    /// Sets Discord's `exempt_channels`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateAutoModRule::new().exempt_channels(&[channel_id]);
+    /// ```
     pub fn exempt_channels(self, exempt_channels: &[u64]) -> UpdateAutoModRule {
         self.set("exempt_channels", ids(exempt_channels))
     }
 
+    /// Sets Discord's `trigger_type`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateAutoModRule::new().trigger_type(AutoModTriggerKind::Keyword);
+    /// ```
     pub fn trigger_type(self, trigger_type: AutoModTriggerKind) -> UpdateAutoModRule {
         self.set("trigger_type", Value::from_u64(trigger_type.number()))
     }
 
+    /// Sets Discord's `trigger_metadata`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateAutoModRule::new().trigger_metadata(&NewAutoModTrigger::new());
+    /// ```
     pub fn trigger_metadata(self, trigger_metadata: &NewAutoModTrigger) -> UpdateAutoModRule {
         self.set("trigger_metadata", trigger_metadata.to_value())
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateAutoModRule::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateAutoModRule {
         UpdateAutoModRule { value: self.value.with(field, value) }
     }
@@ -2622,112 +4483,246 @@ pub struct UpdateChannel {
 }
 
 impl UpdateChannel {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new();
+    /// ```
     pub fn new() -> UpdateChannel {
         let value = Value::object();
         UpdateChannel { value }
     }
 
+    /// Sets Discord's `type`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().kind(ChannelKind::Dm);
+    /// ```
     pub fn kind(self, kind: ChannelKind) -> UpdateChannel {
         self.set("type", Value::from_u64(kind.number()))
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> UpdateChannel {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `position`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().position(5);
+    /// ```
     pub fn position(self, position: u64) -> UpdateChannel {
         self.set("position", Value::from_u64(position))
     }
 
+    /// Sets Discord's `topic`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().topic("topic");
+    /// ```
     pub fn topic(self, topic: &str) -> UpdateChannel {
         self.set("topic", Value::from_text(topic))
     }
 
+    /// Sets Discord's `bitrate`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().bitrate(5);
+    /// ```
     pub fn bitrate(self, bitrate: u64) -> UpdateChannel {
         self.set("bitrate", Value::from_u64(bitrate))
     }
 
+    /// Sets Discord's `user_limit`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().user_limit(5);
+    /// ```
     pub fn user_limit(self, user_limit: u64) -> UpdateChannel {
         self.set("user_limit", Value::from_u64(user_limit))
     }
 
+    /// Sets Discord's `nsfw`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().nsfw(true);
+    /// ```
     pub fn nsfw(self, nsfw: bool) -> UpdateChannel {
         self.set("nsfw", Value::Bool(nsfw))
     }
 
+    /// Sets Discord's `rate_limit_per_user`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().rate_limit_per_user(5);
+    /// ```
     pub fn rate_limit_per_user(self, rate_limit_per_user: u64) -> UpdateChannel {
         self.set("rate_limit_per_user", Value::from_u64(rate_limit_per_user))
     }
 
+    /// Sets Discord's `parent_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().parent_id(parent_id);
+    /// ```
     pub fn parent_id(self, parent_id: u64) -> UpdateChannel {
         self.set("parent_id", Value::from_id(parent_id))
     }
 
+    /// Sets Discord's `permission_overwrites`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().permission_overwrites(&[NewPermissionOverwrite::new(other_id, OverwriteKind::Role)]);
+    /// ```
     pub fn permission_overwrites(self, permission_overwrites: &[NewPermissionOverwrite]) -> UpdateChannel {
         self.set("permission_overwrites", values(permission_overwrites))
     }
 
+    /// Sets Discord's `rtc_region`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().rtc_region("rtc_region");
+    /// ```
     pub fn rtc_region(self, rtc_region: &str) -> UpdateChannel {
         self.set("rtc_region", Value::from_text(rtc_region))
     }
 
+    /// Sets Discord's `video_quality_mode`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().video_quality_mode(VideoQuality::Auto);
+    /// ```
     pub fn video_quality_mode(self, video_quality_mode: VideoQuality) -> UpdateChannel {
         self.set("video_quality_mode", Value::from_u64(video_quality_mode.number()))
     }
 
+    /// Sets Discord's `default_auto_archive_duration`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().default_auto_archive_duration(ArchiveAfter::OneHour);
+    /// ```
     pub fn default_auto_archive_duration(self, default_auto_archive_duration: ArchiveAfter) -> UpdateChannel {
         self.set("default_auto_archive_duration", Value::from_u64(default_auto_archive_duration.number()))
     }
 
+    /// Sets Discord's `default_reaction_emoji`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().default_reaction_emoji(&NewDefaultReaction::new());
+    /// ```
     pub fn default_reaction_emoji(self, default_reaction_emoji: &NewDefaultReaction) -> UpdateChannel {
         self.set("default_reaction_emoji", default_reaction_emoji.to_value())
     }
 
+    /// Sets Discord's `default_thread_rate_limit_per_user`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().default_thread_rate_limit_per_user(5);
+    /// ```
     pub fn default_thread_rate_limit_per_user(self, default_thread_rate_limit_per_user: u64) -> UpdateChannel {
         self.set("default_thread_rate_limit_per_user", Value::from_u64(default_thread_rate_limit_per_user))
     }
 
+    /// Sets Discord's `default_sort_order`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().default_sort_order(SortOrder::LatestActivity);
+    /// ```
     pub fn default_sort_order(self, default_sort_order: SortOrder) -> UpdateChannel {
         self.set("default_sort_order", Value::from_u64(default_sort_order.number()))
     }
 
+    /// Sets Discord's `default_forum_layout`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().default_forum_layout(ForumLayout::Default);
+    /// ```
     pub fn default_forum_layout(self, default_forum_layout: ForumLayout) -> UpdateChannel {
         self.set("default_forum_layout", Value::from_u64(default_forum_layout.number()))
     }
 
+    /// Sets Discord's `default_tag_setting`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().default_tag_setting("default_tag_setting");
+    /// ```
     pub fn default_tag_setting(self, default_tag_setting: &str) -> UpdateChannel {
         self.set("default_tag_setting", Value::from_text(default_tag_setting))
     }
 
+    /// Sets Discord's `flags`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().flags(5);
+    /// ```
     pub fn flags(self, flags: u64) -> UpdateChannel {
         self.set("flags", Value::from_u64(flags))
     }
 
+    /// Sets Discord's `available_tags`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().available_tags(&[NewForumTag::new("name")]);
+    /// ```
     pub fn available_tags(self, available_tags: &[NewForumTag]) -> UpdateChannel {
         self.set("available_tags", values(available_tags))
     }
 
+    /// Sets Discord's `archived`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().archived(true);
+    /// ```
     pub fn archived(self, archived: bool) -> UpdateChannel {
         self.set("archived", Value::Bool(archived))
     }
 
+    /// Sets Discord's `locked`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().locked(true);
+    /// ```
     pub fn locked(self, locked: bool) -> UpdateChannel {
         self.set("locked", Value::Bool(locked))
     }
 
+    /// Sets Discord's `invitable`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().invitable(true);
+    /// ```
     pub fn invitable(self, invitable: bool) -> UpdateChannel {
         self.set("invitable", Value::Bool(invitable))
     }
 
+    /// Sets Discord's `auto_archive_duration`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().auto_archive_duration(ArchiveAfter::OneHour);
+    /// ```
     pub fn auto_archive_duration(self, auto_archive_duration: ArchiveAfter) -> UpdateChannel {
         self.set("auto_archive_duration", Value::from_u64(auto_archive_duration.number()))
     }
 
+    /// Sets Discord's `applied_tags`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().applied_tags(&[role_id]);
+    /// ```
     pub fn applied_tags(self, applied_tags: &[u64]) -> UpdateChannel {
         self.set("applied_tags", ids(applied_tags))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateChannel::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateChannel {
         UpdateChannel { value: self.value.with(field, value) }
     }
@@ -2746,24 +4741,48 @@ pub struct UpdateEventException {
 }
 
 impl UpdateEventException {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateEventException::new();
+    /// ```
     pub fn new() -> UpdateEventException {
         let value = Value::object();
         UpdateEventException { value }
     }
 
+    /// Sets Discord's `scheduled_start_time`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateEventException::new().scheduled_start_time("2027-01-31T12:00:00+00:00");
+    /// ```
     pub fn scheduled_start_time(self, scheduled_start_time: &str) -> UpdateEventException {
         self.set("scheduled_start_time", Value::from_text(scheduled_start_time))
     }
 
+    /// Sets Discord's `scheduled_end_time`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateEventException::new().scheduled_end_time("2027-01-31T12:00:00+00:00");
+    /// ```
     pub fn scheduled_end_time(self, scheduled_end_time: &str) -> UpdateEventException {
         self.set("scheduled_end_time", Value::from_text(scheduled_end_time))
     }
 
+    /// Sets Discord's `is_canceled`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateEventException::new().is_canceled(true);
+    /// ```
     pub fn is_canceled(self, is_canceled: bool) -> UpdateEventException {
         self.set("is_canceled", Value::Bool(is_canceled))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateEventException::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateEventException {
         UpdateEventException { value: self.value.with(field, value) }
     }
@@ -2782,96 +4801,210 @@ pub struct UpdateGuild {
 }
 
 impl UpdateGuild {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new();
+    /// ```
     pub fn new() -> UpdateGuild {
         let value = Value::object();
         UpdateGuild { value }
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> UpdateGuild {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `description`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().description("description");
+    /// ```
     pub fn description(self, description: &str) -> UpdateGuild {
         self.set("description", Value::from_text(description))
     }
 
+    /// Sets Discord's `region`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().region("region");
+    /// ```
     pub fn region(self, region: &str) -> UpdateGuild {
         self.set("region", Value::from_text(region))
     }
 
+    /// Sets Discord's `icon`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().icon("icon");
+    /// ```
     pub fn icon(self, icon: &str) -> UpdateGuild {
         self.set("icon", Value::from_text(icon))
     }
 
+    /// Sets Discord's `verification_level`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().verification_level(VerificationLevel::None);
+    /// ```
     pub fn verification_level(self, verification_level: VerificationLevel) -> UpdateGuild {
         self.set("verification_level", Value::from_u64(verification_level.number()))
     }
 
+    /// Sets Discord's `default_message_notifications`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().default_message_notifications(NotificationSetting::AllMessages);
+    /// ```
     pub fn default_message_notifications(self, default_message_notifications: NotificationSetting) -> UpdateGuild {
         self.set("default_message_notifications", Value::from_u64(default_message_notifications.number()))
     }
 
+    /// Sets Discord's `explicit_content_filter`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().explicit_content_filter(ContentFilter::Disabled);
+    /// ```
     pub fn explicit_content_filter(self, explicit_content_filter: ContentFilter) -> UpdateGuild {
         self.set("explicit_content_filter", Value::from_u64(explicit_content_filter.number()))
     }
 
+    /// Sets Discord's `preferred_locale`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().preferred_locale("preferred_locale");
+    /// ```
     pub fn preferred_locale(self, preferred_locale: &str) -> UpdateGuild {
         self.set("preferred_locale", Value::from_text(preferred_locale))
     }
 
+    /// Sets Discord's `afk_timeout`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().afk_timeout(AfkTimeout::OneMinute);
+    /// ```
     pub fn afk_timeout(self, afk_timeout: AfkTimeout) -> UpdateGuild {
         self.set("afk_timeout", Value::from_u64(afk_timeout.number()))
     }
 
+    /// Sets Discord's `afk_channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().afk_channel_id(afk_channel_id);
+    /// ```
     pub fn afk_channel_id(self, afk_channel_id: u64) -> UpdateGuild {
         self.set("afk_channel_id", Value::from_id(afk_channel_id))
     }
 
+    /// Sets Discord's `system_channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().system_channel_id(system_channel_id);
+    /// ```
     pub fn system_channel_id(self, system_channel_id: u64) -> UpdateGuild {
         self.set("system_channel_id", Value::from_id(system_channel_id))
     }
 
+    /// Sets Discord's `splash`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().splash("splash");
+    /// ```
     pub fn splash(self, splash: &str) -> UpdateGuild {
         self.set("splash", Value::from_text(splash))
     }
 
+    /// Sets Discord's `banner`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().banner("banner");
+    /// ```
     pub fn banner(self, banner: &str) -> UpdateGuild {
         self.set("banner", Value::from_text(banner))
     }
 
+    /// Sets Discord's `system_channel_flags`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().system_channel_flags(5);
+    /// ```
     pub fn system_channel_flags(self, system_channel_flags: u64) -> UpdateGuild {
         self.set("system_channel_flags", Value::from_u64(system_channel_flags))
     }
 
+    /// Sets Discord's `features`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().features(&["features"]);
+    /// ```
     pub fn features(self, features: &[&str]) -> UpdateGuild {
         self.set("features", texts(features))
     }
 
+    /// Sets Discord's `discovery_splash`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().discovery_splash("discovery_splash");
+    /// ```
     pub fn discovery_splash(self, discovery_splash: &str) -> UpdateGuild {
         self.set("discovery_splash", Value::from_text(discovery_splash))
     }
 
+    /// Sets Discord's `home_header`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().home_header("home_header");
+    /// ```
     pub fn home_header(self, home_header: &str) -> UpdateGuild {
         self.set("home_header", Value::from_text(home_header))
     }
 
+    /// Sets Discord's `rules_channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().rules_channel_id(rules_channel_id);
+    /// ```
     pub fn rules_channel_id(self, rules_channel_id: u64) -> UpdateGuild {
         self.set("rules_channel_id", Value::from_id(rules_channel_id))
     }
 
+    /// Sets Discord's `safety_alerts_channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().safety_alerts_channel_id(safety_alerts_channel_id);
+    /// ```
     pub fn safety_alerts_channel_id(self, safety_alerts_channel_id: u64) -> UpdateGuild {
         self.set("safety_alerts_channel_id", Value::from_id(safety_alerts_channel_id))
     }
 
+    /// Sets Discord's `public_updates_channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().public_updates_channel_id(public_updates_channel_id);
+    /// ```
     pub fn public_updates_channel_id(self, public_updates_channel_id: u64) -> UpdateGuild {
         self.set("public_updates_channel_id", Value::from_id(public_updates_channel_id))
     }
 
+    /// Sets Discord's `premium_progress_bar_enabled`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().premium_progress_bar_enabled(true);
+    /// ```
     pub fn premium_progress_bar_enabled(self, premium_progress_bar_enabled: bool) -> UpdateGuild {
         self.set("premium_progress_bar_enabled", Value::Bool(premium_progress_bar_enabled))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuild::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateGuild {
         UpdateGuild { value: self.value.with(field, value) }
     }
@@ -2890,20 +5023,39 @@ pub struct UpdateGuildEmoji {
 }
 
 impl UpdateGuildEmoji {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuildEmoji::new();
+    /// ```
     pub fn new() -> UpdateGuildEmoji {
         let value = Value::object();
         UpdateGuildEmoji { value }
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuildEmoji::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> UpdateGuildEmoji {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `roles`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuildEmoji::new().roles(&[role_id]);
+    /// ```
     pub fn roles(self, roles: &[u64]) -> UpdateGuildEmoji {
         self.set("roles", ids(roles))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateGuildEmoji::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateGuildEmoji {
         UpdateGuildEmoji { value: self.value.with(field, value) }
     }
@@ -2922,21 +5074,40 @@ pub struct UpdateMe {
 }
 
 impl UpdateMe {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMe::new("username");
+    /// ```
     pub fn new(username: &str) -> UpdateMe {
         let value = Value::object()
             .with("username", Value::from_text(username));
         UpdateMe { value }
     }
 
+    /// Sets Discord's `avatar`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMe::new("username").avatar("avatar");
+    /// ```
     pub fn avatar(self, avatar: &str) -> UpdateMe {
         self.set("avatar", Value::from_text(avatar))
     }
 
+    /// Sets Discord's `banner`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMe::new("username").banner("banner");
+    /// ```
     pub fn banner(self, banner: &str) -> UpdateMe {
         self.set("banner", Value::from_text(banner))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMe::new("username").set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateMe {
         UpdateMe { value: self.value.with(field, value) }
     }
@@ -2955,28 +5126,57 @@ pub struct UpdateMeIn {
 }
 
 impl UpdateMeIn {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMeIn::new();
+    /// ```
     pub fn new() -> UpdateMeIn {
         let value = Value::object();
         UpdateMeIn { value }
     }
 
+    /// Sets Discord's `nick`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMeIn::new().nick("nick");
+    /// ```
     pub fn nick(self, nick: &str) -> UpdateMeIn {
         self.set("nick", Value::from_text(nick))
     }
 
+    /// Sets Discord's `avatar`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMeIn::new().avatar("avatar");
+    /// ```
     pub fn avatar(self, avatar: &str) -> UpdateMeIn {
         self.set("avatar", Value::from_text(avatar))
     }
 
+    /// Sets Discord's `bio`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMeIn::new().bio("bio");
+    /// ```
     pub fn bio(self, bio: &str) -> UpdateMeIn {
         self.set("bio", Value::from_text(bio))
     }
 
+    /// Sets Discord's `banner`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMeIn::new().banner("banner");
+    /// ```
     pub fn banner(self, banner: &str) -> UpdateMeIn {
         self.set("banner", Value::from_text(banner))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMeIn::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateMeIn {
         UpdateMeIn { value: self.value.with(field, value) }
     }
@@ -2995,40 +5195,84 @@ pub struct UpdateMember {
 }
 
 impl UpdateMember {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMember::new();
+    /// ```
     pub fn new() -> UpdateMember {
         let value = Value::object();
         UpdateMember { value }
     }
 
+    /// Sets Discord's `nick`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMember::new().nick("nick");
+    /// ```
     pub fn nick(self, nick: &str) -> UpdateMember {
         self.set("nick", Value::from_text(nick))
     }
 
+    /// Sets Discord's `roles`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMember::new().roles(&[role_id]);
+    /// ```
     pub fn roles(self, roles: &[u64]) -> UpdateMember {
         self.set("roles", ids(roles))
     }
 
+    /// Sets Discord's `mute`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMember::new().mute(true);
+    /// ```
     pub fn mute(self, mute: bool) -> UpdateMember {
         self.set("mute", Value::Bool(mute))
     }
 
+    /// Sets Discord's `deaf`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMember::new().deaf(true);
+    /// ```
     pub fn deaf(self, deaf: bool) -> UpdateMember {
         self.set("deaf", Value::Bool(deaf))
     }
 
+    /// Sets Discord's `channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMember::new().channel_id(channel_id);
+    /// ```
     pub fn channel_id(self, channel_id: u64) -> UpdateMember {
         self.set("channel_id", Value::from_id(channel_id))
     }
 
+    /// Sets Discord's `communication_disabled_until`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMember::new().communication_disabled_until("2027-01-31T12:00:00+00:00");
+    /// ```
     pub fn communication_disabled_until(self, communication_disabled_until: &str) -> UpdateMember {
         self.set("communication_disabled_until", Value::from_text(communication_disabled_until))
     }
 
+    /// Sets Discord's `flags`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMember::new().flags(5);
+    /// ```
     pub fn flags(self, flags: u64) -> UpdateMember {
         self.set("flags", Value::from_u64(flags))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMember::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateMember {
         UpdateMember { value: self.value.with(field, value) }
     }
@@ -3047,24 +5291,48 @@ pub struct UpdateMyVoiceState {
 }
 
 impl UpdateMyVoiceState {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMyVoiceState::new();
+    /// ```
     pub fn new() -> UpdateMyVoiceState {
         let value = Value::object();
         UpdateMyVoiceState { value }
     }
 
+    /// Sets Discord's `request_to_speak_timestamp`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMyVoiceState::new().request_to_speak_timestamp("2027-01-31T12:00:00+00:00");
+    /// ```
     pub fn request_to_speak_timestamp(self, request_to_speak_timestamp: &str) -> UpdateMyVoiceState {
         self.set("request_to_speak_timestamp", Value::from_text(request_to_speak_timestamp))
     }
 
+    /// Sets Discord's `suppress`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMyVoiceState::new().suppress(true);
+    /// ```
     pub fn suppress(self, suppress: bool) -> UpdateMyVoiceState {
         self.set("suppress", Value::Bool(suppress))
     }
 
+    /// Sets Discord's `channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMyVoiceState::new().channel_id(channel_id);
+    /// ```
     pub fn channel_id(self, channel_id: u64) -> UpdateMyVoiceState {
         self.set("channel_id", Value::from_id(channel_id))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateMyVoiceState::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateMyVoiceState {
         UpdateMyVoiceState { value: self.value.with(field, value) }
     }
@@ -3083,44 +5351,93 @@ pub struct UpdateRole {
 }
 
 impl UpdateRole {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateRole::new();
+    /// ```
     pub fn new() -> UpdateRole {
         let value = Value::object();
         UpdateRole { value }
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateRole::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> UpdateRole {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `permissions`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateRole::new().permissions(permissions::VIEW_CHANNEL);
+    /// ```
     pub fn permissions(self, permissions: u64) -> UpdateRole {
         self.set("permissions", Value::from_id(permissions))
     }
 
+    /// Sets Discord's `color`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateRole::new().color(5);
+    /// ```
     pub fn color(self, color: u64) -> UpdateRole {
         self.set("color", Value::from_u64(color))
     }
 
+    /// Sets Discord's `colors`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateRole::new().colors(&NewRoleColors::new());
+    /// ```
     pub fn colors(self, colors: &NewRoleColors) -> UpdateRole {
         self.set("colors", colors.to_value())
     }
 
+    /// Sets Discord's `hoist`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateRole::new().hoist(true);
+    /// ```
     pub fn hoist(self, hoist: bool) -> UpdateRole {
         self.set("hoist", Value::Bool(hoist))
     }
 
+    /// Sets Discord's `mentionable`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateRole::new().mentionable(true);
+    /// ```
     pub fn mentionable(self, mentionable: bool) -> UpdateRole {
         self.set("mentionable", Value::Bool(mentionable))
     }
 
+    /// Sets Discord's `icon`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateRole::new().icon("icon");
+    /// ```
     pub fn icon(self, icon: &str) -> UpdateRole {
         self.set("icon", Value::from_text(icon))
     }
 
+    /// Sets Discord's `unicode_emoji`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateRole::new().unicode_emoji("unicode_emoji");
+    /// ```
     pub fn unicode_emoji(self, unicode_emoji: &str) -> UpdateRole {
         self.set("unicode_emoji", Value::from_text(unicode_emoji))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateRole::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateRole {
         UpdateRole { value: self.value.with(field, value) }
     }
@@ -3139,56 +5456,120 @@ pub struct UpdateScheduledEvent {
 }
 
 impl UpdateScheduledEvent {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new();
+    /// ```
     pub fn new() -> UpdateScheduledEvent {
         let value = Value::object();
         UpdateScheduledEvent { value }
     }
 
+    /// Sets Discord's `status`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new().status(ScheduledEventStatus::Scheduled);
+    /// ```
     pub fn status(self, status: ScheduledEventStatus) -> UpdateScheduledEvent {
         self.set("status", Value::from_u64(status.number()))
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> UpdateScheduledEvent {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `description`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new().description("description");
+    /// ```
     pub fn description(self, description: &str) -> UpdateScheduledEvent {
         self.set("description", Value::from_text(description))
     }
 
+    /// Sets Discord's `image`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new().image("image");
+    /// ```
     pub fn image(self, image: &str) -> UpdateScheduledEvent {
         self.set("image", Value::from_text(image))
     }
 
+    /// Sets Discord's `scheduled_start_time`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new().scheduled_start_time("2027-01-31T12:00:00+00:00");
+    /// ```
     pub fn scheduled_start_time(self, scheduled_start_time: &str) -> UpdateScheduledEvent {
         self.set("scheduled_start_time", Value::from_text(scheduled_start_time))
     }
 
+    /// Sets Discord's `scheduled_end_time`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new().scheduled_end_time("2027-01-31T12:00:00+00:00");
+    /// ```
     pub fn scheduled_end_time(self, scheduled_end_time: &str) -> UpdateScheduledEvent {
         self.set("scheduled_end_time", Value::from_text(scheduled_end_time))
     }
 
+    /// Sets Discord's `entity_type`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new().entity_type(ScheduledEventKind::None);
+    /// ```
     pub fn entity_type(self, entity_type: ScheduledEventKind) -> UpdateScheduledEvent {
         self.set("entity_type", Value::from_u64(entity_type.number()))
     }
 
+    /// Sets Discord's `privacy_level`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new().privacy_level(ScheduledEventPrivacy::GuildOnly);
+    /// ```
     pub fn privacy_level(self, privacy_level: ScheduledEventPrivacy) -> UpdateScheduledEvent {
         self.set("privacy_level", Value::from_u64(privacy_level.number()))
     }
 
+    /// Sets Discord's `channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new().channel_id(channel_id);
+    /// ```
     pub fn channel_id(self, channel_id: u64) -> UpdateScheduledEvent {
         self.set("channel_id", Value::from_id(channel_id))
     }
 
+    /// Sets Discord's `recurrence_rule`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new().recurrence_rule(&NewRecurrenceRule::new("start", Frequency::Daily));
+    /// ```
     pub fn recurrence_rule(self, recurrence_rule: &NewRecurrenceRule) -> UpdateScheduledEvent {
         self.set("recurrence_rule", recurrence_rule.to_value())
     }
 
+    /// Sets Discord's `entity_metadata`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new().entity_metadata(&NewScheduledEventPlace::new());
+    /// ```
     pub fn entity_metadata(self, entity_metadata: &NewScheduledEventPlace) -> UpdateScheduledEvent {
         self.set("entity_metadata", entity_metadata.to_value())
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateScheduledEvent::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateScheduledEvent {
         UpdateScheduledEvent { value: self.value.with(field, value) }
     }
@@ -3207,28 +5588,57 @@ pub struct UpdateSound {
 }
 
 impl UpdateSound {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateSound::new();
+    /// ```
     pub fn new() -> UpdateSound {
         let value = Value::object();
         UpdateSound { value }
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateSound::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> UpdateSound {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `volume`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateSound::new().volume(0.5);
+    /// ```
     pub fn volume(self, volume: f64) -> UpdateSound {
         self.set("volume", from_decimal(volume))
     }
 
+    /// Sets Discord's `emoji_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateSound::new().emoji_id(emoji_id);
+    /// ```
     pub fn emoji_id(self, emoji_id: u64) -> UpdateSound {
         self.set("emoji_id", Value::from_id(emoji_id))
     }
 
+    /// Sets Discord's `emoji_name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateSound::new().emoji_name("emoji_name");
+    /// ```
     pub fn emoji_name(self, emoji_name: &str) -> UpdateSound {
         self.set("emoji_name", Value::from_text(emoji_name))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateSound::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateSound {
         UpdateSound { value: self.value.with(field, value) }
     }
@@ -3247,20 +5657,39 @@ pub struct UpdateStage {
 }
 
 impl UpdateStage {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateStage::new();
+    /// ```
     pub fn new() -> UpdateStage {
         let value = Value::object();
         UpdateStage { value }
     }
 
+    /// Sets Discord's `topic`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateStage::new().topic("topic");
+    /// ```
     pub fn topic(self, topic: &str) -> UpdateStage {
         self.set("topic", Value::from_text(topic))
     }
 
+    /// Sets Discord's `privacy_level`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateStage::new().privacy_level(StagePrivacy::Public);
+    /// ```
     pub fn privacy_level(self, privacy_level: StagePrivacy) -> UpdateStage {
         self.set("privacy_level", Value::from_u64(privacy_level.number()))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateStage::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateStage {
         UpdateStage { value: self.value.with(field, value) }
     }
@@ -3279,24 +5708,48 @@ pub struct UpdateSticker {
 }
 
 impl UpdateSticker {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateSticker::new();
+    /// ```
     pub fn new() -> UpdateSticker {
         let value = Value::object();
         UpdateSticker { value }
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateSticker::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> UpdateSticker {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `tags`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateSticker::new().tags("tags");
+    /// ```
     pub fn tags(self, tags: &str) -> UpdateSticker {
         self.set("tags", Value::from_text(tags))
     }
 
+    /// Sets Discord's `description`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateSticker::new().description("description");
+    /// ```
     pub fn description(self, description: &str) -> UpdateSticker {
         self.set("description", Value::from_text(description))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateSticker::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateSticker {
         UpdateSticker { value: self.value.with(field, value) }
     }
@@ -3315,20 +5768,39 @@ pub struct UpdateTemplate {
 }
 
 impl UpdateTemplate {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateTemplate::new();
+    /// ```
     pub fn new() -> UpdateTemplate {
         let value = Value::object();
         UpdateTemplate { value }
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateTemplate::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> UpdateTemplate {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `description`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateTemplate::new().description("description");
+    /// ```
     pub fn description(self, description: &str) -> UpdateTemplate {
         self.set("description", Value::from_text(description))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateTemplate::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateTemplate {
         UpdateTemplate { value: self.value.with(field, value) }
     }
@@ -3347,20 +5819,39 @@ pub struct UpdateVoiceState {
 }
 
 impl UpdateVoiceState {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateVoiceState::new();
+    /// ```
     pub fn new() -> UpdateVoiceState {
         let value = Value::object();
         UpdateVoiceState { value }
     }
 
+    /// Sets Discord's `suppress`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateVoiceState::new().suppress(true);
+    /// ```
     pub fn suppress(self, suppress: bool) -> UpdateVoiceState {
         self.set("suppress", Value::Bool(suppress))
     }
 
+    /// Sets Discord's `channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateVoiceState::new().channel_id(channel_id);
+    /// ```
     pub fn channel_id(self, channel_id: u64) -> UpdateVoiceState {
         self.set("channel_id", Value::from_id(channel_id))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateVoiceState::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateVoiceState {
         UpdateVoiceState { value: self.value.with(field, value) }
     }
@@ -3379,24 +5870,48 @@ pub struct UpdateWebhook {
 }
 
 impl UpdateWebhook {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWebhook::new();
+    /// ```
     pub fn new() -> UpdateWebhook {
         let value = Value::object();
         UpdateWebhook { value }
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWebhook::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> UpdateWebhook {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `avatar`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWebhook::new().avatar("avatar");
+    /// ```
     pub fn avatar(self, avatar: &str) -> UpdateWebhook {
         self.set("avatar", Value::from_text(avatar))
     }
 
+    /// Sets Discord's `channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWebhook::new().channel_id(channel_id);
+    /// ```
     pub fn channel_id(self, channel_id: u64) -> UpdateWebhook {
         self.set("channel_id", Value::from_id(channel_id))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWebhook::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateWebhook {
         UpdateWebhook { value: self.value.with(field, value) }
     }
@@ -3415,20 +5930,39 @@ pub struct UpdateWebhookByToken {
 }
 
 impl UpdateWebhookByToken {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWebhookByToken::new();
+    /// ```
     pub fn new() -> UpdateWebhookByToken {
         let value = Value::object();
         UpdateWebhookByToken { value }
     }
 
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWebhookByToken::new().name("name");
+    /// ```
     pub fn name(self, name: &str) -> UpdateWebhookByToken {
         self.set("name", Value::from_text(name))
     }
 
+    /// Sets Discord's `avatar`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWebhookByToken::new().avatar("avatar");
+    /// ```
     pub fn avatar(self, avatar: &str) -> UpdateWebhookByToken {
         self.set("avatar", Value::from_text(avatar))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWebhookByToken::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateWebhookByToken {
         UpdateWebhookByToken { value: self.value.with(field, value) }
     }
@@ -3447,24 +5981,48 @@ pub struct UpdateWelcomeScreen {
 }
 
 impl UpdateWelcomeScreen {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWelcomeScreen::new();
+    /// ```
     pub fn new() -> UpdateWelcomeScreen {
         let value = Value::object();
         UpdateWelcomeScreen { value }
     }
 
+    /// Sets Discord's `description`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWelcomeScreen::new().description("description");
+    /// ```
     pub fn description(self, description: &str) -> UpdateWelcomeScreen {
         self.set("description", Value::from_text(description))
     }
 
+    /// Sets Discord's `welcome_channels`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWelcomeScreen::new().welcome_channels(&[NewWelcomeChannel::new(channel_id, "description")]);
+    /// ```
     pub fn welcome_channels(self, welcome_channels: &[NewWelcomeChannel]) -> UpdateWelcomeScreen {
         self.set("welcome_channels", values(welcome_channels))
     }
 
+    /// Sets Discord's `enabled`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWelcomeScreen::new().enabled(true);
+    /// ```
     pub fn enabled(self, enabled: bool) -> UpdateWelcomeScreen {
         self.set("enabled", Value::Bool(enabled))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWelcomeScreen::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateWelcomeScreen {
         UpdateWelcomeScreen { value: self.value.with(field, value) }
     }
@@ -3483,20 +6041,39 @@ pub struct UpdateWidgetSettings {
 }
 
 impl UpdateWidgetSettings {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWidgetSettings::new();
+    /// ```
     pub fn new() -> UpdateWidgetSettings {
         let value = Value::object();
         UpdateWidgetSettings { value }
     }
 
+    /// Sets Discord's `channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWidgetSettings::new().channel_id(channel_id);
+    /// ```
     pub fn channel_id(self, channel_id: u64) -> UpdateWidgetSettings {
         self.set("channel_id", Value::from_id(channel_id))
     }
 
+    /// Sets Discord's `enabled`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWidgetSettings::new().enabled(true);
+    /// ```
     pub fn enabled(self, enabled: bool) -> UpdateWidgetSettings {
         self.set("enabled", Value::Bool(enabled))
     }
 
     /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateWidgetSettings::new().set("new_field", Value::Null);
+    /// ```
     pub fn set(self, field: &str, value: Value) -> UpdateWidgetSettings {
         UpdateWidgetSettings { value: self.value.with(field, value) }
     }

@@ -36,6 +36,10 @@ impl Rest {
     // ---- Messages
 
     /// Sends a message. If the connection breaks, it tries again, and the message still only shows once.
+    ///
+    /// ```rattle
+    /// let sent = rest.send_message(channel_id, &NewMessage::text("Hello!"))?;
+    /// ```
     pub fn send_message(&self, channel_id: u64, message: &NewMessage) -> Result<Message, Error> {
         message.check()?;
         let path = format!("/channels/{channel_id}/messages");
@@ -43,15 +47,30 @@ impl Rest {
     }
 
     /// Answers a message, in its channel.
+    ///
+    /// ```rattle
+    /// rest.reply(message, &NewMessage::text("Pong!"))?;
+    /// ```
     pub fn reply(&self, to: &Message, message: &NewMessage) -> Result<Message, Error> {
         self.send_message(to.channel_id, &message.clone().reply_to(to.id))
     }
 
+    /// One message.
+    ///
+    /// ```rattle
+    /// let message = rest.message(channel_id, message_id)?;
+    /// ```
     pub fn message(&self, channel_id: u64, id: u64) -> Result<Message, Error> {
         read(self.call("GET", format!("/channels/{channel_id}/messages/{id}").as_str(), None)?, Message::from_json)
     }
 
     /// The newest messages, the newest first. Discord gives up to 100 at once.
+    ///
+    /// ```rattle
+    /// for message in rest.messages(channel_id, 50)?.iter() {
+    ///     println!("{}", message.content);
+    /// }
+    /// ```
     pub fn messages(&self, channel_id: u64, count: u32) -> Result<Vec<Message>, Error> {
         let path = format!("/channels/{channel_id}/messages?limit={}", count.clamp(1, 100));
         read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
@@ -71,23 +90,44 @@ impl Rest {
     }
 
     /// The messages right after this one, the newest first.
+    ///
+    /// ```rattle
+    /// let newer = rest.messages_after(channel_id, message_id, 100)?;
+    /// ```
     pub fn messages_after(&self, channel_id: u64, id: u64, count: u32) -> Result<Vec<Message>, Error> {
         let path = format!("/channels/{channel_id}/messages?limit={}&after={id}", count.clamp(1, 100));
         read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
     }
 
     /// Changes a message of the bot. What the new one leaves out stays as it is, but blocks replace everything.
+    ///
+    /// ```rattle
+    /// rest.edit_message(channel_id, message_id, &NewMessage::text("Done."))?;
+    /// ```
     pub fn edit_message(&self, channel_id: u64, id: u64, message: &NewMessage) -> Result<Message, Error> {
         message.check()?;
         let path = format!("/channels/{channel_id}/messages/{id}");
         read(self.call_with_files("PATCH", path.as_str(), Some(message.to_edit()), message.files())?, Message::from_json)
     }
 
+    /// Deletes one message. Those of others need the permission `MANAGE_MESSAGES`.
+    ///
+    /// ```rattle
+    /// rest.delete_message(message.channel_id, message.id)?;
+    /// ```
     pub fn delete_message(&self, channel_id: u64, id: u64) -> Result<(), Error> {
         done(self.call("DELETE", format!("/channels/{channel_id}/messages/{id}").as_str(), None))
     }
 
     /// Deletes 2 to 100 messages at once. None may be older than two weeks.
+    ///
+    /// ```rattle
+    /// let mut ids = Vec::new();
+    /// for message in rest.messages(channel_id, 20)?.iter() {
+    ///     ids.push(message.id);
+    /// }
+    /// rest.delete_messages(channel_id, ids.as_slice())?;
+    /// ```
     pub fn delete_messages(&self, channel_id: u64, ids: &[u64]) -> Result<(), Error> {
         if ids.len() < 2 || ids.len() > 100 {
             return Err(Error::Invalid("only 2 to 100 messages can be deleted at once"));
@@ -101,30 +141,52 @@ impl Rest {
     }
 
     /// Shows that the bot is typing, for 10 seconds or until its next message.
+    ///
+    /// ```rattle
+    /// rest.show_typing(message.channel_id)?;
+    /// ```
     pub fn show_typing(&self, channel_id: u64) -> Result<(), Error> {
         done(self.call("POST", format!("/channels/{channel_id}/typing").as_str(), None))
     }
 
     // ---- Reactions
 
+    /// Adds a reaction of the bot.
+    ///
+    /// ```rattle
+    /// rest.react(message.channel_id, message.id, &Emoji::unicode("\u{1f44d}"))?;
+    /// ```
     pub fn react(&self, channel_id: u64, message_id: u64, emoji: &Emoji) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}/@me", emoji_part(emoji));
         done(self.call("PUT", path.as_str(), None))
     }
 
     /// Takes the bot's own reaction back.
+    ///
+    /// ```rattle
+    /// rest.unreact(message.channel_id, message.id, &Emoji::unicode("\u{1f44d}"))?;
+    /// ```
     pub fn unreact(&self, channel_id: u64, message_id: u64, emoji: &Emoji) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}/@me", emoji_part(emoji));
         done(self.call("DELETE", path.as_str(), None))
     }
 
     /// Takes somebody else's reaction away.
+    ///
+    /// ```rattle
+    /// rest.remove_reaction(channel_id, message_id, &Emoji::unicode("\u{1f44d}"), user_id)?;
+    /// ```
     pub fn remove_reaction(&self, channel_id: u64, message_id: u64, emoji: &Emoji, user_id: u64) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}/{user_id}", emoji_part(emoji));
         done(self.call("DELETE", path.as_str(), None))
     }
 
     /// Who reacted with this emoji: up to 100 users, by their id, that come after the one in `after`. Start with 0.
+    ///
+    /// ```rattle
+    /// let users = rest.who_reacted(channel_id, message_id, &Emoji::unicode("\u{1f44d}"), 0)?;
+    /// println!("{} votes", users.len());
+    /// ```
     pub fn who_reacted(&self, channel_id: u64, message_id: u64, emoji: &Emoji, after: u64) -> Result<Vec<User>, Error> {
         let path = format!(
             "/channels/{channel_id}/messages/{message_id}/reactions/{}?limit=100&after={after}",
@@ -134,71 +196,147 @@ impl Rest {
     }
 
     /// Takes all reactions with this emoji away.
+    ///
+    /// ```rattle
+    /// rest.clear_emoji(channel_id, message_id, &Emoji::unicode("\u{1f44d}"))?;
+    /// ```
     pub fn clear_emoji(&self, channel_id: u64, message_id: u64, emoji: &Emoji) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}", emoji_part(emoji));
         done(self.call("DELETE", path.as_str(), None))
     }
 
     /// Takes all reactions away.
+    ///
+    /// ```rattle
+    /// rest.clear_reactions(channel_id, message_id)?;
+    /// ```
     pub fn clear_reactions(&self, channel_id: u64, message_id: u64) -> Result<(), Error> {
         done(self.call("DELETE", format!("/channels/{channel_id}/messages/{message_id}/reactions").as_str(), None))
     }
 
     // ---- Channels, servers and users
 
+    /// One channel or thread. `Cache::channel` has most of them without a request.
+    ///
+    /// ```rattle
+    /// let channel = rest.channel(channel_id)?;
+    /// ```
     pub fn channel(&self, id: u64) -> Result<Channel, Error> {
         read(self.call("GET", format!("/channels/{id}").as_str(), None)?, Channel::from_json)
     }
 
+    /// One server, with its roles and without its channels.
+    ///
+    /// ```rattle
+    /// let guild = rest.guild(guild_id)?;
+    /// println!("{}", guild.name);
+    /// ```
     pub fn guild(&self, id: u64) -> Result<Guild, Error> {
         read(self.call("GET", format!("/guilds/{id}?with_counts=true").as_str(), None)?, Guild::from_json)
     }
 
+    /// The channels of a server that the bot can see, without threads.
+    ///
+    /// ```rattle
+    /// for channel in rest.guild_channels(guild_id)?.iter() {
+    ///     println!("{}", channel.mention());
+    /// }
+    /// ```
     pub fn guild_channels(&self, guild_id: u64) -> Result<Vec<Channel>, Error> {
         read_list(self.call("GET", format!("/guilds/{guild_id}/channels").as_str(), None)?, Channel::from_json)
     }
 
+    /// All roles of a server.
+    ///
+    /// ```rattle
+    /// let roles = rest.guild_roles(guild_id)?;
+    /// ```
     pub fn guild_roles(&self, guild_id: u64) -> Result<Vec<Role>, Error> {
         read_list(self.call("GET", format!("/guilds/{guild_id}/roles").as_str(), None)?, Role::from_json)
     }
 
+    /// One member of a server.
+    ///
+    /// ```rattle
+    /// let member = rest.member(guild_id, user_id)?;
+    /// println!("{} roles", member.roles.len());
+    /// ```
     pub fn member(&self, guild_id: u64, user_id: u64) -> Result<Member, Error> {
         read(self.call("GET", format!("/guilds/{guild_id}/members/{user_id}").as_str(), None)?, Member::from_json)
     }
 
+    /// Gives a member a role. The bot's own highest role has to be above it.
+    ///
+    /// ```rattle
+    /// rest.because("Passed the quiz").add_role(guild_id, user_id, role_id)?;
+    /// ```
     pub fn add_role(&self, guild_id: u64, user_id: u64, role_id: u64) -> Result<(), Error> {
         done(self.call("PUT", format!("/guilds/{guild_id}/members/{user_id}/roles/{role_id}").as_str(), None))
     }
 
+    /// Takes a role from a member.
+    ///
+    /// ```rattle
+    /// rest.remove_role(guild_id, user_id, role_id)?;
+    /// ```
     pub fn remove_role(&self, guild_id: u64, user_id: u64, role_id: u64) -> Result<(), Error> {
         done(self.call("DELETE", format!("/guilds/{guild_id}/members/{user_id}/roles/{role_id}").as_str(), None))
     }
 
     /// Removes a member, who can join again.
+    ///
+    /// ```rattle
+    /// rest.because("Spam").kick(guild_id, user_id)?;
+    /// ```
     pub fn kick(&self, guild_id: u64, user_id: u64) -> Result<(), Error> {
         done(self.call("DELETE", format!("/guilds/{guild_id}/members/{user_id}").as_str(), None))
     }
 
     /// Bans a user, and deletes their messages of the last `delete_seconds`, up to a week.
+    ///
+    /// ```rattle
+    /// // This also deletes what they wrote in the last hour.
+    /// rest.because("Spam").ban(guild_id, user_id, 3600)?;
+    /// ```
     pub fn ban(&self, guild_id: u64, user_id: u64, delete_seconds: u32) -> Result<(), Error> {
         let body = Value::object().with("delete_message_seconds", Value::from_u64(delete_seconds.min(604800) as u64));
         done(self.call("PUT", format!("/guilds/{guild_id}/bans/{user_id}").as_str(), Some(body)))
     }
 
+    /// Lifts a ban.
+    ///
+    /// ```rattle
+    /// rest.unban(guild_id, user_id)?;
+    /// ```
     pub fn unban(&self, guild_id: u64, user_id: u64) -> Result<(), Error> {
         done(self.call("DELETE", format!("/guilds/{guild_id}/bans/{user_id}").as_str(), None))
     }
 
     /// The bot's own user.
+    ///
+    /// ```rattle
+    /// let me = rest.me()?;
+    /// println!("{}", me.username);
+    /// ```
     pub fn me(&self) -> Result<User, Error> {
         read(self.call("GET", "/users/@me", None)?, User::from_json)
     }
 
+    /// Any user on Discord.
+    ///
+    /// ```rattle
+    /// let user = rest.user(user_id)?;
+    /// ```
     pub fn user(&self, id: u64) -> Result<User, Error> {
         read(self.call("GET", format!("/users/{id}").as_str(), None)?, User::from_json)
     }
 
     /// Opens the channel for direct messages with a user, or finds it.
+    ///
+    /// ```rattle
+    /// let channel = rest.direct_channel(user_id)?;
+    /// rest.send_message(channel.id, &NewMessage::text("Hello!"))?;
+    /// ```
     pub fn direct_channel(&self, user_id: u64) -> Result<Channel, Error> {
         let body = Value::object().with("recipient_id", Value::from_id(user_id));
         read(self.call("POST", "/users/@me/channels", Some(body))?, Channel::from_json)
@@ -208,6 +346,11 @@ impl Rest {
 
     /// Replaces all of the bot's commands, in one server or everywhere. In a server they change at once, which is
     /// good for trying them out. The application's id is the bot's user id, except for very old bots.
+    ///
+    /// ```rattle
+    /// let commands = [Command::slash("ping", "Says pong")];
+    /// rest.set_commands(rest.me()?.id, Some(guild_id), &commands)?;
+    /// ```
     pub fn set_commands(&self, application_id: u64, guild_id: Option<u64>, commands: &[Command]) -> Result<(), Error> {
         let mut all = Vec::new();
         for command in commands.iter() {
@@ -218,12 +361,23 @@ impl Rest {
     }
 
     /// The bot's commands in one server, or those for all servers.
+    ///
+    /// ```rattle
+    /// for command in rest.commands(rest.me()?.id, None)?.iter() {
+    ///     println!("{}", command.name);
+    /// }
+    /// ```
     pub fn commands(&self, application_id: u64, guild_id: Option<u64>) -> Result<Vec<RegisteredCommand>, Error> {
         let path = commands_path(application_id, guild_id);
         read_list(self.call("GET", path.as_str(), None)?, RegisteredCommand::from_json)
     }
 
     /// Adds one command and leaves the others, or replaces the one with the same name.
+    ///
+    /// ```rattle
+    /// let command = rest.add_command(rest.me()?.id, None, &Command::slash("ping", "Says pong"))?;
+    /// println!("{}", command.mention());
+    /// ```
     pub fn add_command(
         &self,
         application_id: u64,
@@ -234,6 +388,11 @@ impl Rest {
         read(self.call("POST", path.as_str(), Some(command.to_value()))?, RegisteredCommand::from_json)
     }
 
+    /// Removes one command, by the id that `commands` gives.
+    ///
+    /// ```rattle
+    /// rest.remove_command(rest.me()?.id, None, command_id)?;
+    /// ```
     pub fn remove_command(&self, application_id: u64, guild_id: Option<u64>, id: u64) -> Result<(), Error> {
         let mut path = commands_path(application_id, guild_id);
         path.push_str(format!("/{id}").as_str());
@@ -252,6 +411,11 @@ impl Rest {
     }
 
     /// Changes the answer, or gives the one that `Reply::Later` promised. That works for 15 minutes.
+    ///
+    /// ```rattle
+    /// rest.answer(interaction, &Reply::Later { is_hidden: false })?;
+    /// rest.edit_answer(interaction, &NewMessage::text("It took a while."))?;
+    /// ```
     pub fn edit_answer(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
         message.check()?;
         let path = answer_path(interaction, None);
@@ -259,6 +423,10 @@ impl Rest {
     }
 
     /// Sends another message after the answer, for 15 minutes.
+    ///
+    /// ```rattle
+    /// rest.follow_up(interaction, &NewMessage::text("Only you see this.").hidden())?;
+    /// ```
     pub fn follow_up(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
         message.check()?;
         let path = format!("/webhooks/{}/{}", interaction.application_id, encode(interaction.token()));
@@ -266,17 +434,31 @@ impl Rest {
     }
 
     /// Takes the answer away.
+    ///
+    /// ```rattle
+    /// rest.delete_answer(interaction)?;
+    /// ```
     pub fn delete_answer(&self, interaction: &Interaction) -> Result<(), Error> {
         done(self.call_for_interaction("DELETE", answer_path(interaction, None).as_str(), Value::Null, &[]))
     }
 
     /// Changes a message that `follow_up` sent.
+    ///
+    /// ```rattle
+    /// let sent = rest.follow_up(interaction, &NewMessage::text("1"))?;
+    /// rest.edit_follow_up(interaction, sent.id, &NewMessage::text("2"))?;
+    /// ```
     pub fn edit_follow_up(&self, interaction: &Interaction, id: u64, message: &NewMessage) -> Result<Message, Error> {
         message.check()?;
         let path = answer_path(interaction, Some(id));
         read(self.call_for_interaction("PATCH", path.as_str(), message.to_edit(), message.files())?, Message::from_json)
     }
 
+    /// Deletes a message that `follow_up` sent.
+    ///
+    /// ```rattle
+    /// rest.delete_follow_up(interaction, message_id)?;
+    /// ```
     pub fn delete_follow_up(&self, interaction: &Interaction, id: u64) -> Result<(), Error> {
         done(self.call_for_interaction("DELETE", answer_path(interaction, Some(id)).as_str(), Value::Null, &[]))
     }

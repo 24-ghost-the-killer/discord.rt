@@ -22,26 +22,47 @@ pub struct Sender {
 
 impl Sender {
     /// The webhook's own name and picture, in its own channel.
+    ///
+    /// ```rattle
+    /// let sender = Sender::new();
+    /// ```
     pub fn new() -> Sender {
         Sender { value: Value::object(), thread_id: None }
     }
 
+    /// The name to show instead of the webhook's own.
+    ///
+    /// ```rattle
+    /// let sender = Sender::new().name("Weather");
+    /// ```
     pub fn name(self, name: &str) -> Sender {
         self.set("username", Value::from_text(name))
     }
 
     /// The address of a picture.
+    ///
+    /// ```rattle
+    /// let sender = Sender::new().avatar("https://example.com/sun.png");
+    /// ```
     pub fn avatar(self, url: &str) -> Sender {
         self.set("avatar_url", Value::from_text(url))
     }
 
     /// Sends it to a thread of the webhook's channel.
+    ///
+    /// ```rattle
+    /// let sender = Sender::new().in_thread(thread_id);
+    /// ```
     pub fn in_thread(mut self, thread_id: u64) -> Sender {
         self.thread_id = Some(thread_id);
         self
     }
 
     /// Starts a post with it, if the webhook's channel is a forum.
+    ///
+    /// ```rattle
+    /// let sender = Sender::new().new_post("It crashes", &[]);
+    /// ```
     pub fn new_post(self, title: &str, tags: &[u64]) -> Sender {
         self.set("thread_name", Value::from_text(title)).set("applied_tags", ids(tags))
     }
@@ -55,7 +76,7 @@ impl Sender {
 /// A file as the text that Discord takes for pictures and sounds, such as `data_uri("image/png", bytes)`.
 ///
 /// ```rattle
-/// let picture = data_uri("image/png", &std::fs::read("logo.png")?);
+/// let picture = data_uri("image/png", &std::fs::read("logo.png").unwrap());
 /// rest.create_guild_emoji(guild_id, &CreateGuildEmoji::new("logo", picture.as_str()))?;
 /// ```
 pub fn data_uri(media_type: &str, bytes: &[u8]) -> String {
@@ -118,7 +139,7 @@ impl Rest {
     /// A message that a webhook sent. If it is in a thread, that has to be named.
     ///
     /// ```rattle
-    /// let message = rest.webhook_message(webhook.id, token.as_str(), message_id, None)?;
+    /// let message = rest.webhook_message(webhook_id, "the webhook's token", message_id, None)?;
     /// ```
     pub fn webhook_message(
         &self,
@@ -133,7 +154,7 @@ impl Rest {
     /// Changes a message that a webhook sent.
     ///
     /// ```rattle
-    /// rest.edit_webhook_message(webhook.id, token.as_str(), message_id, None, &NewMessage::text("Rain."))?;
+    /// rest.edit_webhook_message(webhook_id, "the webhook's token", message_id, None, &NewMessage::text("Rain."))?;
     /// ```
     pub fn edit_webhook_message(
         &self,
@@ -153,7 +174,7 @@ impl Rest {
     /// Deletes a message that a webhook sent.
     ///
     /// ```rattle
-    /// rest.delete_webhook_message(webhook.id, token.as_str(), message_id, None)?;
+    /// rest.delete_webhook_message(webhook_id, "the webhook's token", message_id, None)?;
     /// ```
     pub fn delete_webhook_message(
         &self,
@@ -168,7 +189,8 @@ impl Rest {
     /// Adds a sticker to a server, from a PNG, APNG, GIF or Lottie file of up to 512 KiB. The tags help to find it.
     ///
     /// ```rattle
-    /// let sticker = rest.create_sticker(guild_id, "Wave", "A hand", "wave", "wave.png", bytes)?;
+    /// let picture = std::fs::read("wave.png").unwrap();
+    /// let sticker = rest.create_sticker(guild_id, "Wave", "A hand", "wave", "wave.png", &picture)?;
     /// ```
     pub fn create_sticker(
         &self,

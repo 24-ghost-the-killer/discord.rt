@@ -41,22 +41,40 @@ pub struct Block(pub(crate) Value);
 
 impl Block {
     /// Text with Discord's formatting, such as `# Title`. All texts of a message can have 4000 characters together.
+    ///
+    /// ```rattle
+    /// let block = Block::text("# News\nIt **works**.");
+    /// ```
     pub fn text(content: &str) -> Block {
         Block(text(content))
     }
 
     /// Up to five buttons and overflow menus, or one menu to select from.
+    ///
+    /// ```rattle
+    /// let button = Button::new(ButtonStyle::Primary, "more", "More");
+    /// let block = Block::row(vec![Component::Button(button)]);
+    /// ```
     pub fn row(components: Vec<Component>) -> Block {
         Block(Component::row(components))
     }
 
     /// Text with something beside it.
+    ///
+    /// ```rattle
+    /// let button = Button::link("https://example.com", "Open");
+    /// let block = Block::section(Section::with_button("The page", button));
+    /// ```
     pub fn section(section: Section) -> Block {
         let Section { texts, accessory } = section;
         Block(of_kind(9).with("components", Value::Array(texts)).with("accessory", accessory))
     }
 
     /// 1 to 10 pictures or videos.
+    ///
+    /// ```rattle
+    /// let block = Block::gallery(vec![Media::url("https://example.com/cat.png")]);
+    /// ```
     pub fn gallery(items: Vec<Media>) -> Block {
         let mut all = Vec::new();
         for item in items {
@@ -67,22 +85,38 @@ impl Block {
     }
 
     /// A file that `NewMessage::file` adds under this name. Without a block, a file doesn't show.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::new().block(Block::file("list.txt")).file("list.txt", b"One\n".to_vec());
+    /// ```
     pub fn file(name: &str) -> Block {
         Block(of_kind(13).with("file", link(format!("attachment://{name}").as_str())))
     }
 
     /// The same, but it only shows after a click.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::new().block(Block::file_spoiler("end.txt")).file("end.txt", b"Secret\n".to_vec());
+    /// ```
     pub fn file_spoiler(name: &str) -> Block {
         let Block(value) = Block::file(name);
         Block(value.with("spoiler", Value::Bool(true)))
     }
 
     /// A line across, with a little space.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::new().block(Block::text("One")).block(Block::line()).block(Block::text("Two"));
+    /// ```
     pub fn line() -> Block {
         Block::separator(true, false)
     }
 
     /// Space, with or without a line.
+    ///
+    /// ```rattle
+    /// let block = Block::separator(false, true);
+    /// ```
     pub fn separator(has_line: bool, is_large: bool) -> Block {
         let spacing = if is_large { 2 } else { 1 };
         Block(of_kind(14).with("divider", Value::Bool(has_line)).with("spacing", Value::from_u64(spacing)))
@@ -103,22 +137,38 @@ pub struct Media(Value);
 
 impl Media {
     /// One from the web.
+    ///
+    /// ```rattle
+    /// let picture = Media::url("https://example.com/cat.png");
+    /// ```
     pub fn url(url: &str) -> Media {
         Media(Value::object().with("media", link(url)))
     }
 
     /// One that `NewMessage::file` adds under this name.
+    ///
+    /// ```rattle
+    /// let block = Block::gallery(vec![Media::file("cat.png")]);
+    /// ```
     pub fn file(name: &str) -> Media {
         Media::url(format!("attachment://{name}").as_str())
     }
 
     /// Says what it shows, for those who can't see it.
+    ///
+    /// ```rattle
+    /// let picture = Media::file("cat.png").description("A cat on a roof");
+    /// ```
     pub fn description(self, text: &str) -> Media {
         let Media(value) = self;
         Media(value.with("description", Value::from_text(text)))
     }
 
     /// Only shows it after a click.
+    ///
+    /// ```rattle
+    /// let picture = Media::file("end.png").spoiler();
+    /// ```
     pub fn spoiler(self) -> Media {
         let Media(value) = self;
         Media(value.with("spoiler", Value::Bool(true)))
@@ -147,11 +197,22 @@ pub struct Section {
 }
 
 impl Section {
+    /// A text with a button at its side.
+    ///
+    /// ```rattle
+    /// let section = Section::with_button("Ready?", Button::new(ButtonStyle::Success, "go", "Go"));
+    /// ```
     pub fn with_button(content: &str, button: Button) -> Section {
         let Button(accessory) = button;
         Section { texts: vec![text(content)], accessory }
     }
 
+    /// A text with a picture at its side.
+    ///
+    /// ```rattle
+    /// let picture = Media::url("https://example.com/cat.png");
+    /// let section = Section::with_thumbnail("A cat", picture, ThumbnailSize::Small);
+    /// ```
     pub fn with_thumbnail(content: &str, picture: Media, size: ThumbnailSize) -> Section {
         let size = match size {
             ThumbnailSize::LargeOrMedium => 0,
@@ -165,11 +226,22 @@ impl Section {
         Section { texts: vec![text(content)], accessory }
     }
 
+    /// A text with a menu of actions behind three dots.
+    ///
+    /// ```rattle
+    /// let menu = OverflowMenu::new().group(None, vec![MenuAction::new("edit", "Edit")]);
+    /// let section = Section::with_menu("The note", menu);
+    /// ```
     pub fn with_menu(content: &str, menu: OverflowMenu) -> Section {
         Section { texts: vec![text(content)], accessory: menu.into_value() }
     }
 
     /// Adds another text below.
+    ///
+    /// ```rattle
+    /// let button = Button::new(ButtonStyle::Success, "go", "Go");
+    /// let section = Section::with_button("One", button).text("Two");
+    /// ```
     pub fn text(mut self, content: &str) -> Section {
         self.texts.push(text(content));
         self
@@ -188,6 +260,11 @@ pub struct Container {
 }
 
 impl Container {
+    /// A frame with nothing in it yet.
+    ///
+    /// ```rattle
+    /// let container = Container::new().block(Block::text("Hello"));
+    /// ```
     pub fn new() -> Container {
         Container { value: of_kind(17), children: Vec::new() }
     }
@@ -198,15 +275,28 @@ impl Container {
     }
 
     /// The color of its edge, such as `0x5865f2`.
+    ///
+    /// ```rattle
+    /// let container = Container::new().color(0x57f287).block(Block::text("Done"));
+    /// ```
     pub fn color(self, color: u32) -> Container {
         self.set("accent_color", Value::from_u64(color as u64))
     }
 
     /// Only shows it after a click.
+    ///
+    /// ```rattle
+    /// let container = Container::new().spoiler().block(Block::text("The end"));
+    /// ```
     pub fn spoiler(self) -> Container {
         self.set("spoiler", Value::Bool(true))
     }
 
+    /// Adds a block at the end.
+    ///
+    /// ```rattle
+    /// let container = Container::new().block(Block::text("One")).block(Block::text("Two"));
+    /// ```
     pub fn block(mut self, block: Block) -> Container {
         let Block(value) = block;
         self.children.push(value);
@@ -214,6 +304,11 @@ impl Container {
     }
 
     /// Adds 1 to 10 items that users can open and close.
+    ///
+    /// ```rattle
+    /// let item = CollapsibleItem::new("More", vec![Block::text("Here it is.")]);
+    /// let container = Container::new().collapsible(vec![item]);
+    /// ```
     pub fn collapsible(mut self, items: Vec<CollapsibleItem>) -> Container {
         self.children.push(CollapsibleItem::join(items));
         self
@@ -234,17 +329,30 @@ impl Container {
 pub struct CollapsibleItem(Value);
 
 impl CollapsibleItem {
+    /// A part with this title. Its blocks show when somebody opens it.
+    ///
+    /// ```rattle
+    /// let item = CollapsibleItem::new("More", vec![Block::text("Here it is.")]);
+    /// ```
     pub fn new(label: &str, blocks: Vec<Block>) -> CollapsibleItem {
         CollapsibleItem(Value::object().with("label", Value::from_text(label)).with("components", values(blocks)))
     }
 
     /// A smaller text below the label.
+    ///
+    /// ```rattle
+    /// let item = CollapsibleItem::new("More", vec![Block::text("Here it is.")]).description("Three lines");
+    /// ```
     pub fn description(self, text: &str) -> CollapsibleItem {
         let CollapsibleItem(value) = self;
         CollapsibleItem(value.with("description", Value::from_text(text)))
     }
 
     /// Shows it open at first.
+    ///
+    /// ```rattle
+    /// let item = CollapsibleItem::new("More", vec![Block::text("Here it is.")]).expanded();
+    /// ```
     pub fn expanded(self) -> CollapsibleItem {
         let CollapsibleItem(value) = self;
         CollapsibleItem(value.with("expanded", Value::Bool(true)))
@@ -269,11 +377,20 @@ impl CollapsibleItem {
 pub struct OverflowMenu(Vec<Value>);
 
 impl OverflowMenu {
+    /// A menu with nothing in it yet.
+    ///
+    /// ```rattle
+    /// let menu = OverflowMenu::new().group(None, vec![MenuAction::new("edit", "Edit")]);
+    /// ```
     pub fn new() -> OverflowMenu {
         OverflowMenu(Vec::new())
     }
 
     /// Adds actions, maybe with a title above them.
+    ///
+    /// ```rattle
+    /// let menu = OverflowMenu::new().group(Some("Danger"), vec![MenuAction::danger("delete", "Delete")]);
+    /// ```
     pub fn group(self, title: Option<&str>, actions: Vec<MenuAction>) -> OverflowMenu {
         let OverflowMenu(mut groups) = self;
         let mut all = Vec::new();
@@ -300,16 +417,29 @@ impl OverflowMenu {
 pub struct MenuAction(Value);
 
 impl MenuAction {
+    /// An action. Its id comes back as `Interaction::name` when somebody chooses it.
+    ///
+    /// ```rattle
+    /// let action = MenuAction::new("edit", "Edit");
+    /// ```
     pub fn new(id: &str, label: &str) -> MenuAction {
         MenuAction(MenuAction::of_style(1, label).with("custom_id", Value::from_text(id)))
     }
 
     /// One that can't be undone. It shows in red.
+    ///
+    /// ```rattle
+    /// let action = MenuAction::danger("delete", "Delete");
+    /// ```
     pub fn danger(id: &str, label: &str) -> MenuAction {
         MenuAction(MenuAction::of_style(2, label).with("custom_id", Value::from_text(id)))
     }
 
     /// One that opens a page. The bot isn't told.
+    ///
+    /// ```rattle
+    /// let action = MenuAction::link("https://example.com", "Open the page");
+    /// ```
     pub fn link(url: &str, label: &str) -> MenuAction {
         MenuAction(MenuAction::of_style(3, label).with("url", Value::from_text(url)))
     }
@@ -319,16 +449,30 @@ impl MenuAction {
     }
 
     /// A smaller text below the label.
+    ///
+    /// ```rattle
+    /// let action = MenuAction::new("edit", "Edit").description("Changes the text");
+    /// ```
     pub fn description(self, text: &str) -> MenuAction {
         let MenuAction(value) = self;
         MenuAction(value.with("description", Value::from_text(text)))
     }
 
+    /// Shows an emoji before the text.
+    ///
+    /// ```rattle
+    /// let action = MenuAction::new("like", "Like").emoji(&Emoji::unicode("\u{1f44d}"));
+    /// ```
     pub fn emoji(self, emoji: &Emoji) -> MenuAction {
         let MenuAction(value) = self;
         MenuAction(value.with("emoji", emoji.to_value()))
     }
 
+    /// It shows, and nobody can choose it.
+    ///
+    /// ```rattle
+    /// let action = MenuAction::new("edit", "Edit").disabled();
+    /// ```
     pub fn disabled(self) -> MenuAction {
         let MenuAction(value) = self;
         MenuAction(value.with("disabled", Value::Bool(true)))

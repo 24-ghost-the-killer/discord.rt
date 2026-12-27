@@ -4,6 +4,10 @@ use crate::Value;
 
 impl Value {
     /// The value as JSON, on one line.
+    ///
+    /// ```rattle
+    /// println!("{}", message.raw.to_json());
+    /// ```
     #[never_panics]
     pub fn to_json(&self) -> String {
         let mut out = String::new();

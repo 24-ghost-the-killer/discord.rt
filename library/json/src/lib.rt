@@ -1,7 +1,7 @@
 //! JSON, as Discord sends it.
 //!
 //! ```rattle
-//! let value = json::parse("{\"op\": 10}")?;
+//! let value = json::parse("{\"op\": 10}").unwrap();
 //! assert!(value.get("op").as_u64() == Some(10));
 //! ```
 
@@ -48,6 +48,10 @@ impl Value {
     }
 
     /// Adds a field to an object, or replaces the one with that name. Anything else stays as it is.
+    ///
+    /// ```rattle
+    /// let value = Value::object().with("name", Value::from_text("Ann")).with("age", Value::from_u64(30));
+    /// ```
     #[never_panics]
     pub fn with(mut self, name: &str, value: Value) -> Value {
         if let Value::Object(fields) = &mut self {
@@ -63,6 +67,10 @@ impl Value {
     }
 
     /// Adds a field if there is a value for it.
+    ///
+    /// ```rattle
+    /// let value = Value::object().with_some("nick", None);
+    /// ```
     #[never_panics]
     pub fn with_some(self, name: &str, value: Option<Value>) -> Value {
         match value {
@@ -71,28 +79,51 @@ impl Value {
         }
     }
 
+    /// A whole number.
+    ///
+    /// ```rattle
+    /// let value = Value::from_u64(5);
+    /// ```
     #[never_panics]
     pub fn from_u64(number: u64) -> Value {
         Value::Number(number.to_string())
     }
 
+    /// A whole number that may be below zero.
+    ///
+    /// ```rattle
+    /// let value = Value::from_i64(-5);
+    /// ```
     #[never_panics]
     pub fn from_i64(number: i64) -> Value {
         Value::Number(number.to_string())
     }
 
+    /// A text.
+    ///
+    /// ```rattle
+    /// let value = Value::from_text("Hello");
+    /// ```
     #[never_panics]
     pub fn from_text(text: &str) -> Value {
         Value::Text(text.to_string())
     }
 
     /// One of Discord's ids, which it writes as numbers in quotes.
+    ///
+    /// ```rattle
+    /// let value = Value::from_id(guild_id);
+    /// ```
     #[never_panics]
     pub fn from_id(id: u64) -> Value {
         Value::Text(id.to_string())
     }
 
     /// An object's field. It is `Null` if there is none, or if this is no object.
+    ///
+    /// ```rattle
+    /// let name = message.raw.get("author").get("username").as_text();
+    /// ```
     #[never_panics]
     pub fn get(&self, name: &str) -> &Value {
         if let Value::Object(fields) = self {
@@ -106,12 +137,23 @@ impl Value {
         &NULL
     }
 
+    /// Whether it is `null`, or the field that `get` looked for isn't there.
+    ///
+    /// ```rattle
+    /// let is_edited = !message.raw.get("edited_timestamp").is_null();
+    /// ```
     #[never_panics]
     pub fn is_null(&self) -> bool {
         matches!(self, Value::Null)
     }
 
     /// An array's items. There are none if this is no array.
+    ///
+    /// ```rattle
+    /// for embed in message.raw.get("embeds").items().iter() {
+    ///     println!("{:?}", embed.get("title").as_text());
+    /// }
+    /// ```
     #[never_panics]
     pub fn items(&self) -> &[Value] {
         match self {
@@ -121,6 +163,12 @@ impl Value {
     }
 
     /// An object's fields. There are none if this is no object.
+    ///
+    /// ```rattle
+    /// for (name, value) in message.raw.fields().iter() {
+    ///     println!("{name}: {}", value.to_json());
+    /// }
+    /// ```
     #[never_panics]
     pub fn fields(&self) -> &[(String, Value)] {
         match self {
@@ -129,6 +177,11 @@ impl Value {
         }
     }
 
+    /// The text, if it is one.
+    ///
+    /// ```rattle
+    /// let text = message.raw.get("content").as_text();
+    /// ```
     #[never_panics]
     pub fn as_text(&self) -> Option<&str> {
         match self {
@@ -137,6 +190,11 @@ impl Value {
         }
     }
 
+    /// `true` or `false`, if it is one of them.
+    ///
+    /// ```rattle
+    /// let is_pinned = message.raw.get("pinned").as_bool() == Some(true);
+    /// ```
     #[never_panics]
     pub fn as_bool(&self) -> Option<bool> {
         match self {
@@ -145,6 +203,11 @@ impl Value {
         }
     }
 
+    /// The number, if it is a whole one and not below zero.
+    ///
+    /// ```rattle
+    /// let count = interaction.option("count").as_u64().unwrap_or(1);
+    /// ```
     #[never_panics]
     pub fn as_u64(&self) -> Option<u64> {
         match self {
@@ -153,6 +216,11 @@ impl Value {
         }
     }
 
+    /// The number, if it is a whole one.
+    ///
+    /// ```rattle
+    /// let change = interaction.option("change").as_i64().unwrap_or(0);
+    /// ```
     #[never_panics]
     pub fn as_i64(&self) -> Option<i64> {
         match self {
@@ -162,6 +230,10 @@ impl Value {
     }
 
     /// One of Discord's ids, which it writes as numbers in quotes.
+    ///
+    /// ```rattle
+    /// let user_id = interaction.option("user").as_id();
+    /// ```
     #[never_panics]
     pub fn as_id(&self) -> Option<u64> {
         match self {

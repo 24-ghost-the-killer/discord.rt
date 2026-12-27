@@ -122,7 +122,7 @@ impl Rest {
     /// `POST /applications/{application_id}/entitlements`
     ///
     /// ```rattle
-    /// let answer = rest.create_entitlement(application_id, sku_id, owner_id, owner_type)?;
+    /// let answer = rest.create_entitlement(application_id, sku_id, owner_id, EntitlementOwner::Guild)?;
     /// ```
     pub fn create_entitlement(
         &self,
@@ -188,7 +188,7 @@ impl Rest {
     /// `PUT /applications/{application_id}/role-connections/metadata`
     ///
     /// ```rattle
-    /// let answer = rest.set_role_connections(application_id, &[NewRoleConnection::new(..)])?;
+    /// let answer = rest.set_role_connections(application_id, &[NewRoleConnection::new(RoleConnectionKind::IntegerLessThanEqual, "key", "name", "description")])?;
     /// ```
     pub fn set_role_connections(
         &self,
@@ -353,7 +353,7 @@ impl Rest {
     /// `PUT /channels/{channel_id}/permissions/{overwrite_id}`
     ///
     /// ```rattle
-    /// rest.set_permissions(channel_id, overwrite_id, &SetPermissions::new(kind))?;
+    /// rest.set_permissions(channel_id, overwrite_id, &SetPermissions::new(OverwriteKind::Role))?;
     /// ```
     pub fn set_permissions(
         &self,
@@ -653,7 +653,7 @@ impl Rest {
     /// `POST /guilds/{guild_id}/auto-moderation/rules`
     ///
     /// ```rattle
-    /// let answer = rest.create_auto_mod_rule(guild_id, &CreateAutoModRule::new("name", event_type, trigger_type))?;
+    /// let answer = rest.create_auto_mod_rule(guild_id, &CreateAutoModRule::new("name", AutoModEvent::MessageSend, AutoModTriggerKind::Keyword))?;
     /// ```
     pub fn create_auto_mod_rule(&self, guild_id: u64, settings: &CreateAutoModRule) -> Result<AutoModRule, Error> {
         let path = format!("/guilds/{guild_id}/auto-moderation/rules");
@@ -730,7 +730,7 @@ impl Rest {
     /// `POST /guilds/{guild_id}/bulk-ban`
     ///
     /// ```rattle
-    /// let answer = rest.ban_all(guild_id, &BanAll::new(&user_ids))?;
+    /// let answer = rest.ban_all(guild_id, &BanAll::new(&[user_id]))?;
     /// ```
     pub fn ban_all(&self, guild_id: u64, settings: &BanAll) -> Result<BanAllResult, Error> {
         let path = format!("/guilds/{guild_id}/bulk-ban");
@@ -754,7 +754,7 @@ impl Rest {
     /// `PATCH /guilds/{guild_id}/channels`
     ///
     /// ```rattle
-    /// rest.move_channels(guild_id, &[ChannelPlace::new(..)])?;
+    /// rest.move_channels(guild_id, &[ChannelPlace::new()])?;
     /// ```
     pub fn move_channels(&self, guild_id: u64, all: &[ChannelPlace]) -> Result<(), Error> {
         let path = format!("/guilds/{guild_id}/channels");
@@ -1100,7 +1100,7 @@ impl Rest {
     /// `PATCH /guilds/{guild_id}/roles`
     ///
     /// ```rattle
-    /// let answer = rest.move_roles(guild_id, &[RolePlace::new(..)])?;
+    /// let answer = rest.move_roles(guild_id, &[RolePlace::new()])?;
     /// ```
     pub fn move_roles(&self, guild_id: u64, all: &[RolePlace]) -> Result<Vec<Role>, Error> {
         let path = format!("/guilds/{guild_id}/roles");
@@ -1172,7 +1172,7 @@ impl Rest {
     /// `POST /guilds/{guild_id}/scheduled-events`
     ///
     /// ```rattle
-    /// let answer = rest.create_scheduled_event(guild_id, &CreateScheduledEvent::new("name", "scheduled_start_time", privacy_level, entity_type))?;
+    /// let answer = rest.create_scheduled_event(guild_id, &CreateScheduledEvent::new("name", "2027-01-31T12:00:00+00:00", ScheduledEventPrivacy::GuildOnly, ScheduledEventKind::None))?;
     /// ```
     pub fn create_scheduled_event(
         &self,
@@ -1229,7 +1229,7 @@ impl Rest {
     /// `POST /guilds/{guild_id}/scheduled-events/{guild_scheduled_event_id}/exceptions`
     ///
     /// ```rattle
-    /// let answer = rest.create_event_exception(guild_id, event_id, &CreateEventException::new("original_scheduled_start_time"))?;
+    /// let answer = rest.create_event_exception(guild_id, event_id, &CreateEventException::new("2027-01-31T12:00:00+00:00"))?;
     /// ```
     pub fn create_event_exception(
         &self,
@@ -1665,7 +1665,7 @@ impl Rest {
     /// `POST /invites/{code}/target-users/bulk-add`
     ///
     /// ```rattle
-    /// rest.add_invite_targets("code", &user_ids)?;
+    /// rest.add_invite_targets("code", &[user_id])?;
     /// ```
     pub fn add_invite_targets(&self, code: &str, user_ids: &[u64]) -> Result<(), Error> {
         let code = encode(code);
@@ -1678,7 +1678,7 @@ impl Rest {
     /// `POST /invites/{code}/target-users/bulk-delete`
     ///
     /// ```rattle
-    /// rest.remove_invite_targets("code", &user_ids)?;
+    /// rest.remove_invite_targets("code", &[user_id])?;
     /// ```
     pub fn remove_invite_targets(&self, code: &str, user_ids: &[u64]) -> Result<(), Error> {
         let code = encode(code);
