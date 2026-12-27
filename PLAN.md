@@ -1,6 +1,8 @@
 # Plan: complete discord.rt, 1.0.1 to 2.0
 
-**Status:** 1.0.1 is finished on `version-1.0.1`. It waits for the user's word on the push, `main`, the tags and the release. `TLS.md` waits for the answer to question 1. Next is 1.1, on a branch of its own, after the user's go-ahead.
+**Status:** 1.0.1 is on `main` with the tags `v1.0.0` and `v1.0.1`. The release page on GitHub needs the user's click, since `gh` isn't installed. `TLS.md` still waits for the answer to question 1.
+
+**1.1 has started on `version-1.1`.** Done: messages and embeds. Next, in this order: events, old values, data, helpers, running, `/selftest` checks, documents and `PARITY.md`. The version in `MODULE.bazel` and the User-Agent changes at the end.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 
