@@ -1,4 +1,4 @@
-use crate::{Error, Request, Response, read_response};
+use crate::{Error, Received, Request, Response, answer, read_request, read_response};
 
 fn read(text: &str) -> Result<Response, Error> {
     let mut bytes = text.as_bytes();
@@ -63,4 +63,57 @@ fn refuses_broken_responses() {
     ] {
         assert!(read(text).is_err());
     }
+}
+
+fn receive(text: &str) -> Result<Received, Error> {
+    let mut bytes = text.as_bytes();
+    read_request(&mut bytes, 10)
+}
+
+#[test]
+fn receives_requests() {
+    let Ok(request) = receive("POST /a?b=1 HTTP/1.1\r\nHost: h\r\nX-A:  b \r\ncontent-length: 2\r\n\r\nhi more") else { panic!() };
+    assert!(request.method.as_str() == "POST" && request.path.as_str() == "/a?b=1" && request.body.as_slice() == b"hi");
+    assert!(request.header("x-a") == Some("b") && request.header("Z").is_none());
+    let Ok(request) = receive("GET / HTTP/1.0\r\n\r\n") else { panic!() };
+    assert!(request.body.is_empty());
+    let Ok(request) = receive("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n1\r\n!\r\n0\r\n\r\nmore") else { panic!() };
+    assert!(request.body.as_slice() == b"hi!");
+    // It reads what this crate writes.
+    let Ok(bytes) = Request::new("PUT", "/x", "h").body("a/b", b"0123456789".to_vec()).to_bytes() else { panic!() };
+    let Ok(request) = read_request(&mut bytes.as_slice(), 10) else { panic!() };
+    assert!(request.body.as_slice() == b"0123456789" && request.header("Content-Type") == Some("a/b"));
+}
+
+#[test]
+fn refuses_requests_that_two_readers_could_read_in_two_ways() {
+    for text in [
+        "", "GET /\r\n\r\n", "GET / HTTP/1.1\n\n", "GET / HTTP/2\r\n\r\n", "GET  / HTTP/1.1\r\n\r\n", "GET a HTTP/1.1\r\n\r\n",
+        "GET / HTTP/1.1\r\nX: y\nZ: z\r\n\r\n", "GET / HTTP/1.1\r\nX: a\rb\r\n\r\n", "GET / HTTP/1.1\r\nX : y\r\n\r\n",
+        "GET / HTTP/1.1\r\nX: y\r\n folded\r\n\r\n", "GET / HTTP/1.1\r\nno colon\r\n\r\n",
+        "POST / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nhi",
+        "POST / HTTP/1.1\r\nContent-Length: +2\r\n\r\nhi", "POST / HTTP/1.1\r\nContent-Length: \r\n\r\nhi",
+        "POST / HTTP/1.1\r\nContent-Length: 2, 2\r\n\r\nhi", "POST / HTTP/1.1\r\nContent-Length: 3\r\n\r\nhi",
+        "POST / HTTP/1.1\r\nContent-Length: 2\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        "POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n", "POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n9\r\n123456789\r\n9\r\n123456789\r\n0\r\n\r\n",
+    ] {
+        assert!(receive(text).is_err());
+    }
+    assert!(matches!(receive("POST / HTTP/1.1\r\nContent-Length: 11\r\n\r\n"), Err(Error::TooLong)));
+    let many = "X: y\r\n".repeat(201);
+    assert!(receive(format!("GET / HTTP/1.1\r\n{many}\r\n").as_str()).is_err());
+}
+
+#[test]
+fn answers() {
+    let kind = [("Content-Type".to_string(), "text/plain".to_string())];
+    let Ok(bytes) = answer(200, &kind, b"hi") else { panic!() };
+    let Ok(response) = read_response(&mut bytes.as_slice()) else { panic!() };
+    assert!(response.status == 200 && response.body.as_slice() == b"hi" && !response.keeps_open);
+    assert!(response.header("content-type") == Some("text/plain"));
+    let Ok(bytes) = answer(204, &[], b"hi") else { panic!() };
+    assert!(bytes.as_slice() == b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n");
+    let smuggled = [("Location".to_string(), "/a\r\nSet-Cookie: x=y".to_string())];
+    assert!(answer(302, &smuggled, b"").is_err() && answer(99, &[], b"").is_err());
 }

@@ -3,7 +3,7 @@
 use crate::build::{Goal, NewMessage};
 use crate::generated::read::{done, read, read_list};
 use crate::interact::{Command, Interaction, Reply};
-use crate::model::{Channel, CommandPermissions, Emoji, Guild, Member, Message, RegisteredCommand, Role, User};
+use crate::model::{Channel, CommandPermissions, CommandRule, Emoji, Guild, Member, Message, RegisteredCommand, Role, User};
 use crate::route::encode;
 use crate::{Error, Rest, limits};
 use json::Value;
@@ -422,6 +422,30 @@ impl Rest {
     pub fn all_command_permissions(&self, application_id: u64, guild_id: u64) -> Result<Vec<CommandPermissions>, Error> {
         let path = format!("{}/permissions", commands_path(application_id, Some(guild_id)));
         read_list(self.call("GET", path.as_str(), None)?, CommandPermissions::from_json)
+    }
+
+    /// Changes who may use a command of the bot in a server, in place of the rules there. It needs `for_user`: a user who may
+    /// manage the server and its roles, and the scope `applications.commands.permissions.update`. Up to 100 rules.
+    ///
+    /// ```rattle
+    /// fn only_here(rest: &Rest, token: &UserToken, application_id: u64, guild_id: u64, id: u64) -> Result<(), Error> {
+    ///     let nobody_else = [CommandRule::role(guild_id, false), CommandRule::user(rest.for_user(token).me()?.id, true)];
+    ///     rest.for_user(token).set_command_permissions(application_id, guild_id, id, &nobody_else)
+    /// }
+    /// ```
+    pub fn set_command_permissions(
+        &self,
+        application_id: u64,
+        guild_id: u64,
+        id: u64,
+        rules: &[CommandRule],
+    ) -> Result<(), Error> {
+        let mut all = Vec::new();
+        for rule in rules.iter() {
+            all.push(rule.to_value());
+        }
+        let path = format!("{}/{id}/permissions", commands_path(application_id, Some(guild_id)));
+        done(self.call("PUT", path.as_str(), Some(Value::object().with("permissions", Value::Array(all)))))
     }
 
     /// Removes one command, by the id that `commands` gives.

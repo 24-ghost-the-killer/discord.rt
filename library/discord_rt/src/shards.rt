@@ -27,6 +27,11 @@ pub(crate) struct Start {
 }
 
 impl Start {
+    /// For a bot without the gateway.
+    pub(crate) fn alone() -> Start {
+        Start { shards: 0, max_concurrency: 1, remaining: 0, reset_after: 0 }
+    }
+
     pub(crate) fn ask(rest: &Rest) -> Result<Start, Error> {
         let answer = rest.call_once("GET", "/gateway/bot")?;
         let limit = answer.get("session_start_limit");

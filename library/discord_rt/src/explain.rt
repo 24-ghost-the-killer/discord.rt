@@ -8,7 +8,9 @@ const MOST: usize = 5;
 /// Discord's message, and which fields it is about, such as
 /// `Invalid Form Body (embeds.0.title: Must be 256 or fewer in length.)`.
 pub(crate) fn explain(body: &Value) -> String {
-    let mut out = body.get("message").as_text().unwrap_or("it gave no reason").to_string();
+    // Answers about signing in have the names of OAuth2.
+    let said = body.get("message").as_text().or(body.get("error_description").as_text()).or(body.get("error").as_text());
+    let mut out = said.unwrap_or("it gave no reason").to_string();
     let mut found = Vec::new();
     collect(body.get("errors"), "", &mut found);
     let mut before = " (";

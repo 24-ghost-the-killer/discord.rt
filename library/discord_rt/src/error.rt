@@ -23,6 +23,8 @@ pub enum Error {
     Invalid(&'static str),
     /// It is longer or larger than Discord takes. The text says which part, and what the limit is.
     Limit(String),
+    /// Signing a user in with `Login` didn't work, for this reason.
+    Login(&'static str),
     /// A text for the user. A function in a `Framework` gives it, and then the user sees it.
     Say(String),
 }
@@ -40,6 +42,7 @@ impl Display for Error {
             Error::Refused(why) => write!(f, "Discord ended the connection for good: {why}"),
             Error::Invalid(why) => write!(f, "this can't be sent: {why}"),
             Error::Limit(why) => write!(f, "this can't be sent: {why}"),
+            Error::Login(why) => write!(f, "signing in didn't work: {why}"),
             Error::Say(text) => f.write_str(text.as_str()),
         }
     }
@@ -51,6 +54,7 @@ impl From<http::Error> for Error {
             http::Error::Io(error) => Error::Connection(error.to_string()),
             http::Error::BadRequest(why) => Error::Invalid(why),
             http::Error::BadResponse(why) => Error::BadAnswer(why.to_string()),
+            http::Error::TooLong => Error::BadAnswer("it is too long".to_string()),
         }
     }
 }

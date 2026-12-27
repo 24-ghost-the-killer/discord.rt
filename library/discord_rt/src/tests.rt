@@ -1,6 +1,7 @@
 mod cache;
 mod collect;
 mod data;
+mod endpoint;
 mod events;
 mod framework;
 mod limits;

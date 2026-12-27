@@ -152,6 +152,36 @@ fn http_survives_broken_responses() {
     assert!(taken > 5000 && taken < 55000);
 }
 
+/// The bot's own server gets requests from anybody.
+#[test]
+fn http_survives_broken_requests() {
+    let mut random = Random(6);
+    let wholes: [&[u8]; 2] = [
+        b"POST /discord HTTP/1.1\r\nHost: bot\r\nX-Signature-Ed25519: 00ff\r\nContent-Length: 10\r\n\r\n{\"type\":1}",
+        b"GET /callback?code=a&state=b HTTP/1.1\r\nHost: bot\r\nCookie: __Host-login=c\r\n\r\n",
+    ];
+    let pieces: [&[u8]; 9] = [
+        b"\r\n", b"\n", b"\r", b":", b" ", b"-1", b"99999999999999999999", b"Content-Length: 4\r\n",
+        b"Transfer-Encoding: chunked\r\n",
+    ];
+    let mut taken = 0;
+    for _ in 0..40000 {
+        let whole = random.pick(&wholes);
+        let bytes = broken(&mut random, whole, &pieces);
+        let mut stream = bytes.as_slice();
+        if let Ok(request) = http::read_request(&mut stream, 1000) {
+            taken += 1;
+            // Every byte is either read or left, so no second request can hide.
+            match request.header("Content-Length") {
+                Some(length) => assert_eq!(request.body.len(), length.parse::<usize>().unwrap()),
+                None => assert!(request.body.is_empty() || request.header("Transfer-Encoding").is_some()),
+            }
+            assert!(!request.path.contains(' ') && !request.path.contains('\r'));
+        }
+    }
+    assert!(taken > 3000 && taken < 37000);
+}
+
 /// What the decoder says when the bytes come in pieces of these sizes, up to the first error.
 fn decode(bytes: &[u8], mut size: impl FnMut() -> usize + Drop) -> Vec<String> {
     let (mut decoder, mut out, mut rest) = (Decoder::new(), Vec::new(), bytes);

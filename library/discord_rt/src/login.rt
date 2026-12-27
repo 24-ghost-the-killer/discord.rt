@@ -1,0 +1,414 @@
+//! Signing in with Discord (OAuth2, RFC 6749), and what a bot can do for those users.
+
+use crate::generated::read::{done, items, owned, read};
+use crate::random::random;
+use crate::route::encode;
+use crate::web::{Page, Visit};
+use crate::{Error, Rest, Secret};
+use crypto::{Hash, same};
+use json::Value;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// How long a user has to say yes. After that, the browser forgets the cookie.
+const PATIENCE: Duration = Duration::from_secs(600);
+/// Browsers only take a cookie with this start from the website itself, over HTTPS, and for all of its pages.
+const COOKIE: &str = "__Host-discord-login";
+const ISSUER: &str = "https://discord.com";
+/// Discord takes no PKCE with this one.
+const LINKED_ROLES: &str = "role_connections.write";
+
+/// Lets users sign in with Discord on a website of the bot, such as for linked roles.
+///
+/// It needs two pages. The first sends the browser to Discord, and Discord sends it on to the second. The library checks
+/// that it is the same browser, so nobody can sign others in with an account of their own.
+///
+/// ```rattle
+/// let secret = Secret::from_env("DISCORD_CLIENT_SECRET")?;
+/// let login = std::sync::Arc::new(Login::new(application_id, secret, "https://bot.example.com/done", &["identify"])?);
+/// let second = login.clone();
+/// let endpoint = Endpoint::new("127.0.0.1:8080")?
+///     .page("/login", move |_, _| match login.start() {
+///         Ok(page) => page,
+///         Err(_) => Page::text("That didn't work.").status(500),
+///     })
+///     .page("/done", move |context, visit| {
+///         match second.finish(&context.rest, visit).and_then(|token| context.rest.for_user(&token).me()) {
+///             Ok(user) => Page::text(format!("Hello {}", user.username).as_str()),
+///             Err(error) => Page::text(error.to_string().as_str()).status(400),
+///         }
+///     });
+/// ```
+#[derive(Drop)]
+pub struct Login {
+    application_id: u64,
+    secret: Secret,
+    address: String,
+    scopes: Vec<String>,
+    skips_known: bool,
+}
+
+/// What a user allowed the bot to do, for as long as they don't take it back.
+#[derive(Clone, Debug, Drop)]
+pub struct UserToken {
+    /// Works for a week.
+    pub access: Secret,
+    /// Gets the next token, once.
+    pub refresh: Option<Secret>,
+    /// When `access` ends, in seconds since 1970.
+    pub ends_at: u64,
+    /// What the user allowed.
+    pub scopes: Vec<String>,
+}
+
+impl UserToken {
+    fn from_answer(value: &Value) -> Option<UserToken> {
+        let mut scopes = Vec::new();
+        for scope in value.get("scope").as_text()?.split(' ') {
+            scopes.push(scope.to_string());
+        }
+        Some(UserToken {
+            access: Secret::from_json(value.get("access_token"))?,
+            refresh: Secret::from_json(value.get("refresh_token")),
+            ends_at: now().saturating_add(value.get("expires_in").as_u64()?),
+            scopes,
+        })
+    }
+
+    /// For keeping it in a file or a database. **It has the secrets in it**, so nobody else may read that place.
+    ///
+    /// ```rattle
+    /// fn save(token: &UserToken, path: &str) -> std::io::Result<()> {
+    ///     std::fs::write(path, token.to_json().to_json())
+    /// }
+    /// ```
+    pub fn to_json(&self) -> Value {
+        let mut scopes = Vec::new();
+        for scope in self.scopes.iter() {
+            scopes.push(Value::from_text(scope.as_str()));
+        }
+        Value::object()
+            .with("access_token", Value::from_text(self.access.as_str()))
+            .with_some("refresh_token", self.refresh.as_ref().map(|it| Value::from_text(it.as_str())))
+            .with("ends_at", Value::from_u64(self.ends_at))
+            .with("scopes", Value::Array(scopes))
+    }
+
+    /// Takes what `to_json` gave.
+    ///
+    /// ```rattle
+    /// if let Some(token) = UserToken::from_json(value) {
+    ///     println!("Signed in as {}", rest.for_user(&token).me()?.username);
+    /// }
+    /// ```
+    pub fn from_json(value: &Value) -> Option<UserToken> {
+        Some(UserToken {
+            access: Secret::from_json(value.get("access_token"))?,
+            refresh: Secret::from_json(value.get("refresh_token")),
+            ends_at: value.get("ends_at").as_u64()?,
+            scopes: items(value.get("scopes"), owned),
+        })
+    }
+
+    /// Whether it doesn't work any longer, or only for a minute. Then `Login::refresh` gets the next one.
+    ///
+    /// ```rattle
+    /// fn current(login: &Login, rest: &Rest, token: UserToken) -> Result<UserToken, Error> {
+    ///     if token.has_ended() { login.refresh(rest, &token) } else { Ok(token) }
+    /// }
+    /// ```
+    pub fn has_ended(&self) -> bool {
+        now().saturating_add(60) >= self.ends_at
+    }
+}
+
+impl Login {
+    /// The id and the secret are on the page OAuth2 of the developer portal. That page also needs the address where Discord
+    /// sends the users back, written just like here. The scopes are what the bot wants to do, such as `identify` for
+    /// the user's name, or `role_connections.write` for linked roles.
+    ///
+    /// ```rattle
+    /// let secret = Secret::from_env("DISCORD_CLIENT_SECRET")?;
+    /// let login = Login::new(application_id, secret, "https://bot.example.com/done", &["identify", "guilds"])?;
+    /// ```
+    pub fn new(application_id: u64, secret: Secret, address: &str, scopes: &[&str]) -> Result<Login, Error> {
+        let is_here = address.starts_with("http://localhost") || address.starts_with("http://127.0.0.1");
+        if !address.starts_with("https://") && !is_here {
+            return Err(Error::Invalid("the address of a Login has to start with https://"));
+        }
+        let mut all = Vec::new();
+        for scope in scopes.iter() {
+            if scope.is_empty() || scope.contains(' ') {
+                return Err(Error::Invalid("each scope of a Login is one word"));
+            }
+            all.push(scope.to_string());
+        }
+        if all.is_empty() {
+            return Err(Error::Invalid("a Login needs a scope, such as identify"));
+        }
+        Ok(Login { application_id, secret, address: address.to_string(), scopes: all, skips_known: false })
+    }
+
+    /// Doesn't ask users again who said yes to all of this before.
+    ///
+    /// ```rattle
+    /// let secret = Secret::from_env("DISCORD_CLIENT_SECRET")?;
+    /// let login = Login::new(application_id, secret, "https://bot.example.com/done", &["identify"])?.asks_once();
+    /// ```
+    pub fn asks_once(mut self) -> Login {
+        self.skips_known = true;
+        self
+    }
+
+    /// The page that sends the browser to Discord. It leaves a cookie there, for `finish` to know the browser again.
+    ///
+    /// ```rattle
+    /// fn show(login: &Login) -> Page {
+    ///     login.start().unwrap_or(Page::text("That didn't work.").status(500))
+    /// }
+    /// ```
+    pub fn start(&self) -> Result<Page, Error> {
+        let (state, verifier) = (hex(&random::<32>()?), hex(&random::<32>()?));
+        let mut address = format!(
+            "https://discord.com/oauth2/authorize?response_type=code&client_id={}&scope={}&state={state}&redirect_uri={}",
+            self.application_id,
+            encode(self.scopes.join(" ").as_str()),
+            encode(self.address.as_str()),
+        );
+        if self.has_challenge() {
+            let hash = Hash::Sha256.digest(verifier.as_bytes());
+            address.push_str("&code_challenge_method=S256&code_challenge=");
+            address.push_str(websocket::to_base64(hash.as_slice()).replace('+', "-").replace('/', "_").trim_end_matches('='));
+        }
+        address.push_str(if self.skips_known { "&prompt=none" } else { "&prompt=consent" });
+        Ok(Page::redirect(address.as_str()).cookie(COOKIE, format!("{state}.{verifier}").as_str(), PATIENCE))
+    }
+
+    fn has_challenge(&self) -> bool {
+        !self.scopes.iter().any(|it| it.as_str() == LINKED_ROLES)
+    }
+
+    /// Takes the visit that Discord sent on, and gives what the user allowed. It is an error if the user said no, if the
+    /// sign-in began in another browser, or if it took longer than 10 minutes.
+    ///
+    /// ```rattle
+    /// fn done(login: &Login, context: &Context, visit: &Visit) -> Result<String, Error> {
+    ///     let token = login.finish(&context.rest, visit)?;
+    ///     Ok(context.rest.for_user(&token).me()?.username)
+    /// }
+    /// ```
+    pub fn finish(&self, rest: &Rest, visit: &Visit) -> Result<UserToken, Error> {
+        let (Some(state), Some(cookie)) = (visit.query("state"), visit.cookie(COOKIE)) else { return Err(not_ours()) };
+        let Some((expected, verifier)) = cookie.split_once('.') else { return Err(not_ours()) };
+        if expected.len() != 64 || !same(expected.as_bytes(), state.as_bytes()) {
+            return Err(not_ours());
+        }
+        if visit.query("iss").is_some_and(|it| it != ISSUER) {
+            return Err(Error::Login("the answer isn't from Discord"));
+        }
+        let Some(code) = visit.query("code") else { return Err(Error::Login("the user said no")) };
+        let mut fields =
+            vec![("grant_type", "authorization_code"), ("code", code), ("redirect_uri", self.address.as_str())];
+        if self.has_challenge() {
+            fields.push(("code_verifier", verifier));
+        }
+        self.ask(rest, fields.as_slice())
+    }
+
+    /// The next token. The old one doesn't work after this, so keep the new one in its place.
+    ///
+    /// ```rattle
+    /// fn renew(login: &Login, rest: &Rest, token: &UserToken) -> Result<UserToken, Error> {
+    ///     login.refresh(rest, token)
+    /// }
+    /// ```
+    pub fn refresh(&self, rest: &Rest, token: &UserToken) -> Result<UserToken, Error> {
+        let Some(refresh) = &token.refresh else { return Err(Error::Login("this token can't be renewed")) };
+        self.ask(rest, &[("grant_type", "refresh_token"), ("refresh_token", refresh.as_str())])
+    }
+
+    /// Gives back everything that the user allowed, also through other tokens.
+    ///
+    /// ```rattle
+    /// fn sign_out(login: &Login, rest: &Rest, token: &UserToken) -> Result<(), Error> {
+    ///     login.revoke(rest, token)
+    /// }
+    /// ```
+    pub fn revoke(&self, rest: &Rest, token: &UserToken) -> Result<(), Error> {
+        done(self.post(rest, "/oauth2/token/revoke", &[("token", token.access.as_str())]))
+    }
+
+    fn ask(&self, rest: &Rest, fields: &[(&str, &str)]) -> Result<UserToken, Error> {
+        read(self.post(rest, "/oauth2/token", fields)?, UserToken::from_answer)
+    }
+
+    fn post(&self, rest: &Rest, path: &str, fields: &[(&str, &str)]) -> Result<Value, Error> {
+        let mut form = String::new();
+        for (name, value) in fields.iter() {
+            if !form.is_empty() {
+                form.push('&');
+            }
+            form.push_str(name);
+            form.push('=');
+            form.push_str(encode(value).as_str());
+        }
+        let who = format!("{}:{}", self.application_id, encode(self.secret.as_str()));
+        rest.call_for_login(path, form, format!("Basic {}", websocket::to_base64(who.as_bytes())).as_str())
+    }
+}
+
+fn not_ours() -> Error {
+    Error::Login("it began in another browser or too long ago, so start again")
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for byte in bytes.iter() {
+        out.push_str(format!("{byte:02x}").as_str());
+    }
+    out
+}
+
+fn now() -> u64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(since) => since.as_secs(),
+        Err(_) => 0,
+    }
+}
+
+/// What linked roles know about a user: their account somewhere else, and values that servers can ask for.
+/// `Rest::set_role_connections` says which values there are.
+///
+/// ```rattle
+/// fn link(rest: &Rest, token: &UserToken, application_id: u64) -> Result<(), Error> {
+///     let account = LinkedAccount::new("Chess club", "ann").number("wins", 12).flag("verified", true);
+///     rest.for_user(token).set_linked_account(application_id, &account)
+/// }
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct LinkedAccount {
+    /// The name of the other place.
+    pub platform: Option<String>,
+    /// The user's name there.
+    pub username: Option<String>,
+    /// Each value with its key, as Discord keeps them: numbers as text, and yes and no as 1 and 0.
+    pub values: Vec<(String, String)>,
+}
+
+impl LinkedAccount {
+    /// The other place has up to 50 characters, and the user's name there up to 100.
+    ///
+    /// ```rattle
+    /// let account = LinkedAccount::new("Chess club", "ann");
+    /// ```
+    pub fn new(platform: &str, username: &str) -> LinkedAccount {
+        LinkedAccount { platform: Some(platform.to_string()), username: Some(username.to_string()), values: Vec::new() }
+    }
+
+    fn value(mut self, key: &str, value: String) -> LinkedAccount {
+        self.values.push((key.to_string(), value));
+        self
+    }
+
+    /// A value for a key of an integer kind.
+    ///
+    /// ```rattle
+    /// let account = LinkedAccount::new("Chess club", "ann").number("wins", 12);
+    /// ```
+    pub fn number(self, key: &str, value: i64) -> LinkedAccount {
+        self.value(key, value.to_string())
+    }
+
+    /// A value for a key of a boolean kind.
+    ///
+    /// ```rattle
+    /// let account = LinkedAccount::new("Chess club", "ann").flag("verified", true);
+    /// ```
+    pub fn flag(self, key: &str, value: bool) -> LinkedAccount {
+        self.value(key, if value { "1".to_string() } else { "0".to_string() })
+    }
+
+    /// A value for a key of a time, in seconds since 1970.
+    ///
+    /// ```rattle
+    /// let account = LinkedAccount::new("Chess club", "ann").time("member_since", 1700000000);
+    /// ```
+    pub fn time(self, key: &str, seconds: u64) -> LinkedAccount {
+        self.value(key, crate::time::written(seconds))
+    }
+
+    fn from_json(value: &Value) -> Option<LinkedAccount> {
+        let mut values = Vec::new();
+        for (key, value) in value.get("metadata").fields().iter() {
+            if let Some(value) = value.as_text() {
+                values.push((key.clone(), value.to_string()));
+            }
+        }
+        if !matches!(value, Value::Object(_)) {
+            return None;
+        }
+        Some(LinkedAccount {
+            platform: owned(value.get("platform_name")),
+            username: owned(value.get("platform_username")),
+            values,
+        })
+    }
+
+    fn to_value(&self) -> Result<Value, Error> {
+        let mut metadata = Value::object();
+        for (key, value) in self.values.iter() {
+            crate::limits::at_most(format!("the value of {key}").as_str(), value.as_str(), 100)?;
+            metadata = metadata.with(key.as_str(), Value::from_text(value.as_str()));
+        }
+        let mut out = Value::object().with("metadata", metadata);
+        if let Some(platform) = &self.platform {
+            crate::limits::at_most("the platform's name", platform.as_str(), 50)?;
+            out = out.with("platform_name", Value::from_text(platform.as_str()));
+        }
+        if let Some(username) = &self.username {
+            crate::limits::at_most("the user's name there", username.as_str(), 100)?;
+            out = out.with("platform_username", Value::from_text(username.as_str()));
+        }
+        Ok(out)
+    }
+}
+
+impl Rest {
+    /// What linked roles know about the user. It needs `for_user`, and the scope `role_connections.write`.
+    ///
+    /// ```rattle
+    /// fn wins(rest: &Rest, token: &UserToken, application_id: u64) -> Result<usize, Error> {
+    ///     Ok(rest.for_user(token).linked_account(application_id)?.values.len())
+    /// }
+    /// ```
+    pub fn linked_account(&self, application_id: u64) -> Result<LinkedAccount, Error> {
+        read(self.call("GET", linked_path(application_id).as_str(), None)?, LinkedAccount::from_json)
+    }
+
+    /// Tells linked roles about the user, in place of what they knew. It needs `for_user`, and the scope
+    /// `role_connections.write`. Servers then give and take the roles that ask for these values.
+    ///
+    /// ```rattle
+    /// fn link(rest: &Rest, token: &UserToken, application_id: u64) -> Result<(), Error> {
+    ///     let account = LinkedAccount::new("Chess club", "ann").number("wins", 12);
+    ///     rest.for_user(token).set_linked_account(application_id, &account)
+    /// }
+    /// ```
+    pub fn set_linked_account(&self, application_id: u64, account: &LinkedAccount) -> Result<(), Error> {
+        done(self.call("PUT", linked_path(application_id).as_str(), Some(account.to_value()?)))
+    }
+
+    /// Lets linked roles forget the user. It needs `for_user`, and the scope `role_connections.write`.
+    ///
+    /// ```rattle
+    /// fn unlink(rest: &Rest, token: &UserToken, application_id: u64) -> Result<(), Error> {
+    ///     rest.for_user(token).remove_linked_account(application_id)
+    /// }
+    /// ```
+    pub fn remove_linked_account(&self, application_id: u64) -> Result<(), Error> {
+        done(self.call("DELETE", linked_path(application_id).as_str(), None))
+    }
+}
+
+fn linked_path(application_id: u64) -> String {
+    format!("/users/@me/applications/{application_id}/role-connection")
+}

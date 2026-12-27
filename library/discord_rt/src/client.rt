@@ -1,5 +1,6 @@
 use crate::cache::{Cache, Old};
 use crate::collect::{Collect, Collecting, Collector, Collectors, EndReason};
+use crate::endpoint::{Endpoint, wake};
 use crate::event::Event;
 use crate::link::Way;
 use crate::log::{Log, LogLevel};
@@ -392,7 +393,7 @@ impl Stopper {
         self.0.store(true, Ordering::Release);
     }
 
-    fn is_stopped(&self) -> bool {
+    pub(crate) fn is_stopped(&self) -> bool {
         self.0.load(Ordering::Acquire)
     }
 }
@@ -420,6 +421,8 @@ pub struct Client {
     is_compressed: bool,
     log: Log,
     signals: Option<Signals>,
+    endpoint: Option<Endpoint>,
+    has_gateway: bool,
 }
 
 impl Client {
@@ -448,6 +451,8 @@ impl Client {
             is_compressed: false,
             log: Log::usual(),
             signals: None,
+            endpoint: None,
+            has_gateway: true,
         }
     }
 
@@ -458,6 +463,30 @@ impl Client {
     /// ```
     pub fn tunnel(mut self, tunnel: Tunnel) -> Client {
         self.tunnel = Some(tunnel);
+        self
+    }
+
+    /// Also listens for what Discord sends over HTTP, and shows pages to browsers. Discord sends interactions either there
+    /// or over the gateway, as the developer portal says.
+    ///
+    /// ```rattle
+    /// let endpoint = Endpoint::new("127.0.0.1:8080")?.signed_by(PublicKey::from_env()?);
+    /// let client = client.endpoint(endpoint);
+    /// ```
+    pub fn endpoint(mut self, endpoint: Endpoint) -> Client {
+        self.endpoint = Some(endpoint);
+        self
+    }
+
+    /// Makes no connection to the gateway, for a bot that only needs its `Endpoint`. It then gets interactions and webhook
+    /// events, but no messages. It has no presence, and shows as offline. The cache stays empty but for the bot itself.
+    ///
+    /// ```rattle
+    /// let endpoint = Endpoint::new("127.0.0.1:8080")?.signed_by(PublicKey::from_env()?);
+    /// let client = Client::new(Token::from_env()?, 0).endpoint(endpoint).without_gateway();
+    /// ```
+    pub fn without_gateway(mut self) -> Client {
+        self.has_gateway = false;
         self
     }
 
@@ -669,14 +698,22 @@ impl Client {
         if self.max_presences > 0 && self.intents & intents::GUILD_PRESENCES == 0 {
             return Err(Error::Invalid("cached_presences needs the intent GUILD_PRESENCES"));
         }
+        if !self.has_gateway && self.endpoint.is_none() {
+            return Err(Error::Invalid("without the gateway, a bot needs an Endpoint"));
+        }
+        let endpoint = match self.endpoint.take() {
+            Some(endpoint) => Some(endpoint.open()?),
+            None => None,
+        };
         if let Some(signals) = self.signals.take() {
             let (stopper, log) = (self.stopper.clone(), self.log.clone());
             thread::spawn_detached(move || listen(&signals, &stopper, &log));
         }
         let way = Way::new(self.tunnel)?;
         let rest = Rest::over(self.token.clone(), way.clone()).requests_per_second(self.per_second)?;
-        let Some(start) = self.may_start(&rest)? else { return Ok(()) };
+        let Some((me, start)) = self.may_start(&rest)? else { return Ok(()) };
         let (first, count, total) = match &self.shards {
+            _ if !self.has_gateway => (0, 0, 1),
             Some((which, total)) => (which.start, which.end - which.start, *total),
             None => (0, start.shards, start.shards),
         };
@@ -698,8 +735,8 @@ impl Client {
         };
 
         let queues = Arc::new(Queues {
-            events: Queue::new(self.max_waiting.saturating_mul(count as usize)),
-            interactions: Queue::new(MAX_INTERACTIONS.saturating_mul(count as usize)),
+            events: Queue::new(self.max_waiting.saturating_mul(count.max(1) as usize)),
+            interactions: Queue::new(MAX_INTERACTIONS.saturating_mul(count.max(1) as usize)),
         });
         let handler = Arc::new(handler);
         let mut workers = Vec::new();
@@ -711,6 +748,22 @@ impl Client {
 
         let (collectors, to) = (context.collectors.clone(), queues.clone());
         let timer = thread::spawn(move || collectors.watch(|ending| to.events.push_ending(ending)));
+
+        let address = endpoint.as_ref().map(|it| it.address);
+        if let Some(endpoint) = endpoint {
+            let (context, queues) = (context.clone(), queues.clone());
+            context.log().info(format!("the endpoint listens at {}", endpoint.address).as_str());
+            thread::spawn_detached(move || endpoint.listen(&context, &queues));
+        }
+        if let Some(me) = me {
+            let data = Value::object().with("user", me);
+            let event = Event::from_json("READY", &data);
+            let _ = context.cache.learn(&event, &data, |_| false);
+            queues.events.offer(event, Instant::now());
+            while !self.stopper.is_stopped() {
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
 
         let mut connections = Vec::new();
         for shard in first..first + count {
@@ -733,6 +786,9 @@ impl Client {
                 result = one;
             }
         }
+        if let Some(address) = address {
+            wake(address);
+        }
         context.collectors.close();
         timer.join();
         // The workers finish what is left, and then end.
@@ -745,17 +801,23 @@ impl Client {
     }
 
     /// Asks how to start, until Discord answers and lets the bot start. It gives `None` if the bot is stopped first.
-    fn may_start(&self, rest: &Rest) -> Result<Option<Start>, Error> {
+    /// Without the gateway, it asks who the bot is, which the gateway says otherwise.
+    fn may_start(&self, rest: &Rest) -> Result<Option<(Option<Value>, Start)>, Error> {
         let mut failures = 0;
         while !self.stopper.is_stopped() {
-            let wait = match Start::ask(rest) {
-                Ok(start) => {
+            let answer = if self.has_gateway {
+                Start::ask(rest).map(|start| (None, start))
+            } else {
+                rest.call_once("GET", "/users/@me").map(|me| (Some(me), Start::alone()))
+            };
+            let wait = match answer {
+                Ok((me, start)) => {
                     let count = match &self.shards {
                         Some((which, _)) => which.end - which.start,
                         None => start.shards,
                     };
-                    if start.remaining >= count {
-                        return Ok(Some(start));
+                    if start.remaining >= count || me.is_some() {
+                        return Ok(Some((me, start)));
                     }
                     self.log.error(started_too_often(&start).as_str());
                     start.reset_after
@@ -778,9 +840,9 @@ impl Client {
 
 /// Interactions have a queue and workers of their own. Else handlers that wait for a rate limit could hold them up.
 #[derive(Drop)]
-struct Queues {
-    events: Queue,
-    interactions: Queue,
+pub(crate) struct Queues {
+    pub(crate) events: Queue,
+    pub(crate) interactions: Queue,
 }
 
 /// Runs one shard until the bot is stopped.

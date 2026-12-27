@@ -1,0 +1,365 @@
+//! The bot's own server, for what Discord sends over HTTP and for the browsers of its users.
+
+use crate::client::{Context, Queues};
+use crate::event::Event;
+use crate::web::{Page, Visit};
+use crate::{Error, Value};
+use crypto::SigningKey;
+use http::{Received, answer, read_request};
+use std::collections::BTreeMap;
+use std::io::{self, ErrorKind, Read, Write};
+use std::marker::Unconditional;
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// How long a request's body may be, in bytes. Discord's are far shorter.
+const MAX_BODY: usize = 1048576;
+/// How many requests are read at the same moment. The reverse proxy keeps slow ones away.
+const AT_ONCE: usize = 200;
+/// How long a request may take to come in. Discord wants its answer in 3 seconds.
+const READING: Duration = Duration::from_secs(5);
+/// How far the time that Discord signed may be from this machine's, in seconds.
+const WINDOW: u64 = 600;
+/// With this many signatures, old ones are forgotten.
+const MOST_SEEN: usize = 10000;
+
+type Show = Box<dyn Fn(&Context, &Visit) -> Page + Unconditional + Drop + Send + Sync>;
+
+/// The key that Discord signs its requests with. It isn't secret: the developer portal shows it as "Public Key".
+#[derive(Clone, Drop)]
+pub struct PublicKey(SigningKey);
+
+impl PublicKey {
+    /// Takes the 64 characters from the developer portal.
+    ///
+    /// ```rattle
+    /// let key = PublicKey::new("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")?;
+    /// ```
+    pub fn new(text: &str) -> Result<PublicKey, Error> {
+        match unhex::<32>(text.trim()).and_then(|it| SigningKey::new(&it)) {
+            Some(key) => Ok(PublicKey(key)),
+            None => Err(Error::Invalid("this isn't the Public Key from the developer portal")),
+        }
+    }
+
+    /// Reads `DISCORD_PUBLIC_KEY`.
+    ///
+    /// ```rattle
+    /// let endpoint = Endpoint::new("127.0.0.1:8080")?.signed_by(PublicKey::from_env()?);
+    /// ```
+    pub fn from_env() -> Result<PublicKey, Error> {
+        match std::env::var("DISCORD_PUBLIC_KEY") {
+            Ok(text) => PublicKey::new(text.as_str()),
+            Err(_) => Err(Error::Invalid("DISCORD_PUBLIC_KEY isn't set")),
+        }
+    }
+
+    /// Whether Discord sent this. It takes the headers `X-Signature-Ed25519` and `X-Signature-Timestamp`, and the body
+    /// just as it came. `Endpoint` does this by itself, so it is only for a bot that has another web server.
+    ///
+    /// ```rattle
+    /// let (signature, timestamp, body) = ("00", "1700000000", b"{}");
+    /// if !PublicKey::from_env()?.verify(signature, timestamp, body) {
+    ///     println!("Answer with status 401");
+    /// }
+    /// ```
+    pub fn verify(&self, signature: &str, timestamp: &str, body: &[u8]) -> bool {
+        let Some(signature) = unhex::<64>(signature) else { return false };
+        let mut message = timestamp.as_bytes().to_vec();
+        message.extend_from_slice(body);
+        self.0.verify(message.as_slice(), &signature)
+    }
+}
+
+fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
+    let mut out = [0u8; N];
+    if text.len() != N * 2 {
+        return None;
+    }
+    for (place, pair) in out.iter_mut().zip(text.as_bytes().chunks(2)) {
+        for digit in pair.iter() {
+            *place = *place << 4 | (*digit as char).to_digit(16)? as u8;
+        }
+    }
+    Some(out)
+}
+
+/// A server of the bot's own. Discord sends interactions and webhook events there, instead of over the gateway, and
+/// browsers can open its pages.
+///
+/// It speaks no HTTPS, which Discord needs. So another program has to stand before it, a reverse proxy such as Caddy or
+/// nginx. `docs/HTTP.md` has the settings.
+///
+/// ```rattle
+/// let endpoint = Endpoint::new("127.0.0.1:8080")?.signed_by(PublicKey::from_env()?);
+/// client.endpoint(endpoint).without_gateway().run(|context, event| {
+///     if let Event::Interaction(interaction) = event {
+///         let _ = context.rest.answer(interaction, &Reply::text("Hello!"));
+///     }
+/// })?;
+/// ```
+#[derive(Drop)]
+pub struct Endpoint {
+    address: SocketAddr,
+    key: Option<PublicKey>,
+    pages: Vec<(String, Show)>,
+}
+
+impl Endpoint {
+    /// Where to listen. With `127.0.0.1`, only programs on this machine can reach it, such as the reverse proxy. In a
+    /// container it is usually `0.0.0.0`.
+    ///
+    /// ```rattle
+    /// let endpoint = Endpoint::new("127.0.0.1:8080")?;
+    /// ```
+    pub fn new(address: &str) -> Result<Endpoint, Error> {
+        match address.parse::<SocketAddr>() {
+            Ok(address) => Ok(Endpoint { address, key: None, pages: Vec::new() }),
+            Err(_) => Err(Error::Invalid("an endpoint's address looks like 127.0.0.1:8080")),
+        }
+    }
+
+    /// Takes what Discord sends, to any path. Each request has to be signed with this key and be new, or it gets the
+    /// status 401 and no handler sees it. That can't be turned off.
+    ///
+    /// ```rattle
+    /// let endpoint = Endpoint::new("127.0.0.1:8080")?.signed_by(PublicKey::from_env()?);
+    /// ```
+    pub fn signed_by(mut self, key: PublicKey) -> Endpoint {
+        self.key = Some(key);
+        self
+    }
+
+    /// Shows a page for this path. Anybody can open it, so it has to check who they are if that matters. `Login` does.
+    ///
+    /// ```rattle
+    /// let endpoint = Endpoint::new("127.0.0.1:8080")?
+    ///     .page("/", |context, _| Page::text(format!("In {} servers", context.cache.guild_ids().len()).as_str()));
+    /// ```
+    pub fn page<F>(mut self, path: &str, show: F) -> Endpoint
+    where
+        F: Fn(&Context, &Visit) -> Page + Send + Sync + Unconditional + Drop + 'static,
+    {
+        self.pages.push((path.to_string(), Box::new(show)));
+        self
+    }
+
+    pub(crate) fn open(self) -> Result<Open, Error> {
+        let address = self.address;
+        let listener = match TcpListener::bind(address) {
+            Ok(listener) => listener,
+            Err(error) => return Err(Error::Connection(format!("can't listen at {address}: {error}"))),
+        };
+        let address = listener.local_addr().unwrap_or(address);
+        let server = Server { endpoint: self, seen: Mutex::new(BTreeMap::new()), busy: AtomicUsize::new(0) };
+        Ok(Open { listener, address, server: Arc::new(server) })
+    }
+}
+
+/// An endpoint that has its port.
+#[derive(Drop)]
+pub(crate) struct Open {
+    listener: TcpListener,
+    pub address: SocketAddr,
+    server: Arc<Server>,
+}
+
+#[derive(Drop)]
+struct Server {
+    endpoint: Endpoint,
+    /// The signatures that came already, and until when their time counts as new.
+    seen: Mutex<BTreeMap<Vec<u8>, u64>>,
+    busy: AtomicUsize,
+}
+
+/// Wakes the thread that waits for connections, so that it sees that the bot stops.
+pub(crate) fn wake(mut address: SocketAddr) {
+    if address.ip().is_unspecified() {
+        address = SocketAddr::new(IpAddr::from([127u8, 0, 0, 1]), address.port());
+    }
+    let _ = TcpStream::connect_timeout(&address, Duration::from_secs(1));
+}
+
+impl Open {
+    /// Takes connections until the bot is stopped.
+    pub(crate) fn listen(self, context: &Context, queues: &Arc<Queues>) {
+        loop {
+            let accepted = self.listener.accept();
+            if context.stopper.is_stopped() {
+                return;
+            }
+            let Ok((stream, _)) = accepted else {
+                // The system has no more room for connections, and may have some soon.
+                thread::sleep(Duration::from_millis(100));
+                continue;
+            };
+            let (server, context, queues) = (self.server.clone(), context.clone(), queues.clone());
+            if server.busy.fetch_add(1, Ordering::AcqRel) >= AT_ONCE {
+                server.busy.fetch_sub(1, Ordering::AcqRel);
+                let _ = say(stream, &Page::text("Too many requests at once").status(503));
+                continue;
+            }
+            thread::spawn_detached(move || {
+                server.serve(stream, &context, &*queues);
+                server.busy.fetch_sub(1, Ordering::AcqRel);
+            });
+        }
+    }
+}
+
+/// Gives up at one moment, however slowly the bytes come.
+#[derive(Drop)]
+struct Timed<'a> {
+    stream: &'a TcpStream,
+    until: Instant,
+}
+
+impl Read for Timed<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let left = self.until.saturating_duration_since(Instant::now());
+        if left < Duration::from_millis(1) {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        self.stream.set_read_timeout(Some(left))?;
+        let mut stream = self.stream;
+        stream.read(buffer)
+    }
+}
+
+fn say(mut stream: TcpStream, page: &Page) -> Result<(), Error> {
+    let bytes = answer(page.status, page.headers.as_slice(), page.body.as_slice())?;
+    let _ = stream.set_write_timeout(Some(READING));
+    if stream.write_all(bytes.as_slice()).is_ok() {
+        // Closing at once could cut off what the other side hasn't read yet, if it still sends.
+        let _ = stream.shutdown(Shutdown::Write);
+        let mut timed = Timed { stream: &stream, until: Instant::now() + Duration::from_millis(500) };
+        let mut rest = [0u8; 4096];
+        while let Ok(count) = timed.read(&mut rest) {
+            if count == 0 {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn plain(status: u16, text: &str) -> Page {
+    Page::text(text).status(status)
+}
+
+fn empty(status: u16) -> Page {
+    Page { status, headers: Vec::new(), body: Vec::new() }
+}
+
+impl Server {
+    fn serve(&self, stream: TcpStream, context: &Context, queues: &Queues) {
+        let mut timed = Timed { stream: &stream, until: Instant::now() + READING };
+        let page = match read_request(&mut timed, MAX_BODY) {
+            Ok(request) => self.page(&request, context, queues),
+            Err(http::Error::TooLong) => plain(413, "That is too long"),
+            Err(http::Error::Io(_)) => return,
+            Err(_) => plain(400, "That isn't a request"),
+        };
+        if say(stream, &page).is_err() {
+            context.log().warning("a page of the endpoint has a header that can't be sent");
+        }
+    }
+
+    fn page(&self, request: &Received, context: &Context, queues: &Queues) -> Page {
+        match request.method.as_str() {
+            "POST" => match &self.endpoint.key {
+                Some(key) => self.receive(request, key, context, queues),
+                None => plain(404, "There is nothing here"),
+            },
+            "GET" => {
+                let visit = Visit::of(request);
+                for (path, show) in self.endpoint.pages.iter() {
+                    if *path == visit.path {
+                        return show(context, &visit);
+                    }
+                }
+                plain(404, "There is nothing here")
+            }
+            _ => plain(405, "That method isn't known here"),
+        }
+    }
+
+    /// Takes what Discord sends, if it is really from Discord.
+    fn receive(&self, request: &Received, key: &PublicKey, context: &Context, queues: &Queues) -> Page {
+        let (Some(signature), Some(timestamp)) =
+            (request.header("X-Signature-Ed25519"), request.header("X-Signature-Timestamp"))
+        else {
+            return plain(401, "The signature is missing");
+        };
+        // Discord itself sends wrong ones now and then to test this, so they are no reason for a warning.
+        if !key.verify(signature, timestamp, request.body.as_slice()) {
+            context.log().debug("a request to the endpoint had a wrong signature");
+            return plain(401, "The signature is wrong");
+        }
+        let now = now();
+        let signed_at = timestamp.parse::<u64>().unwrap_or(now);
+        if signed_at.abs_diff(now) > WINDOW {
+            context.log().warning(
+                "a request with Discord's signature is older than 10 minutes, or from the future. Is this machine's clock right?",
+            );
+            return plain(401, "The signature is too old");
+        }
+        let value = std::str::from_utf8(request.body.as_slice()).ok().and_then(|it| json::parse(it).ok());
+        let Some(value) = value else { return plain(400, "That isn't JSON") };
+
+        // Only interactions have a token.
+        let is_interaction = value.get("token").as_text().is_some();
+        let kind = value.get("type").as_u64();
+        let (event, status) = match (is_interaction, kind) {
+            (true, Some(1)) => {
+                let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+                return Page { status: 200, headers, body: b"{\"type\":1}".to_vec() };
+            }
+            // The answer goes to Discord's API, as it does over the gateway, and this says so.
+            (true, Some(_)) => (Event::from_json("INTERACTION_CREATE", &value), 202),
+            (false, Some(0)) => return empty(204),
+            (false, Some(1)) => {
+                let event = value.get("event");
+                let Some(name) = event.get("type").as_text() else { return plain(400, "The event has no type") };
+                (Event::from_webhook(name, event.get("data")), 204)
+            }
+            _ => return plain(400, "Its type is unknown"),
+        };
+        let Some(signature) = unhex::<64>(signature) else { return empty(400) };
+        if !self.is_new(signature.to_vec(), signed_at.saturating_add(WINDOW), now) {
+            // Discord didn't get the answer the first time, or somebody sends a copy.
+            return empty(status);
+        }
+        let queue = if matches!(event, Event::Interaction(_)) { &queues.interactions } else { &queues.events };
+        if !queue.offer(event, Instant::now()) {
+            // Discord tries webhook events again later.
+            self.seen.lock().remove(&signature.to_vec());
+            context.log().warning("the handlers are too slow, so the endpoint refused a request from Discord");
+            return plain(503, "Too much to do");
+        }
+        empty(status)
+    }
+
+    /// Remembers a signature until its time is over. A copy of a request has the same one.
+    fn is_new(&self, signature: Vec<u8>, until: u64, now: u64) -> bool {
+        let mut seen = self.seen.lock();
+        if seen.contains_key(&signature) {
+            return false;
+        }
+        if seen.len() >= MOST_SEEN {
+            seen.retain(|_, until| *until >= now);
+        }
+        seen.insert(signature, until);
+        true
+    }
+}
+
+fn now() -> u64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(since) => since.as_secs(),
+        Err(_) => 0,
+    }
+}

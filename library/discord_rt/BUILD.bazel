@@ -6,6 +6,7 @@ rattle_library(
     proved = False,
     visibility = ["//visibility:public"],
     deps = [
+        "//library/crypto",
         "//library/gateway",
         "//library/http",
         "//library/json",

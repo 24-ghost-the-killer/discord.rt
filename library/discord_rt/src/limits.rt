@@ -36,6 +36,11 @@ fn count(text: &str) -> usize {
 }
 
 /// Whether a text is short enough. It may be missing.
+/// For a text that isn't in JSON yet.
+pub(crate) fn at_most(what: &str, text: &str, most: usize) -> Result<(), Error> {
+    if count(text) > most { Err(over(what, count(text), "characters", most)) } else { Ok(()) }
+}
+
 fn text(value: &Value, field: &str, what: &str, most: usize) -> Result<(), Error> {
     let text = value.get(field).as_text().unwrap_or("");
     // No text has more characters than bytes.

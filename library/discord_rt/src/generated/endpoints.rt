@@ -1862,6 +1862,18 @@ impl Rest {
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, User::from_json)
     }
 
+    /// The user's accounts in other places, such as Steam. It needs `for_user`, and the scope `connections`.
+    ///
+    /// `GET /users/@me/connections`
+    ///
+    /// ```rattle
+    /// let answer = rest.my_connections()?;
+    /// ```
+    pub fn my_connections(&self) -> Result<Vec<ConnectedAccount>, Error> {
+        let path = format!("/users/@me/connections");
+        read_list(self.call("GET", path.as_str(), None)?, ConnectedAccount::from_json)
+    }
+
     /// The servers that the bot is in. Discord gives up to 200 at once.
     ///
     /// `GET /users/@me/guilds`
@@ -1884,6 +1896,18 @@ impl Rest {
     pub fn leave_guild(&self, guild_id: u64) -> Result<(), Error> {
         let path = format!("/users/@me/guilds/{guild_id}");
         done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// What the user is in this server. It needs `for_user`, and the scope `guilds.members.read`.
+    ///
+    /// `GET /users/@me/guilds/{guild_id}/member`
+    ///
+    /// ```rattle
+    /// let answer = rest.my_member(guild_id)?;
+    /// ```
+    pub fn my_member(&self, guild_id: u64) -> Result<Member, Error> {
+        let path = format!("/users/@me/guilds/{guild_id}/member");
+        read(self.call("GET", path.as_str(), None)?, Member::from_json)
     }
 
     /// The voice regions of Discord.

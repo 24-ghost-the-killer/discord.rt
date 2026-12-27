@@ -402,6 +402,46 @@ pub enum CommandRuleKind {
 }
 
 impl CommandRule {
+    /// For members with this role. The server's id as a role means everybody.
+    ///
+    /// ```rattle
+    /// let everybody_may_not = CommandRule::role(guild_id, false);
+    /// ```
+    pub fn role(id: u64, is_allowed: bool) -> CommandRule {
+        CommandRule { id, kind: CommandRuleKind::Role, is_allowed }
+    }
+
+    /// For one user.
+    ///
+    /// ```rattle
+    /// let they_may = CommandRule::user(user_id, true);
+    /// ```
+    pub fn user(id: u64, is_allowed: bool) -> CommandRule {
+        CommandRule { id, kind: CommandRuleKind::User, is_allowed }
+    }
+
+    /// In this channel. The server's id less 1 means all channels.
+    ///
+    /// ```rattle
+    /// let only_here = [CommandRule::channel(guild_id - 1, false), CommandRule::channel(channel_id, true)];
+    /// ```
+    pub fn channel(id: u64, is_allowed: bool) -> CommandRule {
+        CommandRule { id, kind: CommandRuleKind::Channel, is_allowed }
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        let kind = match self.kind {
+            CommandRuleKind::Role => 1,
+            CommandRuleKind::User => 2,
+            CommandRuleKind::Channel => 3,
+            CommandRuleKind::Other(kind) => kind,
+        };
+        Value::object()
+            .with("id", Value::from_id(self.id))
+            .with("type", Value::from_u64(kind))
+            .with("permission", Value::Bool(self.is_allowed))
+    }
+
     fn from_json(value: &Value) -> Option<CommandRule> {
         Some(CommandRule {
             id: value.get("id").as_id()?,

@@ -44,9 +44,9 @@ pub fn read_response<R: Read>(stream: &mut R) -> Result<Response, Error> {
         None => None,
     };
     if is_chunked {
-        response.body = read_chunks(stream)?;
+        response.body = read_chunks(stream, MAX_BODY)?;
     } else if let Some(length) = length {
-        read_exactly(stream, length, &mut response.body)?;
+        read_exactly(stream, length, &mut response.body, MAX_BODY)?;
     } else {
         response.keeps_open = false;
         read_to_end(stream, &mut response.body)?;
@@ -56,12 +56,12 @@ pub fn read_response<R: Read>(stream: &mut R) -> Result<Response, Error> {
 
 /// Reads the status line and the headers, and not a byte more. What follows is still in the stream.
 pub fn read_head<R: Read>(stream: &mut R) -> Result<Response, Error> {
-    let first = read_line(stream, MAX_HEAD)?;
+    let (first, _) = read_line(stream, MAX_HEAD)?;
     let (is_newest, status) = status_of(first.as_str())?;
     let mut headers: Vec<(String, String)> = Vec::new();
     let mut room = MAX_HEAD.saturating_sub(first.len());
     loop {
-        let line = read_line(stream, room)?;
+        let (line, _) = read_line(stream, room)?;
         if line.is_empty() {
             break;
         }
@@ -99,8 +99,8 @@ fn status_of(line: &str) -> Result<(bool, u16), Error> {
     }
 }
 
-/// Reads up to a line break, which it leaves out.
-fn read_line<R: Read>(stream: &mut R, limit: usize) -> Result<String, Error> {
+/// Reads up to a line break, which it leaves out. It also gives whether a carriage return came before that.
+pub(crate) fn read_line<R: Read>(stream: &mut R, limit: usize) -> Result<(String, bool), Error> {
     let mut line: Vec<u8> = Vec::new();
     let mut byte = [0u8; 1];
     loop {
@@ -114,19 +114,21 @@ fn read_line<R: Read>(stream: &mut R, limit: usize) -> Result<String, Error> {
         }
         line.push(it);
     }
-    if line.last() == Some(&b'\r') {
+    let is_whole = line.last() == Some(&b'\r');
+    if is_whole {
         line.pop();
     }
     match String::from_utf8(line) {
-        Ok(line) => Ok(line),
+        Ok(line) => Ok((line, is_whole)),
         Err(_) => Err(Error::BadResponse("its headers aren't UTF-8")),
     }
 }
 
-fn read_chunks<R: Read>(stream: &mut R) -> Result<Vec<u8>, Error> {
+/// Reads chunks of up to `most` bytes together.
+pub(crate) fn read_chunks<R: Read>(stream: &mut R, most: usize) -> Result<Vec<u8>, Error> {
     let mut body = Vec::new();
     loop {
-        let line = read_line(stream, 1024)?;
+        let (line, _) = read_line(stream, 1024)?;
         // A chunk's size may have extensions after a `;`.
         let digits = match line.split_once(';') {
             Some((digits, _)) => digits,
@@ -138,15 +140,15 @@ fn read_chunks<R: Read>(stream: &mut R) -> Result<Vec<u8>, Error> {
         if size == 0 {
             break;
         }
-        read_exactly(stream, size, &mut body)?;
-        if !read_line(stream, 2)?.is_empty() {
+        read_exactly(stream, size, &mut body, most)?;
+        if !read_line(stream, 2)?.0.is_empty() {
             return Err(Error::BadResponse("a chunk is longer than it says"));
         }
     }
     // Trailers may follow, up to an empty line.
     let mut room = MAX_HEAD;
     loop {
-        let line = read_line(stream, room)?;
+        let (line, _) = read_line(stream, room)?;
         if line.is_empty() {
             return Ok(body);
         }
@@ -154,10 +156,16 @@ fn read_chunks<R: Read>(stream: &mut R) -> Result<Vec<u8>, Error> {
     }
 }
 
-/// Appends this many bytes. It takes memory only as they come, since a server can claim any length.
-fn read_exactly<R: Read>(stream: &mut R, length: usize, body: &mut Vec<u8>) -> Result<(), Error> {
-    if length > MAX_BODY.saturating_sub(body.len()) {
-        return Err(Error::BadResponse("its body is too long"));
+/// Appends this many bytes, if there are no more than `most` then. It takes memory only as they come, since anybody can
+/// claim any length.
+pub(crate) fn read_exactly<R: Read>(
+    stream: &mut R,
+    length: usize,
+    body: &mut Vec<u8>,
+    most: usize,
+) -> Result<(), Error> {
+    if length > most.saturating_sub(body.len()) {
+        return Err(Error::TooLong);
     }
     let mut buffer = [0u8; 4096];
     let mut left = length;

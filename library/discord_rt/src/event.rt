@@ -1,4 +1,4 @@
-use crate::interact::Interaction;
+use crate::interact::{InstalledOn, Interaction};
 use crate::generated::models::{
     AuditLogEntry, AutoModAction, AutoModRule, Entitlement, GuildEmoji, Integration, ScheduledEvent, Sound, Stage, Sticker,
     Subscription, ThreadMember, VoiceState,
@@ -136,6 +136,11 @@ pub enum Event {
     SubscriptionCreated(Subscription),
     SubscriptionChanged(Subscription),
     SubscriptionDeleted(Subscription),
+    /// A user added the bot to a server or to their account, with these rights. This and the next one only come over
+    /// HTTP, to an `Endpoint`. `docs/HTTP.md` says how to turn them on.
+    AppAuthorized { user: User, scopes: Vec<String>, installed_on: Option<InstalledOn>, guild: Option<Guild> },
+    /// A user took the bot's rights back, so tokens from `Login` don't work any more.
+    AppDeauthorized { user: User },
     /// Discord refused a request over the gateway, since there were too many. `opcode` is 8 for
     /// `Context::load_members`, and the library sends that again by itself after this time.
     RateLimited { opcode: u64, retry_after: Duration, guild_id: Option<u64> },
@@ -260,6 +265,25 @@ impl Event {
         match known(name, data) {
             Some(event) => event,
             None => Event::Other { name: name.to_string(), data: data.clone() },
+        }
+    }
+
+    /// What Discord sends to an `Endpoint` as a webhook event.
+    pub(crate) fn from_webhook(name: &str, data: &Value) -> Event {
+        let user = User::from_json(data.get("user"));
+        match (name, user) {
+            ("APPLICATION_AUTHORIZED", Some(user)) => Event::AppAuthorized {
+                user,
+                scopes: items(data.get("scopes"), owned),
+                installed_on: match data.get("integration_type").as_u64() {
+                    Some(0) => Some(InstalledOn::Server),
+                    Some(1) => Some(InstalledOn::User),
+                    _ => None,
+                },
+                guild: Guild::from_json(data.get("guild")),
+            },
+            ("APPLICATION_DEAUTHORIZED", Some(user)) => Event::AppDeauthorized { user },
+            _ => Event::from_json(name, data),
         }
     }
 }

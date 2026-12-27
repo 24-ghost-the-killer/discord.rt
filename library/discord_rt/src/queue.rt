@@ -76,6 +76,18 @@ impl Queue {
         None
     }
 
+    /// Adds an event if there is room, and otherwise leaves it to the sender to try again.
+    pub(crate) fn offer(&self, event: Event, now: Instant) -> bool {
+        let mut state = self.state.lock();
+        if state.events.len() >= self.limit || state.is_closed {
+            return false;
+        }
+        state.events.push_back(Waiting { event, old: Old::Nothing, since: now });
+        drop(state);
+        self.news.notify_one();
+        true
+    }
+
     pub(crate) fn push_ending(&self, ending: Ending) {
         self.state.lock().endings.push_back(ending);
         self.news.notify_one();

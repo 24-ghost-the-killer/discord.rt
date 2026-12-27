@@ -27,6 +27,7 @@ mod call;
 mod client;
 mod collect;
 mod compare;
+mod endpoint;
 mod error;
 mod event;
 mod explain;
@@ -41,6 +42,7 @@ mod layout;
 mod limits;
 mod link;
 mod log;
+mod login;
 mod model;
 mod multipart;
 mod pages;
@@ -60,6 +62,7 @@ mod token;
 mod tunnel;
 pub mod types;
 mod unpack;
+mod web;
 
 pub use action::{Action, Cooldown};
 pub use build::{Embed, NewMessage};
@@ -67,6 +70,7 @@ pub use cache::Cache;
 pub use call::{Call, FromOption};
 pub use client::{Client, Context, Stopper};
 pub use collect::{Collect, Collecting, Collector, EndReason};
+pub use endpoint::{Endpoint, PublicKey};
 pub use error::Error;
 pub use event::{AutoModHit, Event, PollVote, VoiceEffect, VoiceInfo};
 pub use extra::{Sender, data_uri};
@@ -81,6 +85,7 @@ pub use layout::{
     Block, CollapsibleItem, Container, Media, MenuAction, OverflowMenu, Section, ThumbnailSize,
 };
 pub use log::LogLevel;
+pub use login::{LinkedAccount, Login, UserToken};
 pub use model::{
     Attachment, Channel, CommandKind, CommandPermissions, CommandRule, CommandRuleKind, Emoji, Guild, Member, Message, Reaction,
     RegisteredCommand, Role, User,
@@ -92,6 +97,7 @@ pub use rest::Rest;
 pub use time::{seconds_of, time_after};
 pub use token::{Secret, Token};
 pub use tunnel::Tunnel;
+pub use web::{Page, Visit, escape_html};
 
 #[cfg(test)]
 mod tests;
