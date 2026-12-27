@@ -29,11 +29,14 @@ fn main() -> u8 {
 }
 ```
 
+[examples/bot](examples/bot/README.md) is a bot that tries every feature, with the steps to run it.
+
 ## What it does
 
 - **Gateway**: connects, identifies, sends heartbeats, resumes a lost session and reconnects with growing waits.
 - **REST**: messages, files, reactions, channels, servers, members, roles, bans and direct messages. `Rest::call` reaches any other endpoint. It keeps to Discord's rate limits by itself.
 - **Interactions**: slash commands, menus, autocomplete, buttons, selects and forms.
+- **Components V2**: messages made of blocks, and forms with every kind of field. [docs/COMPONENTS.md](docs/COMPONENTS.md) shows how.
 - **Safe by default**: a message notifies nobody unless you name whom it may. The token can't be printed.
 
 There is no cache, permission calculator, sharding or voice yet.

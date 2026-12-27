@@ -1,0 +1,462 @@
+//! Commands, buttons, menus and forms.
+
+use crate::blocks;
+use crate::commands::{ADMINISTRATOR, MANAGE_MESSAGES, help};
+use crate::picture::PICTURE;
+use crate::selftest;
+use crate::state::State;
+use discord_rt::{
+    Button, ButtonStyle, Component, Context, Embed, Emoji, Error, Interaction, InteractionKind, Modal, NewMessage, Reply,
+    Rest, Select, TextInput, User,
+};
+use std::io::Read;
+use std::time::{Duration, Instant};
+
+const BLURPLE: u32 = 0x5865f2;
+const FRUITS: [&str; 10] =
+    ["Apple", "Apricot", "Banana", "Blueberry", "Cherry", "Grape", "Lemon", "Mango", "Orange", "Pear"];
+
+pub(crate) fn handle(context: &Context, state: &State, interaction: &Interaction) {
+    let result = match interaction.kind {
+        InteractionKind::Command => {
+            println!("{} used {}.", interaction.user.username, interaction.name);
+            command(context, state, interaction)
+        }
+        InteractionKind::Component => component(&context.rest, interaction),
+        InteractionKind::Autocomplete => suggest(&context.rest, interaction),
+        InteractionKind::Modal => form_sent(&context.rest, interaction),
+    };
+    if let Err(error) = result {
+        eprintln!("{} went wrong: {error}", interaction.name);
+        let message = NewMessage::text(format!("That didn't work: {error}").as_str()).hidden();
+        // If there was an answer already, only another message can follow.
+        if context.rest.answer(interaction, &Reply::Message(message.clone())).is_err() {
+            let _ = context.rest.follow_up(interaction, &message);
+        }
+    }
+}
+
+fn hidden(text: &str) -> Reply {
+    Reply::Message(NewMessage::text(text).hidden())
+}
+
+/// Discord hides a command from those who may not use it, but a server can change that. So the bot checks too.
+fn may(interaction: &Interaction, permission: u64) -> bool {
+    let permissions = match &interaction.member {
+        Some(member) => member.permissions.unwrap_or(0),
+        None => 0,
+    };
+    permissions & (permission | ADMINISTRATOR) != 0
+}
+
+fn command(context: &Context, state: &State, interaction: &Interaction) -> Result<(), Error> {
+    let rest = &context.rest;
+    let name = interaction.name.as_str();
+    let needed = match name {
+        "selftest" | "role" | "kick" | "ban" | "unban" | "stop" => ADMINISTRATOR,
+        "purge" => MANAGE_MESSAGES,
+        _ => 0,
+    };
+    if needed != 0 && !may(interaction, needed) {
+        return rest.answer(interaction, &hidden("You don't have the permission for that."));
+    }
+    match name {
+        "help" => rest.answer(interaction, &Reply::Message(help().hidden())),
+        "ping" => {
+            let start = Instant::now();
+            rest.answer(interaction, &Reply::text("Pong!"))?;
+            let text = format!("Pong! Discord took {} ms.", start.elapsed().as_millis());
+            done(rest.edit_answer(interaction, &NewMessage::text(text.as_str())))
+        }
+        "events" => {
+            let mut text = "Since the bot started:".to_string();
+            for (name, count) in state.seen().iter() {
+                text.push_str(format!("\n`{name}`: {count}").as_str());
+            }
+            rest.answer(interaction, &hidden(text.as_str()))
+        }
+        "echo" => {
+            let mut message = NewMessage::text(interaction.option("text").as_text().unwrap_or("Nothing."));
+            if interaction.option("hidden").as_bool() == Some(true) {
+                message = message.hidden();
+            }
+            rest.answer(interaction, &Reply::Message(message))
+        }
+        "roll" => {
+            let sides = interaction.option("sides").as_u64().unwrap_or(6).clamp(2, 1000000);
+            let rolled = random(sides);
+            rest.answer(interaction, &Reply::text(format!("\u{1f3b2} {rolled} of {sides}").as_str()))
+        }
+        "color" => {
+            let color = interaction.option("color").as_text().unwrap_or("0").parse::<u32>().unwrap_or(0);
+            let embed = Embed::new()
+                .author(interaction.user.username.as_str())
+                .title("An embed")
+                .url("https://github.com/24-ghost-the-killer/discord.rt")
+                .description("Its edge has the color that you chose.")
+                .color(color)
+                .field("One", "side", true)
+                .field("Two", "by", true)
+                .field("Three", "side", true)
+                .footer("discord.rt");
+            rest.answer(interaction, &Reply::Message(NewMessage::new().embed(embed)))
+        }
+        "fruit" => {
+            let text = format!("You chose {}.", interaction.option("name").as_text().unwrap_or("nothing"));
+            rest.answer(interaction, &Reply::text(text.as_str()))
+        }
+        "options" => rest.answer(interaction, &Reply::Message(show_options(interaction))),
+        "buttons" => rest.answer(interaction, &Reply::Message(buttons(0))),
+        "menus" => rest.answer(interaction, &Reply::Message(menus())),
+        "form" => rest.answer(interaction, &Reply::Modal(form())),
+        "layout" => rest.answer(interaction, &Reply::Message(blocks::layout())),
+        "survey" => rest.answer(interaction, &Reply::Modal(blocks::survey())),
+        "slow" => {
+            rest.answer(interaction, &Reply::Later { is_hidden: false })?;
+            std::thread::sleep(Duration::from_secs(4));
+            rest.edit_answer(interaction, &NewMessage::text("This took 4 seconds."))?;
+            done(rest.follow_up(interaction, &NewMessage::text("And this came after it.")))
+        }
+        "file" => {
+            let embed = Embed::new()
+                .title("A picture from a file")
+                .color(BLURPLE)
+                .image("attachment://picture.png")
+                .thumbnail("attachment://picture.png");
+            let message = NewMessage::new()
+                .embed(embed)
+                .file("picture.png", PICTURE.to_vec())
+                .file("hello.txt", b"Hello from Rattle!\n".to_vec());
+            rest.answer(interaction, &Reply::Message(message))
+        }
+        "mention" => {
+            let Some(id) = interaction.option("user").as_id() else { return Err(Error::Invalid("no user was given")) };
+            let message = NewMessage::text(format!("Hello <@{id}>!").as_str()).allow_user(id);
+            rest.answer(interaction, &Reply::Message(message))
+        }
+        "stop" => {
+            rest.answer(interaction, &Reply::text("Goodbye!"))?;
+            context.stopper.stop();
+            Ok(())
+        }
+        "selftest" => {
+            rest.answer(interaction, &Reply::Later { is_hidden: false })?;
+            done(rest.edit_answer(interaction, &selftest::run(rest, state, interaction)))
+        }
+        "purge" => later(rest, interaction, purge),
+        "dm" => later(rest, interaction, direct_message),
+        "raw" => later(rest, interaction, raw),
+        "info" => later(rest, interaction, info),
+        "role" | "kick" | "ban" | "unban" => later(rest, interaction, moderate),
+        "Show user" => later(rest, interaction, show_user),
+        "Quote message" => later(rest, interaction, quote),
+        _ => rest.answer(interaction, &hidden("This bot doesn't know that command.")),
+    }
+}
+
+fn done<T: Drop>(result: Result<T, Error>) -> Result<(), Error> {
+    match result {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Discord waits only 3 seconds for an answer. So this promises one first, and only then does the work.
+fn later(
+    rest: &Rest,
+    interaction: &Interaction,
+    work: fn(&Rest, &Interaction) -> Result<NewMessage, Error>,
+) -> Result<(), Error> {
+    rest.answer(interaction, &Reply::Later { is_hidden: true })?;
+    let message = match work(rest, interaction) {
+        Ok(message) => message,
+        Err(error) => NewMessage::text(format!("That didn't work: {error}").as_str()),
+    };
+    done(rest.edit_answer(interaction, &message))
+}
+
+/// A number from 1 to this one.
+fn random(most: u64) -> u64 {
+    let read = || -> std::io::Result<[u8; 8]> {
+        let mut bytes = [0u8; 8];
+        std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        Ok(bytes)
+    };
+    match read() {
+        Ok(bytes) => u64::from_le_bytes(bytes).checked_rem(most).unwrap_or(0).saturating_add(1),
+        Err(_) => 1,
+    }
+}
+
+// ---- What needs Discord's answer first
+
+fn guild_of(interaction: &Interaction) -> Result<u64, Error> {
+    match interaction.guild_id {
+        Some(id) => Ok(id),
+        None => Err(Error::Invalid("this only works in a server")),
+    }
+}
+
+fn channel_of(interaction: &Interaction) -> Result<u64, Error> {
+    match interaction.channel_id {
+        Some(id) => Ok(id),
+        None => Err(Error::Invalid("this only works in a channel")),
+    }
+}
+
+fn info(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let guild_id = guild_of(interaction)?;
+    let what = interaction.subcommand().unwrap_or(String::new());
+    let embed = Embed::new().color(BLURPLE);
+    let embed = match what.as_str() {
+        "server" => {
+            let guild = rest.guild(guild_id)?;
+            embed
+                .title(guild.name.as_str())
+                .field("Id", guild.id.to_string().as_str(), true)
+                .field("Roles", guild.roles.len().to_string().as_str(), true)
+                .field("Owner", format!("<@{}>", guild.owner_id.unwrap_or(0)).as_str(), true)
+        }
+        "channel" => {
+            let channel = rest.channel(channel_of(interaction)?)?;
+            let topic = channel.topic.unwrap_or("It has none.".to_string());
+            embed
+                .title(channel.name.unwrap_or("A channel".to_string()).as_str())
+                .field("Id", channel.id.to_string().as_str(), true)
+                .field("Kind", channel.kind.to_string().as_str(), true)
+                .field("Topic", if topic.is_empty() { "It has none." } else { topic.as_str() }, false)
+        }
+        "user" => {
+            let Some(id) = interaction.option("user").as_id() else { return Err(Error::Invalid("no user was given")) };
+            let member = rest.member(guild_id, id)?;
+            about_user(&rest.user(id)?).field("Roles", member.roles.len().to_string().as_str(), true)
+        }
+        "list roles" => {
+            let mut text = String::new();
+            for role in rest.guild_roles(guild_id)?.iter().take(40) {
+                text.push_str(format!("<@&{}> at {}\n", role.id, role.position).as_str());
+            }
+            embed.title("Roles").description(text.as_str())
+        }
+        "list channels" => {
+            let mut text = String::new();
+            for channel in rest.guild_channels(guild_id)?.iter().take(40) {
+                text.push_str(format!("<#{}>, kind {}\n", channel.id, channel.kind).as_str());
+            }
+            embed.title("Channels").description(text.as_str())
+        }
+        _ => return Err(Error::Invalid("there is no such subcommand")),
+    };
+    Ok(NewMessage::new().embed(embed))
+}
+
+fn about_user(user: &User) -> Embed {
+    let shown = match &user.global_name {
+        Some(name) => name.as_str(),
+        None => user.username.as_str(),
+    };
+    Embed::new()
+        .color(BLURPLE)
+        .title(shown)
+        .field("Name", user.username.as_str(), true)
+        .field("Id", user.id.to_string().as_str(), true)
+        .field("Bot", if user.is_bot { "Yes" } else { "No" }, true)
+}
+
+fn show_user(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let Some(id) = interaction.target_id else { return Err(Error::Invalid("no user was given")) };
+    Ok(NewMessage::new().embed(about_user(&rest.user(id)?)))
+}
+
+fn quote(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let Some(id) = interaction.target_id else { return Err(Error::Invalid("no message was given")) };
+    let message = rest.message(channel_of(interaction)?, id)?;
+    let author = match &message.author {
+        Some(author) => author.username.as_str(),
+        None => "Somebody",
+    };
+    let text = if message.content.is_empty() { "(no text)" } else { message.content.as_str() };
+    Ok(NewMessage::new().embed(Embed::new().color(BLURPLE).author(author).description(text)))
+}
+
+fn purge(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let channel_id = channel_of(interaction)?;
+    let count = interaction.option("count").as_u64().unwrap_or(0).clamp(2, 100) as u32;
+    let mut ids: Vec<u64> = Vec::new();
+    for message in rest.messages(channel_id, count)?.iter() {
+        ids.push(message.id);
+    }
+    rest.delete_messages(channel_id, ids.as_slice())?;
+    Ok(NewMessage::text(format!("Deleted {} messages.", ids.len()).as_str()))
+}
+
+fn direct_message(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let channel = rest.direct_channel(interaction.user.id)?;
+    rest.send_message(channel.id, &NewMessage::text("Hello! `!ping` works here too."))?;
+    Ok(NewMessage::text("Look at your direct messages."))
+}
+
+fn raw(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let path = format!("/guilds/{}/emojis", guild_of(interaction)?);
+    let emojis = rest.call("GET", path.as_str(), None)?;
+    Ok(NewMessage::text(format!("This server has {} emojis of its own.", emojis.items().len()).as_str()))
+}
+
+fn moderate(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
+    let guild_id = guild_of(interaction)?;
+    let user_id = match interaction.option("user").as_id().or(interaction.option("id").as_id()) {
+        Some(id) => id,
+        None => return Err(Error::Invalid("that is no user's id")),
+    };
+    let what = match interaction.name.as_str() {
+        "kick" => {
+            rest.kick(guild_id, user_id)?;
+            "was kicked"
+        }
+        "ban" => {
+            rest.ban(guild_id, user_id, 0)?;
+            "was banned"
+        }
+        "unban" => {
+            rest.unban(guild_id, user_id)?;
+            "may join again"
+        }
+        _ => {
+            let Some(role_id) = interaction.option("role").as_id() else {
+                return Err(Error::Invalid("no role was given"));
+            };
+            if interaction.subcommand().unwrap_or(String::new()).as_str() == "add" {
+                rest.add_role(guild_id, user_id, role_id)?;
+                "got the role"
+            } else {
+                rest.remove_role(guild_id, user_id, role_id)?;
+                "lost the role"
+            }
+        }
+    };
+    Ok(NewMessage::text(format!("<@{user_id}> {what}.").as_str()))
+}
+
+// ---- Input
+
+fn show_options(interaction: &Interaction) -> NewMessage {
+    let mut text = "What came:".to_string();
+    for name in ["text", "integer", "number", "boolean", "user", "channel", "role", "mentionable", "attachment"] {
+        let value = interaction.option(name);
+        if value.is_null() {
+            continue;
+        }
+        let shown = match (name, value.as_text()) {
+            ("text", Some(text)) => text.chars().take(200).collect::<String>(),
+            ("user", Some(id)) => format!("<@{id}>"),
+            ("channel", Some(id)) => format!("<#{id}>"),
+            ("role", Some(id)) => format!("<@&{id}>"),
+            ("attachment", Some(id)) => {
+                let file = interaction.data.get("resolved").get("attachments").get(id);
+                format!("{}, {} bytes", file.get("filename").as_text().unwrap_or("?"), file.get("size").as_u64().unwrap_or(0))
+            }
+            _ => value.to_json(),
+        };
+        text.push_str(format!("\n`{name}`: {shown}").as_str());
+    }
+    NewMessage::text(text.as_str()).hidden()
+}
+
+fn suggest(rest: &Rest, interaction: &Interaction) -> Result<(), Error> {
+    let typed = match interaction.focused() {
+        Some((_, text)) => text.to_lowercase(),
+        None => String::new(),
+    };
+    let mut all: Vec<(String, String)> = Vec::new();
+    for fruit in FRUITS {
+        if fruit.to_lowercase().contains(typed.as_str()) {
+            all.push((fruit.to_string(), fruit.to_string()));
+        }
+    }
+    rest.answer(interaction, &Reply::Suggestions(all))
+}
+
+fn buttons(count: u64) -> NewMessage {
+    let button = |style, id: &str, label: &str| Component::Button(Button::new(style, id, label));
+    let up = Button::new(ButtonStyle::Primary, format!("count {}", count.saturating_add(1)).as_str(), "Count")
+        .emoji(&Emoji::unicode("\u{1f44d}"));
+    NewMessage::text(format!("Counted to {count}.").as_str())
+        .row(vec![
+            Component::Button(up),
+            button(ButtonStyle::Secondary, "nothing", "Do nothing"),
+            button(ButtonStyle::Success, "form", "Open a form"),
+            button(ButtonStyle::Danger, "remove", "Remove the buttons"),
+        ])
+        .row(vec![
+            Component::Button(Button::link("https://github.com/24-ghost-the-killer/discord.rt", "Open a page")),
+            Component::Button(Button::new(ButtonStyle::Secondary, "off", "Turned off").disabled()),
+        ])
+}
+
+fn menus() -> NewMessage {
+    let mut fruits = Select::texts("menu fruits").placeholder("Up to three fruits").between(1, 3);
+    for fruit in FRUITS {
+        fruits = fruits.option(fruit, fruit);
+    }
+    NewMessage::text("Choose something.")
+        .row(vec![Component::Select(fruits)])
+        .row(vec![Component::Select(Select::users("menu users").placeholder("A user"))])
+        .row(vec![Component::Select(Select::roles("menu roles").placeholder("A role"))])
+        .row(vec![Component::Select(Select::channels("menu channels").placeholder("A channel"))])
+        .row(vec![Component::Select(Select::mentionables("menu anyone").placeholder("A user or a role"))])
+}
+
+fn form() -> Modal {
+    Modal::new("feedback", "A form")
+        .input(TextInput::line("title", "Title"))
+        .input(TextInput::paragraph("text", "More about it").optional())
+}
+
+/// A button was pressed, or something was chosen in a menu.
+fn component(rest: &Rest, interaction: &Interaction) -> Result<(), Error> {
+    let name = interaction.name.as_str();
+    if let Some(count) = name.strip_prefix("count ") {
+        return rest.answer(interaction, &Reply::Update(buttons(count.parse::<u64>().unwrap_or(0))));
+    }
+    if let Some(what) = name.strip_prefix("menu ") {
+        let mut chosen = String::new();
+        for value in interaction.values.iter() {
+            let shown = match what {
+                "users" => format!(" <@{value}>"),
+                "roles" => format!(" <@&{value}>"),
+                "channels" => format!(" <#{value}>"),
+                // Discord says next to the ids which of them are roles.
+                "anyone" if interaction.data.get("resolved").get("roles").get(value.as_str()).is_null() => {
+                    format!(" <@{value}>")
+                }
+                "anyone" => format!(" <@&{value}>"),
+                _ => format!(" {value}"),
+            };
+            chosen.push_str(shown.as_str());
+        }
+        return rest.answer(interaction, &hidden(format!("You chose:{chosen}").as_str()));
+    }
+    if let Some(what) = name.strip_prefix("layout ") {
+        return rest.answer(interaction, &blocks::pressed(what));
+    }
+    match name {
+        "nothing" => rest.answer(interaction, &Reply::Nothing),
+        "form" => rest.answer(interaction, &Reply::Modal(form())),
+        "remove" => rest.answer(interaction, &Reply::Update(NewMessage::text("The buttons are gone.").no_rows())),
+        _ => rest.answer(interaction, &hidden("This bot doesn't know that button.")),
+    }
+}
+
+fn form_sent(rest: &Rest, interaction: &Interaction) -> Result<(), Error> {
+    if interaction.name.as_str() == "survey" {
+        return rest.answer(interaction, &Reply::Message(blocks::survey_result(interaction)));
+    }
+    // Discord takes 256 characters for a title, and the field allows more.
+    let title = interaction.input("title").unwrap_or("").chars().take(250).collect::<String>();
+    let text = interaction.input("text").unwrap_or("").chars().take(4000).collect::<String>();
+    let embed = Embed::new()
+        .color(BLURPLE)
+        .title(title.as_str())
+        .description(if text.is_empty() { "(nothing more)" } else { text.as_str() });
+    rest.answer(interaction, &Reply::Message(NewMessage::text("The form says:").embed(embed)))
+}

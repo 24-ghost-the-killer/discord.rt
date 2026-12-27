@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "bot",
+    # It uses `discord_rt`, which isn't proved.
+    proved = False,
+    deps = [
+        "//library/discord_rt",
+        "@rattle//library/std",
+    ],
+)

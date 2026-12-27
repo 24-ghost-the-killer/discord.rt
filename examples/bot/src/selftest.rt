@@ -1,0 +1,152 @@
+//! Tries the library's functions one by one on the real Discord.
+
+use crate::blocks;
+use crate::picture::PICTURE;
+use crate::state::State;
+use discord_rt::{Block, Container, Embed, Emoji, Error, Interaction, NewMessage, Rest};
+use std::time::{Duration, Instant};
+
+#[derive(Drop)]
+struct Report {
+    text: String,
+    count: u32,
+    failed: u32,
+}
+
+impl Report {
+    fn note(&mut self, name: &str, problem: Option<String>) {
+        self.count = self.count.saturating_add(1);
+        match problem {
+            None => self.text.push_str(format!("\u{2705} {name}\n").as_str()),
+            Some(problem) => {
+                self.failed = self.failed.saturating_add(1);
+                println!("Self-test: {name} failed: {problem}");
+                let short = problem.chars().take(120).collect::<String>();
+                self.text.push_str(format!("\u{274c} {name}: {short}\n").as_str());
+            }
+        }
+    }
+
+    /// Notes whether it worked, and gives what came.
+    fn check<T: Drop>(&mut self, name: &str, result: Result<T, Error>) -> Option<T> {
+        match result {
+            Ok(it) => {
+                self.note(name, None);
+                Some(it)
+            }
+            Err(error) => {
+                self.note(name, Some(error.to_string()));
+                None
+            }
+        }
+    }
+
+    fn expect(&mut self, name: &str, is_right: bool) {
+        self.note(name, if is_right { None } else { Some("it isn't as expected".to_string()) });
+    }
+}
+
+const EVENTS: [&str; 5] = ["Message", "MessageEdited", "MessageDeleted", "ReactionAdded", "ReactionRemoved"];
+
+pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewMessage {
+    let (Some(guild_id), Some(channel_id)) = (interaction.guild_id, interaction.channel_id) else {
+        return NewMessage::text("This only works in a server.");
+    };
+    let start = Instant::now();
+    let before = EVENTS.map(|name| state.times(name));
+    let mut report = Report { text: String::new(), count: 0, failed: 0 };
+
+    // Reading.
+    let me = report.check("me", rest.me());
+    report.check("user", rest.user(interaction.user.id));
+    report.check("guild", rest.guild(guild_id));
+    report.check("guild_channels", rest.guild_channels(guild_id));
+    report.check("guild_roles", rest.guild_roles(guild_id));
+    report.check("member", rest.member(guild_id, interaction.user.id));
+    report.check("channel", rest.channel(channel_id));
+    report.check("call", rest.call("GET", format!("/guilds/{guild_id}/emojis").as_str(), None));
+
+    // Writing, and then clearing it all away.
+    report.check("show_typing", rest.show_typing(channel_id));
+    let text = "Self-test: this mentions @everyone, and pings nobody.";
+    let mut left: Vec<u64> = Vec::new();
+    if let Some(sent) = report.check("send_message", rest.send_message(channel_id, &NewMessage::text(text))) {
+        if let Some(read) = report.check("message", rest.message(channel_id, sent.id)) {
+            report.expect("message: the same text comes back", read.content.as_str() == text);
+            report.expect("message: @everyone is off", read.raw.get("mention_everyone").as_bool() == Some(false));
+        }
+        let edited = NewMessage::text("Self-test: edited. \u{1f980}");
+        if let Some(edited) = report.check("edit_message", rest.edit_message(channel_id, sent.id, &edited)) {
+            report.expect("edit_message: the new text is there", edited.content.ends_with("\u{1f980}"));
+        }
+        let (thumb, crab) = (Emoji::unicode("\u{1f44d}"), Emoji::unicode("\u{1f980}"));
+        report.check("react", rest.react(channel_id, sent.id, &thumb));
+        report.check("unreact", rest.unreact(channel_id, sent.id, &thumb));
+        report.check("react again", rest.react(channel_id, sent.id, &crab));
+        report.check("clear_reactions", rest.clear_reactions(channel_id, sent.id));
+        if let Some(reply) = report.check("reply", rest.reply(&sent, &NewMessage::text("Self-test: a reply."))) {
+            left.push(reply.id);
+        }
+        report.check("delete_message", rest.delete_message(channel_id, sent.id));
+    }
+    let with_files = NewMessage::new()
+        .embed(Embed::new().title("Self-test: files").image("attachment://picture.png"))
+        .file("picture.png", PICTURE.to_vec())
+        .file("large.txt", vec![b'x'; 200000]);
+    if let Some(sent) = report.check("files and an embed", rest.send_message(channel_id, &with_files)) {
+        report.expect(
+            "files: the large one arrives whole",
+            sent.attachments.iter().any(|it| it.filename.as_str() == "large.txt" && it.size == 200000),
+        );
+        left.push(sent.id);
+    }
+    // Messages made of blocks.
+    if let Some(sent) = report.check("blocks of every kind", rest.send_message(channel_id, &blocks::layout())) {
+        let kinds: Vec<u64> =
+            sent.raw.get("components").items().iter().map(|it| it.get("type").as_u64().unwrap_or(0)).collect::<Vec<u64>>();
+        report.expect("blocks: all of them come back", kinds.as_slice() == [10, 17, 12, 24].as_slice());
+        report.expect("blocks: @everyone is off", sent.raw.get("mention_everyone").as_bool() == Some(false));
+        left.push(sent.id);
+    }
+    let plain = NewMessage::text("Self-test: this turns into blocks.").embed(Embed::new().title("And this goes"));
+    if let Some(sent) = report.check("a text and an embed", rest.send_message(channel_id, &plain)) {
+        let turned = NewMessage::new().container(Container::new().block(Block::text("Self-test: turned into blocks.")));
+        if let Some(turned) = report.check("edit_message into blocks", rest.edit_message(channel_id, sent.id, &turned)) {
+            let is_empty = turned.content.is_empty() && turned.raw.get("embeds").items().is_empty();
+            report.expect("edit_message: only the blocks are left", is_empty && !turned.raw.get("components").items().is_empty());
+        }
+        left.push(sent.id);
+    }
+    if let Some(found) = report.check("messages", rest.messages(channel_id, 10)) {
+        report.expect("messages: the new ones are there", left.iter().all(|id| found.iter().any(|it| it.id == *id)));
+    }
+    report.check("delete_messages", rest.delete_messages(channel_id, left.as_slice()));
+
+    // An error from Discord has to come back as one.
+    let gone = rest.message(channel_id, 1);
+    report.expect("a missing message gives a 404", matches!(gone, Err(Error::Discord { status: 404, .. })));
+
+    // Everything above also has to come in over the gateway.
+    let mut wait = 0u32;
+    while wait < 25 && EVENTS.iter().zip(before.iter()).any(|(name, old)| state.times(*name) <= *old) {
+        std::thread::sleep(Duration::from_millis(200));
+        wait = wait.saturating_add(1);
+    }
+    for (name, old) in EVENTS.iter().zip(before.iter()) {
+        report.expect(format!("event {name}").as_str(), state.times(*name) > *old);
+    }
+
+    let passed = report.count.saturating_sub(report.failed);
+    println!("Self-test: {passed} of {} passed.", report.count);
+    let who = match &me {
+        Some(me) => me.username.as_str(),
+        None => "The bot",
+    };
+    let embed = Embed::new()
+        .author(who)
+        .title(format!("{passed} of {} passed", report.count).as_str())
+        .description(report.text.as_str())
+        .color(if report.failed == 0 { 0x57f287 } else { 0xed4245 })
+        .footer(format!("It took {} s. The other commands need you: see /help.", start.elapsed().as_secs()).as_str());
+    NewMessage::new().embed(embed)
+}

@@ -1,0 +1,188 @@
+//! A bot that uses every part of the library, so that all of it can be tried on the real Discord. See README.md.
+
+#![targets("x86_64-linux")]
+
+mod blocks;
+mod commands;
+mod interactions;
+mod picture;
+mod selftest;
+mod state;
+
+use discord_rt::{Client, Context, Emoji, Error, Event, Guild, Message, NewMessage, Token, intents};
+use state::State;
+
+/// What the bot may do in a server: see channels, send messages, files and embeds, read the history, react, manage
+/// messages and roles, kick and ban.
+const PERMISSIONS: u64 = 268561478;
+
+fn run() -> Result<(), Error> {
+    let wanted = intents::GUILDS
+        | intents::GUILD_MEMBERS
+        | intents::GUILD_MESSAGES
+        | intents::GUILD_MESSAGE_REACTIONS
+        | intents::DIRECT_MESSAGES
+        | intents::DIRECT_MESSAGE_REACTIONS
+        | intents::MESSAGE_CONTENT;
+    let client = Client::new(Token::from_env()?, wanted);
+    let state = State::new();
+    println!("Connecting to Discord...");
+    client.run(move |context, event| {
+        state.count(event);
+        if let Err(error) = handle(context, &state, event) {
+            eprintln!("{} went wrong: {error}", state::name_of(event));
+        }
+    })
+}
+
+fn handle(context: &Context, state: &State, event: &Event) -> Result<(), Error> {
+    match event {
+        Event::Ready(user) => {
+            println!("Online as {} ({}).", user.username, user.id);
+            println!("Add the bot to a server with this link:");
+            println!(
+                "https://discord.com/oauth2/authorize?client_id={}&scope=bot+applications.commands&permissions={PERMISSIONS}",
+                user.id
+            );
+        }
+        Event::Guild(guild) => {
+            println!("In the server {} ({}), with {} channels.", guild.name, guild.id, guild.channels.len());
+            if number("GUILD_ID") != Some(guild.id) {
+                println!("It stays as it is. To test there, put GUILD_ID={} in .env.", guild.id);
+            } else if state.is_new_guild(guild.id) {
+                if let Err(error) = register(context, guild) {
+                    state.forget_guild(guild.id);
+                    return Err(error);
+                }
+            }
+        }
+        Event::GuildChanged(guild) => println!("The server {} was changed.", guild.name),
+        Event::GuildGone { id, is_outage } => {
+            if *is_outage {
+                println!("The server {id} is down for now.");
+            } else {
+                state.forget_guild(*id);
+                println!("The bot left the server {id}.");
+            }
+        }
+        Event::Message(message) => return take_message(context, message),
+        Event::MessageEdited(message) => println!("Message {} was edited.", message.id),
+        Event::MessageDeleted { id, .. } => println!("Message {id} was deleted."),
+        Event::ReactionAdded(reaction) => {
+            println!("User {} added {} to message {}.", reaction.user_id, reaction.emoji.name, reaction.message_id);
+        }
+        Event::ReactionRemoved(reaction) => {
+            println!("User {} took {} off message {}.", reaction.user_id, reaction.emoji.name, reaction.message_id);
+        }
+        Event::Interaction(interaction) => {
+            if is_for_testing(interaction.guild_id) {
+                interactions::handle(context, state, interaction);
+            }
+        }
+        Event::ChannelCreated(channel) => println!("Channel {} was created.", channel.id),
+        Event::ChannelChanged(channel) => println!("Channel {} was changed.", channel.id),
+        Event::ChannelDeleted(channel) => println!("Channel {} was deleted.", channel.id),
+        Event::MemberJoined { guild_id, member } => {
+            if let Some(user) = &member.user {
+                println!("{} joined the server {guild_id}.", user.username);
+            }
+        }
+        Event::MemberLeft { guild_id, user } => println!("{} left the server {guild_id}.", user.username),
+        Event::Other { name, .. } => println!("Discord sent {name}, which has no type of its own."),
+    }
+    Ok(())
+}
+
+fn number(variable: &str) -> Option<u64> {
+    match std::env::var(variable) {
+        Ok(text) => text.trim().parse::<u64>().ok(),
+        Err(_) => None,
+    }
+}
+
+/// Whether something comes from the server in `GUILD_ID`, or from a direct message. The bot ignores all other servers.
+fn is_for_testing(guild_id: Option<u64>) -> bool {
+    guild_id.is_none() || guild_id == number("GUILD_ID")
+}
+
+/// The names of the commands that this bot has in a server, or everywhere, and that aren't in the list here.
+fn old_commands(context: &Context, path: &str, is_known: fn(&str) -> bool) -> Result<String, Error> {
+    let mut names = String::new();
+    for command in context.rest.call("GET", path, None)?.items().iter() {
+        let name = command.get("name").as_text().unwrap_or("");
+        if !is_known(name) {
+            names.push(' ');
+            names.push_str(name);
+        }
+    }
+    Ok(names)
+}
+
+/// Puts the commands in the server, and removes old ones that this bot has there. Those of other bots stay.
+fn register(context: &Context, guild: &Guild) -> Result<(), Error> {
+    let me = context.rest.me()?;
+    let path = format!("/applications/{}/guilds/{}/commands", me.id, guild.id);
+    let old = old_commands(context, path.as_str(), |name| commands::NAMES.contains(&name))?;
+    // This replaces the whole list, so what isn't in the new one is gone.
+    context.rest.set_commands(me.id, Some(guild.id), commands::all().as_slice())?;
+    if !old.is_empty() {
+        println!("Removed old commands from {}:{old}", guild.name);
+    }
+    println!("The commands are ready in {}. Try /selftest there.", guild.name);
+
+    // Commands for all servers show up here too, such as those of another program that used the same bot.
+    let old = old_commands(context, format!("/applications/{}/commands", me.id).as_str(), |_| false)?;
+    if old.is_empty() {
+        return Ok(());
+    }
+    let has_to_keep = match std::env::var("KEEP_GLOBAL_COMMANDS") {
+        Ok(text) => text.trim() == "yes",
+        Err(_) => false,
+    };
+    if has_to_keep {
+        println!("Kept this bot's commands for all servers:{old}");
+    } else {
+        context.rest.set_commands(me.id, None, &[])?;
+        println!("Removed old commands from all servers:{old}");
+    }
+    Ok(())
+}
+
+/// Text commands. These also work in a direct message to the bot.
+fn take_message(context: &Context, message: &Message) -> Result<(), Error> {
+    if message.is_from_bot() || !is_for_testing(message.guild_id) {
+        return Ok(());
+    }
+    match message.content.as_str() {
+        "!ping" => {
+            context.rest.reply(message, &NewMessage::text("Pong!"))?;
+        }
+        "!react" => {
+            for emoji in ["\u{1f44d}", "\u{1f980}"] {
+                context.rest.react(message.channel_id, message.id, &Emoji::unicode(emoji))?;
+            }
+        }
+        "!help" => {
+            context.rest.reply(message, &commands::help())?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn main() -> u8 {
+    match run() {
+        Ok(()) => {
+            println!("The bot has stopped.");
+            0
+        }
+        Err(error) => {
+            eprintln!("{error}");
+            if let Error::Refused(_) = &error {
+                eprintln!("Are \"Server Members Intent\" and \"Message Content Intent\" on, on the bot's page at");
+                eprintln!("https://discord.com/developers/applications ?");
+            }
+            1
+        }
+    }
+}

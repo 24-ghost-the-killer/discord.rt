@@ -1,0 +1,73 @@
+# The example bot
+
+It uses every part of the library that a bot can use so far, so you can try all of it on the real Discord. **Use a new bot and a new server for this**, not ones that people use: some commands kick, ban and delete.
+
+## 1. Make the bot at Discord
+
+1. Open the [developer portal](https://discord.com/developers/applications) and press **New Application**.
+2. On the page **Bot**, press **Reset Token** and copy the token. Whoever has it controls the bot, so show it to nobody.
+3. On the same page, turn on **Server Members Intent** and **Message Content Intent**, and save. Without them, Discord refuses the bot.
+
+## 2. Fill in `.env`
+
+In `examples/bot/.env`, with no quotes and no spaces:
+
+```
+DISCORD_TOKEN=your-token
+GUILD_ID=the-id-of-your-test-server
+```
+
+The bot does nothing in any other server. If you don't know its id, leave `GUILD_ID` out: the bot then prints the id of each server that it is in.
+
+Git ignores this file. If it isn't there, copy `.env.example`.
+
+## 3. Start it
+
+Docker has to run. Then:
+
+```
+examples/bot/run.sh
+```
+
+It builds the bot, starts it, and prints a link. Open the link to add the bot to your server. The commands are there at once. At each start it removes old commands that the same bot still had, such as those of another program with the same token, and the terminal names them. **That includes its commands for all servers, which are then gone from every server.** To keep those, put `KEEP_GLOBAL_COMMANDS=yes` in `.env`. Commands of other bots stay. Ctrl-C stops the bot.
+
+## 4. Try it
+
+Start with `/selftest`, in a channel that the bot can see. It sends, edits, reacts to and deletes messages of its own, and shows what works.
+
+| Command | What it tries |
+|---|---|
+| `/selftest` | 38 checks of messages, blocks, reactions, files, channels, members, errors and events |
+| `/help` `/ping` `/events` | An embed, editing an answer, and which events came |
+| `/echo` | Text, hidden answers. `@everyone` in it pings nobody |
+| `/roll` `/color` `/options` | Every kind of option, choices, and an embed with all its parts |
+| `/fruit` | Suggestions while you type |
+| `/buttons` `/menus` `/form` | Buttons, all kinds of menus, and a form |
+| `/layout` | Components V2: a message with every kind of block. Try its buttons, its menu of actions and its parts that open |
+| `/survey` | A form with every kind of field: texts, choices, menus, a color and files |
+| `/slow` | Thinking, a late answer, and a message after it |
+| `/file` | Files, with a picture in an embed |
+| `/mention` | A ping that the message allows |
+| `/dm` | A direct message. `!ping` works there too |
+| `/info ...` | Servers, channels, roles and members, with subcommands and a group |
+| `/raw` | An endpoint without a function of its own |
+| `/purge` | Deleting many messages. You need the permission Manage Messages |
+| `/role add` `/role remove` | Roles. Only for administrators, as are the next four |
+| `/kick` `/ban` `/unban` | Moderation |
+| `/stop` | Ends the bot |
+| Right click a user or a message, then **Apps** | `Show user` and `Quote message` |
+| `!ping` `!react` `!help` | Plain messages |
+
+The terminal shows each event as it comes: edit or delete a message, add a reaction, change a channel, or let somebody join. To see the bot reconnect, turn your network off for a minute.
+
+## If something doesn't work
+
+| What you see | What to do |
+|---|---|
+| `Discord doesn't accept the token` | Reset the token in the portal, and put the new one in `.env` |
+| `Discord ended the connection for good` | Turn both intents on, as in step 1 |
+| `Missing Permissions (50013)` for a role, a kick or a ban | In the server's settings, move the bot's role above the role or the member. Nobody can kick the server's owner |
+| `Missing Access (50001)` | The bot can't see that channel |
+| No commands | Read what the terminal says about your server. `GUILD_ID` has to be its id |
+
+The library has no cache, sharding or voice yet, so there is nothing to try for those.

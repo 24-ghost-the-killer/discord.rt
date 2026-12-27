@@ -1,0 +1,78 @@
+//! What the bot remembers while it runs. Handlers run on several threads, so each part has a lock.
+
+use discord_rt::Event;
+use std::sync::Mutex;
+
+#[derive(Drop)]
+pub(crate) struct State {
+    /// How often each kind of event came.
+    seen: Mutex<Vec<(&'static str, u64)>>,
+    /// The servers that have the commands already.
+    guilds: Mutex<Vec<u64>>,
+}
+
+impl State {
+    pub(crate) fn new() -> State {
+        State { seen: Mutex::new(Vec::new()), guilds: Mutex::new(Vec::new()) }
+    }
+
+    pub(crate) fn count(&self, event: &Event) {
+        let name = name_of(event);
+        let mut seen = self.seen.lock();
+        for entry in seen.iter_mut() {
+            if entry.0 == name {
+                entry.1 = entry.1.saturating_add(1);
+                return;
+            }
+        }
+        seen.push((name, 1));
+    }
+
+    pub(crate) fn seen(&self) -> Vec<(&'static str, u64)> {
+        self.seen.lock().clone()
+    }
+
+    pub(crate) fn times(&self, name: &str) -> u64 {
+        for entry in self.seen().iter() {
+            if entry.0 == name {
+                return entry.1;
+            }
+        }
+        0
+    }
+
+    /// Whether this server doesn't have the commands yet. The next time, it says no.
+    pub(crate) fn is_new_guild(&self, id: u64) -> bool {
+        let mut guilds = self.guilds.lock();
+        if guilds.iter().any(|it| *it == id) {
+            return false;
+        }
+        guilds.push(id);
+        true
+    }
+
+    pub(crate) fn forget_guild(&self, id: u64) {
+        self.guilds.lock().retain(|it| *it != id);
+    }
+}
+
+pub(crate) fn name_of(event: &Event) -> &'static str {
+    match event {
+        Event::Ready(_) => "Ready",
+        Event::Message(_) => "Message",
+        Event::MessageEdited(_) => "MessageEdited",
+        Event::MessageDeleted { .. } => "MessageDeleted",
+        Event::ReactionAdded(_) => "ReactionAdded",
+        Event::ReactionRemoved(_) => "ReactionRemoved",
+        Event::Interaction(_) => "Interaction",
+        Event::Guild(_) => "Guild",
+        Event::GuildChanged(_) => "GuildChanged",
+        Event::GuildGone { .. } => "GuildGone",
+        Event::ChannelCreated(_) => "ChannelCreated",
+        Event::ChannelChanged(_) => "ChannelChanged",
+        Event::ChannelDeleted(_) => "ChannelDeleted",
+        Event::MemberJoined { .. } => "MemberJoined",
+        Event::MemberLeft { .. } => "MemberLeft",
+        Event::Other { .. } => "Other",
+    }
+}

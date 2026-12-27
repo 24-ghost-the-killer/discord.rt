@@ -1,0 +1,114 @@
+//! The commands that the bot offers.
+
+use discord_rt::{Command, CommandOption, Embed, NewMessage, OptionKind};
+
+pub(crate) const ADMINISTRATOR: u64 = 8;
+pub(crate) const MANAGE_MESSAGES: u64 = 8192;
+
+/// The names of all commands below.
+pub(crate) const NAMES: [&str; 28] = [
+    "info", "options", "help", "selftest", "ping", "events", "echo", "roll", "color", "fruit", "buttons", "menus",
+    "layout", "survey", "form", "slow", "file", "mention", "dm", "raw", "purge", "role", "kick", "ban", "unban", "stop", "Show user",
+    "Quote message",
+];
+
+fn user(description: &str) -> CommandOption {
+    CommandOption::new(OptionKind::User, "user", description).required()
+}
+
+fn role(name: &str, description: &str) -> CommandOption {
+    CommandOption::new(OptionKind::Subcommand, name, description)
+        .option(user("Who"))
+        .option(CommandOption::new(OptionKind::Role, "role", "Which role").required())
+}
+
+pub(crate) fn all() -> Vec<Command> {
+    let info = Command::slash("info", "Shows what Discord knows")
+        .option(CommandOption::new(OptionKind::Subcommand, "server", "About this server"))
+        .option(CommandOption::new(OptionKind::Subcommand, "channel", "About this channel"))
+        .option(CommandOption::new(OptionKind::Subcommand, "user", "About a member").option(user("Who")))
+        .option(
+            CommandOption::new(OptionKind::SubcommandGroup, "list", "Lists of this server")
+                .option(CommandOption::new(OptionKind::Subcommand, "roles", "Its roles"))
+                .option(CommandOption::new(OptionKind::Subcommand, "channels", "Its channels")),
+        );
+    let options = Command::slash("options", "Takes every kind of option, and shows what came")
+        .option(CommandOption::new(OptionKind::Text, "text", "Any text"))
+        .option(CommandOption::new(OptionKind::Integer, "integer", "A whole number"))
+        .option(CommandOption::new(OptionKind::Number, "number", "Any number"))
+        .option(CommandOption::new(OptionKind::Boolean, "boolean", "Yes or no"))
+        .option(CommandOption::new(OptionKind::User, "user", "A user"))
+        .option(CommandOption::new(OptionKind::Channel, "channel", "A channel"))
+        .option(CommandOption::new(OptionKind::Role, "role", "A role"))
+        .option(CommandOption::new(OptionKind::Mentionable, "mentionable", "A user or a role"))
+        .option(CommandOption::new(OptionKind::Attachment, "attachment", "A file"));
+    let color = CommandOption::new(OptionKind::Text, "color", "Which color")
+        .required()
+        .choice("Blurple", "5793266")
+        .choice("Green", "5763719")
+        .choice("Red", "15548997");
+    let echo = CommandOption::new(OptionKind::Text, "text", "What to say. Try @everyone: it pings nobody").required();
+    let purge = CommandOption::new(OptionKind::Integer, "count", "How many of the newest messages, from 2 to 100");
+    vec![
+        Command::slash("help", "Lists what this bot can do"),
+        Command::slash("selftest", "Tries the library's functions one by one, and shows which work")
+            .needs_permissions(ADMINISTRATOR),
+        Command::slash("ping", "Measures how long Discord takes to answer"),
+        Command::slash("events", "Shows how often each kind of event came"),
+        Command::slash("echo", "Repeats a text")
+            .option(echo)
+            .option(CommandOption::new(OptionKind::Boolean, "hidden", "Only you see the answer")),
+        Command::slash("roll", "Rolls a die")
+            .option(CommandOption::new(OptionKind::Integer, "sides", "How many sides it has, usually 6")),
+        Command::slash("color", "Shows an embed in a color").option(color),
+        Command::slash("fruit", "Suggests fruits while you type").option(
+            CommandOption::new(OptionKind::Text, "name", "Start typing").required().autocomplete(),
+        ),
+        options,
+        info,
+        Command::slash("buttons", "Shows every kind of button"),
+        Command::slash("menus", "Shows every kind of menu"),
+        Command::slash("form", "Opens a form"),
+        Command::slash("layout", "Shows a message made of blocks, with every kind of them"),
+        Command::slash("survey", "Opens a form with every kind of field"),
+        Command::slash("slow", "Thinks for a while, answers, and follows up"),
+        Command::slash("file", "Sends a picture and a text file"),
+        Command::slash("mention", "Pings somebody, which has to be allowed for each message").option(user("Whom")),
+        Command::slash("dm", "Sends you a direct message"),
+        Command::slash("raw", "Calls an endpoint that has no function of its own"),
+        Command::slash("purge", "Deletes the newest messages of this channel")
+            .needs_permissions(MANAGE_MESSAGES)
+            .option(purge.required()),
+        Command::slash("role", "Gives or takes a role")
+            .needs_permissions(ADMINISTRATOR)
+            .option(role("add", "Gives a role"))
+            .option(role("remove", "Takes a role away")),
+        Command::slash("kick", "Removes a member, who can join again")
+            .needs_permissions(ADMINISTRATOR)
+            .option(user("Whom")),
+        Command::slash("ban", "Bans a user, and deletes no messages")
+            .needs_permissions(ADMINISTRATOR)
+            .option(user("Whom")),
+        Command::slash("unban", "Lifts a ban")
+            .needs_permissions(ADMINISTRATOR)
+            .option(CommandOption::new(OptionKind::Text, "id", "The user's id").required()),
+        Command::slash("stop", "Stops the bot").needs_permissions(ADMINISTRATOR),
+        Command::on_user("Show user"),
+        Command::on_message("Quote message"),
+    ]
+}
+
+pub(crate) fn help() -> NewMessage {
+    let embed = Embed::new()
+        .title("What this bot can do")
+        .color(0x5865f2)
+        .field("Start here", "`/selftest` tries most of the library by itself", false)
+        .field("Answers", "`/ping` `/echo` `/roll` `/color` `/file` `/mention` `/dm` `/slow` `/raw` `/events`", false)
+        .field("Input", "`/options` `/fruit` `/buttons` `/menus` `/form`", false)
+        .field("Components V2", "`/layout` `/survey`", false)
+        .field("Server", "`/info server` `/info channel` `/info user` `/info list roles` `/info list channels`", false)
+        .field("Moderation", "`/purge` `/role add` `/role remove` `/kick` `/ban` `/unban` `/stop`", false)
+        .field("Right click, then Apps", "`Show user` on a user, `Quote message` on a message", false)
+        .field("As a message", "`!ping` `!react` `!help`", false);
+    NewMessage::new().embed(embed)
+}
