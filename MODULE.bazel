@@ -12,3 +12,86 @@ local_path_override(
     module_name = "rattle",
     path = "/rattle/rattle",
 )
+
+# The official test cases of MLS, for //tests/mls. They come without a license, so there is no copy of them here.
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+
+http_file(
+    name = "mls_crypto_basics",
+    dev_dependency = True,
+    downloaded_file_path = "crypto-basics.json",
+    sha256 = "17cfcf89af9f51d0f2aa7af77f6f9ec99376a039214b6d42a6f11646b83e8c29",
+    url = "https://raw.githubusercontent.com/mlswg/mls-implementations/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors/crypto-basics.json",
+)
+
+http_file(
+    name = "mls_key_schedule",
+    dev_dependency = True,
+    downloaded_file_path = "key-schedule.json",
+    sha256 = "05aa9a68bd2538ace72d8c53375984cc728ef62220ebf314df675708546d97a7",
+    url = "https://raw.githubusercontent.com/mlswg/mls-implementations/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors/key-schedule.json",
+)
+
+http_file(
+    name = "mls_message_protection",
+    dev_dependency = True,
+    downloaded_file_path = "message-protection.json",
+    sha256 = "f7c1ae62ce63c3003e526d539c99f2b1444f65ee0a487d3a5667d46867526c45",
+    url = "https://raw.githubusercontent.com/mlswg/mls-implementations/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors/message-protection.json",
+)
+
+http_file(
+    name = "mls_passive_client_handling_commit",
+    dev_dependency = True,
+    downloaded_file_path = "passive-client-handling-commit.json",
+    sha256 = "b24949fdf857bf79d511f57504a8bdc7ce3247eb199684745e439c11b1a1da21",
+    url = "https://raw.githubusercontent.com/mlswg/mls-implementations/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors/passive-client-handling-commit.json",
+)
+
+http_file(
+    name = "mls_passive_client_welcome",
+    dev_dependency = True,
+    downloaded_file_path = "passive-client-welcome.json",
+    sha256 = "92ebb04b67b1aca4290965ae363650921842ceebe275bd79a2733414078d849c",
+    url = "https://raw.githubusercontent.com/mlswg/mls-implementations/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors/passive-client-welcome.json",
+)
+
+http_file(
+    name = "mls_secret_tree",
+    dev_dependency = True,
+    downloaded_file_path = "secret-tree.json",
+    sha256 = "08f92e6272452e2c832e32d38e16cf0c4aa28967e47d3842c60bc354c6b67a94",
+    url = "https://raw.githubusercontent.com/mlswg/mls-implementations/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors/secret-tree.json",
+)
+
+http_file(
+    name = "mls_transcript_hashes",
+    dev_dependency = True,
+    downloaded_file_path = "transcript-hashes.json",
+    sha256 = "58046b58fbd98519b4e60953a105f550e4b427e2b140ea67dedcb751260eecb8",
+    url = "https://raw.githubusercontent.com/mlswg/mls-implementations/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors/transcript-hashes.json",
+)
+
+http_file(
+    name = "mls_tree_math",
+    dev_dependency = True,
+    downloaded_file_path = "tree-math.json",
+    sha256 = "27f04891f56106593b74b674445f01b845e173953770c084deb2f8cf5592e2fc",
+    url = "https://raw.githubusercontent.com/mlswg/mls-implementations/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors/tree-math.json",
+)
+
+http_file(
+    name = "mls_tree_operations",
+    dev_dependency = True,
+    downloaded_file_path = "tree-operations.json",
+    sha256 = "9a25f8720714d1256ba2dad8d83a660ba0bae0d33ed15c682b9d74a5d67aad0a",
+    url = "https://raw.githubusercontent.com/mlswg/mls-implementations/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors/tree-operations.json",
+)
+
+http_file(
+    name = "mls_tree_validation",
+    dev_dependency = True,
+    downloaded_file_path = "tree-validation.json",
+    sha256 = "b66a432d93b520623f0640835ed43b9dfc95e116b8be081d81581d7c11e67a37",
+    url = "https://raw.githubusercontent.com/mlswg/mls-implementations/66e31c515528f7e69c4ad440fcedb733f4b0bf33/test-vectors/tree-validation.json",
+)

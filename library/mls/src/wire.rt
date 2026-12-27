@@ -1,0 +1,130 @@
+//! How MLS writes numbers and lists (RFC 9420, section 2). All of it comes from others, so nothing here may panic.
+
+/// Why something was refused. The text is for the log, and never has a secret in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Invalid(pub &'static str);
+
+pub(crate) const SHORT: Invalid = Invalid("a message ends too early");
+
+/// Reads from the start of some bytes.
+#[derive(Clone, Copy)]
+pub(crate) struct Reader<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Reader<'a> {
+    pub(crate) fn new(bytes: &'a [u8]) -> Reader<'a> {
+        Reader { rest: bytes }
+    }
+
+    pub(crate) fn rest(&self) -> &'a [u8] {
+        self.rest
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rest.is_empty()
+    }
+
+    /// Refuses anything after the end of a message.
+    pub(crate) fn end(&self) -> Result<(), Invalid> {
+        if self.rest.is_empty() { Ok(()) } else { Err(Invalid("there is something after the end of a message")) }
+    }
+
+    pub(crate) fn take(&mut self, length: usize) -> Result<&'a [u8], Invalid> {
+        let (Some(first), Some(rest)) = (self.rest.get(..length), self.rest.get(length..)) else { return Err(SHORT) };
+        self.rest = rest;
+        Ok(first)
+    }
+
+    fn number(&mut self, length: usize) -> Result<u64, Invalid> {
+        let mut out = 0u64;
+        for byte in self.take(length)?.iter() {
+            out = out << 8 | *byte as u64;
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn u8(&mut self) -> Result<u8, Invalid> {
+        Ok((self.number(1)? & 0xff) as u8)
+    }
+
+    pub(crate) fn u16(&mut self) -> Result<u16, Invalid> {
+        Ok((self.number(2)? & 0xffff) as u16)
+    }
+
+    pub(crate) fn u32(&mut self) -> Result<u32, Invalid> {
+        Ok((self.number(4)? & 0xffffffff) as u32)
+    }
+
+    pub(crate) fn u64(&mut self) -> Result<u64, Invalid> {
+        self.number(8)
+    }
+
+    /// The length in front of a list. Its first two bits say how many bytes it has, and it has to be as short as it can be.
+    pub(crate) fn length(&mut self) -> Result<usize, Invalid> {
+        let first = self.u8()? as u64;
+        let (more, least) = match first >> 6 {
+            0 => (0usize, 0u64),
+            1 => (1, 1 << 6),
+            2 => (3, 1 << 14),
+            _ => return Err(Invalid("a length has no known form")),
+        };
+        let mut out = first & 0x3f;
+        for byte in self.take(more)?.iter() {
+            out = out << 8 | *byte as u64;
+        }
+        if out < least { Err(Invalid("a length is written too long")) } else { Ok((out & 0x3fffffff) as usize) }
+    }
+
+    pub(crate) fn list(&mut self) -> Result<&'a [u8], Invalid> {
+        let length = self.length()?;
+        self.take(length)
+    }
+
+    pub(crate) fn inner(&mut self) -> Result<Reader<'a>, Invalid> {
+        Ok(Reader::new(self.list()?))
+    }
+
+    /// Whether something optional is there.
+    pub(crate) fn is_some(&mut self) -> Result<bool, Invalid> {
+        match self.u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Invalid("something optional is neither there nor missing")),
+        }
+    }
+}
+
+pub(crate) fn put_length(out: &mut Vec<u8>, length: usize) {
+    // Nothing here comes near 2^30.
+    let length = (length & 0x3fffffff) as u32;
+    let [a, b, c, d] = length.to_be_bytes();
+    if length < 1 << 6 {
+        out.push(d);
+    } else if length < 1 << 14 {
+        out.push(c | 0x40);
+        out.push(d);
+    } else {
+        for byte in [a | 0x80, b, c, d] {
+            out.push(byte);
+        }
+    }
+}
+
+pub(crate) fn put_list(out: &mut Vec<u8>, bytes: &[u8]) {
+    put_length(out, bytes.len());
+    out.extend_from_slice(bytes);
+}
+
+/// A list on its own.
+pub(crate) fn list(bytes: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    put_list(&mut out, bytes);
+    out
+}
+
+/// The bytes that `after` has less than `before`, if it is the rest of it.
+pub(crate) fn between<'a>(before: Reader<'a>, after: Reader<'a>) -> &'a [u8] {
+    let length = before.rest.len().saturating_sub(after.rest.len());
+    before.rest.get(..length).unwrap_or(&[])
+}

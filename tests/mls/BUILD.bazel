@@ -1,0 +1,89 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+_CASES = [
+    "crypto-basics",
+    "key-schedule",
+    "message-protection",
+    "passive-client-handling-commit",
+    "passive-client-welcome",
+    "secret-tree",
+    "transcript-hashes",
+    "tree-math",
+    "tree-operations",
+    "tree-validation",
+]
+
+# Each file as a constant, since a test can't read files that Bazel fetched.
+genrule(
+    name = "write_cases",
+    srcs = ["@mls_%s//file" % name.replace("-", "_") for name in _CASES],
+    outs = ["cases.rt"],
+    cmd = """
+{
+  echo '#![targets("x86_64-linux")]'
+  for path in $(SRCS); do
+    name=$$(basename $$path .json | tr a-z- A-Z_)
+    printf 'pub const %s: &str = r#"' $$name
+    cat $$path
+    echo '"#;'
+  done
+} > $@
+""",
+)
+
+rattle_library(
+    name = "cases",
+    srcs = [":write_cases"],
+    proved = False,
+    root = ":write_cases",
+    deps = ["@rattle//library/std"],
+)
+
+_MODULES = [
+    "group",
+    "leaf",
+    "message",
+    "schedule",
+    "suite",
+    "tree",
+    "wire",
+]
+
+# The modules of //library/mls again, next to the tests, since most of what the cases are about isn't public there.
+genrule(
+    name = "write_crate",
+    srcs = [
+        "src/groups.rt",
+        "src/lib.rt",
+        "src/tests.rt",
+        "//library/mls:mls_files",
+    ],
+    outs = ["crate/%s.rt" % name for name in ["groups", "lib", "tests"] + _MODULES],
+    cmd = """
+for path in $(SRCS); do
+  case $$path in library/mls/src/lib.rt | library/mls/src/tests* | library/mls/proofs/*) ;; *) cp $$path $(RULEDIR)/crate/ ;; esac
+done
+""",
+)
+
+rattle_library(
+    name = "mls_cases",
+    srcs = [":write_crate"],
+    proved = False,
+    root = "crate/lib.rt",
+    test_deps = [
+        ":cases",
+        "//library/json",
+    ],
+    deps = [
+        "//library/crypto",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "mls_cases_test",
+    size = "medium",
+    crate = ":mls_cases",
+    proved = False,
+)

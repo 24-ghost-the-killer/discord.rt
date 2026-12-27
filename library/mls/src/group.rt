@@ -1,0 +1,746 @@
+//! A group with its members and secrets (RFC 9420, sections 8, 11 and 12). Each commit makes a new one, so that a wrong
+//! commit leaves the old group as it was.
+
+use crate::leaf::{Application, KeyPackage, Leaf, Member, Source, read_identity};
+use crate::message::{
+    Content, Message, Named, Proposal, Sender, SharedName, UpdatePath, frame, to_sign, transcript, write_commit, write_message,
+};
+use crate::schedule::{Secrets, join_shared, joiner, open_welcome, welcome_key};
+use crate::suite::{SUITE, Sealed, VERSION, check, derive, hash, key_from, new_key, open_with, random, seal_to, sign};
+use crate::tree::{Node, Parent, Tree, is_below};
+use crate::wire::{Invalid, Reader, between, put_length, put_list};
+use crypto::P256Key;
+
+/// The kinds of extensions that DAVE has: the tree in a welcome, and who may propose from outside.
+const TREE: u16 = 2;
+const EXTERNAL: u16 = 5;
+/// What stands for secrets that members shared beforehand when there are none.
+const NONE: [u8; 32] = [0; 32];
+
+/// A secret key of the tree, with its node and its public key.
+#[derive(Clone, Drop)]
+struct Known {
+    node: u32,
+    public: Vec<u8>,
+    key: P256Key,
+}
+
+#[derive(Clone, Drop)]
+struct Cached {
+    name: Vec<u8>,
+    proposal: Proposal,
+    sender: Sender,
+}
+
+#[derive(Clone, Drop)]
+pub struct Group {
+    me: Member,
+    index: u32,
+    id: Vec<u8>,
+    epoch: u64,
+    tree: Tree,
+    /// The group's extensions as they came. They never change.
+    extensions: Vec<u8>,
+    /// The hash of all commits, without and with the last one's confirmation.
+    confirmed: Vec<u8>,
+    interim: Vec<u8>,
+    secrets: Secrets,
+    known: Vec<Known>,
+    proposals: Vec<Cached>,
+    /// The secrets that we shared with others beforehand, with their names. Only tests have any.
+    shared: Vec<(Vec<u8>, Vec<u8>)>,
+    /// Whether DAVE's own rules count too. Only tests turn them off, since MLS allows more.
+    is_strict: bool,
+}
+
+/// What a member makes to bring in its proposals.
+#[derive(Drop)]
+pub struct Made {
+    /// The message for all members.
+    pub commit: Vec<u8>,
+    /// What new members need, if there are any.
+    pub welcome: Option<Vec<u8>>,
+    /// The group as it is if this commit is the one that counts.
+    pub group: Group,
+}
+
+/// What the group is once the proposals of a commit are in.
+#[derive(Drop)]
+struct Next {
+    tree: Tree,
+    added: Vec<(u32, KeyPackage)>,
+    needs_path: bool,
+}
+
+fn read_extension<'a>(extensions: &'a [u8], wanted: u16) -> Result<Option<&'a [u8]>, Invalid> {
+    let mut reader = Reader::new(extensions);
+    let mut found = None;
+    while !reader.is_empty() {
+        let (kind, data) = (reader.u16()?, reader.list()?);
+        if kind == wanted {
+            found = Some(data);
+        }
+    }
+    Ok(found)
+}
+
+/// The extensions of a DAVE group: just the one external sender.
+fn extensions_for(sender: &[u8]) -> Vec<u8> {
+    let mut data: Vec<u8> = Vec::new();
+    put_list(&mut data, sender);
+    let mut out = EXTERNAL.to_be_bytes().to_vec();
+    put_list(&mut out, data.as_slice());
+    out
+}
+
+fn context_of(id: &[u8], epoch: u64, tree: &Tree, confirmed: &[u8], extensions: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    out.extend_from_slice(&VERSION.to_be_bytes());
+    out.extend_from_slice(&SUITE.to_be_bytes());
+    put_list(&mut out, id);
+    out.extend_from_slice(&epoch.to_be_bytes());
+    for part in [tree.hash().as_slice(), confirmed, extensions] {
+        put_list(&mut out, part);
+    }
+    out
+}
+
+fn interim_of(confirmed: &[u8], confirmation: &[u8]) -> Vec<u8> {
+    let mut out = confirmed.to_vec();
+    put_list(&mut out, confirmation);
+    hash(out.as_slice())
+}
+
+/// Finds the secrets that somebody names. We can't go on without one of them.
+fn find_shared(all: &[(Vec<u8>, Vec<u8>)], names: &[SharedName]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, Invalid> {
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    for name in names.iter() {
+        match all.iter().find(|it| it.0 == name.id) {
+            Some((_, secret)) => out.push((name.bytes.clone(), secret.clone())),
+            None => return Err(Invalid("a group needs a secret that was shared beforehand")),
+        }
+    }
+    Ok(out)
+}
+
+/// Puts new keys above a leaf, and gives what the leaf has to say about them.
+fn set_path(tree: &mut Tree, index: u32, keys: &[Vec<u8>]) -> Vec<u8> {
+    let path = tree.short_path(index);
+    for node in tree.path(index) {
+        tree.set(node, Node::Blank);
+    }
+    // Each node has the hash of the one above, so it goes from the top down.
+    let mut above: Vec<u8> = Vec::new();
+    for ((node, other), key) in path.iter().rev().zip(keys.iter().rev()) {
+        let parent = Parent { key: key.clone(), hash: above, unmerged: Vec::new() };
+        above = tree.parent_hash(&parent, *other);
+        tree.set(*node, Node::Parent(parent));
+    }
+    above
+}
+
+/// Follows a secret up the nodes, and keeps the keys. Gives the secret after the last one.
+fn climb(secret: Vec<u8>, nodes: &[(u32, Vec<u8>)], known: &mut Vec<Known>) -> Result<Vec<u8>, Invalid> {
+    let mut secret = secret;
+    for (node, public) in nodes.iter() {
+        let key = key_from(derive(secret.as_slice(), "node").as_slice())?;
+        if key.public().as_slice() != public.as_slice() {
+            return Err(Invalid("a secret doesn't fit the key in the tree"));
+        }
+        known.push(Known { node: *node, public: public.clone(), key });
+        secret = derive(secret.as_slice(), "path");
+    }
+    Ok(secret)
+}
+
+impl Group {
+    /// A group with nobody else in it. `sender` is who may add and remove members, as Discord sends it.
+    #[unconfined]
+    pub fn new(application: &Application, id: &[u8], sender: &[u8]) -> Result<Group, Invalid> {
+        let mut reader = Reader::new(sender);
+        let _ = (reader.list()?, read_identity(&mut reader)?);
+        reader.end()?;
+        let extensions = extensions_for(sender);
+        let tree = Tree::new(application.package.leaf.clone());
+        let secrets = Secrets::from_epoch(&random()?);
+        let interim = interim_of(&[], secrets.confirm(&[]).as_slice());
+        let public = application.package.leaf.key.clone();
+        Ok(Group {
+            me: application.member.clone(),
+            index: 0,
+            id: id.to_vec(),
+            epoch: 0,
+            tree,
+            extensions,
+            confirmed: Vec::new(),
+            interim,
+            secrets,
+            known: vec![Known { node: 0, public, key: application.key.clone() }],
+            proposals: Vec::new(),
+            shared: Vec::new(),
+            is_strict: true,
+        })
+    }
+
+    /// Joins a group with the welcome that came for our key package. The group has to have this external sender, and no
+    /// other extension.
+    pub fn join(application: &Application, welcome: &[u8], sender: &[u8]) -> Result<Group, Invalid> {
+        let mut group = Group::enter(application, welcome, None, &[])?;
+        if group.extensions != extensions_for(sender) {
+            return Err(Invalid("the group takes its proposals from somebody other than Discord"));
+        }
+        group.is_strict = true;
+        group.check_names()?;
+        Ok(group)
+    }
+
+    pub(crate) fn enter(
+        application: &Application,
+        welcome: &[u8],
+        tree: Option<&[u8]>,
+        shared: &[(Vec<u8>, Vec<u8>)],
+    ) -> Result<Group, Invalid> {
+        let mut reader = Reader::new(welcome);
+        if reader.u16()? != SUITE {
+            return Err(Invalid("a welcome is for another cipher suite"));
+        }
+        let (mut all, text) = (reader.inner()?, reader.list()?);
+        reader.end()?;
+        let (name, mut ours) = (application.package.name(), None);
+        while !all.is_empty() {
+            let (one, sealed) = (all.list()?, Sealed::read(&mut all)?);
+            if one == name.as_slice() {
+                ours = Some(sealed);
+            }
+        }
+        let Some(sealed) = ours else { return Err(Invalid("a welcome isn't for us")) };
+        let secret = open_with(&application.first_key, "Welcome", text, &sealed)?;
+        let mut reader = Reader::new(secret.as_slice());
+        let joiner = reader.list()?;
+        let path = if reader.is_some()? { Some(reader.list()?.to_vec()) } else { None };
+        let (mut names, mut wanted) = (Vec::new(), reader.inner()?);
+        while !wanted.is_empty() {
+            names.push(SharedName::read(&mut wanted)?);
+        }
+        reader.end()?;
+        let shared_now = join_shared(find_shared(shared, names.as_slice())?.as_slice());
+
+        let info = open_welcome(joiner, shared_now.as_slice(), text)?;
+        let mut reader = Reader::new(info.as_slice());
+        let start = reader;
+        if reader.u16()? != VERSION || reader.u16()? != SUITE {
+            return Err(Invalid("a group has another version or cipher suite"));
+        }
+        let (id, epoch) = (reader.list()?.to_vec(), reader.u64()?);
+        let (tree_hash, confirmed) = (reader.list()?, reader.list()?.to_vec());
+        let extensions = reader.list()?.to_vec();
+        let context = between(start, reader).to_vec();
+        let more = reader.list()?;
+        let confirmation = reader.list()?.to_vec();
+        let signer = reader.u32()?;
+        let signed = between(start, reader);
+        let signature = reader.list()?;
+        reader.end()?;
+
+        let bytes = match (tree, read_extension(more, TREE)?) {
+            (Some(tree), _) | (None, Some(tree)) => tree,
+            _ => return Err(Invalid("a welcome comes without the group's tree")),
+        };
+        let mut reader = Reader::new(bytes);
+        let tree = Tree::read(&mut reader)?;
+        reader.end()?;
+        if tree.hash().as_slice() != tree_hash {
+            return Err(Invalid("the tree isn't the group's"));
+        }
+        tree.check(id.as_slice())?;
+        check(tree.leaf(signer)?.signer.as_slice(), "GroupInfoTBS", signed, signature)?;
+
+        let own = &application.package.leaf;
+        let Some((index, _)) = tree.members().into_iter().find(|it| it.1.bytes == own.bytes) else {
+            return Err(Invalid("a welcome is to a group that we aren't in"));
+        };
+        let mut known = vec![Known { node: index.saturating_mul(2), public: own.key.clone(), key: application.key.clone() }];
+        if let Some(path) = path {
+            // It is for the lowest node that we have in common with the one who added us.
+            let mut nodes: Vec<(u32, Vec<u8>)> = Vec::new();
+            for node in tree.path(signer) {
+                if let (true, Node::Parent(parent)) = (is_below(index.saturating_mul(2), node), tree.node(node)) {
+                    nodes.push((node, parent.key.clone()));
+                }
+            }
+            let _ = climb(path, nodes.as_slice(), &mut known)?;
+        }
+        let secrets = Secrets::new(joiner, shared_now.as_slice(), context.as_slice());
+        if !crypto::same(secrets.confirm(confirmed.as_slice()).as_slice(), confirmation.as_slice()) {
+            return Err(Invalid("a welcome has secrets that aren't the group's"));
+        }
+        let interim = interim_of(confirmed.as_slice(), confirmation.as_slice());
+        let me = application.member.clone();
+        Ok(Group {
+            me,
+            index,
+            id,
+            epoch,
+            tree,
+            extensions,
+            confirmed,
+            interim,
+            secrets,
+            known,
+            proposals: Vec::new(),
+            shared: shared.to_vec(),
+            is_strict: false,
+        })
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// The names of all members, ours too.
+    pub fn members(&self) -> Vec<Vec<u8>> {
+        let mut out: Vec<Vec<u8>> = Vec::new();
+        for (_, leaf) in self.tree.members() {
+            out.push(leaf.identity.clone());
+        }
+        out
+    }
+
+    /// A secret that only the members of this epoch know, for something outside of MLS.
+    pub fn export(&self, label: &str, context: &[u8], length: u16) -> Vec<u8> {
+        self.secrets.export(label, context, length)
+    }
+
+    /// The same for all members of this epoch, if nobody sits between them. People can compare it.
+    pub fn authenticator(&self) -> Vec<u8> {
+        self.secrets.authenticator.clone()
+    }
+
+    /// Whether there is a proposal that waits for a commit.
+    pub fn has_proposals(&self) -> bool {
+        !self.proposals.is_empty()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn place(&self) -> u32 {
+        self.index
+    }
+
+    #[cfg(test)]
+    pub(crate) fn proposal_names(&self) -> Vec<Vec<u8>> {
+        self.proposals.iter().map(|it| it.name.clone()).collect()
+    }
+
+    fn context(&self) -> Vec<u8> {
+        context_of(self.id.as_slice(), self.epoch, &self.tree, self.confirmed.as_slice(), self.extensions.as_slice())
+    }
+
+    fn check_names(&self) -> Result<(), Invalid> {
+        let names = self.members();
+        for (number, name) in names.iter().enumerate() {
+            if names.iter().skip(number.saturating_add(1)).any(|it| it == name) {
+                return Err(Invalid("somebody is in the group twice"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The signature key of whoever sent a message.
+    fn signer(&self, sender: Sender) -> Result<Vec<u8>, Invalid> {
+        match sender {
+            Sender::Member(index) => Ok(self.tree.leaf(index)?.signer.clone()),
+            Sender::External(index) => {
+                let Some(data) = read_extension(self.extensions.as_slice(), EXTERNAL)? else {
+                    return Err(Invalid("the group takes nothing from outside"));
+                };
+                let mut reader = Reader::new(data).inner()?;
+                let mut number = 0u32;
+                while !reader.is_empty() {
+                    let key = reader.list()?.to_vec();
+                    let _ = read_identity(&mut reader)?;
+                    if number == index {
+                        return Ok(key);
+                    }
+                    number = number.saturating_add(1);
+                }
+                Err(Invalid("the group doesn't know this external sender"))
+            }
+        }
+    }
+
+    fn read(&self, message: &[u8]) -> Result<Message, Invalid> {
+        let mut reader = Reader::new(message);
+        let message = Message::read(&mut reader)?;
+        reader.end()?;
+        if message.group != self.id || message.epoch != self.epoch {
+            return Err(Invalid("a message is for another group or another epoch"));
+        }
+        let key = self.signer(message.sender)?;
+        message.check(key.as_slice(), self.context().as_slice(), self.secrets.membership.as_slice())?;
+        Ok(message)
+    }
+
+    /// Keeps a proposal for the next commit. Gives the name of the member that would be added, so that the caller can check
+    /// that this user is there.
+    pub fn propose(&mut self, message: &[u8]) -> Result<Option<Vec<u8>>, Invalid> {
+        let message = self.read(message)?;
+        let Content::Proposal(proposal) = &message.content else { return Err(Invalid("this isn't a proposal")) };
+        if self.is_strict && (!matches!(message.sender, Sender::External(_)) || matches!(proposal, Proposal::Update(_) | Proposal::Shared(_))) {
+            return Err(Invalid("a proposal isn't one that Discord makes"));
+        }
+        let added = match proposal {
+            Proposal::Add(package) => {
+                package.check()?;
+                Some(package.leaf.identity.clone())
+            }
+            Proposal::Remove(index) => {
+                let _ = self.tree.leaf(*index)?;
+                None
+            }
+            Proposal::Update(_) | Proposal::Shared(_) => None,
+        };
+        let name = message.name();
+        if !self.proposals.iter().any(|it| it.name == name) {
+            self.proposals.push(Cached { name, proposal: proposal.clone(), sender: message.sender });
+        }
+        Ok(added)
+    }
+
+    /// Forgets a proposal by its name, which is its hash.
+    pub fn revoke(&mut self, name: &[u8]) {
+        self.proposals.retain(|it| it.name.as_slice() != name);
+    }
+
+    /// Forgets the last proposal, for a caller that doesn't want it.
+    pub fn refuse_last(&mut self) {
+        let _ = self.proposals.pop();
+    }
+
+    /// Brings proposals into a copy of the tree: first new keys, then who goes, and last who comes.
+    fn apply(&self, proposals: &[(Proposal, Sender)], committer: u32) -> Result<Next, Invalid> {
+        let mut tree = self.tree.clone();
+        let mut added: Vec<(u32, KeyPackage)> = Vec::new();
+        let mut needs_path = proposals.is_empty();
+        let mut changed: Vec<u32> = Vec::new();
+        for (proposal, sender) in proposals.iter() {
+            let index = match (proposal, sender) {
+                (Proposal::Update(_), Sender::Member(index)) => *index,
+                (Proposal::Remove(index), _) => *index,
+                (Proposal::Add(_) | Proposal::Shared(_), _) => continue,
+                _ => return Err(Invalid("somebody outside of the group wants to change their key in it")),
+            };
+            if index == committer || changed.contains(&index) {
+                return Err(Invalid("a commit changes the one who made it, or changes a member twice"));
+            }
+            changed.push(index);
+            needs_path = true;
+        }
+        for (proposal, sender) in proposals.iter() {
+            if let (Proposal::Update(leaf), Sender::Member(index)) = (proposal, sender) {
+                if leaf.source != Source::Update {
+                    return Err(Invalid("a member's new leaf is of the wrong kind"));
+                }
+                leaf.check(self.id.as_slice(), *index)?;
+                tree.update(*index, leaf.clone())?;
+            }
+        }
+        for (proposal, _) in proposals.iter() {
+            if let Proposal::Remove(index) = proposal {
+                tree.remove(*index)?;
+            }
+        }
+        for (proposal, _) in proposals.iter() {
+            if let Proposal::Add(package) = proposal {
+                package.check()?;
+                added.push((tree.add(package.leaf.clone())?, package.clone()));
+            }
+        }
+        tree.check_unique()?;
+        Ok(Next { tree, added, needs_path })
+    }
+
+    /// The keys that are still right in this tree.
+    fn known_in(&self, tree: &Tree) -> Vec<Known> {
+        let mut out: Vec<Known> = Vec::new();
+        for known in self.known.iter() {
+            let is_there = match tree.node(known.node) {
+                Node::Leaf(leaf) => leaf.key == known.public,
+                Node::Parent(parent) => parent.key == known.public,
+                Node::Blank => false,
+            };
+            if is_there {
+                out.push(known.clone());
+            }
+        }
+        out
+    }
+
+    /// Follows a member's commit, and gives the group after it. The old one stays as it is.
+    pub fn follow(&self, message: &[u8]) -> Result<Group, Invalid> {
+        let message = self.read(message)?;
+        let (Content::Commit(commit), Sender::Member(from)) = (&message.content, message.sender) else {
+            return Err(Invalid("this isn't a member's commit"));
+        };
+        if from == self.index {
+            return Err(Invalid("a commit comes from ourselves, but isn't the one that we made"));
+        }
+        let mut proposals: Vec<(Proposal, Sender)> = Vec::new();
+        for named in commit.proposals.iter() {
+            match named {
+                Named::Whole(proposal) if !self.is_strict => proposals.push((proposal.clone(), message.sender)),
+                Named::Whole(_) => return Err(Invalid("a commit has a proposal that Discord didn't send")),
+                Named::Reference(name) => match self.proposals.iter().find(|it| it.name == *name) {
+                    Some(cached) => proposals.push((cached.proposal.clone(), cached.sender)),
+                    None => return Err(Invalid("a commit names a proposal that never came")),
+                },
+            }
+        }
+        let next = self.apply(proposals.as_slice(), from)?;
+        if next.tree.leaf(self.index).map(|it| &it.signer) != Ok(&self.me.public) {
+            return Err(Invalid("we aren't in the group any more"));
+        }
+        let mut tree = next.tree;
+        let mut known = self.known_in(&tree);
+        let secret = match &commit.path {
+            Some(path) => self.follow_path(path, from, &mut tree, next.added.as_slice(), &mut known)?,
+            None if next.needs_path => return Err(Invalid("a commit comes without the new keys that it needs")),
+            None => vec![0; 32],
+        };
+        let mut names: Vec<SharedName> = Vec::new();
+        for (proposal, _) in proposals.iter() {
+            if let Proposal::Shared(name) = proposal {
+                names.push(name.clone());
+            }
+        }
+        let shared = join_shared(find_shared(self.shared.as_slice(), names.as_slice())?.as_slice());
+        let came = Some(message.confirmation.as_slice());
+        let transcript = message.transcript();
+        Ok(self.after(tree, known, transcript.as_slice(), secret.as_slice(), shared.as_slice(), came)?.0)
+    }
+
+    /// Takes the new keys of a member, and gives the secret of its commit.
+    fn follow_path(
+        &self,
+        path: &UpdatePath,
+        from: u32,
+        tree: &mut Tree,
+        added: &[(u32, KeyPackage)],
+        known: &mut Vec<Known>,
+    ) -> Result<Vec<u8>, Invalid> {
+        let nodes = tree.short_path(from);
+        if nodes.len() != path.nodes.len() {
+            return Err(Invalid("a commit has keys for more or fewer nodes than there are"));
+        }
+        let mut keys: Vec<Vec<u8>> = Vec::new();
+        for (key, _) in path.nodes.iter() {
+            keys.push(key.clone());
+        }
+        let above = set_path(tree, from, keys.as_slice());
+        if path.leaf.source != Source::Commit(above) {
+            return Err(Invalid("a member's new leaf doesn't fit the keys above it"));
+        }
+        path.leaf.check(self.id.as_slice(), from)?;
+        let old = self.tree.leaf(from)?;
+        if self.is_strict && (path.leaf.identity != old.identity || path.leaf.signer != old.signer) {
+            return Err(Invalid("a member changes its name or its signature key"));
+        }
+        if path.leaf.key == old.key {
+            return Err(Invalid("a member commits without a new key"));
+        }
+        tree.set(from.saturating_mul(2), Node::Leaf(path.leaf.clone()));
+        tree.check_unique()?;
+        known.retain(|it| !nodes.iter().any(|(node, _)| *node == it.node));
+
+        let context = self.next_context(tree);
+        let ours = self.index.saturating_mul(2);
+        let mut found: Option<Vec<u8>> = None;
+        let mut rest: Vec<(u32, Vec<u8>)> = Vec::new();
+        for ((node, other), (key, sealed)) in nodes.iter().zip(path.nodes.iter()) {
+            if found.is_none() && is_below(ours, *other) {
+                let readers = readers(tree, *other, added);
+                if readers.len() != sealed.len() {
+                    return Err(Invalid("a commit has a secret for more or fewer members than there are"));
+                }
+                for (reader, sealed) in readers.iter().zip(sealed.iter()) {
+                    if let (None, Some(own)) = (&found, known.iter().find(|it| it.node == *reader)) {
+                        found = Some(open_with(&own.key, "UpdatePathNode", context.as_slice(), sealed)?);
+                    }
+                }
+                if found.is_none() {
+                    return Err(Invalid("a commit has no secret for us"));
+                }
+            }
+            if found.is_some() {
+                rest.push((*node, key.clone()));
+            }
+        }
+        match found {
+            Some(secret) => climb(secret, rest.as_slice(), known),
+            None => Err(Invalid("a commit has no secret for us")),
+        }
+    }
+
+    /// The state that the secrets of a commit are encrypted for. It still has the old hash of all commits.
+    fn next_context(&self, tree: &Tree) -> Vec<u8> {
+        let epoch = self.epoch.saturating_add(1);
+        context_of(self.id.as_slice(), epoch, tree, self.confirmed.as_slice(), self.extensions.as_slice())
+    }
+
+    /// The group after a commit, with the secret for new members and the confirmation. If one came, it has to be the same.
+    fn after(
+        &self,
+        tree: Tree,
+        known: Vec<Known>,
+        transcript: &[u8],
+        secret: &[u8],
+        shared: &[u8],
+        came: Option<&[u8]>,
+    ) -> Result<(Group, Vec<u8>, Vec<u8>), Invalid> {
+        let mut all = self.interim.clone();
+        all.extend_from_slice(transcript);
+        let confirmed = hash(all.as_slice());
+        let epoch = self.epoch.saturating_add(1);
+        let context = context_of(self.id.as_slice(), epoch, &tree, confirmed.as_slice(), self.extensions.as_slice());
+        let joiner = joiner(self.secrets.init.as_slice(), secret, context.as_slice());
+        let secrets = Secrets::new(joiner.as_slice(), shared, context.as_slice());
+        let confirmation = secrets.confirm(confirmed.as_slice());
+        if came.is_some_and(|it| !crypto::same(it, confirmation.as_slice())) {
+            return Err(Invalid("a commit leads to other secrets than it says"));
+        }
+        let interim = interim_of(confirmed.as_slice(), confirmation.as_slice());
+        let group = Group {
+            me: self.me.clone(),
+            index: self.index,
+            id: self.id.clone(),
+            epoch,
+            tree,
+            extensions: self.extensions.clone(),
+            confirmed,
+            interim,
+            secrets,
+            known,
+            proposals: Vec::new(),
+            shared: self.shared.clone(),
+            is_strict: self.is_strict,
+        };
+        if self.is_strict {
+            group.check_names()?;
+        }
+        Ok((group, joiner, confirmation))
+    }
+
+    /// Makes a commit of all proposals that wait. Several members may do that at once, and Discord picks one.
+    #[unconfined]
+    pub fn commit(&self) -> Result<Made, Invalid> {
+        let (mut proposals, mut names) = (Vec::new(), Vec::new());
+        for cached in self.proposals.iter() {
+            proposals.push((cached.proposal.clone(), cached.sender));
+            names.push(cached.name.clone());
+        }
+        let Next { mut tree, added, .. } = self.apply(proposals.as_slice(), self.index)?;
+        let mut known = self.known_in(&tree);
+
+        // New keys for our leaf and all above it. Each secret makes the next.
+        let nodes = tree.short_path(self.index);
+        known.retain(|it| it.node != self.index.saturating_mul(2) && !nodes.iter().any(|(node, _)| *node == it.node));
+        let first = random()?.to_vec();
+        let (mut secret, mut secrets, mut keys) = (first, Vec::new(), Vec::new());
+        for (node, _) in nodes.iter() {
+            let key = key_from(derive(secret.as_slice(), "node").as_slice())?;
+            let public = key.public().to_vec();
+            known.push(Known { node: *node, public: public.clone(), key });
+            keys.push(public);
+            secrets.push(secret.clone());
+            secret = derive(secret.as_slice(), "path");
+        }
+        let above = set_path(&mut tree, self.index, keys.as_slice());
+        let key = new_key()?;
+        let leaf = Leaf::new(&self.me, &key, Source::Commit(above), self.id.as_slice(), self.index);
+        known.push(Known { node: self.index.saturating_mul(2), public: leaf.key.clone(), key });
+        tree.set(self.index.saturating_mul(2), Node::Leaf(leaf.clone()));
+
+        let context = self.next_context(&tree);
+        let mut path = UpdatePath { leaf, nodes: Vec::new() };
+        for ((_, other), (key, secret)) in nodes.iter().zip(keys.iter().zip(secrets.iter())) {
+            let mut sealed: Vec<Sealed> = Vec::new();
+            for reader in readers(&tree, *other, added.as_slice()) {
+                let receiver = match tree.node(reader) {
+                    Node::Leaf(leaf) => leaf.key.clone(),
+                    Node::Parent(parent) => parent.key.clone(),
+                    Node::Blank => continue,
+                };
+                sealed.push(seal_to(receiver.as_slice(), "UpdatePathNode", context.as_slice(), secret.as_slice())?);
+            }
+            path.nodes.push((key.clone(), sealed));
+        }
+
+        let mut framed = frame(self.id.as_slice(), self.epoch, Sender::Member(self.index), 3);
+        framed.append(&mut write_commit(names.as_slice(), &path));
+        let old = self.context();
+        let signature = sign(&self.me.signer, "FramedContentTBS", to_sign(framed.as_slice(), old.as_slice()).as_slice());
+        let transcript = transcript(framed.as_slice(), signature.as_slice());
+        let (group, joiner, confirmation) = self.after(tree, known, transcript.as_slice(), secret.as_slice(), &NONE, None)?;
+        let membership = self.secrets.membership.as_slice();
+        let commit =
+            write_message(framed.as_slice(), old.as_slice(), signature.as_slice(), confirmation.as_slice(), membership);
+        let welcome = if added.is_empty() {
+            None
+        } else {
+            Some(group.welcome(joiner.as_slice(), confirmation.as_slice(), added.as_slice(), nodes.as_slice(), secrets.as_slice())?)
+        };
+        Ok(Made { commit, welcome, group })
+    }
+
+    /// Writes what new members need: the group's state for all of them, and for each the secrets.
+    #[unconfined]
+    fn welcome(
+        &self,
+        joiner: &[u8],
+        confirmation: &[u8],
+        added: &[(u32, KeyPackage)],
+        nodes: &[(u32, u32)],
+        secrets: &[Vec<u8>],
+    ) -> Result<Vec<u8>, Invalid> {
+        let mut tree: Vec<u8> = Vec::new();
+        self.tree.write(&mut tree);
+        let mut extension = TREE.to_be_bytes().to_vec();
+        put_list(&mut extension, tree.as_slice());
+        let mut info = self.context();
+        put_list(&mut info, extension.as_slice());
+        put_list(&mut info, confirmation);
+        info.extend_from_slice(&self.index.to_be_bytes());
+        let signature = sign(&self.me.signer, "GroupInfoTBS", info.as_slice());
+        put_list(&mut info, signature.as_slice());
+        let (key, nonce) = welcome_key(joiner, &NONE);
+        let (mut text, tag) = key.seal(&nonce, &[], info.as_slice());
+        text.extend_from_slice(&tag);
+
+        let mut all: Vec<u8> = Vec::new();
+        for (index, package) in added.iter() {
+            let mut secret: Vec<u8> = Vec::new();
+            put_list(&mut secret, joiner);
+            let mut common = nodes.iter().zip(secrets.iter()).filter(|((node, _), _)| is_below(index.saturating_mul(2), *node));
+            match common.next() {
+                Some((_, path)) => {
+                    secret.push(1);
+                    put_list(&mut secret, path.as_slice());
+                }
+                None => secret.push(0),
+            }
+            put_length(&mut secret, 0);
+            put_list(&mut all, package.name().as_slice());
+            seal_to(package.first_key.as_slice(), "Welcome", text.as_slice(), secret.as_slice())?.write(&mut all);
+        }
+        let mut out = SUITE.to_be_bytes().to_vec();
+        put_list(&mut out, all.as_slice());
+        put_list(&mut out, text.as_slice());
+        Ok(out)
+    }
+}
+
+/// The nodes that a secret is encrypted for, to reach all below this one. New members get theirs with the welcome.
+fn readers(tree: &Tree, node: u32, added: &[(u32, KeyPackage)]) -> Vec<u32> {
+    let mut out = tree.resolve(node);
+    out.retain(|it| !added.iter().any(|(index, _)| index.saturating_mul(2) == *it));
+    out
+}

@@ -1,0 +1,101 @@
+//! From one secret to all others (RFC 9420, sections 8 and 9).
+
+use crate::suite::{array, derive, expand_label, hash, join, mac, open_text};
+use crate::wire::Invalid;
+use crypto::AesKey;
+
+/// The secrets of an epoch that DAVE needs. The others are for messages that it doesn't have.
+#[derive(Clone, Drop)]
+pub(crate) struct Secrets {
+    pub(crate) exporter: Vec<u8>,
+    pub(crate) confirmation: Vec<u8>,
+    pub(crate) membership: Vec<u8>,
+    pub(crate) authenticator: Vec<u8>,
+    /// The start of the next epoch.
+    pub(crate) init: Vec<u8>,
+}
+
+/// The secret that a welcome has for new members. `context` is the new epoch's.
+pub(crate) fn joiner(init: &[u8], commit: &[u8], context: &[u8]) -> Vec<u8> {
+    expand_label(join(init, commit).as_slice(), "joiner", context, 32)
+}
+
+/// Joins the secrets that members shared beforehand, each with its name. Without any, as in DAVE, it is 32 zeros.
+pub(crate) fn join_shared(all: &[(Vec<u8>, Vec<u8>)]) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![0; 32];
+    let count = (all.len() & 0xffff) as u16;
+    for ((name, secret), index) in all.iter().zip(0u16..) {
+        let mut context = name.clone();
+        context.extend_from_slice(&index.to_be_bytes());
+        context.extend_from_slice(&count.to_be_bytes());
+        let secret = join(&[0; 32], secret.as_slice());
+        out = join(expand_label(secret.as_slice(), "derived psk", context.as_slice(), 32).as_slice(), out.as_slice());
+    }
+    out
+}
+
+/// The key and the nonce for what a welcome says about the group.
+pub(crate) fn welcome_key(joiner: &[u8], shared: &[u8]) -> (AesKey, [u8; 12]) {
+    let secret = derive(join(joiner, shared).as_slice(), "welcome");
+    let key = expand_label(secret.as_slice(), "key", &[], 16);
+    let nonce = expand_label(secret.as_slice(), "nonce", &[], 12);
+    (AesKey::new(&array(key.as_slice())), array(nonce.as_slice()))
+}
+
+pub(crate) fn open_welcome(joiner: &[u8], shared: &[u8], text: &[u8]) -> Result<Vec<u8>, Invalid> {
+    let (key, nonce) = welcome_key(joiner, shared);
+    open_text(&key, &nonce, text)
+}
+
+impl Secrets {
+    pub(crate) fn new(joiner: &[u8], shared: &[u8], context: &[u8]) -> Secrets {
+        Secrets::from_epoch(expand_label(join(joiner, shared).as_slice(), "epoch", context, 32).as_slice())
+    }
+
+    pub(crate) fn from_epoch(epoch: &[u8]) -> Secrets {
+        Secrets {
+            exporter: derive(epoch, "exporter"),
+            confirmation: derive(epoch, "confirm"),
+            membership: derive(epoch, "membership"),
+            authenticator: derive(epoch, "authentication"),
+            init: derive(epoch, "init"),
+        }
+    }
+
+    /// Shows that somebody knows the epoch's secrets.
+    pub(crate) fn confirm(&self, transcript: &[u8]) -> Vec<u8> {
+        mac(self.confirmation.as_slice(), transcript)
+    }
+
+    pub(crate) fn export(&self, label: &str, context: &[u8], length: u16) -> Vec<u8> {
+        let secret = derive(self.exporter.as_slice(), label);
+        expand_label(secret.as_slice(), "exported", hash(context).as_slice(), length)
+    }
+}
+
+/// Keys that follow each other, so that one that got out doesn't tell the ones before it.
+#[derive(Clone, Drop)]
+pub struct Ratchet {
+    secret: Vec<u8>,
+    generation: u32,
+}
+
+impl Ratchet {
+    pub fn new(secret: &[u8]) -> Ratchet {
+        Ratchet { secret: secret.to_vec(), generation: 0 }
+    }
+
+    /// The number of the key that comes next.
+    pub fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    /// Gives the next key and forgets how to make it.
+    pub fn next(&mut self) -> [u8; 16] {
+        let context = self.generation.to_be_bytes();
+        let key = expand_label(self.secret.as_slice(), "key", &context, 16);
+        self.secret = expand_label(self.secret.as_slice(), "secret", &context, 32);
+        self.generation = self.generation.wrapping_add(1);
+        array(key.as_slice())
+    }
+}

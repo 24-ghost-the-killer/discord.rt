@@ -13,8 +13,8 @@
 **2.0 is in progress on `version-2.0`.** The user chose to build voice all in Rattle, after `docs/VOICE_PLAN.md` had recommended a helper program. The steps:
 
 1. **Encryption**, done and proved: AES-128-GCM, XChaCha20-Poly1305, and secret keys on P-256, with Wycheproof's cases.
-2. **MLS**, in progress: `library/mls`, only what DAVE uses, against the official test cases of the MLS working group.
-3. **DAVE:** the frames, and which message comes when.
+2. **MLS**, done and proved: `library/mls`, only what DAVE uses. `//tests/mls` runs the official cases of the MLS working group, which Bazel fetches because they have no license, and pretend calls in which members come and go.
+3. **DAVE**, in progress: the frames, and which message comes when.
 4. **The voice gateway and UDP:** joining, resuming, the transport encryption, with a pretend voice server.
 5. **Playing files** in Opus. Then a first call at the real Discord, which needs the user's yes.
 6. **Opus itself**, to make sound and to understand it.
