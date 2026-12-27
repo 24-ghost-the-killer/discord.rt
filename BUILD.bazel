@@ -1,0 +1,9 @@
+# Everything with examples that `//doctest` compiles.
+filegroup(
+    name = "documents",
+    srcs = glob([
+        "README.md",
+        "docs/*.md",
+    ]),
+    visibility = ["//doctest:__pkg__"],
+)

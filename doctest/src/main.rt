@@ -1,0 +1,141 @@
+//! Writes a crate with every example from the library's comments and from the documents, so that building it shows
+//! whether they compile.
+//!
+//! `doctest OUTPUT FILE...` looks for blocks between "```rattle" and "```". One with a `main` is a program of its own.
+//! Any other goes into a function, whose parameters have the names that the examples use without explaining them.
+
+#![targets("x86_64-linux")]
+
+use std::fs;
+
+/// What an example may use. Besides these, a name that ends with `_id` is a `u64`.
+const GIVEN: [(&str, &str); 15] = [
+    ("rest", "&Rest"),
+    ("context", "&Context"),
+    ("cache", "&Cache"),
+    ("event", "&Event"),
+    ("message", "&Message"),
+    ("interaction", "&Interaction"),
+    ("guild", "&Guild"),
+    ("channel", "&Channel"),
+    ("role", "&Role"),
+    ("author", "&User"),
+    ("member", "&Member"),
+    ("emoji", "&Emoji"),
+    ("value", "&Value"),
+    ("token", "Token"),
+    ("client", "Client"),
+];
+
+const USES: &str = "    use discord_rt::permissions::{self, *};\n    use discord_rt::types::{self, *};\n    \
+    use discord_rt::*;\n    use std::time::Duration;\n";
+
+fn main() {
+    let mut arguments = Vec::new();
+    for argument in std::env::args().skip(1) {
+        arguments.push(argument);
+    }
+    if arguments.len() < 2 {
+        eprintln!("usage: doctest OUTPUT FILE...");
+        std::process::exit(2);
+    }
+    match write(arguments.as_slice()) {
+        Ok(count) => println!("{count} examples"),
+        Err(problem) => {
+            eprintln!("doctest: {problem}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn write(arguments: &[String]) -> Result<usize, String> {
+    let mut out = "//! Every example from the comments and the documents. The program `doctest` wrote this.\n\n\
+        #![targets(\"x86_64-linux\")]\n\n#[test]\nfn every_example_compiles() {}\n"
+        .to_string();
+    let mut count = 0;
+    for path in arguments.iter().skip(1) {
+        let text = fs::read_to_string(path.as_str()).map_err(|error| format!("{path}: {error}"))?;
+        for (line, example) in examples(text.as_str(), path.ends_with(".md")).map_err(|line| format!("{path}:{line}: it has no end"))? {
+            count += 1;
+            out.push_str(format!("\n// {path}:{line}\nmod example_{count} {{\n").as_str());
+            out.push_str(module(example.as_str()).as_str());
+            out.push_str("}\n");
+        }
+    }
+    fs::write(arguments[0].as_str(), out.as_str()).map_err(|error| format!("{}: {error}", arguments[0]))?;
+    Ok(count)
+}
+
+/// Each example with the number of its first line. An error is the line of one that never ends.
+fn examples(text: &str, is_document: bool) -> Result<Vec<(usize, String)>, usize> {
+    let mut found = Vec::new();
+    let mut open: Option<(usize, String)> = None;
+    for (index, line) in text.lines().enumerate() {
+        let line = if is_document {
+            line
+        } else {
+            let line = line.trim_start();
+            match line.strip_prefix("///").or(line.strip_prefix("//!")) {
+                Some(rest) => rest.strip_prefix(" ").unwrap_or(rest),
+                None => "",
+            }
+        };
+        match open.take() {
+            Some(example) if line == "```" => found.push(example),
+            Some((start, mut example)) => {
+                example.push_str(line);
+                example.push('\n');
+                open = Some((start, example));
+            }
+            None if line == "```rattle" => open = Some((index + 2, String::new())),
+            None => {}
+        }
+    }
+    match open {
+        Some((start, _)) => Err(start),
+        None => Ok(found),
+    }
+}
+
+fn module(example: &str) -> String {
+    if example.contains("fn main()") {
+        return example.to_string();
+    }
+    let mut parameters = Vec::new();
+    let words = words(example);
+    for (name, kind) in GIVEN {
+        if words.iter().any(|it| it.as_str() == name) {
+            parameters.push(format!("{name}: {kind}"));
+        }
+    }
+    for word in words.iter() {
+        if word.ends_with("_id") {
+            parameters.push(format!("{word}: u64"));
+        }
+    }
+    let parameters = parameters.join(", ");
+    format!("{USES}\n    pub fn example({parameters}) -> Result<(), Error> {{\n{example}        Ok(())\n    }}\n")
+}
+
+/// Every name in the text once, but no fields and functions of something else.
+fn words(text: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut before = ' ';
+    let mut is_part = false;
+    for letter in text.chars() {
+        if letter.is_ascii_alphanumeric() || letter == '_' {
+            if word.is_empty() {
+                is_part = before == '.';
+            }
+            word.push(letter);
+        } else {
+            if !word.is_empty() && !is_part && !found.contains(&word) {
+                found.push(word.clone());
+            }
+            word.clear();
+        }
+        before = letter;
+    }
+    found
+}

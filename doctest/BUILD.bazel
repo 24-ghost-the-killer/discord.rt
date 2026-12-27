@@ -1,0 +1,42 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+rattle_binary(
+    name = "doctest",
+    proved = False,
+    deps = ["@rattle//library/std"],
+)
+
+_DOCUMENTED = [
+    "//:documents",
+    "//library/discord_rt:discord_rt_files",
+    "//library/json:json_files",
+    "//library/permissions:permissions_files",
+]
+
+genrule(
+    name = "write_examples",
+    srcs = _DOCUMENTED,
+    outs = ["examples.rt"],
+    cmd = "$(execpath :doctest) $@ $$(printf '%s\\n' $(SRCS) | grep -E '\\.(rt|md)$$' | grep -v /tests)",
+    tools = [":doctest"],
+)
+
+rattle_library(
+    name = "examples",
+    proved = False,
+    srcs = ["examples.rt"],
+    root = "examples.rt",
+    deps = [
+        "//library/discord_rt",
+        "//library/json",
+        "@rattle//library/std",
+    ],
+)
+
+# It passes if the examples compile.
+rattle_test(
+    name = "examples_test",
+    size = "small",
+    crate = ":examples",
+    proved = False,
+)
