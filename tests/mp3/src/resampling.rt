@@ -1,0 +1,76 @@
+//! Sounds of one pitch have to come out as they went in, with 48000 samples a second.
+
+#![targets("x86_64-linux")]
+
+use mp3::Resampler;
+
+const RATES: [u32; 9] = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000];
+
+/// Half a second, with another loudness on the right.
+fn tone(rate: u32, hertz: f64) -> Vec<f32> {
+    let mut all = Vec::new();
+    for i in 0..rate / 2 {
+        let it = (i as f64 / rate as f64 * hertz * std::f64::consts::TAU).sin() * 0.8;
+        all.push(it as f32);
+        all.push(it as f32 / 2.0);
+    }
+    all
+}
+
+fn resample(rate: u32, samples: &[f32], piece: usize) -> Vec<i16> {
+    let mut resampler = Resampler::new(rate).unwrap();
+    let mut all = Vec::new();
+    for some in samples.chunks(piece) {
+        all.extend(resampler.push(some));
+    }
+    all.extend(resampler.finish());
+    all
+}
+
+#[test]
+fn pitches() {
+    for rate in RATES {
+        for part in [0.01f64, 0.1, 0.3, 0.4] {
+            let hertz = rate as f64 * part;
+            let all = resample(rate, tone(rate, hertz).as_slice(), 2304);
+            // It is as long as before, but for what is less than one old sample.
+            assert!(all.len() >= 47990 && all.len() <= 48014);
+            let mut worst = 0.0f64;
+            for (i, pair) in all.chunks_exact(2).enumerate() {
+                // At the edges, there is silence next to the sound.
+                if i > 400 && i < 23600 {
+                    let wanted = (i as f64 / 48000.0 * hertz * std::f64::consts::TAU).sin() * 0.8 * 32768.0;
+                    worst = worst.max((pair[0] as f64 - wanted).abs()).max((pair[1] as f64 - wanted / 2.0).abs());
+                }
+            }
+            eprintln!("{rate} Hz, a tone of {hertz} Hz: off by {worst} of 32768");
+            assert!(worst < 12.0);
+        }
+    }
+}
+
+#[test]
+fn in_pieces() {
+    let sound = tone(44100, 700.0);
+    let whole = resample(44100, sound.as_slice(), sound.len());
+    for piece in [2usize, 34, 1152] {
+        assert!(resample(44100, sound.as_slice(), piece) == whole);
+    }
+}
+
+#[test]
+fn too_loud() {
+    // It stays at the edge, and doesn't jump to the other side.
+    for rate in [44100u32, 48000] {
+        let all = resample(rate, &[1.7f32; 4000], 1000);
+        assert!(all[200..3000].iter().all(|it| *it == 32767));
+        let all = resample(rate, &[-1.7f32; 4000], 1000);
+        assert!(all[200..3000].iter().all(|it| *it == -32768));
+    }
+}
+
+#[test]
+fn other_rates() {
+    assert!(Resampler::new(0).is_none() && Resampler::new(7999).is_none() && Resampler::new(48001).is_none());
+    assert!(Resampler::new(u32::MAX).is_none() && Resampler::new(47999).is_some());
+}

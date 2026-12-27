@@ -1,0 +1,190 @@
+//! Makes samples from tones, with the formulas of the standard.
+
+use crate::numbers::{Num, Wave, ZERO, at};
+use crate::part::Part;
+use crate::tables::{COS_128, COS_144, FADES, OTHER, OWN, WINDOW};
+use opus::int::{Int, Table};
+
+/// What one channel remembers.
+#[derive(Drop)]
+pub(crate) struct Filter {
+    /// The second half of the last blocks.
+    before: Wave,
+    /// The last 16 rows of 64 numbers, of which the newest is at `newest`.
+    rows: Wave,
+    newest: Int,
+}
+
+/// Puts tones of three short blocks next to each other by their pitch, where they were one block after the other.
+fn sort(tones: &mut Wave, how: &Part) {
+    let (long, short) = how.bands();
+    if short.0 == 0 {
+        return;
+    }
+    let widths = how.widths();
+    let old = tones.clone();
+    let mut start = how.low_groups() * 18;
+    let mut band = long;
+    while band.0 < (long + short).0 {
+        let width = widths.at(band);
+        let mut i = Int(0);
+        while i.0 < width.0 {
+            for block in 0..3 {
+                tones[start + i * 3 + block] = old[start + width * block + i];
+            }
+            i += 1;
+        }
+        start += width * 3;
+        band += 3;
+    }
+}
+
+/// Takes away what each group of 18 tones has from the next one.
+fn unmix(tones: &mut Wave, how: &Part) {
+    let mut group = Int(1);
+    let end = if how.bands().1.0 == 0 { Int(32) } else { how.low_groups() };
+    while group.0 < end.0 {
+        let border = group * 18;
+        let mut i = Int(0);
+        while i.0 < 8 {
+            let (above, below) = (tones[border + i], tones[border - 1 - i]);
+            let (own, other) = (at(OWN, i), at(OTHER, i));
+            tones[border + i] = above * own - below * other;
+            tones[border - 1 - i] = above * other + below * own;
+            i += 1;
+        }
+        group += 1;
+    }
+}
+
+/// 36 samples of a long block, from 18 tones.
+fn long_block(tones: &[Num], kind: Int, out: &mut Wave) {
+    let fades = kind * 36;
+    let mut i = Int(0);
+    while i.0 < 9 {
+        for half in 0..2 {
+            // One half of each half is enough: the other is the same backwards, in the first one with another sign.
+            let place = i + half * 18;
+            let step = place * 2 + 19;
+            let mut angle = step;
+            let mut sum = ZERO;
+            for tone in tones.iter() {
+                sum += *tone * at(COS_144, angle);
+                angle = (angle + step * 2) % 144;
+            }
+            let mirror = if half == 0 { Int(17) - i } else { Int(35) - i };
+            out[place] = sum * at(FADES, fades + place);
+            out[mirror] = if half == 0 { -sum } else { sum } * at(FADES, fades + mirror);
+        }
+        i += 1;
+    }
+}
+
+/// The same for three short blocks, which overlap.
+fn short_blocks(tones: &[Num], out: &mut Wave) {
+    let mut i = Int(0);
+    while i.0 < 36 {
+        out[i] = ZERO;
+        i += 1;
+    }
+    for block in 0..3 {
+        let mut i = Int(0);
+        while i.0 < 12 {
+            let step = (i * 2 + 7) * 3;
+            let mut sum = ZERO;
+            let mut k = Int(0);
+            while k.0 < 6 {
+                sum += tones.get((k * 3 + block).index()).copied().unwrap_or(ZERO) * at(COS_144, step * (k * 2 + 1) % 144);
+                k += 1;
+            }
+            out[i + 6 + block * 6] += sum * at(FADES, i + 72);
+            i += 1;
+        }
+    }
+}
+
+impl Filter {
+    pub(crate) fn new() -> Filter {
+        Filter { before: Wave::new(576), rows: Wave::new(1024), newest: Int(0) }
+    }
+
+    /// Turns the 576 tones into 576 samples, for every second place of `out` from `start` on.
+    pub(crate) fn run(&mut self, mut tones: Wave, how: &Part, out: &mut Wave, start: Int) {
+        sort(&mut tones, how);
+        unmix(&mut tones, how);
+        // 18 samples for each of 32 groups of pitches.
+        let mut slow = Wave::new(576);
+        let mut block = Wave::new(36);
+        let mut group = Int(0);
+        while group.0 < 32 {
+            let place = group * 18;
+            let some = tones.part(place, 18);
+            let is_low = group.0 < how.low_groups().0;
+            if some.iter().all(|it| *it == 0.0) {
+                block = Wave::new(36);
+            } else if how.kind.0 == 2 && !is_low {
+                short_blocks(some, &mut block);
+            } else {
+                long_block(some, if is_low { Int(0) } else { how.kind }, &mut block);
+            }
+            let mut i = Int(0);
+            while i.0 < 18 {
+                let sample = block[i] + self.before[place + i];
+                // Every second group is upside down in pitch.
+                slow[place + i] = if (group & i & 1).0 == 1 { -sample } else { sample };
+                self.before[place + i] = block[i + 18];
+                i += 1;
+            }
+            group += 1;
+        }
+        let mut time = Int(0);
+        while time.0 < 18 {
+            self.join(&slow, time, out, start + time * 64);
+            time += 1;
+        }
+    }
+
+    /// Makes 32 samples from one of each group.
+    fn join(&mut self, slow: &Wave, time: Int, out: &mut Wave, start: Int) {
+        let mut some = [ZERO; 32];
+        let mut group = Int(0);
+        for it in some.iter_mut() {
+            *it = slow[group * 18 + time];
+            group += 1;
+        }
+        self.newest = (self.newest - 64) & 1023;
+        let row = self.newest;
+        self.rows[row + 16] = ZERO;
+        let mut i = Int(17);
+        while i.0 <= 48 {
+            let step = i + 16;
+            let mut angle = step;
+            let mut sum = ZERO;
+            for it in some.iter() {
+                sum += *it * at(COS_128, angle);
+                angle = (angle + step * 2) & 127;
+            }
+            self.rows[row + i] = sum;
+            // The others are the same, some with another sign.
+            if i.0 <= 32 {
+                self.rows[row + 32 - i] = -sum;
+            } else if i.0 < 48 {
+                self.rows[row + 96 - i] = sum;
+            }
+            i += 1;
+        }
+        let mut i = Int(0);
+        while i.0 < 32 {
+            let mut sum = ZERO;
+            let mut k = Int(0);
+            while k.0 < 8 {
+                let old = row + k * 128 + i;
+                sum += self.rows[old & 1023] * at(WINDOW, k * 64 + i);
+                sum += self.rows[(old + 96) & 1023] * at(WINDOW, k * 64 + i + 32);
+                k += 1;
+            }
+            out[start + i * 2] = sum;
+            i += 1;
+        }
+    }
+}

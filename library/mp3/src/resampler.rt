@@ -1,0 +1,152 @@
+//! Changes how many samples a second there are.
+
+use crate::numbers::{Num, ZERO};
+use opus::int::Int;
+use std::num::MaybeNan;
+use std::num::casts::FloatCast;
+
+/// Twice as exact as the samples, for making the filter.
+type Exact = MaybeNan<f64>;
+
+/// How many samples of the old sound each new one is made from.
+const TAPS: usize = 48;
+/// How much of the pitches stays, up to the highest that the old rate can have.
+const KEPT: Exact = 0.94;
+/// How fast the filter fades out. More of it lets less of the wrong pitches through.
+const FADE: Exact = 8.0;
+const NOTHING: Exact = 0.0;
+const ONE: Exact = 1.0;
+
+/// Makes 48000 samples a second from any lower rate, which is what Discord wants.
+///
+/// ```rattle
+/// let mut resampler = Resampler::new(sound.rate)?;
+/// let samples = resampler.push(sound.samples.as_slice());
+/// ```
+#[derive(Drop)]
+pub struct Resampler {
+    /// For each `down` old samples, there are `up` new ones.
+    up: Int,
+    down: Int,
+    /// The filter, for each place between two old samples.
+    filter: Vec<Num>,
+    left: Vec<Num>,
+    right: Vec<Num>,
+    /// Where the next sample is, as a count of parts of an old one.
+    place: Int,
+}
+
+fn sine(x: Exact) -> Exact {
+    Exact::new(f64::from_bits(x.to_bits()).sin())
+}
+
+/// A window that needs no more than a few additions: the Bessel function that Kaiser's window is made of.
+fn bessel(x: Exact) -> Exact {
+    let (mut sum, mut next, mut k) = (ONE, ONE, ONE);
+    for _ in 0..30 {
+        next = next * (x / (k * 2.0)) * (x / (k * 2.0));
+        sum += next;
+        k += 1.0;
+    }
+    sum
+}
+
+impl Resampler {
+    /// It is `None` for a rate below 8000 or above 48000.
+    ///
+    /// ```rattle
+    /// let resampler = Resampler::new(44100)?;
+    /// ```
+    pub fn new(rate: u32) -> Option<Resampler> {
+        if rate < 8000 || rate > 48000 {
+            return None;
+        }
+        let (mut a, mut b) = (Int(48000), Int::of(rate));
+        while b.0 != 0 {
+            (a, b) = (b, a % b);
+        }
+        let (up, down) = (Int(48000) / a, Int::of(rate) / a);
+        let mut filter = Vec::new();
+        if up != down {
+            let mut step = Int(0);
+            while step.0 < up.0 {
+                let part: Exact = step.0.cast();
+                let whole: Exact = up.0.cast();
+                let mut some: Vec<Exact> = Vec::new();
+                let mut at = -(part / whole) - 23.0;
+                let mut sum = NOTHING;
+                for _ in 0..TAPS {
+                    let x = at * KEPT * Exact::new(std::f64::consts::PI);
+                    let wave = if x.abs() < 1e-9 { ONE } else { sine(x) / x };
+                    let edge = -(at / 24.0) * (at / 24.0) + 1.0;
+                    let it = if edge > 0.0 { wave * bessel(FADE * edge.sqrt()) } else { NOTHING };
+                    sum += it;
+                    some.push(it);
+                    at += 1.0;
+                }
+                // A sound without any change has to stay as loud as it is.
+                filter.extend(some.iter().map(|it| -> Num { (*it / sum).cast() }));
+                step += 1;
+            }
+        }
+        let before = vec![ZERO; 23];
+        Some(Resampler { up, down, filter, left: before.clone(), right: before, place: Int(0) })
+    }
+
+    /// Takes samples of the left and the right channel in turn, from -1 to 1, and gives the new ones that are ready. A few of
+    /// them come only with the next ones.
+    ///
+    /// ```rattle
+    /// let samples = resampler.push(&[0.0; 2304]);
+    /// ```
+    pub fn push(&mut self, samples: &[f32]) -> Vec<i16> {
+        if self.up == self.down {
+            return samples.iter().map(|it| whole(Num::new(*it))).collect();
+        }
+        for pair in samples.chunks_exact(2) {
+            if let [left, right] = pair {
+                self.left.push(Num::new(*left));
+                self.right.push(Num::new(*right));
+            }
+        }
+        let mut out = Vec::new();
+        let mut first = 0usize;
+        loop {
+            let left = self.left.get(first..).and_then(|it| it.get(..TAPS));
+            let right = self.right.get(first..).and_then(|it| it.get(..TAPS));
+            let (Some(left), Some(right)) = (left, right) else { break };
+            let start = (self.place * Int(48)).index();
+            let filter = self.filter.get(start..).and_then(|it| it.get(..TAPS)).unwrap_or(&[]);
+            let (mut a, mut b) = (ZERO, ZERO);
+            for ((left, right), by) in left.iter().zip(right.iter()).zip(filter.iter()) {
+                a += *left * *by;
+                b += *right * *by;
+            }
+            out.push(whole(a));
+            out.push(whole(b));
+            self.place += self.down;
+            if self.place.0 >= self.up.0 {
+                self.place -= self.up;
+                first = first.saturating_add(1);
+            }
+        }
+        for all in [&mut self.left, &mut self.right] {
+            *all = all.split_off(first.min(all.len()));
+        }
+        out
+    }
+
+    /// Gives what is left at the end.
+    ///
+    /// ```rattle
+    /// let last = resampler.finish();
+    /// ```
+    pub fn finish(&mut self) -> Vec<i16> {
+        if self.up == self.down { Vec::new() } else { self.push(&[0.0; 48]) }
+    }
+}
+
+/// The nearest sample of 16 bits. What is too loud for them is as loud as it can be.
+fn whole(sample: Num) -> i16 {
+    (sample * 32768.0).round().cast()
+}

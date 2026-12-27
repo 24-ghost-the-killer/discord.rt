@@ -1,0 +1,201 @@
+//! How the 576 tones of a channel are packed, and how loud its bands are.
+
+use crate::bits::Bits;
+use crate::header::Header;
+use crate::numbers::{Num, halved};
+use crate::tables::{EXTRA, LONG, MIXED, PARTS, RADIXES, SHORT, SIZES};
+use opus::int::{Cells, Int, Table};
+
+/// Marks a scale factor that is no place between left and right.
+const NOWHERE: i32 = 256;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Part {
+    /// How many bits it has, with the scale factors.
+    pub(crate) bits: Int,
+    /// How many pairs of numbers there are at most, before those that are 0 or 1.
+    pub(crate) pairs: Int,
+    /// Where the second table for pairs starts, and the third.
+    pub(crate) borders: [Int; 2],
+    pub(crate) tables: [Int; 3],
+    pub(crate) has_second_fours: bool,
+    /// 0 for the usual long blocks, 1 before short ones, 2 for short ones, and 3 after them.
+    pub(crate) kind: Int,
+    /// The lowest tones have long blocks, whatever the kind is.
+    pub(crate) is_mixed: bool,
+    /// The number that says how scale factors are packed.
+    pub(crate) packing: Int,
+    loudness: Int,
+    /// For each of the three short blocks.
+    quieter: [Int; 3],
+    has_extra: bool,
+    is_coarse: bool,
+    /// Which scale factors are the same as in the part before.
+    again: Int,
+    group: Int,
+    is_mpeg1: bool,
+}
+
+fn row(table: &'static [u8], group: Int, count: usize) -> &'static [u8] {
+    let start = (group * Int::of((count & 0xff) as u32)).index();
+    table.get(start..).and_then(|it| it.get(..count)).unwrap_or(&[])
+}
+
+impl Part {
+    /// It is `None` if the file is broken here.
+    pub(crate) fn read(bits: &mut Bits<'_>, header: &Header, again: Int) -> Option<Part> {
+        let group = header.group;
+        let size = bits.take(12);
+        let pairs = bits.take(9);
+        let loudness = bits.take(8);
+        let packing = bits.take(if header.is_mpeg1 { 4 } else { 9 });
+        let mut part = Part {
+            bits: size,
+            pairs,
+            borders: [Int(576), Int(576)],
+            tables: [Int(0); 3],
+            has_second_fours: false,
+            kind: Int(0),
+            is_mixed: false,
+            packing,
+            loudness,
+            quieter: [Int(0); 3],
+            has_extra: false,
+            is_coarse: false,
+            again,
+            group,
+            is_mpeg1: header.is_mpeg1,
+        };
+        let long = Table(row(LONG, group, 23));
+        if bits.flag() {
+            part.kind = bits.take(2);
+            part.is_mixed = bits.flag();
+            if part.kind.0 == 2 {
+                part.again = Int(0);
+            }
+            part.tables = [bits.take(5), bits.take(5), Int(0)];
+            part.quieter = [bits.take(3), bits.take(3), bits.take(3)];
+            // The first table is for eight bands, or for three short ones, which count three times.
+            let is_short = part.kind.0 == 2 && !part.is_mixed;
+            part.borders[0] = sum(part.widths(), if is_short { Int(9) } else { Int(8) });
+        } else {
+            part.tables = [bits.take(5), bits.take(5), bits.take(5)];
+            let first = bits.take(4) + 1;
+            let second = first + bits.take(3) + 1;
+            part.borders = [sum(long, first), sum(long, second)];
+        }
+        part.has_extra = if header.is_mpeg1 { bits.flag() } else { packing.0 >= 500 };
+        part.is_coarse = bits.flag();
+        part.has_second_fours = bits.flag();
+        if pairs.0 > 288 { None } else { Some(part) }
+    }
+
+    /// How many bands have long blocks, and how many have short ones, where each of the three counts.
+    pub(crate) fn bands(&self) -> (Int, Int) {
+        match (self.kind.0 == 2, self.is_mixed) {
+            (false, _) => (Int(22), Int(0)),
+            (true, false) => (Int(0), Int(39)),
+            (true, true) => (if self.is_mpeg1 { Int(8) } else { Int(6) }, Int(30)),
+        }
+    }
+
+    /// How many tones each band has.
+    pub(crate) fn widths(&self) -> Table<u8> {
+        Table(match (self.kind.0 == 2, self.is_mixed) {
+            (false, _) => row(LONG, self.group, 23),
+            (true, false) => row(SHORT, self.group, 40),
+            (true, true) => row(MIXED, self.group, 40),
+        })
+    }
+
+    /// How many groups of 18 tones have long blocks, although the others may have short ones.
+    pub(crate) fn low_groups(&self) -> Int {
+        match (self.is_mixed, self.group.0 == 1) {
+            (false, _) => Int(0),
+            (true, false) => Int(2),
+            (true, true) => Int(4),
+        }
+    }
+
+    /// Reads the scale factors. Those that stay the same are in `factors` already. For the right channel of a sound with
+    /// places, they are the places.
+    pub(crate) fn read_factors(&self, bits: &mut Bits<'_>, factors: &mut Cells, are_places: bool) {
+        let (long, short) = self.bands();
+        let mut from = if short.0 == 0 { Int(0) } else if long.0 == 0 { Int(56) } else { Int(28) };
+        let mut sizes = [Int(0); 4];
+        if self.is_mpeg1 {
+            let size = Table(SIZES).at(self.packing);
+            sizes = [size >> 2, size >> 2, size & 3, size & 3];
+        } else {
+            let radix = |i: Int| Table(RADIXES).at(i);
+            let mut rest = if are_places { self.packing >> 1 } else { self.packing };
+            let mut row = if are_places { Int(12) } else { Int(0) };
+            for _ in 0..2 {
+                let all = radix(row) * radix(row + 1) * radix(row + 2) * radix(row + 3);
+                if rest.0 < all.0 {
+                    break;
+                }
+                rest -= all;
+                row += 4;
+            }
+            for (i, size) in [Int(3), Int(2), Int(1), Int(0)].into_iter().zip(sizes.iter_mut().rev()) {
+                *size = rest % radix(row + i);
+                rest = rest / radix(row + i);
+            }
+            from += row + 4;
+        }
+        let mut band = Int(0);
+        for (i, size) in [Int(0), Int(1), Int(2), Int(3)].into_iter().zip(sizes.into_iter()) {
+            let count = Table(PARTS).at(from + i);
+            let is_same = self.is_mpeg1 && (self.again & (Int(8) >> i)).0 != 0;
+            let mut left = count;
+            while left.0 > 0 {
+                if !is_same {
+                    let factor = bits.take(size.0);
+                    let is_nowhere = !self.is_mpeg1 && size.0 > 0 && factor == (Int(1) << size) - 1;
+                    factors[band] = if is_nowhere { factor | NOWHERE } else { factor };
+                }
+                band += 1;
+                left -= 1;
+            }
+        }
+        // The highest band has none.
+        factors.clear(band, Int(40) - band);
+    }
+
+    /// What to multiply the tones of a band with.
+    pub(crate) fn scale(&self, band: Int, factor: Int) -> Num {
+        let (long, short) = self.bands();
+        let shift = if self.is_coarse { Int(2) } else { Int(1) };
+        let mut factor = factor & 255;
+        let mut less = Int(210) - self.loudness;
+        if short.0 == 0 {
+            if self.has_extra {
+                factor += Table(EXTRA).at(band - 11);
+            }
+        } else if band.0 >= long.0 {
+            let [a, b, c] = self.quieter;
+            less += match ((band - long) % 3).0 {
+                0 => a,
+                1 => b,
+                _ => c,
+            } << 3;
+        }
+        halved(less + (factor << shift))
+    }
+}
+
+/// All tones of the first bands.
+fn sum(widths: Table<u8>, count: Int) -> Int {
+    let (mut all, mut i) = (Int(0), Int(0));
+    while i.0 < count.0 {
+        all += widths.at(i);
+        i += 1;
+    }
+    all
+}
+
+/// Whether a scale factor is a place between left and right.
+pub(crate) fn place(factor: Int, is_mpeg1: bool) -> Option<Int> {
+    if if is_mpeg1 { factor.0 < 7 } else { factor.0 < NOWHERE } { Some(factor) } else { None }
+}

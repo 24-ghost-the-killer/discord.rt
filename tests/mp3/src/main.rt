@@ -1,0 +1,53 @@
+//! For comparing with another decoder. It unpacks an MP3 file from the standard input to the standard output, as numbers of 32
+//! bits with a point, at the rate of the file. With `48000`, it writes 16 bits at that rate instead.
+
+#![targets("x86_64-linux")]
+
+use mp3::{Mp3, Resampler};
+use std::io::{Read, Write, stdin, stdout};
+use std::time::Instant;
+
+fn main() {
+    let mut file = Vec::new();
+    stdin().read_to_end(&mut file).unwrap();
+    let is_new_rate = std::env::args().nth(1).is_some();
+    let start = Instant::now();
+    let mut mp3 = Mp3::new();
+    mp3.push(file.as_slice());
+    mp3.finish();
+    let mut resampler: Option<Resampler> = None;
+    let mut out: Vec<u8> = Vec::new();
+    let (mut count, mut rate) = (0usize, 0u32);
+    loop {
+        match mp3.next() {
+            Ok(Some(sound)) => {
+                count += sound.samples.len() / 2;
+                rate = sound.rate;
+                if is_new_rate {
+                    if resampler.is_none() {
+                        resampler = Resampler::new(rate);
+                    }
+                    for it in resampler.as_mut().unwrap().push(sound.samples.as_slice()).iter() {
+                        out.extend_from_slice(&it.to_le_bytes());
+                    }
+                } else {
+                    for it in sound.samples.iter() {
+                        out.extend_from_slice(&it.to_le_bytes());
+                    }
+                }
+            }
+            Ok(None) => break,
+            Err(broken) => {
+                eprintln!("{}", broken.0);
+                break;
+            }
+        }
+    }
+    if let Some(resampler) = &mut resampler {
+        for it in resampler.finish().iter() {
+            out.extend_from_slice(&it.to_le_bytes());
+        }
+    }
+    eprintln!("{count} samples at {rate} Hz in {} ms", start.elapsed().as_millis());
+    stdout().write_all(out.as_slice()).unwrap();
+}

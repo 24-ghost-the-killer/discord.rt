@@ -1,0 +1,57 @@
+//! Reads numbers of a few bits. Behind the end, all bits are 0.
+
+use opus::int::{Int, Table};
+
+#[derive(Drop)]
+pub(crate) struct Bits<'a> {
+    data: &'a [u8],
+    /// The number of the next bit.
+    pub(crate) at: Int,
+}
+
+impl<'a> Bits<'a> {
+    pub(crate) fn new(data: &'a [u8]) -> Bits<'a> {
+        Bits { data, at: Int(0) }
+    }
+
+    #[inline(always)]
+    fn byte(&self, place: Int) -> Int {
+        Int(self.data.get(place.index()).copied().unwrap_or(0) as i32)
+    }
+
+    /// The next number, which stays there. It has up to 16 bits.
+    #[inline(always)]
+    pub(crate) fn peek(&self, count: Int) -> Int {
+        let place = self.at >> 3;
+        let all = (self.byte(place) << 16) | (self.byte(place + 1) << 8) | self.byte(place + 2);
+        (all >> (Int(24) - (self.at & 7) - count)) & ((Int(1) << count) - 1)
+    }
+
+    #[inline(always)]
+    pub(crate) fn take(&mut self, count: i32) -> Int {
+        let number = self.peek(Int(count));
+        self.at += count;
+        number
+    }
+
+    pub(crate) fn flag(&mut self) -> bool {
+        self.take(1).0 == 1
+    }
+
+    /// Goes down a tree, whose root takes `count` bits. What it finds there has its last bits in front.
+    pub(crate) fn walk(&mut self, tree: Table<i16>, root: Int, count: Int) -> Int {
+        let mut count = count;
+        let mut leaf = tree.at(root + self.peek(count));
+        // No tree is deeper than this.
+        for _ in 0..8 {
+            if leaf.0 >= 0 {
+                break;
+            }
+            self.at += count;
+            count = leaf & 7;
+            leaf = tree.at(root + self.peek(count) - (leaf >> 3));
+        }
+        self.at += leaf.max(Int(0)) >> 8;
+        leaf
+    }
+}

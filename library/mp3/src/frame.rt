@@ -1,0 +1,135 @@
+//! Unpacks one frame after the other.
+
+use crate::bits::Bits;
+use crate::filter::Filter;
+use crate::header::Header;
+use crate::numbers::Wave;
+use crate::part::Part;
+use crate::stereo::join;
+use crate::tones::tones;
+use opus::int::{Cells, Int};
+
+/// A frame can start with bytes that were left over in those before it, up to so many.
+const MOST_SAVED: usize = 511;
+
+/// The parts of a frame, for each of two times the left and the right channel, and how many bytes from before it needs.
+#[derive(Drop)]
+struct About {
+    parts: [Option<Part>; 4],
+    from_before: Int,
+}
+
+impl About {
+    fn read(header: &Header, bytes: &[u8]) -> About {
+        let mut bits = Bits::new(bytes);
+        let from_before = bits.take(if header.is_mpeg1 { 9 } else { 8 });
+        // Then come some that nobody uses.
+        bits.at += match (header.is_mpeg1, header.is_mono) {
+            (true, true) => 5,
+            (true, false) => 3,
+            (false, true) => 1,
+            (false, false) => 2,
+        };
+        let mut all_again = [Int(0), Int(0)];
+        if header.is_mpeg1 {
+            all_again[0] = bits.take(4);
+            if !header.is_mono {
+                all_again[1] = bits.take(4);
+            }
+        }
+        let mut parts = [None; 4];
+        let count = if header.is_mpeg1 { 4 } else { 2 };
+        for (i, part) in parts.iter_mut().take(count).enumerate() {
+            let is_right = i % 2 == 1;
+            if is_right && header.is_mono {
+                continue;
+            }
+            // Only the second time can take something from the first.
+            let [left, right] = all_again;
+            let again = if i < 2 { Int(0) } else if is_right { right } else { left };
+            let read = Part::read(&mut bits, header, again);
+            // Short blocks have other bands, so they can't share anything.
+            if read.is_some_and(|it| it.kind.0 == 2) {
+                all_again = if is_right { [left, Int(0)] } else { [Int(0), right] };
+            }
+            *part = read;
+        }
+        About { parts, from_before }
+    }
+}
+
+#[derive(Drop)]
+pub(crate) struct Frames {
+    saved: Vec<u8>,
+    left: Filter,
+    right: Filter,
+}
+
+impl Frames {
+    pub(crate) fn new() -> Frames {
+        Frames { saved: Vec::new(), left: Filter::new(), right: Filter::new() }
+    }
+
+    /// Something is missing before the next frame.
+    pub(crate) fn forget(&mut self) {
+        self.saved.clear();
+    }
+
+    /// The samples of a whole frame, of the left and the right channel in turn. If what it needs is missing, they fade out.
+    pub(crate) fn read(&mut self, header: &Header, bytes: &[u8]) -> Wave {
+        let start = header.about();
+        let about = About::read(header, bytes.get(start.index()..).unwrap_or(&[]));
+        let missing = about.from_before.index().saturating_sub(self.saved.len());
+        let from = self.saved.len().saturating_sub(about.from_before.index());
+        let mut data = self.saved.get(from..).unwrap_or(&[]).to_vec();
+        let new = bytes.get((start + header.about_size()).index()..).unwrap_or(&[]);
+        data.extend_from_slice(new);
+        self.saved.extend_from_slice(new);
+        self.saved = self.saved.split_off(self.saved.len().saturating_sub(MOST_SAVED).min(self.saved.len()));
+
+        let mut bits = Bits::new(data.as_slice());
+        let mut out = Wave::new(if header.is_mpeg1 { 2304 } else { 1152 });
+        let mut factors = [Cells::new(40), Cells::new(40)];
+        let [a, b, c, d] = about.parts;
+        for (time, first, second) in [(Int(0), a, b), (Int(1152), c, d)] {
+            if time.0 > 0 && !header.is_mpeg1 {
+                break;
+            }
+            self.half(header, &mut bits, missing == 0, first, second, &mut factors, &mut out, time);
+        }
+        if header.is_mono {
+            let mut i = Int(0);
+            while i.0 < 2304 {
+                out[i + 1] = out[i];
+                i += 2;
+            }
+        }
+        out
+    }
+
+    fn half(
+        &mut self, header: &Header, bits: &mut Bits<'_>, is_whole: bool, first: Option<Part>, second: Option<Part>,
+        factors: &mut [Cells; 2], out: &mut Wave, time: Int,
+    ) {
+        let [for_left, for_right] = factors;
+        let mut read = |part: &Option<Part>, factors: &mut Cells, are_places: bool| match part {
+            Some(part) if is_whole => {
+                let end = bits.at + part.bits;
+                part.read_factors(bits, factors, are_places);
+                let all = tones(bits, part, factors, end);
+                bits.at = end;
+                all
+            }
+            _ => Wave::new(576),
+        };
+        let mut left = read(&first, for_left, false);
+        let mut right = read(&second, for_right, header.has_places);
+        // Without a part, there are no tones, and only what is left of the last one fades out.
+        let Some(first) = first else { return };
+        if let Some(second) = &second {
+            join(header, second, for_right, &mut left, &mut right);
+            self.right.run(right, second, out, time + 1);
+        }
+        self.left.run(left, &first, out, time);
+    }
+}

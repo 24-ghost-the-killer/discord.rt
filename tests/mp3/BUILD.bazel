@@ -1,0 +1,78 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+# A program for comparing whole files with another decoder by hand.
+rattle_binary(
+    name = "unpack",
+    srcs = ["src/main.rt"],
+    proved = False,
+    deps = [
+        "//library/mp3",
+        "@rattle//library/std",
+    ],
+)
+
+# The files as constants. A script made them out of chance numbers, so that they use everything the format has. The `.near`
+# files have every 31st sample that Apple's decoder gets out of them, as numbers of 16 bits. `tune.mp3` is a real sound.
+genrule(
+    name = "write_files",
+    srcs = glob(["src/files/*"]),
+    outs = ["files.rt"],
+    cmd = """
+bytes() { od -An -v -tx1 $$1 | tr -d '\\n' | sed 's/ /\\\\x/g'; }
+{
+  echo '#![targets("x86_64-linux")]'
+  echo '/// The name, the file, and samples of what is in it.'
+  echo 'pub const FILES: &[(&str, &[u8], &[u8])] = &['
+  for file in $(SRCS); do
+    case $$file in *.near) printf '("%s", b"%s", b"%s"),\\n' $$(basename $$file .near) "$$(bytes $${file%.near}.mp3)" "$$(bytes $$file)";; esac
+  done
+  echo '];'
+  for file in $(SRCS); do
+    case $$file in */tune.mp3) printf 'pub const TUNE: &[u8] = b"%s";\\n' "$$(bytes $$file)";; esac
+  done
+} > $@
+""",
+)
+
+rattle_library(
+    name = "files",
+    srcs = [":write_files"],
+    proved = False,
+    root = ":write_files",
+    visibility = [
+        "//examples:__subpackages__",
+        "//tests:__subpackages__",
+    ],
+    deps = ["@rattle//library/std"],
+)
+
+_PARTS = [
+    "broken",
+    "resampling",
+    "unpacking",
+]
+
+[
+    rattle_library(
+        name = part,
+        srcs = ["src/%s.rt" % part],
+        proved = False,
+        root = "src/%s.rt" % part,
+        deps = [
+            ":files",
+            "//library/mp3",
+            "@rattle//library/std",
+        ],
+    )
+    for part in _PARTS
+]
+
+[
+    rattle_test(
+        name = "%s_test" % part,
+        size = "small",
+        crate = ":%s" % part,
+        proved = False,
+    )
+    for part in _PARTS
+]
