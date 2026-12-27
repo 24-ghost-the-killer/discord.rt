@@ -1,6 +1,6 @@
 # The plan for voice
 
-**There is no code for voice yet.** This page compares two ways to build it, for a decision before any code. It was written on 27 December 2026.
+**The decision, on 27 December 2026: way A, all in Rattle.** This page compared two ways to build voice before there was any code. It recommended the other one, and the reasons still hold: no expert has reviewed the encryption here, and Rattle promises nothing about timing. [PLAN.md](../PLAN.md) says how far it is.
 
 ## In short
 
@@ -131,4 +131,4 @@ It would be a crate of its own, `discord_voice`, so that bots without voice get 
 
 ## The decision
 
-**A or B?** No code for voice comes before that.
+A, for the sake of only Rattle. What this page says about its risks stays true, and the documents for voice have to repeat it.

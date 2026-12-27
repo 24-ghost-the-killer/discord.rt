@@ -1,0 +1,377 @@
+//! Secret keys on the curve P-256: key exchange (NIST SP 800-56A) and signatures (FIPS 186-5, with the numbers of
+//! RFC 6979). `ecdsa` checks signatures, where all is public. Here, no branch and no index depends on a secret.
+
+use crate::{Hash, hmac};
+
+/// A number of 256 bits, its lowest 64 first.
+type Four = [u64; 4];
+
+const FIELD: Four = [0xffffffffffffffff, 0x00000000ffffffff, 0, 0xffffffff00000001];
+const ORDER: Four = [0xf3b9cac2fc632551, 0xbce6faada7179e84, 0xffffffffffffffff, 0xffffffff00000000];
+const B: Four = [0x3bce3c3e27d2604b, 0x651d06b0cc53b0f6, 0xb3ebbd55769886bc, 0x5ac635d8aa3a93e7];
+const BASE_X: Four = [0xf4a13945d898c296, 0x77037d812deb33a0, 0xf8bce6e563a440f2, 0x6b17d1f2e12c4247];
+const BASE_Y: Four = [0xcbb6406837bf51f5, 0x2bce33576b315ece, 0x8ee7eb4a7c0f9e16, 0x4fe342e2fe1a7f9b];
+const ONE: Four = [1, 0, 0, 0];
+
+fn low(sum: u128) -> u64 {
+    (sum & 0xffffffffffffffff) as u64
+}
+
+fn read(bytes: &[u8; 32]) -> Four {
+    let mut out = [0u64; 4];
+    for (word, part) in out.iter_mut().zip(bytes.rchunks(8)) {
+        for byte in part.iter() {
+            *word = *word << 8 | *byte as u64;
+        }
+    }
+    out
+}
+
+fn write(number: &Four) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (place, word) in out.rchunks_mut(8).zip(number.iter()) {
+        for (byte, value) in place.iter_mut().zip(word.to_be_bytes().iter()) {
+            *byte = *value;
+        }
+    }
+    out
+}
+
+/// 1 if it is 0, and 0 if it isn't.
+fn is_zero(number: &Four) -> u64 {
+    let [a, b, c, d] = *number;
+    let any = a | b | c | d;
+    1 ^ (any | 0u64.wrapping_sub(any)) >> 63
+}
+
+/// The first one if the bit is 1, and the second one if it is 0.
+fn pick(bit: u64, yes: &Four, no: &Four) -> Four {
+    let mask = std::hint::black_box(0u64.wrapping_sub(bit));
+    let mut out = *no;
+    for (place, value) in out.iter_mut().zip(yes.iter()) {
+        *place = *place ^ (*place ^ *value) & mask;
+    }
+    out
+}
+
+/// The difference, and 1 if it went below 0.
+fn minus(a: &Four, b: &Four) -> (Four, u64) {
+    let mut out = *a;
+    let mut borrow = 0u64;
+    for (place, value) in out.iter_mut().zip(b.iter()) {
+        let difference = (*place as u128).wrapping_sub(*value as u128).wrapping_sub(borrow as u128);
+        *place = low(difference);
+        borrow = low(difference >> 64) & 1;
+    }
+    (out, borrow)
+}
+
+/// The sum, and what goes over its top.
+fn plus(a: &Four, b: &Four) -> (Four, u64) {
+    let mut out = *a;
+    let mut carry = 0u64;
+    for (place, value) in out.iter_mut().zip(b.iter()) {
+        let sum = (*place as u128).wrapping_add(*value as u128).wrapping_add(carry as u128);
+        *place = low(sum);
+        carry = low(sum >> 64);
+    }
+    (out, carry)
+}
+
+/// A prime that others are taken modulo. They are kept in Montgomery's form, so `enter` and `leave` it.
+#[derive(Drop)]
+struct Prime {
+    value: Four,
+    /// Minus the inverse of the lowest word.
+    inverse: u64,
+    /// 2^512, for `enter`.
+    square: Four,
+}
+
+impl Prime {
+    fn new(value: Four) -> Prime {
+        let [lowest, ..] = value;
+        // Each step doubles the number of bits that are right.
+        let mut inverse = 1u64;
+        for _ in 0..6 {
+            inverse = inverse.wrapping_mul(2u64.wrapping_sub(lowest.wrapping_mul(inverse)));
+        }
+        let mut prime = Prime { value, inverse: 0u64.wrapping_sub(inverse), square: ONE };
+        for _ in 0..512 {
+            prime.square = prime.add(&prime.square, &prime.square);
+        }
+        prime
+    }
+
+    /// Takes the prime off once, if the number with this carry isn't below it.
+    fn reduce(&self, number: &Four, carry: u64) -> Four {
+        let (less, borrow) = minus(number, &self.value);
+        pick(borrow & (carry ^ 1), number, &less)
+    }
+
+    fn add(&self, a: &Four, b: &Four) -> Four {
+        let (sum, carry) = plus(a, b);
+        self.reduce(&sum, carry)
+    }
+
+    fn subtract(&self, a: &Four, b: &Four) -> Four {
+        let (difference, borrow) = minus(a, b);
+        let (more, _) = plus(&difference, &self.value);
+        pick(borrow, &more, &difference)
+    }
+
+    fn times(&self, a: &Four, b: &Four) -> Four {
+        let mut total = [0u64; 5];
+        for x in a.iter() {
+            let one = add_product(&mut total, *x, b);
+            let [lowest, ..] = total;
+            let two = add_product(&mut total, lowest.wrapping_mul(self.inverse), &self.value);
+            // The lowest word is 0 now, so all move down by one.
+            let [_, t0, t1, t2, t3] = total;
+            total = [t0, t1, t2, t3, one.wrapping_add(two)];
+        }
+        let [t0, t1, t2, t3, carry] = total;
+        self.reduce(&[t0, t1, t2, t3], carry)
+    }
+
+    fn enter(&self, number: &Four) -> Four {
+        self.times(number, &self.square)
+    }
+
+    fn leave(&self, number: &Four) -> Four {
+        self.times(number, &ONE)
+    }
+
+    /// One divided by it. That is its power of the prime minus 2, which is public.
+    fn invert(&self, number: &Four) -> Four {
+        let (exponent, _) = minus(&self.value, &[2, 0, 0, 0]);
+        let mut out = self.enter(&ONE);
+        for word in exponent.iter().rev() {
+            for shift in (0..64u32).rev() {
+                out = self.times(&out, &out);
+                if (*word >> (shift & 63)) & 1 == 1 {
+                    out = self.times(&out, number);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Adds `x` times `b` to the total. Gives what goes over its top.
+fn add_product(total: &mut [u64; 5], x: u64, b: &Four) -> u64 {
+    let ([t0, t1, t2, t3, t4], [b0, b1, b2, b3]) = (*total, *b);
+    let step = |place: u64, y: u64, carry: u64| {
+        let sum = (x as u128).wrapping_mul(y as u128).wrapping_add(place as u128).wrapping_add(carry as u128);
+        (low(sum), low(sum >> 64))
+    };
+    let (t0, carry) = step(t0, b0, 0);
+    let (t1, carry) = step(t1, b1, carry);
+    let (t2, carry) = step(t2, b2, carry);
+    let (t3, carry) = step(t3, b3, carry);
+    let top = (t4 as u128).wrapping_add(carry as u128);
+    *total = [t0, t1, t2, t3, low(top)];
+    low(top >> 64)
+}
+
+/// A point as X/Z and Y/Z. The one at infinity has Z = 0.
+#[derive(Clone, Copy)]
+struct Point {
+    x: Four,
+    y: Four,
+    z: Four,
+}
+
+/// The curve y^2 = x^3 - 3x + b.
+#[derive(Drop)]
+struct Group {
+    field: Prime,
+    /// 1 and b in Montgomery's form.
+    one: Four,
+    b: Four,
+}
+
+impl Group {
+    fn new() -> Group {
+        let field = Prime::new(FIELD);
+        let (one, b) = (field.enter(&ONE), field.enter(&B));
+        Group { field, one, b }
+    }
+
+    fn base(&self) -> Point {
+        Point { x: self.field.enter(&BASE_X), y: self.field.enter(&BASE_Y), z: self.one }
+    }
+
+    /// Reads a point in its long form: a 4, x and y. It has to be on the curve. Points come from others, and are public.
+    fn read(&self, bytes: &[u8; 65]) -> Option<Point> {
+        let f = &self.field;
+        let [4, rest @ ..] = bytes else { return None };
+        let (x, y) = (read(&array(rest)), read(&array(rest.get(32..)?)));
+        if minus(&x, &f.value).1 == 0 || minus(&y, &f.value).1 == 0 {
+            return None;
+        }
+        let (x, y) = (f.enter(&x), f.enter(&y));
+        let cube = f.times(&f.times(&x, &x), &x);
+        let right = f.add(&f.subtract(&cube, &self.triple(&x)), &self.b);
+        // The curve has a prime order, so every point on it is in the right group.
+        if f.times(&y, &y) != right { None } else { Some(Point { x, y, z: self.one }) }
+    }
+
+    fn triple(&self, a: &Four) -> Four {
+        self.field.add(&self.field.add(a, a), a)
+    }
+
+    /// Adds any two points, also equal ones. This is the complete formula of Renes, Costello and Batina (2015).
+    fn add(&self, p: &Point, q: &Point) -> Point {
+        let f = &self.field;
+        let cross = |a: &Four, b: &Four, c: &Four, d: &Four| f.add(&f.times(a, d), &f.times(b, c));
+        let xx = f.times(&p.x, &q.x);
+        let yy = f.times(&p.y, &q.y);
+        let zz = f.times(&p.z, &q.z);
+        let xy = cross(&p.x, &p.y, &q.x, &q.y);
+        let xz = cross(&p.x, &p.z, &q.x, &q.z);
+        let yz = cross(&p.y, &p.z, &q.y, &q.z);
+
+        // With a = -3: t = a xz + 3b zz, u = a xx + 3b xz - a^2 zz, v = 3 xx + a zz.
+        let (xx3, zz3) = (self.triple(&xx), self.triple(&zz));
+        let t = f.subtract(&f.times(&self.b, &zz3), &self.triple(&xz));
+        let u = f.subtract(&f.subtract(&f.times(&self.b, &self.triple(&xz)), &xx3), &self.triple(&zz3));
+        let v = f.subtract(&xx3, &zz3);
+        let (less, more) = (f.subtract(&yy, &t), f.add(&yy, &t));
+        Point {
+            x: f.subtract(&f.times(&xy, &less), &f.times(&yz, &u)),
+            y: f.add(&f.times(&v, &u), &f.times(&more, &less)),
+            z: f.add(&f.times(&yz, &more), &f.times(&xy, &v)),
+        }
+    }
+
+    /// The point, as often as the number says. It adds for each bit, and then takes the sum or leaves it.
+    fn multiply(&self, number: &Four, point: &Point) -> Point {
+        let mut out = Point { x: [0; 4], y: self.one, z: [0; 4] };
+        for word in number.iter().rev() {
+            for shift in (0..64u32).rev() {
+                out = self.add(&out, &out);
+                let more = self.add(&out, point);
+                let bit = (*word >> (shift & 63)) & 1;
+                out = Point {
+                    x: pick(bit, &more.x, &out.x),
+                    y: pick(bit, &more.y, &out.y),
+                    z: pick(bit, &more.z, &out.z),
+                };
+            }
+        }
+        out
+    }
+
+    /// Its x and y, which only the point at infinity doesn't have.
+    fn coordinates(&self, point: &Point) -> Option<([u8; 32], [u8; 32])> {
+        if is_zero(&point.z) == 1 {
+            return None;
+        }
+        let f = &self.field;
+        let inverse = f.invert(&point.z);
+        let plain = |a: &Four| write(&f.leave(&f.times(a, &inverse)));
+        Some((plain(&point.x), plain(&point.y)))
+    }
+}
+
+/// A secret key on the curve P-256. `{:?}` can't show it, since it has none.
+#[derive(Clone, Drop)]
+pub struct P256Key(Four);
+
+impl P256Key {
+    /// Takes a random number. A few can't be a key, one in 2^32, and then another one is needed.
+    pub fn new(bytes: &[u8; 32]) -> Option<P256Key> {
+        let number = read(bytes);
+        if is_zero(&number) == 1 || minus(&number, &ORDER).1 == 0 { None } else { Some(P256Key(number)) }
+    }
+
+    pub fn to_bytes(&self) -> [u8; 32] {
+        write(&self.0)
+    }
+
+    /// The public key in its long form: a 4, x and y.
+    pub fn public(&self) -> [u8; 65] {
+        let group = Group::new();
+        let mut out = [4u8; 65];
+        // A key is never 0 or a multiple of the order, so there always is a point.
+        if let Some((x, y)) = group.coordinates(&group.multiply(&self.0, &group.base())) {
+            for (place, byte) in out.iter_mut().skip(1).zip(x.iter().chain(y.iter())) {
+                *place = *byte;
+            }
+        }
+        out
+    }
+
+    /// The secret that both sides share, or `None` if the other key isn't a point of the curve.
+    pub fn shared_secret(&self, other: &[u8; 65]) -> Option<[u8; 32]> {
+        let group = Group::new();
+        let point = group.read(other)?;
+        Some(group.coordinates(&group.multiply(&self.0, &point))?.0)
+    }
+
+    /// Signs the message, with SHA-256. Gives the two numbers of the signature. The same message always gets the same.
+    pub fn sign(&self, message: &[u8]) -> ([u8; 32], [u8; 32]) {
+        let order = Prime::new(ORDER);
+        let group = Group::new();
+        let digest = array(Hash::Sha256.digest(message).as_slice());
+        let digest = order.reduce(&read(&digest), 0);
+        let mut numbers = Numbers::new(&self.to_bytes(), &write(&digest));
+        loop {
+            // Nearly always, the first one is right.
+            let Some(P256Key(number)) = P256Key::new(&numbers.next()) else { continue };
+            let Some((x, _)) = group.coordinates(&group.multiply(&number, &group.base())) else { continue };
+            let r = order.reduce(&read(&x), 0);
+            let sum = order.add(&order.enter(&digest), &order.times(&order.enter(&r), &order.enter(&self.0)));
+            let s = order.leave(&order.times(&order.invert(&order.enter(&number)), &sum));
+            if is_zero(&r) == 0 && is_zero(&s) == 0 {
+                return (write(&r), write(&s));
+            }
+        }
+    }
+}
+
+/// The numbers for a signature, which come from the key and the message (RFC 6979, section 3.2). A random number that is
+/// ever used twice would give away the key.
+#[derive(Drop)]
+struct Numbers {
+    key: Vec<u8>,
+    value: Vec<u8>,
+    is_first: bool,
+}
+
+impl Numbers {
+    fn new(secret: &[u8; 32], digest: &[u8; 32]) -> Numbers {
+        let mut numbers = Numbers { key: vec![0; 32], value: vec![1; 32], is_first: true };
+        let mut seed = secret.to_vec();
+        seed.extend_from_slice(digest);
+        numbers.stir(0, seed.as_slice());
+        numbers.stir(1, seed.as_slice());
+        numbers
+    }
+
+    fn stir(&mut self, mark: u8, seed: &[u8]) {
+        let mut message = self.value.clone();
+        message.push(mark);
+        message.extend_from_slice(seed);
+        self.key = hmac(Hash::Sha256, self.key.as_slice(), message.as_slice());
+        self.value = hmac(Hash::Sha256, self.key.as_slice(), self.value.as_slice());
+    }
+
+    fn next(&mut self) -> [u8; 32] {
+        if !self.is_first {
+            self.stir(0, &[]);
+        }
+        self.is_first = false;
+        self.value = hmac(Hash::Sha256, self.key.as_slice(), self.value.as_slice());
+        array(self.value.as_slice())
+    }
+}
+
+fn array(bytes: &[u8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (place, byte) in out.iter_mut().zip(bytes.iter()) {
+        *place = *byte;
+    }
+    out
+}

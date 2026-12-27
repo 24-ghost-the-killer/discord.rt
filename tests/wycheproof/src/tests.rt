@@ -1,4 +1,4 @@
-use crypto::{Curve, Hash, Key, RsaKey, SigningKey, expand, extract, hmac, open, seal, shared_secret};
+use crypto::{AesKey, Curve, Hash, Key, P256Key, RsaKey, SigningKey, expand, extract, hmac, open, seal, shared_secret};
 use json::Value;
 
 fn unhex(text: &str) -> Vec<u8> {
@@ -95,6 +95,73 @@ fn chacha20_poly1305() {
         true
     });
     assert_eq!(count, 325);
+}
+
+#[test]
+fn xchacha20_poly1305() {
+    let count = run(include_str!("vectors/xchacha20_poly1305_test.json"), |_, case| {
+        let (Some(key), Some(nonce)) = (Key::new(bytes(case, "key").as_slice()), array(&bytes(case, "iv"))) else {
+            return false;
+        };
+        let (key, nonce) = key.extended(&nonce);
+        let (extra, message) = (bytes(case, "aad"), bytes(case, "msg"));
+        let mut sealed = bytes(case, "ct");
+        sealed.append(&mut bytes(case, "tag"));
+        let Some(opened) = open(&key, &nonce, extra.as_slice(), sealed.as_slice()) else { return false };
+        assert_eq!(opened, message);
+        assert_eq!(seal(&key, &nonce, extra.as_slice(), message.as_slice()), sealed);
+        true
+    });
+    assert_eq!(count, 315);
+}
+
+/// Only those with a key of 128 bits and a nonce of 96. There are no others here.
+#[test]
+fn aes_128_gcm() {
+    let ours = std::cell::Cell::new(0u32);
+    let count = run(include_str!("vectors/aes_gcm_test.json"), |group, case| {
+        if group.get("keySize").as_u64() != Some(128) || group.get("ivSize").as_u64() != Some(96) {
+            return case.get("result").as_text() == Some("valid");
+        }
+        ours.set(ours.get() + 1);
+        let key = AesKey::new(&array(&bytes(case, "key")).unwrap());
+        let nonce = array(&bytes(case, "iv")).unwrap();
+        let (extra, message, body) = (bytes(case, "aad"), bytes(case, "msg"), bytes(case, "ct"));
+        let tag = bytes(case, "tag");
+        let Some(opened) = key.open(&nonce, extra.as_slice(), body.as_slice(), tag.as_slice()) else { return false };
+        assert_eq!(opened, message);
+        let (sealed, whole) = key.seal(&nonce, extra.as_slice(), message.as_slice());
+        assert_eq!(sealed, body);
+        assert_eq!(whole.to_vec(), tag);
+        true
+    });
+    assert_eq!(count, 316);
+    println!("{} cases are for AES-128-GCM", ours.get());
+    assert!(ours.get() > 60);
+}
+
+#[test]
+fn ecdh_p256() {
+    let count = run(include_str!("vectors/ecdh_secp256r1_ecpoint_test.json"), |_, case| {
+        // Here, a secret key may have fewer bytes, or a zero in front.
+        let mut secret = bytes(case, "private");
+        while secret.len() > 32 {
+            assert_eq!(secret.remove(0), 0);
+        }
+        while secret.len() < 32 {
+            secret.insert(0, 0);
+        }
+        let key = P256Key::new(&array(&secret).unwrap()).unwrap();
+        let public = bytes(case, "public");
+        let Some(point) = array(&public) else {
+            // The short form of a point, which MLS doesn't use.
+            return public.len() == 33 && case.get("result").as_text() == Some("valid");
+        };
+        let Some(shared) = key.shared_secret(&point) else { return false };
+        assert_eq!(shared.to_vec(), bytes(case, "shared"));
+        true
+    });
+    assert_eq!(count, 355);
 }
 
 #[test]

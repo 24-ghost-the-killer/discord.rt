@@ -10,7 +10,14 @@
 
 **1.4 is done on `version-1.4`, and not released.** 148 library tests, 4 of the mock, 3 of the website, Wycheproof, the fuzz tests and all doctests pass. AES-128-GCM is skipped, and `TLS.md` says why. Nobody has tried HTTP interactions, signing in, linked roles and webhook events with the real Discord. They need a public address with HTTPS and the app's secret. `toolchain/new_bot.sh` names the tag of the version in `MODULE.bazel`, so without `--local` it only works once that is released. The website is only made here. Putting it on GitHub Pages needs the user's yes.
 
-**2.0 waits for the user.** `docs/VOICE_PLAN.md` is on `version-2.0`. It recommends a helper program for DAVE and Opus, with the rest in Rattle. No code for voice comes before the user has chosen.
+**2.0 is in progress on `version-2.0`.** The user chose to build voice all in Rattle, after `docs/VOICE_PLAN.md` had recommended a helper program. The steps:
+
+1. **Encryption**, done and proved: AES-128-GCM, XChaCha20-Poly1305, and secret keys on P-256, with Wycheproof's cases.
+2. **MLS**, in progress: `library/mls`, only what DAVE uses, against the official test cases of the MLS working group.
+3. **DAVE:** the frames, and which message comes when.
+4. **The voice gateway and UDP:** joining, resuming, the transport encryption, with a pretend voice server.
+5. **Playing files** in Opus. Then a first call at the real Discord, which needs the user's yes.
+6. **Opus itself**, to make sound and to understand it.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 
