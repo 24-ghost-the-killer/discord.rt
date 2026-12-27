@@ -1,0 +1,59 @@
+use crate::*;
+
+const SERVER: u64 = 1;
+const ME: u64 = 2;
+
+fn role(id: u64, allow: u64, deny: u64) -> Overwrite {
+    Overwrite { id, is_member: false, allow, deny }
+}
+
+fn member(id: u64, allow: u64, deny: u64) -> Overwrite {
+    Overwrite { id, is_member: true, allow, deny }
+}
+
+#[test]
+fn adds_roles_up() {
+    assert!(in_server(false, VIEW_CHANNEL, &[SEND_MESSAGES, KICK_MEMBERS]) == VIEW_CHANNEL | SEND_MESSAGES | KICK_MEMBERS);
+    assert!(in_server(false, 0, &[]) == 0 && in_server(true, 0, &[]) == ALL);
+    assert!(in_server(false, 0, &[ADMINISTRATOR]) == ALL && in_server(false, ADMINISTRATOR, &[]) == ALL);
+}
+
+#[test]
+fn follows_discords_order() {
+    let base = VIEW_CHANNEL | SEND_MESSAGES;
+    // Everyone is denied, and one role allowed again.
+    let all = [role(5, SEND_MESSAGES, 0), role(SERVER, 0, SEND_MESSAGES)];
+    assert!(in_channel(base, &all, SERVER, ME, &[5]) == base && in_channel(base, &all, SERVER, ME, &[6]) == VIEW_CHANNEL);
+    // One role denies and another allows: it is allowed, in either order.
+    let all = [role(5, 0, VIEW_CHANNEL), role(6, VIEW_CHANNEL, 0)];
+    assert!(in_channel(base, &all, SERVER, ME, &[5, 6]) == base && in_channel(base, &all, SERVER, ME, &[6, 5]) == base);
+    assert!(in_channel(base, &all, SERVER, ME, &[5]) == SEND_MESSAGES);
+    // The member's own come last.
+    let all = [member(ME, 0, SEND_MESSAGES), role(5, SEND_MESSAGES, 0)];
+    assert!(in_channel(base, &all, SERVER, ME, &[5]) == VIEW_CHANNEL && in_channel(base, &all, SERVER, 9, &[5]) == base);
+    // A member and a role are never mixed up, even with the same id.
+    let all = [member(5, 0, VIEW_CHANNEL), role(ME, 0, VIEW_CHANNEL)];
+    assert!(in_channel(base, &all, SERVER, ME, &[5]) == base);
+    let all = [role(SERVER, 0, ALL), member(ME, 0, ALL)];
+    assert!(in_channel(ADMINISTRATOR, &all, SERVER, ME, &[]) == ALL && in_channel(base, &all, SERVER, ME, &[]) == 0);
+}
+
+#[test]
+fn leaves_out_what_is_no_use() {
+    let have = SEND_MESSAGES | ATTACH_FILES | MENTION_EVERYONE | ADD_REACTIONS;
+    assert!(usable(have, false) == 0 && usable(have | VIEW_CHANNEL, false) == have | VIEW_CHANNEL);
+    let have = VIEW_CHANNEL | ATTACH_FILES | EMBED_LINKS | ADD_REACTIONS;
+    assert!(usable(have, false) == VIEW_CHANNEL | ADD_REACTIONS);
+    assert!(usable(have | SEND_MESSAGES, true) == VIEW_CHANNEL | ADD_REACTIONS | SEND_MESSAGES);
+    assert!(usable(have | SEND_MESSAGES_IN_THREADS, true) == have | SEND_MESSAGES_IN_THREADS);
+    assert!(usable(ADMINISTRATOR, false) == ADMINISTRATOR);
+    assert!(in_timeout(ALL & !ADMINISTRATOR) == VIEW_CHANNEL | READ_MESSAGE_HISTORY && in_timeout(ALL) == ALL);
+    assert!(in_timeout(SEND_MESSAGES) == 0);
+}
+
+#[test]
+fn compares_permissions() {
+    assert!(allows(KICK_MEMBERS | BAN_MEMBERS, KICK_MEMBERS) && !allows(KICK_MEMBERS, KICK_MEMBERS | BAN_MEMBERS));
+    assert!(allows(ADMINISTRATOR, 1 << 60) && allows(0, 0) && !allows(0, 1));
+    assert!(ALL & 1 << 47 == 0 && PIN_MESSAGES == 1 << 51);
+}

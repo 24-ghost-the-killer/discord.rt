@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Rattle.permissions.crate.needs use apply-returns-goal
+from native.Bits use
+    bit_not_of_lt, test_bit-bit_and, test_bit-bit_not, test_bit-bit_or, test_bit_of_lt-two-pow
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+-- `!deny` is `2 ^ 64 - 1 - deny`, whose bits are the opposite ones below the 64th. `have` has none above it.
+pub apply-returns {𝓁} : apply-returns-goal {𝓁}
+apply-returns known = λ i.
+    simp (test_bit-bit_and, test_bit-bit_or)
+      (grind_qf (rw (bit_not_of_lt 64 known.args.deny known.ranges.deny) at (test_bit-bit_not 64 known.args.deny i),
+        test_bit_of_lt-two-pow 64 known.args.have i known.ranges.have))
