@@ -1,0 +1,38 @@
+//! What AutoMod did.
+
+use crate::generated::models::AutoModAction;
+use json::Value;
+
+/// What AutoMod found, and what it did about it.
+#[derive(Clone, Debug, Drop)]
+pub struct AutoModHit {
+    pub guild_id: u64,
+    pub rule_id: u64,
+    pub user_id: u64,
+    pub channel_id: Option<u64>,
+    /// It is missing if AutoMod blocked the message.
+    pub message_id: Option<u64>,
+    pub action: AutoModAction,
+    /// What the user wrote. It is empty without the intent `MESSAGE_CONTENT`.
+    pub content: String,
+    /// The word in the rule that matched.
+    pub keyword: Option<String>,
+}
+
+impl AutoModHit {
+    pub(super) fn from_json(value: &Value) -> Option<AutoModHit> {
+        Some(AutoModHit {
+            guild_id: value.get("guild_id").as_id()?,
+            rule_id: value.get("rule_id").as_id()?,
+            user_id: value.get("user_id").as_id()?,
+            channel_id: value.get("channel_id").as_id(),
+            message_id: value.get("message_id").as_id(),
+            action: AutoModAction::from_json(value.get("action"))?,
+            content: value.get("content").as_text().unwrap_or("").to_string(),
+            keyword: match value.get("matched_keyword").as_text() {
+                Some(keyword) => Some(keyword.to_string()),
+                None => None,
+            },
+        })
+    }
+}

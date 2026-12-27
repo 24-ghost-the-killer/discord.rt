@@ -1,0 +1,58 @@
+//! What happens in voice channels.
+
+use crate::generated::read::{decimal, owned};
+use crate::model::Emoji;
+use json::Value;
+
+/// An emoji or a sound that somebody sent in a voice channel.
+#[derive(Clone, Debug, Drop)]
+pub struct VoiceEffect {
+    pub channel_id: u64,
+    pub guild_id: u64,
+    pub user_id: u64,
+    pub emoji: Option<Emoji>,
+    /// Which movement the emoji makes.
+    pub animation_id: Option<u64>,
+    /// Whether it is one of the larger movements, which need Nitro.
+    pub is_premium: bool,
+    /// It is only there for sounds. Discord's own sounds have small numbers.
+    pub sound_id: Option<u64>,
+    /// From 0 to 1.
+    pub volume: Option<f64>,
+}
+
+impl VoiceEffect {
+    pub(super) fn from_json(value: &Value) -> Option<VoiceEffect> {
+        let sound_id = value.get("sound_id");
+        Some(VoiceEffect {
+            channel_id: value.get("channel_id").as_id()?,
+            guild_id: value.get("guild_id").as_id()?,
+            user_id: value.get("user_id").as_id()?,
+            emoji: Emoji::from_json(value.get("emoji")),
+            animation_id: value.get("animation_id").as_u64(),
+            is_premium: value.get("animation_type").as_u64() == Some(0),
+            // Discord documents both an id in quotes and a number.
+            sound_id: sound_id.as_id().or(sound_id.as_u64()),
+            volume: decimal(value.get("sound_volume")),
+        })
+    }
+}
+
+/// What a voice channel shows besides its name.
+#[derive(Clone, Debug, Drop)]
+pub struct VoiceInfo {
+    pub channel_id: u64,
+    pub status: Option<String>,
+    /// When somebody first joined, in seconds since 1970.
+    pub started_at: Option<u64>,
+}
+
+impl VoiceInfo {
+    pub(super) fn from_json(value: &Value) -> Option<VoiceInfo> {
+        Some(VoiceInfo {
+            channel_id: value.get("id").as_id()?,
+            status: owned(value.get("status")),
+            started_at: value.get("voice_start_time").as_u64(),
+        })
+    }
+}

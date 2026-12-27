@@ -1,0 +1,25 @@
+//! Votes in polls.
+
+use json::Value;
+
+/// A vote for one answer in a poll. A user who chose several sends several.
+#[derive(Clone, Copy, Debug)]
+pub struct PollVote {
+    pub user_id: u64,
+    pub channel_id: u64,
+    pub message_id: u64,
+    pub guild_id: Option<u64>,
+    pub answer_id: u64,
+}
+
+impl PollVote {
+    pub(super) fn from_json(value: &Value) -> Option<PollVote> {
+        Some(PollVote {
+            user_id: value.get("user_id").as_id()?,
+            channel_id: value.get("channel_id").as_id()?,
+            message_id: value.get("message_id").as_id()?,
+            guild_id: value.get("guild_id").as_id(),
+            answer_id: value.get("answer_id").as_u64()?,
+        })
+    }
+}

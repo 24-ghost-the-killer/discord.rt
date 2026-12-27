@@ -1,0 +1,215 @@
+//! Reads events from Discord's JSON.
+
+use crate::event::{AutoModHit, Event, PollVote, VoiceEffect, VoiceInfo};
+use crate::generated::models::{
+    AuditLogEntry, AutoModRule, Entitlement, GuildEmoji, Integration, ScheduledEvent, Sound, Stage, Sticker,
+    Subscription, ThreadMember, VoiceState,
+};
+use crate::generated::read::{decimal, items, owned};
+use crate::interact::Interaction;
+use crate::model::{Channel, CommandPermissions, Emoji, Guild, Member, Message, Reaction, Role, User};
+use crate::presence::UserPresence;
+use crate::token::Secret;
+use json::Value;
+use std::time::Duration;
+
+pub(super) fn known(name: &str, data: &Value) -> Option<Event> {
+    let guild_id = data.get("guild_id").as_id();
+    let event = match name {
+        "READY" => Event::Ready(User::from_json(data.get("user"))?),
+        "RESUMED" => Event::Resumed,
+        "USER_UPDATE" => Event::MeChanged(User::from_json(data)?),
+        "MESSAGE_CREATE" => Event::Message(Message::from_json(data)?),
+        "MESSAGE_UPDATE" => Event::MessageEdited(Message::from_json(data)?),
+        "MESSAGE_DELETE" => Event::MessageDeleted {
+            id: data.get("id").as_id()?,
+            channel_id: data.get("channel_id").as_id()?,
+            guild_id,
+        },
+        "MESSAGE_DELETE_BULK" => {
+            let mut ids = Vec::new();
+            for id in data.get("ids").items().iter() {
+                ids.push(id.as_id()?);
+            }
+            Event::MessagesDeleted { ids, channel_id: data.get("channel_id").as_id()?, guild_id }
+        }
+        "MESSAGE_REACTION_REMOVE_ALL" | "MESSAGE_REACTION_REMOVE_EMOJI" => Event::ReactionsCleared {
+            message_id: data.get("message_id").as_id()?,
+            channel_id: data.get("channel_id").as_id()?,
+            guild_id,
+            emoji: Emoji::from_json(data.get("emoji")),
+        },
+        "MESSAGE_REACTION_ADD" => Event::ReactionAdded(Reaction::from_json(data)?),
+        "MESSAGE_REACTION_REMOVE" => Event::ReactionRemoved(Reaction::from_json(data)?),
+        "INTERACTION_CREATE" => Event::Interaction(Interaction::from_json(data)?),
+        "GUILD_CREATE" => Event::Guild(Guild::from_json(data)?),
+        "GUILD_UPDATE" => Event::GuildChanged(Guild::from_json(data)?),
+        "GUILD_DELETE" => Event::GuildGone {
+            id: data.get("id").as_id()?,
+            is_outage: data.get("unavailable").as_bool() == Some(true),
+        },
+        "GUILD_EMOJIS_UPDATE" => {
+            Event::EmojisChanged { guild_id: guild_id?, emojis: items(data.get("emojis"), GuildEmoji::from_json) }
+        }
+        "GUILD_STICKERS_UPDATE" => {
+            Event::StickersChanged { guild_id: guild_id?, stickers: items(data.get("stickers"), Sticker::from_json) }
+        }
+        "CHANNEL_CREATE" => Event::ChannelCreated(Channel::from_json(data)?),
+        "CHANNEL_UPDATE" => Event::ChannelChanged(Channel::from_json(data)?),
+        "CHANNEL_DELETE" => Event::ChannelDeleted(Channel::from_json(data)?),
+        "GUILD_MEMBER_ADD" => Event::MemberJoined { guild_id: guild_id?, member: Member::from_json(data)? },
+        "GUILD_MEMBER_REMOVE" => Event::MemberLeft { guild_id: guild_id?, user: User::from_json(data.get("user"))? },
+        "GUILD_MEMBER_UPDATE" => Event::MemberChanged { guild_id: guild_id?, member: Member::from_json(data)? },
+        "GUILD_MEMBERS_CHUNK" => {
+            let mut members = Vec::new();
+            for member in data.get("members").items().iter() {
+                if let Some(member) = Member::from_json(member) {
+                    members.push(member);
+                }
+            }
+            let next = data.get("chunk_index").as_u64()?.saturating_add(1);
+            Event::MembersLoaded {
+                guild_id: guild_id?,
+                members,
+                is_last: next >= data.get("chunk_count").as_u64()?,
+                request: data.get("nonce").as_id(),
+                // Discord sends back an id that is too small to be real as a number without quotes.
+                not_found: items(data.get("not_found"), |it| it.as_id().or(it.as_u64())),
+                presences: items(data.get("presences"), UserPresence::from_json),
+            }
+        }
+        "GUILD_BAN_ADD" => Event::MemberBanned { guild_id: guild_id?, user: User::from_json(data.get("user"))? },
+        "GUILD_BAN_REMOVE" => Event::MemberUnbanned { guild_id: guild_id?, user: User::from_json(data.get("user"))? },
+        "PRESENCE_UPDATE" => Event::PresenceChanged(UserPresence::from_json(data)?),
+        "GUILD_ROLE_CREATE" => Event::RoleCreated { guild_id: guild_id?, role: Role::from_json(data.get("role"))? },
+        "GUILD_ROLE_UPDATE" => Event::RoleChanged { guild_id: guild_id?, role: Role::from_json(data.get("role"))? },
+        "GUILD_ROLE_DELETE" => Event::RoleDeleted { guild_id: guild_id?, role_id: data.get("role_id").as_id()? },
+        "THREAD_CREATE" => Event::ThreadCreated(Channel::from_json(data)?),
+        "THREAD_UPDATE" => Event::ThreadChanged(Channel::from_json(data)?),
+        "THREAD_DELETE" => Event::ThreadDeleted {
+            id: data.get("id").as_id()?,
+            guild_id: guild_id?,
+            parent_id: data.get("parent_id").as_id(),
+        },
+        "THREAD_LIST_SYNC" => Event::ThreadsSynced {
+            guild_id: guild_id?,
+            channel_ids: match data.get("channel_ids") {
+                Value::Array(_) => Some(items(data.get("channel_ids"), Value::as_id)),
+                _ => None,
+            },
+            threads: items(data.get("threads"), Channel::from_json),
+            members: items(data.get("members"), ThreadMember::from_json),
+        },
+        "THREAD_MEMBER_UPDATE" => {
+            Event::ThreadMemberChanged { guild_id: guild_id?, member: ThreadMember::from_json(data)? }
+        }
+        "THREAD_MEMBERS_UPDATE" => Event::ThreadMembersChanged {
+            thread_id: data.get("id").as_id()?,
+            guild_id: guild_id?,
+            member_count: data.get("member_count").as_u64().unwrap_or(0),
+            added: items(data.get("added_members"), ThreadMember::from_json),
+            removed: items(data.get("removed_member_ids"), Value::as_id),
+        },
+        "CHANNEL_PINS_UPDATE" => Event::PinsChanged { channel_id: data.get("channel_id").as_id()?, guild_id },
+        "INVITE_CREATE" => Event::InviteCreated {
+            code: data.get("code").as_text()?.to_string(),
+            channel_id: data.get("channel_id").as_id()?,
+            guild_id,
+            inviter: User::from_json(data.get("inviter")),
+        },
+        "INVITE_DELETE" => Event::InviteDeleted {
+            code: data.get("code").as_text()?.to_string(),
+            channel_id: data.get("channel_id").as_id()?,
+            guild_id,
+        },
+        "MESSAGE_POLL_VOTE_ADD" => Event::PollVoteAdded(PollVote::from_json(data)?),
+        "MESSAGE_POLL_VOTE_REMOVE" => Event::PollVoteRemoved(PollVote::from_json(data)?),
+        "GUILD_SCHEDULED_EVENT_CREATE" => Event::ScheduledEventCreated(ScheduledEvent::from_json(data)?),
+        "GUILD_SCHEDULED_EVENT_UPDATE" => Event::ScheduledEventChanged(ScheduledEvent::from_json(data)?),
+        "GUILD_SCHEDULED_EVENT_DELETE" => Event::ScheduledEventDeleted(ScheduledEvent::from_json(data)?),
+        "GUILD_SCHEDULED_EVENT_USER_ADD" => Event::ScheduledEventUserAdded {
+            event_id: data.get("guild_scheduled_event_id").as_id()?,
+            user_id: data.get("user_id").as_id()?,
+            guild_id: guild_id?,
+        },
+        "GUILD_SCHEDULED_EVENT_USER_REMOVE" => Event::ScheduledEventUserRemoved {
+            event_id: data.get("guild_scheduled_event_id").as_id()?,
+            user_id: data.get("user_id").as_id()?,
+            guild_id: guild_id?,
+        },
+        "STAGE_INSTANCE_CREATE" => Event::StageStarted(Stage::from_json(data)?),
+        "STAGE_INSTANCE_UPDATE" => Event::StageChanged(Stage::from_json(data)?),
+        "STAGE_INSTANCE_DELETE" => Event::StageEnded(Stage::from_json(data)?),
+        "VOICE_STATE_UPDATE" => Event::VoiceChanged(VoiceState::from_json(data)?),
+        "VOICE_CHANNEL_EFFECT_SEND" => Event::VoiceEffect(VoiceEffect::from_json(data)?),
+        "VOICE_CHANNEL_STATUS_UPDATE" => Event::VoiceStatusChanged {
+            channel_id: data.get("id").as_id()?,
+            guild_id: guild_id?,
+            status: owned(data.get("status")),
+        },
+        "VOICE_CHANNEL_START_TIME_UPDATE" => Event::VoiceStartChanged {
+            channel_id: data.get("id").as_id()?,
+            guild_id: guild_id?,
+            started_at: data.get("voice_start_time").as_u64(),
+        },
+        "VOICE_SERVER_UPDATE" => Event::VoiceServer {
+            guild_id: guild_id?,
+            endpoint: owned(data.get("endpoint")),
+            token: Secret::from_json(data.get("token"))?,
+        },
+        "CHANNEL_INFO" => {
+            Event::ChannelInfo { guild_id: guild_id?, channels: items(data.get("channels"), VoiceInfo::from_json) }
+        }
+        "GUILD_SOUNDBOARD_SOUND_CREATE" => Event::SoundCreated(Sound::from_json(data)?),
+        "GUILD_SOUNDBOARD_SOUND_UPDATE" => Event::SoundChanged(Sound::from_json(data)?),
+        "GUILD_SOUNDBOARD_SOUND_DELETE" => {
+            Event::SoundDeleted { sound_id: data.get("sound_id").as_id()?, guild_id: guild_id? }
+        }
+        "GUILD_SOUNDBOARD_SOUNDS_UPDATE" => {
+            Event::SoundsChanged { guild_id: guild_id?, sounds: items(data.get("soundboard_sounds"), Sound::from_json) }
+        }
+        "SOUNDBOARD_SOUNDS" => {
+            Event::SoundsLoaded { guild_id: guild_id?, sounds: items(data.get("soundboard_sounds"), Sound::from_json) }
+        }
+        "AUTO_MODERATION_ACTION_EXECUTION" => Event::AutoMod(AutoModHit::from_json(data)?),
+        "AUTO_MODERATION_RULE_CREATE" => Event::AutoModRuleCreated(AutoModRule::from_json(data)?),
+        "AUTO_MODERATION_RULE_UPDATE" => Event::AutoModRuleChanged(AutoModRule::from_json(data)?),
+        "AUTO_MODERATION_RULE_DELETE" => Event::AutoModRuleDeleted(AutoModRule::from_json(data)?),
+        "GUILD_AUDIT_LOG_ENTRY_CREATE" => Event::Audit { guild_id: guild_id?, entry: AuditLogEntry::from_json(data)? },
+        "TYPING_START" => Event::Typing {
+            user_id: data.get("user_id").as_id()?,
+            channel_id: data.get("channel_id").as_id()?,
+            guild_id,
+        },
+        "WEBHOOKS_UPDATE" => Event::WebhooksChanged { guild_id: guild_id?, channel_id: data.get("channel_id").as_id()? },
+        "GUILD_INTEGRATIONS_UPDATE" => Event::IntegrationsChanged { guild_id: guild_id? },
+        "INTEGRATION_CREATE" => {
+            Event::IntegrationCreated { guild_id: guild_id?, integration: Integration::from_json(data)? }
+        }
+        "INTEGRATION_UPDATE" => {
+            Event::IntegrationChanged { guild_id: guild_id?, integration: Integration::from_json(data)? }
+        }
+        "INTEGRATION_DELETE" => Event::IntegrationDeleted {
+            id: data.get("id").as_id()?,
+            guild_id: guild_id?,
+            application_id: data.get("application_id").as_id(),
+        },
+        "APPLICATION_COMMAND_PERMISSIONS_UPDATE" => {
+            Event::CommandPermissionsChanged(CommandPermissions::from_json(data)?)
+        }
+        "ENTITLEMENT_CREATE" => Event::EntitlementCreated(Entitlement::from_json(data)?),
+        "ENTITLEMENT_UPDATE" => Event::EntitlementChanged(Entitlement::from_json(data)?),
+        "ENTITLEMENT_DELETE" => Event::EntitlementDeleted(Entitlement::from_json(data)?),
+        "SUBSCRIPTION_CREATE" => Event::SubscriptionCreated(Subscription::from_json(data)?),
+        "SUBSCRIPTION_UPDATE" => Event::SubscriptionChanged(Subscription::from_json(data)?),
+        "SUBSCRIPTION_DELETE" => Event::SubscriptionDeleted(Subscription::from_json(data)?),
+        "RATE_LIMITED" => Event::RateLimited {
+            opcode: data.get("opcode").as_u64()?,
+            // A negative or endless time isn't one.
+            retry_after: Duration::try_from_secs_f64(decimal(data.get("retry_after"))?).ok()?,
+            guild_id: data.get("meta").get("guild_id").as_id(),
+        },
+        _ => return None,
+    };
+    Some(event)
+}
