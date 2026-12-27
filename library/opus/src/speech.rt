@@ -1,0 +1,245 @@
+//! SILK, the part of Opus for speech. Two channels are what both have in common, and the difference.
+
+use crate::coder::Coder;
+use crate::filter::{near, times_low};
+use crate::int::{Cells, Int};
+use crate::speech_tables::{ONE_OF_3, ONE_OF_5, ONLY_MIDDLE, SIDE_STEPS, SIDES, SPARE_FLAGS};
+use crate::voice::{Link, Voice, Way};
+
+/// Which part of the middle is in the side: once of the middle without its high tones, and once of all of it.
+#[derive(Clone, Copy)]
+struct Lean(Int, Int);
+
+#[derive(Clone, Drop)]
+pub(crate) struct Speech {
+    middle: Voice,
+    side: Voice,
+    channels: Int,
+    rate: Int,
+    /// The last two samples of each.
+    last_middle: [Int; 2],
+    last_side: [Int; 2],
+    lean: Lean,
+    had_only_middle: bool,
+}
+
+impl Speech {
+    pub(crate) fn new() -> Speech {
+        Speech {
+            middle: Voice::new(),
+            side: Voice::new(),
+            channels: Int(0),
+            rate: Int(0),
+            last_middle: [Int(0); 2],
+            last_side: [Int(0); 2],
+            lean: Lean(Int(0), Int(0)),
+            had_only_middle: false,
+        }
+    }
+
+    /// Starts again after music. The count of channels stays.
+    pub(crate) fn restart(&mut self) {
+        let channels = self.channels;
+        let rate = self.rate;
+        *self = Speech { channels, rate, ..Speech::new() };
+    }
+
+    /// Reads all of a packet's frame with `samples` for each channel at 48000 a second. A packet that is lost has the same
+    /// channels and the same rate as that before.
+    pub(crate) fn read(&mut self, coder: &mut Coder, way: Way, format: Option<(Int, Int)>, samples: Int) -> Cells {
+        let (channels, rate) = format.unwrap_or((self.channels, self.rate));
+        let samples = samples.max(Int(480));
+        let (frames, quarters) = if samples.0 <= 480 { (Int(1), Int(2)) } else { (samples / 960, Int(4)) };
+        let is_same_rate = self.middle.rate.0 == rate.0;
+        if channels.0 > self.channels.0 {
+            self.side = Voice::new();
+        }
+        self.rate = rate;
+        self.middle.set_rate(rate, quarters);
+        if channels.0 == 2 {
+            self.side.set_rate(rate, quarters);
+            if self.channels.0 == 1 {
+                self.lean = Lean(Int(0), Int(0));
+                self.last_side = [Int(0); 2];
+                self.side.resampler = self.middle.resampler.clone();
+            }
+        }
+        let becomes_one = channels.0 == 1 && self.channels.0 == 2 && is_same_rate;
+        self.channels = channels;
+        let is_stereo = channels.0 == 2;
+        if way != Way::Lost {
+            read_flags(&mut self.middle, coder, frames);
+            if is_stereo {
+                read_flags(&mut self.side, coder, frames);
+            }
+            read_spare_flags(&mut self.middle, coder, frames);
+            if is_stereo {
+                read_spare_flags(&mut self.side, coder, frames);
+            }
+        }
+        if way == Way::Normal {
+            self.skip_spares(coder, is_stereo);
+        }
+        let mut result = Cells::new((samples * 2).index());
+        let mut to = Int(0);
+        let mut i = 0usize;
+        while (i as u32) < frames.raw() {
+            let sounds = self.frame(coder, way, is_stereo, i);
+            let [one, two] = &sounds;
+            let count = self.middle.count();
+            let left = self.middle.resampler.run(one, Int(1), count);
+            let right = if is_stereo {
+                self.side.resampler.run(two, Int(1), count)
+            } else if becomes_one && i == 0 {
+                self.side.resampler.run(one, Int(1), count)
+            } else {
+                left.clone()
+            };
+            let mut k = Int(0);
+            while k.0 < left.len().0 {
+                result[(to + k) * 2] = left[k];
+                result[(to + k) * 2 + 1] = right[k];
+                k += 1;
+            }
+            to += left.len();
+            i = i.wrapping_add(1);
+        }
+        result
+    }
+
+    /// The second copies of older frames come first.
+    fn skip_spares(&mut self, coder: &mut Coder, is_stereo: bool) {
+        let (middle, side) = (self.middle.has_spare, self.side.has_spare);
+        let (mut middle_before, mut side_before) = (false, false);
+        for (in_middle, in_side) in middle.into_iter().zip(side) {
+            let in_side = in_side && is_stereo;
+            if in_middle {
+                if is_stereo {
+                    let _ = read_lean(coder);
+                    if !in_side {
+                        let _ = coder.symbol(Int(0), ONLY_MIDDLE, Int(0), Int(8));
+                    }
+                }
+                self.middle.read(coder, true, if middle_before { Link::Follows } else { Link::Alone });
+                let _ = self.middle.read_pulses(coder);
+            }
+            if in_side {
+                self.side.read(coder, true, if side_before { Link::Follows } else { Link::Alone });
+                let _ = self.side.read_pulses(coder);
+            }
+            (middle_before, side_before) = (in_middle, in_side);
+        }
+    }
+
+    /// One frame of each channel, with one sample before it and one after.
+    fn frame(&mut self, coder: &mut Coder, way: Way, is_stereo: bool, i: usize) -> [Cells; 2] {
+        let (mut lean, mut only_middle) = (self.lean, false);
+        let spare = |voice: &Voice, i: usize| voice.has_spare.get(i).is_some_and(|it| *it);
+        let (middle_spare, side_spare) = (spare(&self.middle, i), spare(&self.side, i));
+        if is_stereo {
+            if way == Way::Normal || (way == Way::Spare && middle_spare) {
+                lean = read_lean(coder);
+                let in_side = if way == Way::Normal { self.side.has_voice.get(i).is_some_and(|it| *it) } else { side_spare };
+                only_middle = !in_side && coder.symbol(Int(0), ONLY_MIDDLE, Int(0), Int(8)).0 != 0;
+            }
+            if !only_middle && self.had_only_middle {
+                self.side.forget();
+            }
+        }
+        let has_side = is_stereo
+            && if way == Way::Normal { !only_middle } else { !self.had_only_middle || (way == Way::Spare && side_spare) };
+        let count = self.middle.count();
+        let (mut one, mut two) = (Cells::new((count + 2).index()), Cells::new((count + 2).index()));
+        let link = |voice: &Voice, is_side: bool| {
+            match i.checked_sub(1) {
+                None => Link::Alone,
+                Some(before) if way == Way::Spare => if spare(voice, before) { Link::Follows } else { Link::Alone },
+                Some(_) if is_side && self.had_only_middle => Link::AloneInPacket,
+                Some(_) => Link::Follows,
+            }
+        };
+        let (middle_link, side_link) = (link(&self.middle, false), link(&self.side, true));
+        self.middle.frame(coder, way, middle_spare, middle_link, i, &mut one);
+        if has_side {
+            self.side.frame(coder, way, side_spare, side_link, i, &mut two);
+        }
+        let [a, b] = self.last_middle;
+        (one[Int(0)], one[Int(1)]) = (a, b);
+        self.last_middle = [one[count], one[count + 1]];
+        if is_stereo {
+            let [a, b] = self.last_side;
+            (two[Int(0)], two[Int(1)]) = (a, b);
+            self.last_side = [two[count], two[count + 1]];
+            self.join(&mut one, &mut two, lean, count);
+        }
+        if way == Way::Lost {
+            self.middle.after_loss();
+            if is_stereo {
+                self.side.after_loss();
+            }
+        } else {
+            self.had_only_middle = only_middle;
+        }
+        [one, two]
+    }
+
+    /// From middle and side to left and right.
+    fn join(&mut self, one: &mut Cells, two: &mut Cells, new: Lean, count: Int) {
+        let Lean(mut a, mut b) = self.lean;
+        let steps = self.rate * 8;
+        let part = Int(65536) / steps;
+        let (step_a, step_b) = (near((new.0 - a).low() * part, 16), near((new.1 - b).low() * part, 16));
+        let mut n = Int(0);
+        while n.0 < count.0 {
+            if n.0 < steps.0 {
+                a += step_a;
+                b += step_b;
+            } else {
+                (a, b) = (new.0, new.1);
+            }
+            let sum = (one[n] + one[n + 2] + (one[n + 1] << 1)) << 9;
+            let sum = (two[n + 1] << 8) + times_low(sum, a) + times_low(one[n + 1] << 11, b);
+            two[n + 1] = near(sum, 8).short();
+            n += 1;
+        }
+        self.lean = new;
+        let mut n = Int(1);
+        while n.0 <= count.0 {
+            (one[n], two[n]) = ((one[n] + two[n]).short(), (one[n] - two[n]).short());
+            n += 1;
+        }
+    }
+}
+
+fn read_flags(voice: &mut Voice, coder: &mut Coder, frames: Int) {
+    let mut i = Int(0);
+    for it in voice.has_voice.iter_mut() {
+        if i.0 < frames.0 {
+            *it = coder.flag(false, Int(1));
+        }
+        i += 1;
+    }
+    // Which ones there are comes later.
+    voice.has_spare = [coder.flag(false, Int(1)), false, false];
+}
+
+fn read_spare_flags(voice: &mut Voice, coder: &mut Coder, frames: Int) {
+    let [has_any, _, _] = voice.has_spare;
+    if has_any && frames.0 > 1 {
+        let flags = coder.symbol(Int(0), SPARE_FLAGS, Int(if frames.0 == 2 { 0 } else { 3 }), Int(8)) + 1;
+        voice.has_spare = [(flags & 1).0 != 0, (flags & 2).0 != 0, (flags & 4).0 != 0];
+    }
+}
+
+fn read_lean(coder: &mut Coder) -> Lean {
+    let both = coder.symbol(Int(0), SIDES, Int(0), Int(8));
+    let mut one = |high: Int| {
+        let place = coder.symbol(Int(0), ONE_OF_3, Int(0), Int(8)) + high * 3;
+        let part = coder.symbol(Int(0), ONE_OF_5, Int(0), Int(8));
+        let low = SIDE_STEPS.at(place);
+        low + times_low(SIDE_STEPS.at(place + 1) - low, Int(6554)).low() * (part * 2 + 1)
+    };
+    let a = one(both / 5);
+    let b = one(both % 5);
+    Lean(a - b, b)
+}

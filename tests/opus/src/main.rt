@@ -29,7 +29,7 @@ fn main() {
             }
             None => broken += 1,
         }
-        if decoder.range as usize != range {
+        if decoder.range() as usize != range {
             wrong += 1;
         }
         count += 1;

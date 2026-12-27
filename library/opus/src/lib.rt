@@ -7,12 +7,17 @@ mod celt;
 mod coder;
 mod decoder;
 mod energy;
+mod filter;
 mod fourier;
 mod int;
 mod maths;
 mod packet;
 mod pulses;
+mod resampler;
 mod share;
+mod speech;
+mod speech_tables;
 mod tables;
+mod voice;
 
 pub use decoder::Decoder;

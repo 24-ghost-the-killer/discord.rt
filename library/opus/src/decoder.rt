@@ -3,47 +3,248 @@
 use crate::celt::Celt;
 use crate::coder::Coder;
 use crate::int::{Cells, Int};
-use crate::packet::{Kind, Mode, frames};
+use crate::maths::q15;
+use crate::packet::{Kind, MOST, Mode, frames};
+use crate::speech::Speech;
+use crate::tables::WINDOW;
+use crate::voice::Way;
+
+/// Samples of 2.5 ms, 5 ms and 20 ms, for each channel.
+const SHORT: Int = Int(120);
+const FADE: Int = Int(240);
+const LONG: Int = Int(960);
 
 /// Unpacks the packets of one voice or one file, in their order.
 #[derive(Clone, Drop)]
 pub struct Decoder {
     celt: Celt,
-    /// For tests: where the coder ended. The encoder's was at the same place.
-    pub range: u32,
+    speech: Speech,
+    /// The kind of the last packet.
+    kind: Kind,
+    /// What the last frame was made with.
+    last: Option<Mode>,
+    /// The last frame had music at its end, for what comes after it.
+    had_bridge: bool,
+    /// Where the coder ended, for tests. The encoder's was at the same place.
+    range: u32,
+}
+
+/// What a frame is made from.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    Frame(&'a [u8]),
+    /// The next packet, which has a second copy of what is lost.
+    Next(&'a [u8]),
+    Nothing,
 }
 
 impl Decoder {
     pub fn new() -> Decoder {
-        Decoder { celt: Celt::new(), range: 0 }
+        Decoder { celt: Celt::new(), speech: Speech::new(), kind: Kind::of(0), last: None, had_bridge: false, range: 0 }
     }
 
     /// The samples of a packet, 48000 a second, of the left and the right channel in turn. It is `None` if the packet is
     /// broken.
     pub fn decode(&mut self, packet: &[u8]) -> Option<Vec<i16>> {
+        self.packet(packet, false)
+    }
+
+    /// The samples of a packet that got lost, from the one after it. Packets with speech can have a second copy of that, in
+    /// less quality. If there is none, the result is a guess.
+    pub fn recover(&mut self, next: &[u8]) -> Option<Vec<i16>> {
+        self.packet(next, true)
+    }
+
+    /// Something for a packet that got lost, with `samples` for each channel: how it could have gone on.
+    pub fn guess(&mut self, samples: usize) -> Vec<i16> {
+        let mut sound = Vec::new();
+        let mut left = Int::of(samples.min(MOST as usize) as u32);
+        while left.0 >= SHORT.0 {
+            let part = if left.0 >= LONG.0 {
+                LONG
+            } else if left.0 >= 480 {
+                Int(480)
+            } else if left.0 >= FADE.0 {
+                FADE
+            } else {
+                SHORT
+            };
+            let new = self.frame(Source::Nothing, part);
+            push(&mut sound, &new, part);
+            left = left - part;
+        }
+        sound
+    }
+
+    #[doc(hidden)]
+    pub fn range(&self) -> u32 {
+        self.range
+    }
+
+    fn packet(&mut self, packet: &[u8], is_next: bool) -> Option<Vec<i16>> {
         let (kind, frames) = frames(packet)?;
+        self.kind = kind;
         let mut sound = Vec::new();
         for frame in frames.iter() {
-            let part = self.frame(&kind, *frame)?;
-            for sample in part.as_slice().iter() {
-                sound.push(sample.sample());
-            }
+            let source = if frame.len() <= 1 {
+                Source::Nothing
+            } else if is_next {
+                Source::Next(*frame)
+            } else {
+                Source::Frame(*frame)
+            };
+            let new = self.frame(source, kind.samples);
+            push(&mut sound, &new, kind.samples);
         }
         Some(sound)
     }
 
-    fn frame(&mut self, kind: &Kind, frame: &[u8]) -> Option<Cells> {
-        if kind.mode != Mode::Music {
+    fn frame(&mut self, source: Source<'_>, samples: Int) -> Cells {
+        let (data, way) = match source {
+            Source::Frame(data) => (Some(data), Way::Normal),
+            Source::Next(data) => (Some(data), Way::Spare),
+            Source::Nothing => (None, Way::Lost),
+        };
+        let kind = self.kind;
+        let mode = match (data, self.last) {
+            (Some(_), _) => kind.mode,
+            (None, Some(last)) => last,
+            (None, None) => return Cells::new((samples * 2).index()),
+        };
+        if data.is_none() && samples.0 > LONG.0 && mode != Mode::Speech {
+            let mut all = Cells::new((samples * 2).index());
+            let mut at = Int(0);
+            while at.0 < samples.0 {
+                let part = self.frame(Source::Nothing, LONG);
+                all.copy(at * 2, &part, Int(0), LONG * 2);
+                at += LONG;
+            }
+            return all;
+        }
+
+        // Between speech and music, the old one fades out.
+        let is_music = mode == Mode::Music;
+        let was_music = self.last == Some(Mode::Music);
+        let mut fades = data.is_some() && self.last.is_some() && is_music != was_music && !(is_music && self.had_bridge);
+        let mut old = None;
+        if fades && is_music {
+            old = Some(self.frame(Source::Nothing, FADE.min(samples)));
+        }
+        let mut coder = Coder::reader(data.unwrap_or(&[]));
+        let mut speech = None;
+        if !is_music {
+            if was_music {
+                self.speech.restart();
+            }
+            let rate = if mode == Mode::Both { Int(16) } else { (kind.width * 4 + 8).min(Int(16)) };
+            let format = if data.is_some() { Some((kind.channels, rate)) } else { None };
+            speech = Some(self.speech.read(&mut coder, way, format, samples));
+        }
+
+        // Speech can have 5 ms of music at its start or its end, as a bridge to a frame with music.
+        let bridge = if way == Way::Normal && !is_music { self.find_bridge(&mut coder, mode, data) } else { None };
+        if bridge.is_some() {
+            fades = false;
+        }
+        if fades && !is_music {
+            old = Some(self.frame(Source::Nothing, FADE.min(samples)));
+        }
+        let end = kind.end();
+        let mut bridge_range = 0u32;
+        let mut read_bridge = |celt: &mut Celt, bytes: &[u8]| {
+            let mut coder = Coder::reader(bytes);
+            let sound = celt.read(&mut coder, kind.channels, Int(1), Int(0), end);
+            bridge_range = coder.range;
+            sound
+        };
+        let mut before = None;
+        let mut after = None;
+        match bridge {
+            Some((true, bytes)) => before = Some(read_bridge(&mut self.celt, bytes)),
+            Some((false, bytes)) => after = Some(bytes),
+            None => {}
+        }
+
+        let mut sound = Cells::new((samples * 2).index());
+        let size = coder.size;
+        if mode != Mode::Speech {
+            if self.last.is_some() && self.last != Some(mode) && !self.had_bridge {
+                self.celt = Celt::new();
+            }
+            let first = Int(if is_music { 0 } else { 17 });
+            let length = (samples / 120).bits() - 1;
+            sound = if way == Way::Normal && size > 1 {
+                self.celt.read(&mut coder, kind.channels, length, first, end)
+            } else {
+                self.celt.guess(length, first, end)
+            };
+        } else if self.last == Some(Mode::Both) && !(before.is_some() && self.had_bridge) {
+            let mut silence = Coder::reader(&[255, 255]);
+            let rest = self.celt.read(&mut silence, kind.channels, Int(0), Int(0), end);
+            sound.copy(Int(0), &rest, Int(0), SHORT * 2);
+        }
+        if let Some(speech) = speech {
+            let mut i = Int(0);
+            while i.0 < (samples * 2).0 {
+                sound[i] = (sound[i] + speech[i]).short();
+                i += 1;
+            }
+        }
+        let has_after = after.is_some();
+        if let Some(bytes) = after {
+            self.celt = Celt::new();
+            let new = read_bridge(&mut self.celt, bytes);
+            let last = (samples - SHORT) * 2;
+            let old = sound.clone();
+            fade(&mut sound, last, (&old, last), (&new, SHORT * 2));
+        }
+        if let Some(old) = before.or(old) {
+            let start = if samples.0 >= FADE.0 { SHORT * 2 } else { Int(0) };
+            sound.copy(Int(0), &old, Int(0), start);
+            let new = sound.clone();
+            fade(&mut sound, start, (&old, start), (&new, start));
+        }
+        self.range = if size > 1 { coder.range ^ bridge_range } else { 0 };
+        self.last = Some(mode);
+        self.had_bridge = has_after;
+        sound
+    }
+
+    /// Whether the music is at the start, and its bytes. The speech coder doesn't see them then.
+    fn find_bridge<'a>(&mut self, coder: &mut Coder, mode: Mode, data: Option<&'a [u8]>) -> Option<(bool, &'a [u8])> {
+        let data = data?;
+        let size = Int::of((data.len() & 0xffff) as u32);
+        let is_both = mode == Mode::Both;
+        if (coder.tell() + if is_both { 37 } else { 17 }).0 > (size * 8).0 || (is_both && !coder.flag(false, Int(12))) {
             return None;
         }
-        let length = (kind.samples / 120).bits() - 1;
-        if frame.len() <= 1 {
-            self.range = 0;
-            return Some(self.celt.guess(length, Int(0), kind.end()));
+        let is_start = coder.flag(false, Int(1));
+        let count = if is_both { coder.uniform(Int(0), Int(256)) + 2 } else { size - ((coder.tell() + 7) >> 3) };
+        let left = size - count;
+        if (left * 8).0 < coder.tell().0 {
+            // The rest of the frame is broken.
+            coder.size = 0;
+            return None;
         }
-        let mut coder = Coder::reader(frame);
-        let sound = self.celt.read(&mut coder, kind.channels, length, Int(0), kind.end());
-        self.range = coder.range;
-        Some(sound)
+        coder.size = left.index();
+        Some((is_start, data.get(left.index()..)?))
+    }
+}
+
+fn push(sound: &mut Vec<i16>, new: &Cells, samples: Int) {
+    for sample in new.as_slice().iter().take((samples * 2).index()) {
+        sound.push(sample.sample());
+    }
+}
+
+/// 2.5 ms that go from one sound to another.
+fn fade(out: &mut Cells, at: Int, from: (&Cells, Int), to: (&Cells, Int)) {
+    let ((from, from_at), (to, to_at)) = (from, to);
+    let mut i = Int(0);
+    while i.0 < (SHORT * 2).0 {
+        let w = WINDOW.at(i >> 1);
+        let w = q15(w, w);
+        out[at + i] = (w * to[to_at + i] + (Int(32767) - w) * from[from_at + i]) >> 15;
+        i += 1;
     }
 }
