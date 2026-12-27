@@ -1,0 +1,272 @@
+//! The shape of a band: a row of small whole numbers whose sizes add up to a fixed sum, the pulses.
+
+use crate::coder::Coder;
+use crate::int::{Cells, Int};
+use crate::maths::{cosine, divide, inverse, inverse_root, long16, mul, p15, q15, whole_log2};
+use crate::tables::SPREAD_NONE;
+
+/// For rows of `n` numbers: how many there are with `k` pulses, if the first number that isn't 0 is above it. The place in
+/// the result is `k`.
+fn counts(n: Int, k: Int) -> Cells {
+    let mut row = Cells::new((k + 2).index());
+    let mut i = Int(1);
+    while i.0 < (k + 2).0 {
+        row[i] = Int(1);
+        i += 1;
+    }
+    let mut length = Int(1);
+    while length.0 < n.0 {
+        // The next longer row, from the one before.
+        let mut last = Int(0);
+        let mut i = Int(1);
+        while i.0 < (k + 2).0 {
+            let new = row[i] + row[i - 1] + last;
+            row[i - 1] = last;
+            last = new;
+            i += 1;
+        }
+        row[i - 1] = last;
+        length += 1;
+    }
+    row
+}
+
+/// The same for rows that are shorter by one.
+fn shorter(row: &mut Cells, k: Int) {
+    let mut last = Int(0);
+    let mut i = Int(1);
+    while i.0 < (k + 2).0 {
+        let new = row[i] - row[i - 1] - last;
+        row[i - 1] = last;
+        last = new;
+        i += 1;
+    }
+    row[i - 1] = last;
+}
+
+fn read_pulses(pulses: &mut Cells, n: Int, k: Int, coder: &mut Coder) {
+    let mut row = counts(n, k);
+    let mut index = coder.uniform(Int(0), row[k] + row[k + 1]).raw();
+    let (length, mut left) = (k, k);
+    let mut j = Int(0);
+    while j.0 < n.0 {
+        let mut count = row[left + 1].raw();
+        let is_negative = index >= count;
+        if is_negative {
+            index = index.wrapping_sub(count);
+        }
+        let before = left;
+        count = row[left].raw();
+        while count > index && left.0 > 0 {
+            left = left - 1;
+            count = row[left].raw();
+        }
+        index = index.wrapping_sub(count);
+        let size = before - left;
+        pulses[j] = if is_negative { -size } else { size };
+        shorter(&mut row, length);
+        j += 1;
+    }
+}
+
+fn write_pulses(pulses: &Cells, n: Int, k: Int, coder: &mut Coder) {
+    let mut row = counts(n, k);
+    let total = row[k] + row[k + 1];
+    let mut left = k;
+    let mut index = Int(0);
+    let mut j = Int(0);
+    while j.0 < n.0 {
+        if pulses[j].0 < 0 {
+            index += row[left + 1];
+        }
+        left = left - pulses[j].abs();
+        index += row[left];
+        shorter(&mut row, k);
+        j += 1;
+    }
+    let _ = coder.uniform(index, total);
+}
+
+fn turn(x: &mut Cells, at: Int, count: Int, step: Int, c: Int, s: Int) {
+    let turn_pair = |x: &mut Cells, i: Int| {
+        let (a, b) = (x[at + i], x[at + i + step]);
+        x[at + i + step] = ((mul(c, b) + mul(s, a)) >> 15).low();
+        x[at + i] = ((mul(c, a) - mul(s, b)) >> 15).low();
+    };
+    let mut i = Int(0);
+    while i.0 < (count - step).0 {
+        turn_pair(x, i);
+        i += 1;
+    }
+    let mut i = count - step * 2 - 1;
+    while i.0 >= 0 {
+        turn_pair(x, i);
+        i = i - 1;
+    }
+}
+
+/// Spreads few pulses over the whole band, or takes that back.
+fn spread_out(x: &mut Cells, at: Int, count: Int, is_back: bool, parts: Int, k: Int, spread: Int) {
+    if (k * 2).0 >= count.0 || spread.0 == SPREAD_NONE {
+        return;
+    }
+    let factor = Int(20) - spread * 5;
+    let gain = divide(mul(Int(32767), count), count + factor * k);
+    let angle = q15(gain, gain) >> 1;
+    let (c, s) = (cosine(angle), cosine((Int(32767) - angle).low()));
+    let mut wide = Int(0);
+    if count.0 >= (parts * 8).0 {
+        wide = Int(1);
+        while ((wide * wide + wide) * parts + (parts >> 2)).0 < count.0 {
+            wide += 1;
+        }
+    }
+    let length = count / parts;
+    let mut i = Int(0);
+    while i.0 < parts.0 {
+        let at = at + i * length;
+        if is_back {
+            if wide.0 > 0 {
+                turn(x, at, length, wide, s, c);
+            }
+            turn(x, at, length, Int(1), c, s);
+        } else {
+            turn(x, at, length, Int(1), c, -s);
+            if wide.0 > 0 {
+                turn(x, at, length, wide, s, -c);
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Which of the short blocks have any pulses, a bit for each.
+fn blocks_with_pulses(pulses: &Cells, count: Int, blocks: Int) -> Int {
+    if blocks.0 <= 1 {
+        return Int(1);
+    }
+    let length = count / blocks;
+    let mut mask = Int(0);
+    let mut i = Int(0);
+    while i.0 < (length * blocks).0 {
+        if pulses[i].0 != 0 {
+            mask = mask | (Int(1) << (i / length));
+        }
+        i += 1;
+    }
+    mask
+}
+
+/// Makes the sum of all squares the same as that of `gain`.
+pub(crate) fn normalize(x: &mut Cells, at: Int, count: Int, gain: Int) {
+    let mut energy = Int(1);
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        energy += mul(x[at + i], x[at + i]);
+        i += 1;
+    }
+    let k = whole_log2(energy) >> 1;
+    let factor = p15(inverse_root(energy.shift((k - 7) * 2)), gain);
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        x[at + i] = mul(factor, x[at + i]).round((k + 1).0).low();
+        i += 1;
+    }
+}
+
+/// Reads a band with `k` pulses. It gives which blocks aren't empty.
+pub(crate) fn read_shape(x: &mut Cells, at: Int, count: Int, k: Int, spread: Int, blocks: Int, coder: &mut Coder, gain: Int) -> Int {
+    let mut pulses = Cells::new(count.index());
+    read_pulses(&mut pulses, count, k, coder);
+    let mut energy = Int(0);
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        energy += mul(pulses[i], pulses[i]);
+        i += 1;
+    }
+    let half = whole_log2(energy) >> 1;
+    let factor = p15(inverse_root(energy.shift((half - 7) * 2)), gain);
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        x[at + i] = mul(factor, pulses[i]).round((half + 1).0).low();
+        i += 1;
+    }
+    spread_out(x, at, count, true, blocks, k, spread);
+    blocks_with_pulses(&pulses, count, blocks)
+}
+
+/// Looks for the `k` pulses that come closest to a band, and writes them.
+pub(crate) fn write_shape(x: &mut Cells, at: Int, count: Int, k: Int, spread: Int, blocks: Int, coder: &mut Coder) -> Int {
+    spread_out(x, at, count, false, blocks, k, spread);
+    let n = count.index();
+    let (mut pulses, mut twice, mut sizes) = (Cells::new(n), Cells::new(n), Cells::new(n));
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        sizes[i] = x[at + i].abs();
+        i += 1;
+    }
+    let (mut xy, mut yy, mut left) = (Int(0), Int(0), k);
+    if k.0 > (count >> 1).0 {
+        // Most of them follow from the sizes alone.
+        let mut sum = Int(0);
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            sum += sizes[i];
+            i += 1;
+        }
+        if sum.0 <= k.0 {
+            sizes.clear(Int(0), count);
+            sizes[Int(0)] = Int(16384);
+            sum = Int(16384);
+        }
+        let factor = long16(k - 1, inverse(sum)).low();
+        let mut i = Int(0);
+        while i.0 < count.0 {
+            let pulse = q15(sizes[i], factor);
+            pulses[i] = pulse;
+            yy = (yy + mul(pulse, pulse)).low();
+            xy += mul(sizes[i], pulse);
+            twice[i] = pulse * 2;
+            left = left - pulse;
+            i += 1;
+        }
+    }
+    if left.0 > (count + 3).0 {
+        yy = (yy + mul(left, left) + mul(left, twice[Int(0)])).low();
+        pulses[Int(0)] += left;
+        left = Int(0);
+    }
+    // The rest go one by one to where they help most.
+    let mut i = Int(0);
+    while i.0 < left.0 {
+        let by = whole_log2(k - left + i + 1) + 1;
+        yy = (yy + 1).low();
+        let (mut best, mut best_top, mut best_bottom) = (Int(0), Int(-32767), Int(0));
+        let mut j = Int(0);
+        while j.0 < count.0 {
+            let top = ((xy + sizes[j]) >> by).low();
+            let top = q15(top, top);
+            let bottom = (yy + twice[j]).low();
+            if mul(best_bottom, top).0 > mul(bottom, best_top).0 {
+                best = j;
+                best_top = top;
+                best_bottom = bottom;
+            }
+            j += 1;
+        }
+        xy += sizes[best];
+        yy = (yy + twice[best]).low();
+        twice[best] += 2;
+        pulses[best] += 1;
+        i += 1;
+    }
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        if x[at + i].0 <= 0 {
+            pulses[i] = -pulses[i];
+        }
+        i += 1;
+    }
+    write_pulses(&pulses, count, k, coder);
+    blocks_with_pulses(&pulses, count, blocks)
+}

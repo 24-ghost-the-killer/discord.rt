@@ -1,0 +1,18 @@
+//! Opus, which packs and unpacks sound.
+
+#![targets("x86_64-linux")]
+
+mod bands;
+mod celt;
+mod coder;
+mod decoder;
+mod energy;
+mod fourier;
+mod int;
+mod maths;
+mod packet;
+mod pulses;
+mod share;
+mod tables;
+
+pub use decoder::Decoder;

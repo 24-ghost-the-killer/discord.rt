@@ -1,0 +1,49 @@
+//! From packets to sound.
+
+use crate::celt::Celt;
+use crate::coder::Coder;
+use crate::int::{Cells, Int};
+use crate::packet::{Kind, Mode, frames};
+
+/// Unpacks the packets of one voice or one file, in their order.
+#[derive(Clone, Drop)]
+pub struct Decoder {
+    celt: Celt,
+    /// For tests: where the coder ended. The encoder's was at the same place.
+    pub range: u32,
+}
+
+impl Decoder {
+    pub fn new() -> Decoder {
+        Decoder { celt: Celt::new(), range: 0 }
+    }
+
+    /// The samples of a packet, 48000 a second, of the left and the right channel in turn. It is `None` if the packet is
+    /// broken.
+    pub fn decode(&mut self, packet: &[u8]) -> Option<Vec<i16>> {
+        let (kind, frames) = frames(packet)?;
+        let mut sound = Vec::new();
+        for frame in frames.iter() {
+            let part = self.frame(&kind, *frame)?;
+            for sample in part.as_slice().iter() {
+                sound.push(sample.sample());
+            }
+        }
+        Some(sound)
+    }
+
+    fn frame(&mut self, kind: &Kind, frame: &[u8]) -> Option<Cells> {
+        if kind.mode != Mode::Music {
+            return None;
+        }
+        let length = (kind.samples / 120).bits() - 1;
+        if frame.len() <= 1 {
+            self.range = 0;
+            return Some(self.celt.guess(length, Int(0), kind.end()));
+        }
+        let mut coder = Coder::reader(frame);
+        let sound = self.celt.read(&mut coder, kind.channels, length, Int(0), kind.end());
+        self.range = coder.range;
+        Some(sound)
+    }
+}

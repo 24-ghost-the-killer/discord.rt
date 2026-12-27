@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "unpack",
+    proved = False,
+    deps = ["//library/opus", "@rattle//library/std"],
+)

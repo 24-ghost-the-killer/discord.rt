@@ -1,0 +1,188 @@
+//! Arithmetic with fractions. `Q15` means that 32768 stands for 1, `Q14` that 16384 does, and so on.
+
+use crate::int::Int;
+
+/// The product of two numbers of 16 bits.
+#[inline(always)]
+pub(crate) fn mul(a: Int, b: Int) -> Int {
+    a.low() * b.low()
+}
+
+/// The same, times a number in `Q15`.
+#[inline(always)]
+pub(crate) fn q15(a: Int, b: Int) -> Int {
+    mul(a, b) >> 15
+}
+
+/// The same, rounded.
+#[inline(always)]
+pub(crate) fn p15(a: Int, b: Int) -> Int {
+    (mul(a, b) + 16384) >> 15
+}
+
+/// A number of 16 bits in `Q15`, times one of 32 bits.
+#[inline(always)]
+pub(crate) fn long15(a: Int, b: Int) -> Int {
+    ((a.low() * (b >> 16)) << 1) + ((a.low() * (b & 0xffff)) >> 15)
+}
+
+/// The same in `Q16`.
+#[inline(always)]
+pub(crate) fn long16(a: Int, b: Int) -> Int {
+    a.low() * (b >> 16) + ((a.low() * (b & 0xffff)) >> 16)
+}
+
+/// Two numbers of 32 bits, one of them in `Q31`.
+#[inline(always)]
+pub(crate) fn q31(a: Int, b: Int) -> Int {
+    (((a >> 16) * (b >> 16)) << 1) + (((a >> 16) * (b & 0xffff)) >> 15) + (((b >> 16) * (a & 0xffff)) >> 15)
+}
+
+/// The logarithm to the base 2, rounded down.
+#[inline(always)]
+pub(crate) fn whole_log2(x: Int) -> Int {
+    x.bits() - 1
+}
+
+/// The square root, rounded down.
+pub(crate) fn root(x: u32) -> Int {
+    let (mut left, mut found) = (x, 0u32);
+    let mut place = (Int::of(x).bits() - 1) >> 1;
+    while place.0 >= 0 {
+        let bit = Int(1) << place;
+        let part = found.wrapping_shl(1).wrapping_add(bit.raw()).wrapping_shl(place.raw());
+        if part <= left {
+            found = found.wrapping_add(bit.raw());
+            left = left.wrapping_sub(part);
+        }
+        place = place - 1;
+    }
+    Int::of(found)
+}
+
+/// 1 by `x`, for an `x` above zero.
+pub(crate) fn inverse(x: Int) -> Int {
+    let i = whole_log2(x);
+    let n = (x.shift(i - 15) - 32768).low();
+    let r = (q15(Int(-15420), n) + 30840).low();
+    let r = (r - q15(r, q15(r, n) + (r - 32768).low())).low();
+    let r = (r - (q15(r, q15(r, n) + (r - 32768).low()) + 1)).low();
+    r.shift(i - 16)
+}
+
+pub(crate) fn divide(a: Int, b: Int) -> Int {
+    q31(a, inverse(b))
+}
+
+/// `a` by `b` in `Q31`, more exactly.
+pub(crate) fn fraction(a: Int, b: Int) -> Int {
+    let by = whole_log2(b) - 29;
+    let (a, b) = (a.shift(by), b.shift(by));
+    let inverse = inverse(b.round(16).low()).round(3).low();
+    let result = long15(inverse, a) << 2;
+    let rest = a - q31(result, b);
+    result + (long15(inverse, rest) << 2)
+}
+
+/// 1 by the square root of `x`, for an `x` from a quarter to 1 in `Q16`. The result is in `Q14`.
+pub(crate) fn inverse_root(x: Int) -> Int {
+    let n = (x - 32768).low();
+    let r = (Int(23557) + q15(n, Int(-13490) + q15(n, Int(6713)))).low();
+    let r2 = q15(r, r);
+    let y = ((q15(r2, n) + r2 - 16384) << 1).low();
+    (r + q15(r, q15(y, q15(y, Int(12288)) - 16384))).low()
+}
+
+/// The square root. `x` has twice as many bits behind the point as the result.
+pub(crate) fn square_root(x: Int) -> Int {
+    if x.0 == 0 {
+        return x;
+    }
+    let k = (whole_log2(x) >> 1) - 7;
+    let n = (x.shift(k * 2) - 32768).low();
+    let sum = Int(-3011) + q15(n, Int(1699) + q15(n, Int(-664)));
+    let sum = (Int(23175) + q15(n, Int(11561) + q15(n, sum))).low();
+    sum.shift(Int(7) - k)
+}
+
+fn first_quarter(x: Int) -> Int {
+    let x2 = p15(x, x);
+    let sum = Int(-7651) + p15(x2, Int(8277) + p15(Int(-626), x2));
+    (Int(32767) - x2 + p15(x2, sum)).min(Int(32766)) + 1
+}
+
+/// The cosine, for an angle where 65536 is half a turn.
+pub(crate) fn cosine(x: Int) -> Int {
+    let x = x & 0x1ffff;
+    let x = if x.0 > 65536 { Int(131072) - x } else { x };
+    if x.0 & 0x7fff != 0 {
+        if x.0 < 32768 { first_quarter(x) } else { -first_quarter(Int(65536) - x) }
+    } else if x.0 & 0xffff != 0 {
+        Int(0)
+    } else if x.0 != 0 {
+        Int(-32767)
+    } else {
+        Int(32767)
+    }
+}
+
+/// The logarithm to the base 2. The result has 10 bits behind the point, and `x` has 14.
+pub(crate) fn log2(x: Int) -> Int {
+    if x.0 == 0 {
+        return Int(-32767);
+    }
+    let i = whole_log2(x);
+    let n = (x.shift(i - 15) - 32768 - 16384).low();
+    let sum = Int(-5217) + q15(n, Int(2545) + q15(n, Int(-1401)));
+    let sum = (Int(-6793) + q15(n, Int(15746) + q15(n, sum))).low();
+    ((i - 13) << 10).low() + (sum >> 4)
+}
+
+/// 2 to the power of `x`, which has 10 bits behind the point. The result has 16.
+pub(crate) fn power2(x: Int) -> Int {
+    let whole = x.low() >> 10;
+    if whole.0 > 14 {
+        return Int(0x7f000000);
+    }
+    if whole.0 < -15 {
+        return Int(0);
+    }
+    let part = ((x - (whole << 10)) << 4).low();
+    let sum = Int(16383) + q15(part, Int(22804) + q15(part, Int(14819) + q15(Int(10204), part)));
+    sum.low().shift(-whole - 2)
+}
+
+fn arc_tangent_below_1(x: Int) -> Int {
+    p15(x, Int(32767) + p15(x, Int(-21) + p15(x, Int(-11943) + p15(Int(4936), x)))).low()
+}
+
+/// The angle of a point, where 25736 is a quarter of a turn.
+pub(crate) fn angle(y: Int, x: Int) -> Int {
+    if y.0 < x.0 {
+        let ratio = divide(y << 15, x).min(Int(32767));
+        arc_tangent_below_1(ratio) >> 1
+    } else {
+        let ratio = divide(x << 15, y).min(Int(32767));
+        Int(25736) - (arc_tangent_below_1(ratio) >> 1)
+    }
+}
+
+/// A cosine that is the same on every machine, since the packets depend on it. 16384 is a quarter of a turn.
+pub(crate) fn exact_cosine(x: Int) -> Int {
+    let x2 = ((mul(x, x) + 4096) >> 13).low();
+    let sum = Int(-7651) + p15(x2, Int(8277) + p15(Int(-626), x2));
+    (Int(32768) - x2 + p15(x2, sum)).low()
+}
+
+/// The logarithm of the tangent, for a sine and a cosine.
+pub(crate) fn exact_log2_tangent(sine: Int, cosine: Int) -> Int {
+    let (lc, ls) = (cosine.bits(), sine.bits());
+    let (cosine, sine) = (cosine << (Int(15) - lc), sine << (Int(15) - ls));
+    ((ls - lc) << 11) + p15(sine, p15(sine, Int(-2597)) + 7932) - p15(cosine, p15(cosine, Int(-2597)) + 7932)
+}
+
+/// The next number of a row that looks random.
+#[inline(always)]
+pub(crate) fn random(seed: Int) -> Int {
+    seed * 1664525 + 1013904223
+}

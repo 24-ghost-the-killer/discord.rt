@@ -1,0 +1,295 @@
+//! From sound to its pitches and back, with the modified discrete cosine transform.
+
+use crate::int::{Cells, Int};
+use crate::maths::long15;
+use crate::tables::{COSINES, FACTORS, TURNS, WINDOW};
+
+/// Neighbors overlap by this much.
+pub(crate) const OVERLAP: i32 = 120;
+
+#[inline(always)]
+fn times(a: Int, b: Int) -> Int {
+    long15(b, a)
+}
+
+/// Two numbers, where the second one is on the imaginary axis.
+#[derive(Clone, Copy)]
+struct Point(Int, Int);
+
+impl Point {
+    #[inline(always)]
+    fn add(self, other: Point) -> Point {
+        Point(self.0 + other.0, self.1 + other.1)
+    }
+
+    #[inline(always)]
+    fn sub(self, other: Point) -> Point {
+        Point(self.0 - other.0, self.1 - other.1)
+    }
+
+    /// Turned by an angle, or back by it.
+    #[inline(always)]
+    fn turned(self, by: Int, is_back: bool) -> Point {
+        let (c, s) = (TURNS.at(by * 2), TURNS.at(by * 2 + 1));
+        if is_back {
+            Point(times(self.0, c) + times(self.1, s), times(self.1, c) - times(self.0, s))
+        } else {
+            Point(times(self.0, c) - times(self.1, s), times(self.0, s) + times(self.1, c))
+        }
+    }
+}
+
+#[inline(always)]
+fn get(x: &Cells, i: Int) -> Point {
+    Point(x[i * 2], x[i * 2 + 1])
+}
+
+#[inline(always)]
+fn set(x: &mut Cells, i: Int, point: Point) {
+    x[i * 2] = point.0;
+    x[i * 2 + 1] = point.1;
+}
+
+/// The Fourier transform of 480 numbers, or of half of that for each step of `shift`. Forward, it also divides by their
+/// count, so that nothing gets too large.
+fn transform(input: &Cells, shift: Int, is_back: bool) -> Cells {
+    let count = Int(480) >> shift;
+    let mut x = Cells::new((count * 2).index());
+    let factors = shift * 10;
+    let mut i = Int(0);
+    while i.0 < count.0 {
+        let (mut rest, mut place, mut k) = (i, Int(0), factors);
+        loop {
+            let (p, m) = (FACTORS.at(k), FACTORS.at(k + 1));
+            place += (rest % p) * m;
+            rest = rest / p;
+            if m.0 <= 1 {
+                break;
+            }
+            k += 2;
+        }
+        set(&mut x, place, get(input, i));
+        i += 1;
+    }
+    let mut step = Int(1);
+    let mut k = factors;
+    while FACTORS.at(k + 1).0 > 1 {
+        step = step * FACTORS.at(k);
+        k += 2;
+    }
+    loop {
+        let (p, m) = (FACTORS.at(k), FACTORS.at(k + 1));
+        let wide = p * m;
+        let turn = step << shift;
+        let mut group = Int(0);
+        while group.0 < step.0 {
+            let at = group * wide;
+            match p.0 {
+                2 => twos(&mut x, at, m, turn, is_back),
+                3 => threes(&mut x, at, m, turn, is_back),
+                4 => fours(&mut x, at, m, turn, is_back),
+                _ => fives(&mut x, at, m, turn, is_back),
+            }
+            group += 1;
+        }
+        if k.0 <= factors.0 {
+            break;
+        }
+        k = k - 2;
+        step = step / FACTORS.at(k);
+    }
+    x
+}
+
+fn twos(x: &mut Cells, at: Int, m: Int, turn: Int, is_back: bool) {
+    let mut j = Int(0);
+    while j.0 < m.0 {
+        let (mut a, mut b) = (get(x, at + j), get(x, at + j + m));
+        if !is_back {
+            a = Point(a.0 >> 1, a.1 >> 1);
+            b = Point(b.0 >> 1, b.1 >> 1);
+        }
+        let t = b.turned(j * turn, is_back);
+        set(x, at + j + m, a.sub(t));
+        set(x, at + j, a.add(t));
+        j += 1;
+    }
+}
+
+fn threes(x: &mut Cells, at: Int, m: Int, turn: Int, is_back: bool) {
+    let sine = TURNS.at(turn * m * 2 + 1);
+    let sine = if is_back { -sine } else { sine };
+    let less = |it: Point| if is_back { it } else { Point(times(it.0, Int(10923)), times(it.1, Int(10923))) };
+    let mut j = Int(0);
+    while j.0 < m.0 {
+        let a = less(get(x, at + j));
+        let b = less(get(x, at + j + m)).turned(j * turn, is_back);
+        let c = less(get(x, at + j + m * 2)).turned(j * turn * 2, is_back);
+        let (sum, difference) = (b.add(c), b.sub(c));
+        let middle = Point(a.0 - (sum.0 >> 1), a.1 - (sum.1 >> 1));
+        let side = Point(times(difference.0, sine), times(difference.1, sine));
+        set(x, at + j, a.add(sum));
+        set(x, at + j + m * 2, Point(middle.0 + side.1, middle.1 - side.0));
+        set(x, at + j + m, Point(middle.0 - side.1, middle.1 + side.0));
+        j += 1;
+    }
+}
+
+fn fours(x: &mut Cells, at: Int, m: Int, turn: Int, is_back: bool) {
+    let mut j = Int(0);
+    while j.0 < m.0 {
+        let mut a = get(x, at + j);
+        let mut b = get(x, at + j + m).turned(j * turn, is_back);
+        let mut c = get(x, at + j + m * 2).turned(j * turn * 2, is_back);
+        let mut d = get(x, at + j + m * 3).turned(j * turn * 3, is_back);
+        if !is_back {
+            a = Point(a.0.round(2), a.1.round(2));
+            b = Point(b.0 >> 2, b.1 >> 2);
+            c = Point(c.0 >> 2, c.1 >> 2);
+            d = Point(d.0 >> 2, d.1 >> 2);
+        }
+        let (even, odd) = (a.add(c), a.sub(c));
+        let (sum, difference) = (b.add(d), b.sub(d));
+        set(x, at + j, even.add(sum));
+        set(x, at + j + m * 2, even.sub(sum));
+        let across = if is_back { Point(-difference.1, difference.0) } else { Point(difference.1, -difference.0) };
+        set(x, at + j + m, odd.add(across));
+        set(x, at + j + m * 3, odd.sub(across));
+        j += 1;
+    }
+}
+
+fn fives(x: &mut Cells, at: Int, m: Int, turn: Int, is_back: bool) {
+    let (ar, ai) = (TURNS.at(turn * m * 2), TURNS.at(turn * m * 2 + 1));
+    let (br, bi) = (TURNS.at(turn * m * 4), TURNS.at(turn * m * 4 + 1));
+    let less = |it: Point| if is_back { it } else { Point(times(it.0, Int(6554)), times(it.1, Int(6554))) };
+    let mut j = Int(0);
+    while j.0 < m.0 {
+        let s0 = less(get(x, at + j));
+        let s1 = less(get(x, at + j + m)).turned(j * turn, is_back);
+        let s2 = less(get(x, at + j + m * 2)).turned(j * turn * 2, is_back);
+        let s3 = less(get(x, at + j + m * 3)).turned(j * turn * 3, is_back);
+        let s4 = less(get(x, at + j + m * 4)).turned(j * turn * 4, is_back);
+        let (s7, s10, s8, s9) = (s1.add(s4), s1.sub(s4), s2.add(s3), s2.sub(s3));
+        set(x, at + j, s0.add(s7).add(s8));
+        let s5 = Point(s0.0 + times(s7.0, ar) + times(s8.0, br), s0.1 + times(s7.1, ar) + times(s8.1, br));
+        let s11 = Point(s0.0 + times(s7.0, br) + times(s8.0, ar), s0.1 + times(s7.1, br) + times(s8.1, ar));
+        let mut s6 = Point(times(s10.1, ai) + times(s9.1, bi), -times(s10.0, ai) - times(s9.0, bi));
+        let mut s12 = Point(times(s9.1, ai) - times(s10.1, bi), times(s10.0, bi) - times(s9.0, ai));
+        if is_back {
+            s6 = Point(-times(s10.1, ai) - times(s9.1, bi), times(s10.0, ai) + times(s9.0, bi));
+            s12 = Point(times(s10.1, bi) - times(s9.1, ai), times(s9.0, ai) - times(s10.0, bi));
+        }
+        set(x, at + j + m, s5.sub(s6));
+        set(x, at + j + m * 4, s5.add(s6));
+        set(x, at + j + m * 2, s11.add(s12));
+        set(x, at + j + m * 3, s11.sub(s12));
+        j += 1;
+    }
+}
+
+/// A small turn that the table leaves out.
+fn small_angle(n: Int) -> Int {
+    ((n >> 1) + 25736) / n
+}
+
+/// From pitches to sound. The numbers are in `input` from `from` on, each `step` from the last. The result overlaps with what
+/// is in `out` already, and goes from `at` on for `n / 2 + OVERLAP`.
+pub(crate) fn to_sound(input: &Cells, from: Int, step: Int, out: &mut Cells, at: Int, shift: Int) {
+    let n = Int(1920) >> shift;
+    let (half, quarter) = (n >> 1, n >> 2);
+    let small = small_angle(n);
+    let mut x = Cells::new(half.index());
+    let mut i = Int(0);
+    while i.0 < quarter.0 {
+        let (one, two) = (input[from + step * 2 * i], input[from + step * (half - 1 - i * 2)]);
+        let (c, s) = (COSINES.at(i << shift), COSINES.at((quarter - i) << shift));
+        let (r, j) = (times(one, s) - times(two, c), -times(two, s) - times(one, c));
+        set(&mut x, i, Point(r - times(j, small), j + times(r, small)));
+        i += 1;
+    }
+    let mut x = transform(&x, shift, true);
+    let mut i = Int(0);
+    while i.0 < quarter.0 {
+        let Point(a, b) = get(&x, i);
+        let (c, s) = (COSINES.at(i << shift), COSINES.at((quarter - i) << shift));
+        let (r, j) = (times(a, c) - times(b, s), times(b, c) + times(a, s));
+        set(&mut x, i, Point(r - times(j, small), j + times(r, small)));
+        i += 1;
+    }
+    let mut y = Cells::new(half.index());
+    let mut i = Int(0);
+    while i.0 < quarter.0 {
+        y[i * 2] = -x[i * 2];
+        y[i * 2 + 1] = x[half - 1 - i * 2];
+        i += 1;
+    }
+    let out_at = at - ((half - OVERLAP) >> 1);
+    let flat = quarter - OVERLAP / 2;
+    let mut i = Int(0);
+    while i.0 < flat.0 {
+        out[out_at + half - 1 - i] = y[quarter - 1 - i];
+        out[out_at + half + i] = y[quarter + i];
+        i += 1;
+    }
+    let mut k = Int(0);
+    while k.0 < OVERLAP / 2 {
+        let (rise, fall) = (WINDOW.at(k), WINDOW.at(Int(OVERLAP - 1) - k));
+        let a = y[quarter - 1 - flat - k];
+        let (left, right) = (out_at + flat + k, out_at + half - 1 - flat - k);
+        out[left] = out[left] - long15(rise, a);
+        out[right] += long15(fall, a);
+        k += 1;
+    }
+    let mut k = Int(0);
+    while k.0 < OVERLAP / 2 {
+        let (rise, fall) = (WINDOW.at(k), WINDOW.at(Int(OVERLAP - 1) - k));
+        let a = y[quarter + flat + k];
+        out[out_at + n - 1 - flat - k] = long15(rise, a);
+        out[out_at + half + flat + k] = long15(fall, a);
+        k += 1;
+    }
+}
+
+/// From sound to pitches. It takes `n / 2 + OVERLAP` numbers of `input` from `from` on.
+pub(crate) fn to_pitches(input: &Cells, from: Int, out: &mut Cells, at: Int, step: Int, shift: Int) {
+    let n = Int(1920) >> shift;
+    let (half, quarter) = (n >> 1, n >> 2);
+    let small = small_angle(n);
+    let edge = OVERLAP / 2;
+    let mut x = Cells::new(half.index());
+    let mut i = Int(0);
+    while i.0 < quarter.0 {
+        let (one, two) = (from + edge + i * 2, from + half - 1 + edge - i * 2);
+        let point = if i.0 < edge / 2 {
+            let (a, b) = (WINDOW.at(i * 2 + edge), WINDOW.at(Int(edge - 1) - i * 2));
+            Point(long15(b, input[one + half]) + long15(a, input[two]), long15(a, input[one]) - long15(b, input[two - half]))
+        } else if i.0 < (quarter - edge / 2).0 {
+            Point(input[two], input[one])
+        } else {
+            let k = (i - (quarter - edge / 2)) * 2;
+            let (a, b) = (WINDOW.at(k), WINDOW.at(Int(OVERLAP - 1) - k));
+            Point(long15(b, input[two]) - long15(a, input[one - half]), long15(b, input[one]) + long15(a, input[two + half]))
+        };
+        set(&mut x, i, point);
+        i += 1;
+    }
+    let mut i = Int(0);
+    while i.0 < quarter.0 {
+        let Point(a, b) = get(&x, i);
+        let (c, s) = (COSINES.at(i << shift), COSINES.at((quarter - i) << shift));
+        let (r, j) = (-times(a, c) - times(b, s), times(a, s) - times(b, c));
+        set(&mut x, i, Point(r + times(j, small), j - times(r, small)));
+        i += 1;
+    }
+    let x = transform(&x, shift, false);
+    let mut i = Int(0);
+    while i.0 < quarter.0 {
+        let Point(a, b) = get(&x, i);
+        let (c, s) = (COSINES.at(i << shift), COSINES.at((quarter - i) << shift));
+        let (r, j) = (times(b, s) + times(a, c), times(a, s) - times(b, c));
+        out[at + step * 2 * i] = r - times(j, small);
+        out[at + step * (half - 1 - i * 2)] = j + times(r, small);
+        i += 1;
+    }
+}

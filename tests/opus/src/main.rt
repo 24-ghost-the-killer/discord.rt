@@ -1,0 +1,40 @@
+//! Unpacks a file as the reference's `opus_demo` writes it, from the standard input to the standard output. It tells on the
+//! error output how many packets ended at another place than the encoder's.
+
+#![targets("x86_64-linux")]
+
+use opus::Decoder;
+use std::io::{Read, Write, stdin, stdout};
+use std::time::Instant;
+
+fn number(bytes: &[u8], at: usize) -> usize {
+    bytes[at..at + 4].iter().fold(0, |all, it| all * 256 + *it as usize)
+}
+
+fn main() {
+    let mut file = Vec::new();
+    stdin().read_to_end(&mut file).unwrap();
+    let mut decoder = Decoder::new();
+    let (mut at, mut count, mut wrong, mut broken) = (0usize, 0u32, 0u32, 0u32);
+    let mut out = Vec::new();
+    let start = Instant::now();
+    while at + 8 <= file.len() {
+        let size = number(file.as_slice(), at);
+        let range = number(file.as_slice(), at + 4);
+        match decoder.decode(&file.as_slice()[at + 8..at + 8 + size]) {
+            Some(sound) => {
+                for sample in sound.iter() {
+                    out.extend_from_slice(&sample.to_le_bytes());
+                }
+            }
+            None => broken += 1,
+        }
+        if decoder.range as usize != range {
+            wrong += 1;
+        }
+        count += 1;
+        at += 8 + size;
+    }
+    eprintln!("{count} packets, {wrong} with another end, {broken} broken, {} ms", start.elapsed().as_millis());
+    stdout().write_all(out.as_slice()).unwrap();
+}
