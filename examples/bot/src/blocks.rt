@@ -64,7 +64,7 @@ pub(crate) fn pressed(what: &str) -> Reply {
         let next = Button::new(ButtonStyle::Success, format!("layout count {}", count.saturating_add(1)).as_str(), "Count");
         let text = format!("Counted to {count}.");
         let card = Container::new().color(0x57f287).block(Block::section(Section::with_button(text.as_str(), next)));
-        return Reply::Update(NewMessage::new().container(card));
+        return Reply::Update(NewMessage::new().container(card).no_files());
     }
     let text = match what {
         "size" => "You chose a size.",

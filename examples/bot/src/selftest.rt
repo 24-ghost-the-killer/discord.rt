@@ -3,7 +3,7 @@
 use crate::blocks;
 use crate::picture::PICTURE;
 use crate::state::State;
-use discord_rt::{Block, Container, Embed, Emoji, Error, Interaction, NewMessage, Rest};
+use discord_rt::{Block, Container, Embed, Emoji, Error, Interaction, NewMessage, Rest, Value};
 use std::time::{Duration, Instant};
 
 #[derive(Drop)]
@@ -85,6 +85,16 @@ pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewM
         report.check("react", rest.react(channel_id, sent.id, &thumb));
         report.check("unreact", rest.unreact(channel_id, sent.id, &thumb));
         report.check("react again", rest.react(channel_id, sent.id, &crab));
+        let my_id = match &me {
+            Some(me) => me.id,
+            None => 0,
+        };
+        if let Some(users) = report.check("who_reacted", rest.who_reacted(channel_id, sent.id, &crab, 0)) {
+            report.expect("who_reacted: the bot is there", users.iter().any(|it| it.id == my_id));
+        }
+        report.check("remove_reaction", rest.remove_reaction(channel_id, sent.id, &crab, my_id));
+        report.check("react once more", rest.react(channel_id, sent.id, &crab));
+        report.check("clear_emoji", rest.clear_emoji(channel_id, sent.id, &crab));
         report.check("clear_reactions", rest.clear_reactions(channel_id, sent.id));
         if let Some(reply) = report.check("reply", rest.reply(&sent, &NewMessage::text("Self-test: a reply."))) {
             left.push(reply.id);
@@ -100,8 +110,30 @@ pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewM
             "files: the large one arrives whole",
             sent.attachments.iter().any(|it| it.filename.as_str() == "large.txt" && it.size == 200000),
         );
+        let without = NewMessage::text("Self-test: the files are gone.").no_files();
+        if let Some(edited) = report.check("no_files", rest.edit_message(channel_id, sent.id, &without)) {
+            report.expect("no_files: none are left", edited.attachments.is_empty());
+        }
         left.push(sent.id);
     }
+
+    // The library sends a message again if the connection breaks, and relies on this.
+    let nonce = Value::object()
+        .with("content", Value::from_text("Self-test: sent twice, shown once."))
+        .with("nonce", Value::Text(format!("selftest-{}", interaction.id % 1000000000)))
+        .with("enforce_nonce", Value::Bool(true));
+    let path = format!("/channels/{channel_id}/messages");
+    let send = || rest.call("POST", path.as_str(), Some(nonce.clone()));
+    if let (Some(first), Some(second)) = (report.check("a nonce", send()), report.check("the same nonce", send())) {
+        let ids = (first.get("id").as_id(), second.get("id").as_id());
+        report.expect("a nonce: the message shows once", ids.0.is_some() && ids.0 == ids.1);
+        for id in [ids.0, if ids.0 == ids.1 { None } else { ids.1 }] {
+            if let Some(id) = id {
+                left.push(id);
+            }
+        }
+    }
+
     // Messages made of blocks.
     if let Some(sent) = report.check("blocks of every kind", rest.send_message(channel_id, &blocks::layout())) {
         let kinds: Vec<u64> =
@@ -122,11 +154,30 @@ pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewM
     if let Some(found) = report.check("messages", rest.messages(channel_id, 10)) {
         report.expect("messages: the new ones are there", left.iter().all(|id| found.iter().any(|it| it.id == *id)));
     }
+    if let Some(newest) = left.last() {
+        if let Some(found) = report.check("messages_before", rest.messages_before(channel_id, *newest, 10)) {
+            let is_right = found.iter().all(|it| it.id < *newest) && found.iter().any(|it| left.contains(&it.id));
+            report.expect("messages_before: only older ones", is_right);
+        }
+    }
+    if let Some(oldest) = left.first() {
+        if let Some(found) = report.check("messages_after", rest.messages_after(channel_id, *oldest, 10)) {
+            let is_right = found.iter().all(|it| it.id > *oldest) && !found.is_empty();
+            report.expect("messages_after: only newer ones", is_right);
+        }
+    }
     report.check("delete_messages", rest.delete_messages(channel_id, left.as_slice()));
 
     // An error from Discord has to come back as one.
     let gone = rest.message(channel_id, 1);
     report.expect("a missing message gives a 404", matches!(gone, Err(Error::Discord { status: 404, .. })));
+
+    let long = NewMessage::new().embed(Embed::new().title("x".repeat(300).as_str()));
+    let names_field = match rest.send_message(channel_id, &long) {
+        Err(Error::Discord { status: 400, message, .. }) => message.contains("title"),
+        _ => false,
+    };
+    report.expect("a wrong field is named", names_field);
 
     // Everything above also has to come in over the gateway.
     let mut wait = 0u32;
