@@ -1,7 +1,7 @@
-//! Key exchange over Curve25519 (RFC 7748).
+//! Key exchange over Curve25519 (RFC 7748), and the arithmetic that `ed25519` shares with it.
 
 /// A number modulo 2^255 - 19, as five parts of 51 bits. A part may be a few bits longer between steps.
-type Field = [u64; 5];
+pub(crate) type Field = [u64; 5];
 
 const LOW: u64 = 0x7ffffffffffff;
 
@@ -25,7 +25,7 @@ pub fn shared_secret(secret: &[u8; 32], other: &[u8; 32]) -> Option<[u8; 32]> {
 }
 
 fn multiply(secret: &[u8; 32], point: &[u8; 32]) -> [u8; 32] {
-    let x1 = from_bytes(point);
+    let x1 = field(point);
     let mut x2: Field = [1, 0, 0, 0, 0];
     let mut z2: Field = [0; 5];
     let mut x3 = x1;
@@ -66,7 +66,7 @@ fn multiply(secret: &[u8; 32], point: &[u8; 32]) -> [u8; 32] {
     }
     swap(swapped, &mut x2, &mut x3);
     swap(swapped, &mut z2, &mut z3);
-    to_bytes(&times(&x2, &inverse(&z2)))
+    plain(&times(&x2, &inverse(&z2)))
 }
 
 /// Swaps them if the bit is 1, and does the same work if it is 0.
@@ -79,13 +79,14 @@ fn swap(bit: u64, a: &mut Field, b: &mut Field) {
     }
 }
 
-fn add(a: &Field, b: &Field) -> Field {
+pub(crate) fn add(a: &Field, b: &Field) -> Field {
     let ([a0, a1, a2, a3, a4], [b0, b1, b2, b3, b4]) = (*a, *b);
     [a0.wrapping_add(b0), a1.wrapping_add(b1), a2.wrapping_add(b2), a3.wrapping_add(b3), a4.wrapping_add(b4)]
 }
 
-/// Adds four times the modulus first, so that no part goes below 0.
-fn subtract(a: &Field, b: &Field) -> Field {
+/// Adds four times the modulus first, so that no part goes below 0. So `b` has to come from `times`, or be a sum of two
+/// such numbers.
+pub(crate) fn subtract(a: &Field, b: &Field) -> Field {
     let ([a0, a1, a2, a3, a4], [b0, b1, b2, b3, b4]) = (*a, *b);
     [
         a0.wrapping_add(0x1fffffffffffb4).wrapping_sub(b0),
@@ -108,7 +109,7 @@ fn low(a: u128) -> u64 {
     (a & 0x7ffffffffffff) as u64
 }
 
-fn times(a: &Field, b: &Field) -> Field {
+pub(crate) fn times(a: &Field, b: &Field) -> Field {
     let ([a0, a1, a2, a3, a4], [b0, b1, b2, b3, b4]) = (*a, *b);
     // 2^255 is 19, so what goes over the top comes back in as 19 times that.
     let (c1, c2, c3, c4) = (b1.wrapping_mul(19), b2.wrapping_mul(19), b3.wrapping_mul(19), b4.wrapping_mul(19));
@@ -123,7 +124,7 @@ fn times(a: &Field, b: &Field) -> Field {
 }
 
 /// Raises it to 2^255 - 21, whose bits are all 1 but two. The exponent is no secret.
-fn inverse(a: &Field) -> Field {
+pub(crate) fn inverse(a: &Field) -> Field {
     let mut out: Field = [1, 0, 0, 0, 0];
     for bit in (0..255u32).rev() {
         out = times(&out, &out);
@@ -134,7 +135,7 @@ fn inverse(a: &Field) -> Field {
     out
 }
 
-fn from_bytes(bytes: &[u8; 32]) -> Field {
+pub(crate) fn field(bytes: &[u8; 32]) -> Field {
     let mut words = [0u64; 4];
     for (word, part) in words.iter_mut().zip(bytes.chunks(8)) {
         for byte in part.iter().rev() {
@@ -160,7 +161,7 @@ fn carry(a: Field) -> Field {
     [(a0 & LOW).wrapping_add((a4 >> 51).wrapping_mul(19)), a1 & LOW, a2 & LOW, a3 & LOW, a4 & LOW]
 }
 
-fn to_bytes(a: &Field) -> [u8; 32] {
+pub(crate) fn plain(a: &Field) -> [u8; 32] {
     let a = carry(carry(*a));
     // Adding 19 carries into the top bit exactly if the number isn't below the modulus.
     let [b0, b1, b2, b3, b4] = carry_up(add(&a, &[19, 0, 0, 0, 0]));

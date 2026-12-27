@@ -1,4 +1,4 @@
-use crate::{Curve, Hash, Key, RsaKey, expand, extract, hmac, open, public_key, same, seal, shared_secret};
+use crate::{Curve, Hash, Key, RsaKey, SigningKey, sign_for_tests, expand, extract, hmac, open, public_key, same, seal, shared_secret};
 use data::{HASHES, MESSAGE, MODULUS, P256, P384, PKCS1, PSS, SEALED};
 
 mod data;
@@ -162,4 +162,61 @@ fn checks_rsa() {
     assert!(RsaKey::new(modulus.get(1..).unwrap(), &[1, 0, 1]).is_none());
     assert!(RsaKey::new(modulus.as_slice(), &[1]).is_none());
     assert!(RsaKey::new(modulus.as_slice(), &[]).is_none());
+}
+
+/// RFC 8032, section 7.1, cases 1 to 3.
+#[test]
+fn checks_ed25519() {
+    for (secret, key, message, signature) in [
+        (
+            "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60",
+            "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
+            "",
+            "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+        ),
+        (
+            "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb",
+            "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c",
+            "72",
+            "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00",
+        ),
+        (
+            "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7",
+            "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025",
+            "af82",
+            "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a",
+        ),
+    ] {
+        let (secret, message, signature) = (array(unhex(secret).as_slice()), unhex(message), unhex(signature));
+        assert_eq!(sign_for_tests(&secret, message.as_slice()), (array(unhex(key).as_slice()), signature.clone()));
+        let key = SigningKey::new(&array(unhex(key).as_slice())).unwrap();
+        assert!(key.verify(message.as_slice(), signature.as_slice()));
+        for at in [0, 31, 32, 63] {
+            assert!(!key.verify(message.as_slice(), flipped(&signature, at).as_slice()));
+        }
+        assert!(!key.verify(b"other", signature.as_slice()));
+        assert!(!key.verify(message.as_slice(), signature.get(1..).unwrap()) && !key.verify(message.as_slice(), &[]));
+        let mut longer = signature.clone();
+        longer.push(0);
+        assert!(!key.verify(message.as_slice(), longer.as_slice()));
+    }
+}
+
+/// With these keys, a signature would say nothing about who made it. Others are no points, or written in a longer way.
+#[test]
+fn refuses_bad_ed25519_keys() {
+    for key in [
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000000",
+        "0100000000000000000000000000000000000000000000000000000000000080",
+        "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+        "26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05",
+        "c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a",
+        "0200000000000000000000000000000000000000000000000000000000000000",
+        "f4ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    ] {
+        assert!(SigningKey::new(&array(unhex(key).as_slice())).is_none());
+    }
 }

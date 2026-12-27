@@ -9,7 +9,7 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 | `permissions` | Owners and administrators may do everything. A denied permission is gone unless something allows it, for each single bit. It never panics and always returns |
 | `json` | Reading and printing never panic, on any text or value |
 | `http`, `websocket` | No undefined behavior, whatever bytes come in. A panic isn't ruled out |
-| `crypto`, `tls` | The same. This doesn't mean that the encryption is secure |
+| `crypto`, `tls` | The same, also for the check of Discord's Ed25519 signatures. This doesn't mean that the encryption or the signatures are secure |
 | Rattle's own `inflate`, for `Client::compressed` | It unpacks exactly what the zlib format says, and never panics. That proof comes with Rattle |
 
 **`discord_rt`, the library that bots use, isn't proved.** Its `BUILD.bazel` says `proved = False`. The programs that run the tests, `codegen`, `doctest` and the example bots aren't either.

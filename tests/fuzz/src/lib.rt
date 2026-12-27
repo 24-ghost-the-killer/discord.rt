@@ -1,0 +1,9 @@
+//! Throws broken input at the parsers. It must never crash one, and what they do take has to be read the same way
+//! every time. The input looks random, but is the same in each run, so a failure can be repeated.
+//!
+//! `library/tls` has its own test of this kind, `survives_a_lying_server`, since it needs parts that aren't public.
+
+#![targets("x86_64-linux")]
+
+#[cfg(test)]
+mod tests;

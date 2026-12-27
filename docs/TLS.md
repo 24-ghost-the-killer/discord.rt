@@ -9,6 +9,10 @@ Discord only takes encrypted connections. Rattle has no TLS library, so this pro
 - TLS 1.3 only, with `TLS_CHACHA20_POLY1305_SHA256` and X25519. A server without these is refused.
 - Certificates with RSA keys of 2048 to 8192 bits, P-256 or P-384, signed with SHA-256, SHA-384 or SHA-512.
 
+### Why there is no AES
+
+AES-128-GCM is the cipher that every TLS 1.3 server has to know, so a second cipher would be that one. Processors have instructions that do it safely, but Rattle can't use them: it has no `asm!` and no `core::arch`. The usual way without them looks up secret bytes in tables, and that shows in the time it takes. There is a slower way without tables, but it is much code that is easy to get wrong, and Rattle promises nothing about timing that it could be checked against. Discord takes ChaCha20-Poly1305, so a bot would gain nothing from that risk.
+
 ## What it checks
 
 - The certificate is for the right server, valid now, meant for servers, and signed by a root that the system trusts. There is no way to turn this off.
@@ -25,11 +29,19 @@ Discord only takes encrypted connections. Rattle has no TLS library, so this pro
 
 ## How it is tested
 
-`bazel test //library/crypto:crypto_test //library/tls:tls_test` runs examples from the RFCs, answers from OpenSSL, a recorded connection played back byte for byte with changes and cuts, and good and bad certificates.
+`toolchain/run.sh bazel test //...` runs, among others:
+
+- examples from the RFCs, answers from OpenSSL, and good and bad certificates
+- 3,342 cases from [Wycheproof](https://github.com/C2SP/wycheproof), which are made to find known mistakes. They are for X25519, ChaCha20-Poly1305, HMAC, HKDF, ECDSA, RSA and Ed25519, and are in `tests/wycheproof`
+- a recorded connection, played back byte for byte with changes and cuts
+- a server that lies: its encryption is right, but its messages are broken in 1,200 ways, and 3,000 connections that break later on
+- 184,000 broken texts, responses and frames for the parsers of JSON, HTTP and WebSocket, in `tests/fuzz`
+
+These broken inputs look random, but are the same in each run. A fuzzer that learns from the program, such as AFL, would look deeper. There is none for Rattle.
 
 By hand, and so not part of the repository's tests, it also passed:
 
-- the cases for these algorithms from [Wycheproof](https://github.com/C2SP/wycheproof), and random ones compared with OpenSSL
+- random messages compared with OpenSSL
 - connections to `openssl s_server` with good and bad certificates
 - a server that breaks the protocol in more than thirty ways
 - connections to a few public websites with the system's roots

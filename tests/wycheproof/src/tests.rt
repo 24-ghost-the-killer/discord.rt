@@ -1,0 +1,184 @@
+use crypto::{Curve, Hash, Key, RsaKey, SigningKey, expand, extract, hmac, open, seal, shared_secret};
+use json::Value;
+
+fn unhex(text: &str) -> Vec<u8> {
+    // A few numbers have an odd number of digits.
+    let whole = if text.len() % 2 == 1 { format!("0{text}") } else { text.to_string() };
+    let mut out: Vec<u8> = Vec::new();
+    for pair in whole.as_bytes().chunks(2) {
+        out.push(u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap());
+    }
+    out
+}
+
+fn bytes(value: &Value, name: &str) -> Vec<u8> {
+    unhex(value.get(name).as_text().unwrap())
+}
+
+fn array<const N: usize>(bytes: &Vec<u8>) -> Option<[u8; N]> {
+    if bytes.len() != N {
+        return None;
+    }
+    let mut out = [0u8; N];
+    out.copy_from_slice(bytes.as_slice());
+    Some(out)
+}
+
+fn hash(group: &Value) -> Hash {
+    match group.get("sha").as_text().unwrap() {
+        "SHA-256" => Hash::Sha256,
+        "SHA-384" => Hash::Sha384,
+        "SHA-512" => Hash::Sha512,
+        other => panic!("there is no {other} here"),
+    }
+}
+
+/// Runs each case of a file. `check` gives whether the library takes it, and that has to fit the file's answer. An
+/// `acceptable` case may go either way. It gives how many cases there were.
+fn run(file: &str, check: impl Fn(&Value, &Value) -> bool + Drop) -> usize {
+    let file = json::parse(file).unwrap();
+    let (mut count, mut wrong) = (0usize, 0usize);
+    for group in file.get("testGroups").items().iter() {
+        for case in group.get("tests").items().iter() {
+            count += 1;
+            let result = check(group, case);
+            let is_right = match case.get("result").as_text().unwrap() {
+                "valid" => result,
+                "invalid" => !result,
+                _ => true,
+            };
+            if !is_right {
+                wrong += 1;
+                println!("case {:?} is wrong: {:?}", case.get("tcId").as_u64(), case.get("comment").as_text());
+            }
+        }
+    }
+    assert_eq!(wrong, 0);
+    assert_eq!(Some(count as u64), file.get("numberOfTests").as_u64());
+    count
+}
+
+#[test]
+fn x25519() {
+    let count = run(include_str!("vectors/x25519_test.json"), |_, case| {
+        let (Some(secret), Some(public)) = (array(&bytes(case, "private")), array(&bytes(case, "public"))) else {
+            return false;
+        };
+        let wanted = bytes(case, "shared");
+        match shared_secret(&secret, &public) {
+            Some(shared) => {
+                assert_eq!(shared.to_vec(), wanted);
+                true
+            }
+            // Only for a key that gives nothing but zeros.
+            None => {
+                assert!(wanted.iter().all(|it| *it == 0));
+                case.get("result").as_text() == Some("valid")
+            }
+        }
+    });
+    assert_eq!(count, 518);
+}
+
+#[test]
+fn chacha20_poly1305() {
+    let count = run(include_str!("vectors/chacha20_poly1305_test.json"), |_, case| {
+        let (Some(key), Some(nonce)) = (Key::new(bytes(case, "key").as_slice()), array(&bytes(case, "iv"))) else {
+            return false;
+        };
+        let (extra, message) = (bytes(case, "aad"), bytes(case, "msg"));
+        let mut sealed = bytes(case, "ct");
+        sealed.append(&mut bytes(case, "tag"));
+        let Some(opened) = open(&key, &nonce, extra.as_slice(), sealed.as_slice()) else { return false };
+        assert_eq!(opened, message);
+        assert_eq!(seal(&key, &nonce, extra.as_slice(), message.as_slice()), sealed);
+        true
+    });
+    assert_eq!(count, 325);
+}
+
+#[test]
+fn hmac_and_hkdf() {
+    for (file, hash) in [
+        (include_str!("vectors/hmac_sha256_test.json"), Hash::Sha256),
+        (include_str!("vectors/hmac_sha384_test.json"), Hash::Sha384),
+    ] {
+        let count = run(file, |_, case| {
+            // Some tags are cut short.
+            let tag = bytes(case, "tag");
+            hmac(hash, bytes(case, "key").as_slice(), bytes(case, "msg").as_slice()).starts_with(tag.as_slice())
+        });
+        assert_eq!(count, 174);
+    }
+    let count = run(include_str!("vectors/hkdf_sha256_test.json"), |_, case| {
+        let size = case.get("size").as_u64().unwrap() as usize;
+        // The standard's limit. TLS never comes near it.
+        if size > 255 * 32 {
+            return false;
+        }
+        let key = extract(Hash::Sha256, bytes(case, "salt").as_slice(), bytes(case, "ikm").as_slice());
+        expand(Hash::Sha256, key.as_slice(), bytes(case, "info").as_slice(), size) == bytes(case, "okm")
+    });
+    assert_eq!(count, 86);
+}
+
+fn ecdsa(file: &str, curve: Curve) -> usize {
+    run(file, |group, case| {
+        let (key, signature) = (bytes(group.get("publicKey"), "uncompressed"), bytes(case, "sig"));
+        // TLS has its own form for the two numbers. This one is just both, each as long as the curve says.
+        if signature.len() != curve.size() * 2 {
+            return false;
+        }
+        let (x, y) = key.get(1..).unwrap().split_at(curve.size());
+        let (r, s) = signature.split_at(curve.size());
+        curve.verify(x, y, hash(group).digest(bytes(case, "msg").as_slice()).as_slice(), r, s)
+    })
+}
+
+#[test]
+fn ecdsa_p256() {
+    assert_eq!(ecdsa(include_str!("vectors/ecdsa_secp256r1_sha256_p1363_test.json"), Curve::P256), 262);
+}
+
+#[test]
+fn ecdsa_p384() {
+    assert_eq!(ecdsa(include_str!("vectors/ecdsa_secp384r1_sha384_p1363_test.json"), Curve::P384), 280);
+}
+
+#[test]
+fn ed25519() {
+    let count = run(include_str!("vectors/ed25519_test.json"), |group, case| {
+        let key = array(&bytes(group.get("publicKey"), "pk")).and_then(|it| SigningKey::new(&it));
+        key.is_some_and(|it| it.verify(bytes(case, "msg").as_slice(), bytes(case, "sig").as_slice()))
+    });
+    assert_eq!(count, 210);
+}
+
+fn rsa(file: &str, is_pss: bool) -> usize {
+    run(file, |group, case| {
+        let key = group.get("publicKey");
+        let (modulus, exponent) = (bytes(key, "modulus"), bytes(key, "publicExponent"));
+        let key = RsaKey::new(modulus.as_slice(), exponent.as_slice()).unwrap();
+        let (message, signature) = (bytes(case, "msg"), bytes(case, "sig"));
+        if is_pss {
+            key.verify_pss(hash(group), message.as_slice(), signature.as_slice())
+        } else {
+            key.verify_pkcs1(hash(group), message.as_slice(), signature.as_slice())
+        }
+    })
+}
+
+#[test]
+fn rsa_pss() {
+    assert_eq!(rsa(include_str!("vectors/rsa_pss_2048_sha256_mgf1_32_test.json"), true), 108);
+    assert_eq!(rsa(include_str!("vectors/rsa_pss_2048_sha384_mgf1_48_test.json"), true), 141);
+    assert_eq!(rsa(include_str!("vectors/rsa_pss_3072_sha256_mgf1_32_test.json"), true), 108);
+    assert_eq!(rsa(include_str!("vectors/rsa_pss_4096_sha512_mgf1_64_test.json"), true), 179);
+}
+
+#[test]
+fn rsa_pkcs1() {
+    assert_eq!(rsa(include_str!("vectors/rsa_signature_2048_sha256_test.json"), false), 259);
+    assert_eq!(rsa(include_str!("vectors/rsa_signature_3072_sha384_test.json"), false), 259);
+    assert_eq!(rsa(include_str!("vectors/rsa_signature_4096_sha512_test.json"), false), 259);
+}

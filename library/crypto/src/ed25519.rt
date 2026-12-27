@@ -1,0 +1,243 @@
+//! Checks Ed25519 signatures (RFC 8032). Discord signs what it sends to a bot over HTTP with them.
+//!
+//! All of a check is public, so its time may depend on it. `sign_for_tests` works with a secret in the same way, and so is
+//! only for tests.
+
+use crate::Hash;
+use crate::number::{Modulus, Number, from_bytes, is_below, is_zero, to_bytes};
+use crate::x25519::{Field, add, field, inverse, plain, subtract, times};
+
+/// The curve's number d, and twice that.
+const D: Field = [0x34dca135978a3, 0x1a8283b156ebd, 0x5e7a26001c029, 0x739c663a03cbb, 0x52036cee2b6ff];
+const TWICE_D: Field = [0x69b9426b2f159, 0x35050762add7a, 0x3cf44c0038052, 0x6738cc7407977, 0x2406d9dc56dff];
+/// A square root of -1.
+const ROOT: Field = [0x61b274a0ea0b0, 0xd5a5fc8f189d, 0x7ef5e9cbd0c60, 0x78595a6804c9e, 0x2b8324804fc1d];
+const ONE: Field = [1, 0, 0, 0, 0];
+const BASE: Point = Point {
+    x: [0x62d608f25d51a, 0x412a4b4f6592a, 0x75b7171a4b31d, 0x1ff60527118fe, 0x216936d3cd6e5],
+    y: [0x6666666666658, 0x4cccccccccccc, 0x1999999999999, 0x3333333333333, 0x6666666666666],
+    z: ONE,
+    t: [0x68ab3a5b7dda3, 0xeea2a5eadbb, 0x2af8df483c27e, 0x332b375274732, 0x67875f0fd78b7],
+};
+/// How many points the base point makes, its lowest 64 bits first.
+const ORDER: [u64; 4] = [0x5812631a5cf5d3ed, 0x14def9dea2f79cd6, 0x0, 0x1000000000000000];
+
+/// A point as X/Z and Y/Z, where T is XY/Z.
+#[derive(Clone, Copy, Drop)]
+struct Point {
+    x: Field,
+    y: Field,
+    z: Field,
+    t: Field,
+}
+
+const NOTHING: Point = Point { x: [0; 5], y: ONE, z: ONE, t: [0; 5] };
+
+/// Whether two numbers are the same modulo the prime. Each can be written in more than one way.
+fn is_same(a: &Field, b: &Field) -> bool {
+    plain(a) == plain(b)
+}
+
+impl Point {
+    /// Adds any two points, also equal ones. This is the complete formula of Hisil, Wong, Carter and Dawson (2008).
+    fn add(&self, other: &Point) -> Point {
+        let a = times(&subtract(&self.y, &self.x), &subtract(&other.y, &other.x));
+        let b = times(&add(&self.y, &self.x), &add(&other.y, &other.x));
+        let c = times(&times(&self.t, &TWICE_D), &other.t);
+        let d = times(&self.z, &other.z);
+        let d = add(&d, &d);
+        let (e, f, g, h) = (subtract(&b, &a), subtract(&d, &c), add(&d, &c), add(&b, &a));
+        Point { x: times(&e, &f), y: times(&g, &h), z: times(&f, &g), t: times(&e, &h) }
+    }
+
+    fn negative(&self) -> Point {
+        let zero: Field = [0; 5];
+        let one = |a: &Field| times(&subtract(&zero, a), &ONE);
+        Point { x: one(&self.x), y: self.y, z: self.z, t: one(&self.t) }
+    }
+
+    /// Reads y and the lowest bit of x. It is `None` if there is no such point, or if y is written in a longer way.
+    fn read(bytes: &[u8; 32]) -> Option<Point> {
+        let y = field(bytes);
+        let sign = match bytes.last() {
+            Some(byte) => *byte >> 7,
+            None => 0,
+        };
+        let mut shortest = plain(&y);
+        if let Some(last) = shortest.last_mut() {
+            *last = *last | sign << 7;
+        }
+        if shortest != *bytes {
+            return None;
+        }
+        // x^2 is (y^2 - 1) / (d y^2 + 1).
+        let square = times(&y, &y);
+        let (u, v) = (times(&subtract(&square, &ONE), &ONE), times(&add(&times(&square, &D), &ONE), &ONE));
+        let v3 = times(&times(&v, &v), &v);
+        let v7 = times(&times(&v3, &v3), &v);
+        let mut x = times(&times(&u, &v3), &power(&times(&u, &v7)));
+        let found = times(&v, &times(&x, &x));
+        if !is_same(&found, &u) {
+            if !is_same(&found, &subtract(&[0; 5], &u)) {
+                return None;
+            }
+            x = times(&x, &ROOT);
+        }
+        let shown = plain(&x);
+        if shown == [0; 32] && sign == 1 {
+            return None;
+        }
+        let is_odd = match shown.first() {
+            Some(byte) => *byte & 1,
+            None => 0,
+        };
+        if is_odd != sign {
+            x = times(&subtract(&[0; 5], &x), &ONE);
+        }
+        Some(Point { x, y, z: ONE, t: times(&x, &y) })
+    }
+
+    fn write(&self) -> [u8; 32] {
+        let inverse = inverse(&self.z);
+        let (x, mut out) = (plain(&times(&self.x, &inverse)), plain(&times(&self.y, &inverse)));
+        if let (Some(last), Some(first)) = (out.last_mut(), x.first()) {
+            *last = *last | (*first & 1) << 7;
+        }
+        out
+    }
+
+    /// `one` times the base point, plus `two` times this one.
+    fn combine(&self, one: &Number, two: &Number) -> Point {
+        let both = BASE.add(self);
+        let mut out = NOTHING;
+        for (x, y) in one.iter().rev().zip(two.iter().rev()) {
+            for shift in (0..64u32).rev() {
+                out = out.add(&out);
+                match ((*x >> (shift & 63)) & 1, (*y >> (shift & 63)) & 1) {
+                    (0, 0) => {}
+                    (1, 0) => out = out.add(&BASE),
+                    (0, _) => out = out.add(self),
+                    _ => out = out.add(&both),
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Raises it to 2^252 - 3, whose bits are all 1 but the second.
+fn power(a: &Field) -> Field {
+    let mut out = ONE;
+    for bit in (0..252u32).rev() {
+        out = times(&out, &out);
+        if bit != 1 {
+            out = times(&out, a);
+        }
+    }
+    out
+}
+
+/// A hash of 64 bytes, its lowest byte first, modulo the order.
+fn reduced(order: &Modulus, hash: &[u8]) -> Number {
+    let mut bytes = hash.to_vec();
+    bytes.reverse();
+    let words = order.words();
+    let (high, low) = match (bytes.get(..32), bytes.get(32..)) {
+        (Some(high), Some(low)) => (from_bytes(high, words), from_bytes(low, words)),
+        _ => (from_bytes(&[], words), from_bytes(&[], words)),
+    };
+    // `enter` multiplies with 2^256, which is what the high half needs.
+    order.add(&order.enter(&high), &order.leave(&order.enter(&low)))
+}
+
+fn hashed(parts: &[&[u8]]) -> Vec<u8> {
+    let mut all: Vec<u8> = Vec::new();
+    for part in parts.iter() {
+        all.extend_from_slice(*part);
+    }
+    Hash::Sha512.digest(all.as_slice())
+}
+
+fn half(bytes: &[u8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    for (place, byte) in out.iter_mut().zip(bytes.iter()) {
+        *place = *byte;
+    }
+    out
+}
+
+/// A public key that signatures can be checked with.
+#[derive(Clone, Copy, Drop)]
+pub struct SigningKey {
+    bytes: [u8; 32],
+    point: Point,
+}
+
+impl SigningKey {
+    /// It is `None` if these bytes are no key, or one of the few with which anybody could sign.
+    pub fn new(bytes: &[u8; 32]) -> Option<SigningKey> {
+        let point = Point::read(bytes)?;
+        let twice = point.add(&point);
+        let four = twice.add(&twice);
+        let eight = four.add(&four);
+        if is_same(&eight.x, &[0; 5]) {
+            return None;
+        }
+        Some(SigningKey { bytes: *bytes, point })
+    }
+
+    /// Whether the signature of this message was made with the key.
+    pub fn verify(&self, message: &[u8], signature: &[u8]) -> bool {
+        self.check(message, signature).unwrap_or(false)
+    }
+
+    fn check(&self, message: &[u8], signature: &[u8]) -> Option<bool> {
+        if signature.len() != 64 {
+            return None;
+        }
+        let (point, scalar) = (signature.get(..32)?, signature.get(32..)?);
+        let order = Modulus::new(ORDER.to_vec())?;
+        let mut scalar = scalar.to_vec();
+        scalar.reverse();
+        let scalar = from_bytes(scalar.as_slice(), order.words());
+        // Without this, everybody could turn one signature into another.
+        if !is_below(&scalar, &order.value) {
+            return None;
+        }
+        let hash = reduced(&order, hashed(&[point, &self.bytes, message]).as_slice());
+        let found = self.point.negative().combine(&scalar, &hash);
+        Some(found.write().as_slice() == point)
+    }
+}
+
+/// Signs a message, and gives the public key too. **Only for tests**: how long it takes says something about the secret.
+pub fn sign_for_tests(secret: &[u8; 32], message: &[u8]) -> ([u8; 32], Vec<u8>) {
+    let none = ([0; 32], Vec::new());
+    let Some(order) = Modulus::new(ORDER.to_vec()) else { return none };
+    let hash = hashed(&[secret]);
+    let (Some(first), Some(prefix)) = (hash.get(..32), hash.get(32..)) else { return none };
+    let mut scalar = half(first);
+    if let Some(byte) = scalar.first_mut() {
+        *byte = *byte & 0xf8;
+    }
+    if let Some(byte) = scalar.last_mut() {
+        *byte = *byte & 0x7f | 0x40;
+    }
+    let mut long = scalar.to_vec();
+    long.resize(64, 0);
+    let scalar = reduced(&order, long.as_slice());
+    let zero = from_bytes(&[], order.words());
+    let key = NOTHING.combine(&scalar, &zero).write();
+    let nonce = reduced(&order, hashed(&[prefix, message]).as_slice());
+    if is_zero(&nonce) {
+        return none;
+    }
+    let point = NOTHING.combine(&nonce, &zero).write();
+    let hash = reduced(&order, hashed(&[&point, &key, message]).as_slice());
+    let sum = order.add(&nonce, &order.leave(&order.times(&order.enter(&hash), &order.enter(&scalar))));
+    let mut last = to_bytes(&sum, 32);
+    last.reverse();
+    let mut signature = point.to_vec();
+    signature.extend_from_slice(last.as_slice());
+    (key, signature)
+}
