@@ -1,0 +1,123 @@
+//! The life of a connection to a voice server.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// There is no connection. The client opens one when its wait is over.
+    Offline,
+    /// The WebSocket is being opened.
+    Connecting,
+    /// The socket is open, and Hello has yet to come.
+    Greeting,
+    /// Identify was sent, for a new session.
+    Identifying,
+    /// Ready came, and the client looks for its own address.
+    Discovering,
+    /// Select Protocol was sent. A session may have it only once, so there is just one way to get here.
+    Selecting,
+    /// The key for packets is there, and sound can go out.
+    Online,
+    /// Resume was sent, for the last session.
+    Resuming,
+    /// It is over for good.
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// The wait before a connection is over.
+    Dial,
+    /// The socket is open.
+    Opened,
+    /// Hello came, and there is no session to resume.
+    HelloFresh,
+    /// Hello came, and there is a session to resume.
+    HelloAgain,
+    /// Ready came.
+    Ready,
+    /// The client knows its address, and sent Select Protocol.
+    Selected,
+    /// The session description came.
+    Described,
+    /// Resumed came.
+    Resumed,
+    /// The connection is over, and the client may connect again.
+    Lost,
+    /// The connection is over for good.
+    Fatal,
+}
+
+/// Gives the next phase, or `None` if the event can't happen in this one. The client then ignores the event.
+///
+/// ```rattle
+/// let next = step(Phase::Offline, Event::Dial); // Some(Phase::Connecting)
+/// ```
+#[total]
+pub fn step(phase: Phase, event: Event) -> Option<Phase>
+    ensures { (next : types.step-Phase) → result ≡ Some next → specs.allowed phase next ≡ true }
+{
+    match (phase, event) {
+        (Phase::Stopped, _) => None,
+        (_, Event::Fatal) => Some(Phase::Stopped),
+        (Phase::Offline, Event::Dial) => Some(Phase::Connecting),
+        (Phase::Offline, _) => None,
+        (_, Event::Lost) => Some(Phase::Offline),
+        (Phase::Connecting, Event::Opened) => Some(Phase::Greeting),
+        (Phase::Greeting, Event::HelloFresh) => Some(Phase::Identifying),
+        (Phase::Greeting, Event::HelloAgain) => Some(Phase::Resuming),
+        (Phase::Identifying, Event::Ready) => Some(Phase::Discovering),
+        (Phase::Discovering, Event::Selected) => Some(Phase::Selecting),
+        (Phase::Selecting, Event::Described) => Some(Phase::Online),
+        (Phase::Resuming, Event::Resumed) => Some(Phase::Online),
+        _ => None,
+    }
+}
+
+/// What to do after the voice server closed the connection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterClose {
+    /// Connect again and resume the session.
+    Resume,
+    /// Ask to join the channel anew.
+    StartOver,
+    /// Don't connect again, unless Discord names a server on its own. It does that when somebody moves the bot.
+    Wait(&'static str),
+    /// Don't connect again.
+    Stop(&'static str),
+}
+
+/// Sorts the close codes of voice servers. An unknown one, or none, is a lost connection.
+///
+/// ```rattle
+/// let next = after_close(Some(4015)); // AfterClose::Resume
+/// ```
+#[total]
+pub fn after_close(code: Option<u16>) -> AfterClose {
+    match code {
+        Some(4014) => AfterClose::Wait("Discord disconnected the bot from the channel"),
+        Some(4022) => AfterClose::Wait("the call is over"),
+        Some(4017) => AfterClose::Stop("the channel needs another version of end-to-end encryption"),
+        Some(4021) => AfterClose::Stop("the bot joined too often"),
+        // Discord knows the session no more, or didn't understand something of it.
+        Some(4001 | 4002 | 4003 | 4004 | 4005 | 4006 | 4009 | 4011 | 4012 | 4016 | 4020) => AfterClose::StartOver,
+        _ => AfterClose::Resume,
+    }
+}
+
+/// The host and the port of a voice server, as Discord names it, such as `sweetwater-12345.discord.media:2048`. The token of
+/// the session goes there, so it has to be one of Discord's.
+///
+/// ```rattle
+/// let server = server_of("sweetwater-12345.discord.media:2048");
+/// ```
+pub fn server_of(endpoint: &str) -> Option<(String, u16)> {
+    let (host, port) = match endpoint.split_once(':') {
+        Some((host, port)) => (host, port.parse::<u16>().ok()?),
+        None => (endpoint, 443),
+    };
+    let name = host.strip_suffix(".discord.media")?;
+    let is_plain = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'-' || *byte == b'.';
+    if name.is_empty() || name.starts_with('.') || host.len() > 253 || port == 0 || !name.as_bytes().iter().all(is_plain) {
+        return None;
+    }
+    Some((host.to_string(), port))
+}

@@ -1,0 +1,30 @@
+from RattleGenerated.Prelude use Bool, false, true
+from Rattle.voice.types use
+    step-Phase, Connecting, Discovering, Greeting, Identifying, Offline, Online, Resuming, Selecting, Stopped
+
+-- Which phase may follow which. Every phase but `Stopped` may also lead to `Stopped`.
+abbrev pub allowed : step-Phase → step-Phase → Bool
+allowed Offline Connecting = true
+allowed Offline Stopped = true
+allowed Connecting Greeting = true
+allowed Connecting Offline = true
+allowed Connecting Stopped = true
+allowed Greeting Identifying = true
+allowed Greeting Resuming = true
+allowed Greeting Offline = true
+allowed Greeting Stopped = true
+allowed Identifying Discovering = true
+allowed Identifying Offline = true
+allowed Identifying Stopped = true
+allowed Discovering Selecting = true
+allowed Discovering Offline = true
+allowed Discovering Stopped = true
+allowed Selecting Online = true
+allowed Selecting Offline = true
+allowed Selecting Stopped = true
+allowed Online Offline = true
+allowed Online Stopped = true
+allowed Resuming Online = true
+allowed Resuming Offline = true
+allowed Resuming Stopped = true
+allowed _ _ = false

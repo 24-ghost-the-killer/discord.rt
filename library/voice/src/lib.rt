@@ -1,0 +1,18 @@
+//! What a voice connection needs that is neither a connection nor a secret of the call: its steps, its packets, and files
+//! with Opus in them. It does no IO and reads no clock.
+//!
+//! `specs/Lib.antt` has the table of allowed steps, and `step` is proved to make no other. Its tests are in `//tests/voice`.
+
+#![targets("x86_64-linux")]
+
+mod discovery;
+mod ogg;
+mod opus;
+mod packet;
+mod step;
+
+pub use discovery::{discover, discovered};
+pub use ogg::{Broken, Ogg};
+pub use opus::samples;
+pub use packet::{Heard, Transport, header, split_binary};
+pub use step::{AfterClose, Event, Phase, after_close, server_of, step};

@@ -1,7 +1,7 @@
 use crate::frame::{SILENCE, is_sealed, read, write};
 use crate::keys::{Opener, Sealer};
 use crate::pretend::{Order, Server};
-use crate::session::{Answer, Session, digits};
+use crate::session::{Answer, Outgoing, Session, digits};
 use mls::{Invalid, Ratchet};
 use std::collections::BTreeMap;
 
@@ -109,6 +109,7 @@ const CHANNEL: u64 = 900_100_200_300_400;
 struct Call {
     server: Server,
     sessions: BTreeMap<u64, Session>,
+    outgoing: BTreeMap<u64, Outgoing>,
     now: u64,
     /// What is still on its way.
     orders: Vec<(u64, Order)>,
@@ -119,7 +120,7 @@ struct Call {
 
 impl Call {
     fn new() -> Call {
-        Call { server: right(Server::new(CHANNEL)), sessions: BTreeMap::new(), now: 5000, orders: Vec::new(), commits: 0, complaints: 0 }
+        Call { server: right(Server::new(CHANNEL)), sessions: BTreeMap::new(), outgoing: BTreeMap::new(), now: 5000, orders: Vec::new(), commits: 0, complaints: 0 }
     }
 
     fn answer(&mut self, user: u64, answers: Vec<Answer>) {
@@ -144,6 +145,14 @@ impl Call {
     fn leave(&mut self, user: u64) {
         let _ = self.sessions.remove(&user);
         right(self.server.disconnect(user));
+    }
+
+    /// Encrypts with what the session says, as the thread for sound does.
+    fn seal(&mut self, user: u64, frame: &[u8]) -> Option<Vec<u8>> {
+        if let Some(next) = self.sessions.get_mut(&user)?.outgoing() {
+            let _ = self.outgoing.insert(user, next);
+        }
+        self.outgoing.get_mut(&user)?.seal(frame)
     }
 
     /// Lets one message arrive, and tells whether there was one.
@@ -173,10 +182,10 @@ impl Call {
     fn talk(&mut self) {
         let users: Vec<u64> = self.sessions.keys().copied().collect();
         for from in users.iter() {
-            let speaker = self.sessions.get_mut(from).unwrap();
+            let speaker = self.sessions.get(from).unwrap();
             assert!(speaker.is_ready() && speaker.is_encrypted());
             let text = format!("this is {from}");
-            let frame = speaker.seal(text.as_bytes()).unwrap();
+            let frame = self.seal(*from, text.as_bytes()).unwrap();
             assert!(is_sealed(frame.as_slice()));
             for to in users.iter() {
                 let heard = self.sessions.get_mut(to).unwrap().open(*from, frame.as_slice(), self.now);
@@ -248,10 +257,10 @@ fn several_start_a_call_at_once() {
 #[test]
 fn nothing_goes_out_unencrypted() {
     let mut session = right(Session::new(1, CHANNEL));
-    assert!(session.seal(b"early").is_none() && !session.is_ready());
+    assert!(session.outgoing().is_none() && !session.is_ready() && Outgoing::nothing().seal(b"early").is_none());
     let _ = right(session.begin(1));
     // Discord hasn't said yet who may add members.
-    assert!(session.seal(b"early").is_none() && !session.is_ready());
+    assert!(session.outgoing().unwrap().seal(b"early").is_none() && !session.is_ready());
     assert!(session.open(2, b"plain", 0).is_err());
     assert_eq!(session.open(2, &SILENCE, 0).ok(), Some(SILENCE.to_vec()));
 
@@ -263,8 +272,8 @@ fn nothing_goes_out_unencrypted() {
     let (mut steps, mut waits) = (0u32, 0u32);
     while call.step() {
         steps += 1;
-        for session in call.sessions.values_mut() {
-            assert!(session.seal(b"text").is_none_or(|it| is_sealed(it.as_slice())));
+        for user in [1, 2] {
+            assert!(call.seal(user, b"text").is_none_or(|it| is_sealed(it.as_slice())));
         }
         if !call.sessions.get(&1).unwrap().is_ready() {
             waits += 1;
@@ -284,16 +293,17 @@ fn versions_change() {
     call.talk();
     let now = call.now;
     let mut last: Vec<u8> = Vec::new();
-    for session in call.sessions.values_mut() {
-        assert_eq!(session.prepare(70, 0, now), vec![Answer::Ready(70)]);
+    for user in [1u64, 2] {
+        assert_eq!(call.sessions.get_mut(&user).unwrap().prepare(70, 0, now), vec![Answer::Ready(70)]);
         // It is encrypted until Discord says that all are ready.
-        last = session.seal(b"text").unwrap();
+        last = call.seal(user, b"text").unwrap();
+        let session = call.sessions.get_mut(&user).unwrap();
         assert!(is_sealed(last.as_slice()) && session.is_encrypted());
         session.execute(71, now);
         assert!(session.is_encrypted());
         session.execute(70, now);
         assert!(!session.is_encrypted() && session.is_ready());
-        assert_eq!(session.seal(b"text"), Some(b"text".to_vec()));
+        assert_eq!(call.seal(user, b"text"), Some(b"text".to_vec()));
     }
     let first = call.sessions.get_mut(&1).unwrap();
     assert!(first.open(2, b"text", now).is_ok() && first.open(2, last.as_slice(), now).is_ok());
@@ -306,6 +316,7 @@ fn versions_change() {
     for user in [1u64, 2] {
         let answers = right(call.sessions.get_mut(&user).unwrap().epoch(1, 1));
         assert!(!call.sessions.get(&user).unwrap().is_encrypted());
+        assert_eq!(call.seal(user, b"text"), Some(b"text".to_vec()));
         call.answer(user, answers);
     }
     call.run();

@@ -1,0 +1,6 @@
+//! Tests `library/voice`.
+
+#![targets("x86_64-linux")]
+
+#[cfg(test)]
+mod tests;

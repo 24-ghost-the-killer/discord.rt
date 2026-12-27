@@ -16,7 +16,7 @@ mod session;
 pub use frame::{SILENCE, is_sealed};
 pub use mls::Invalid;
 pub use pretend::{Order, Server};
-pub use session::{Answer, Session};
+pub use session::{Answer, Outgoing, Session};
 
 /// The newest version of the protocol that this knows.
 pub const VERSION: u16 = 1;

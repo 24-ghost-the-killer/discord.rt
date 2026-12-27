@@ -1,0 +1,110 @@
+//! Packets with sound: RTP, encrypted up to Discord's server with `aead_xchacha20_poly1305_rtpsize`.
+
+use crypto::{Key, open, seal};
+
+/// The 12 bytes in front of a frame. They stay readable, but nobody can change them.
+///
+/// ```rattle
+/// let header = header(sequence, timestamp, ssrc);
+/// ```
+pub fn header(sequence: u16, timestamp: u32, ssrc: u32) -> [u8; 12] {
+    let [s0, s1] = sequence.to_be_bytes();
+    let [t0, t1, t2, t3] = timestamp.to_be_bytes();
+    let [i0, i1, i2, i3] = ssrc.to_be_bytes();
+    [0x80, 0x78, s0, s1, t0, t1, t2, t3, i0, i1, i2, i3]
+}
+
+/// The encryption of one voice session, with the key from its description.
+#[derive(Drop)]
+pub struct Transport {
+    bytes: [u8; 32],
+    key: Key,
+    /// The number of the next packet. A key takes each only once.
+    next: Option<u32>,
+}
+
+/// A packet of somebody else.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub struct Heard {
+    pub sequence: u16,
+    pub timestamp: u32,
+    /// Whose sound it is. Opcode 5 says which user has this number.
+    pub ssrc: u32,
+    /// What is in it. In a call with DAVE it is still encrypted by its sender.
+    pub frame: Vec<u8>,
+}
+
+impl Transport {
+    /// It is `None` if the key doesn't have 32 bytes.
+    ///
+    /// ```rattle
+    /// let transport = Transport::new(&secret_key)?;
+    /// ```
+    pub fn new(key: &[u8]) -> Option<Transport> {
+        Some(Transport { bytes: key.try_into().ok()?, key: Key::new(key)?, next: Some(0) })
+    }
+
+    /// Whether it has this key. If Discord gives the same again, the old one has to go on, so that no number comes twice.
+    pub fn has(&self, key: &[u8]) -> bool {
+        crypto::same(&self.bytes, key)
+    }
+
+    /// Makes a whole packet. It is `None` after 2^32 of them, which takes over two years.
+    pub fn seal(&mut self, header: &[u8; 12], frame: &[u8]) -> Option<Vec<u8>> {
+        let number = self.next?;
+        self.next = number.checked_add(1);
+        let number = number.to_be_bytes();
+        let (key, nonce) = self.key.extended(&long(number));
+        let mut out = header.to_vec();
+        out.extend_from_slice(seal(&key, &nonce, header, frame).as_slice());
+        out.extend_from_slice(&number);
+        Some(out)
+    }
+
+    /// Opens a packet. It is `None` if it isn't one with sound, or if somebody changed it.
+    pub fn open(&self, packet: &[u8]) -> Option<Heard> {
+        let ([first, kind, s0, s1, t0, t1, t2, t3, i0, i1, i2, i3], _) = packet.split_first_chunk::<12>()?;
+        // Version 2 of RTP, and Opus. The highest bit of the kind only marks a start.
+        if first >> 6 != 2 || kind & 0x7f != 0x78 {
+            return None;
+        }
+        let (has_padding, has_extension) = (first & 0x20 != 0, first & 0x10 != 0);
+        // The part in the clear has a list of sources too, and the first 4 bytes of an extension.
+        let clear = 12usize.saturating_add(((first & 15) as usize).saturating_mul(4)).saturating_add(if has_extension { 4 } else { 0 });
+        let head = packet.get(..clear)?;
+        let (sealed, number) = packet.get(clear..)?.split_last_chunk::<4>()?;
+        let (key, nonce) = self.key.extended(&long(*number));
+        let text = open(&key, &nonce, head, sealed)?;
+        let mut frame: &[u8] = text.as_slice();
+        if has_extension {
+            // The rest of the extension is inside, as many times 4 bytes as its first part says.
+            let ([high, low], _) = head.get(clear.saturating_sub(2)..)?.split_first_chunk::<2>()?;
+            frame = frame.get((u16::from_be_bytes([*high, *low]) as usize).saturating_mul(4)..)?;
+        }
+        if has_padding {
+            let count = *frame.last()? as usize;
+            frame = frame.get(..frame.len().checked_sub(count.max(1))?)?;
+        }
+        Some(Heard {
+            sequence: u16::from_be_bytes([*s0, *s1]),
+            timestamp: u32::from_be_bytes([*t0, *t1, *t2, *t3]),
+            ssrc: u32::from_be_bytes([*i0, *i1, *i2, *i3]),
+            frame: frame.to_vec(),
+        })
+    }
+}
+
+fn long(number: [u8; 4]) -> [u8; 24] {
+    let [a, b, c, d] = number;
+    [a, b, c, d, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+}
+
+/// Splits a binary message of the voice gateway into its number, its opcode and the rest.
+///
+/// ```rattle
+/// if let Some((sequence, opcode, body)) = split_binary(message) { .. }
+/// ```
+pub fn split_binary(message: &[u8]) -> Option<(u16, u8, &[u8])> {
+    let ([s0, s1, opcode], body) = message.split_first_chunk::<3>()?;
+    Some((u16::from_be_bytes([*s0, *s1]), *opcode, body))
+}
