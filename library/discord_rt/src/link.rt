@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tls::{Roots, Stream};
 
+/// How long a server has to take a connection.
+const OPENING: Duration = Duration::from_secs(10);
 pub(crate) const REST: &str = "discord.com";
 pub(crate) const GATEWAY: &str = "gateway.discord.gg";
 
@@ -34,18 +36,20 @@ impl Way {
         matches!(self, Way::Direct(_))
     }
 
+    /// Opening it may take as long as `patience`, but no longer than usual.
     pub(crate) fn to_rest(&self, patience: Duration) -> Result<Link, Error> {
+        let opening = patience.min(OPENING);
         match self {
-            Way::Direct(roots) => encrypted(&**roots, REST, patience),
-            Way::Through(tunnel) => through(tunnel.rest, patience),
+            Way::Direct(roots) => encrypted(&**roots, REST, opening, patience),
+            Way::Through(tunnel) => through(tunnel.rest, opening, patience),
         }
     }
 
     /// A tunnel leads to the usual gateway, whatever the host is.
     pub(crate) fn to_gateway(&self, host: &str, patience: Duration) -> Result<Link, Error> {
         match self {
-            Way::Direct(roots) => encrypted(&**roots, host, patience),
-            Way::Through(tunnel) => through(tunnel.gateway, patience),
+            Way::Direct(roots) => encrypted(&**roots, host, OPENING, patience),
+            Way::Through(tunnel) => through(tunnel.gateway, OPENING, patience),
         }
     }
 }
@@ -91,8 +95,8 @@ impl Write for Link {
     }
 }
 
-fn encrypted(roots: &Roots, host: &str, patience: Duration) -> Result<Link, Error> {
-    let stream = match dial(host, patience) {
+fn encrypted(roots: &Roots, host: &str, opening: Duration, patience: Duration) -> Result<Link, Error> {
+    let stream = match dial(host, opening, patience) {
         Ok(stream) => stream,
         Err(error) => return Err(Error::Connection(format!("{host} doesn't answer: {error}"))),
     };
@@ -102,18 +106,18 @@ fn encrypted(roots: &Roots, host: &str, patience: Duration) -> Result<Link, Erro
     }
 }
 
-fn through(address: SocketAddr, patience: Duration) -> Result<Link, Error> {
-    match open(&address, patience) {
+fn through(address: SocketAddr, opening: Duration, patience: Duration) -> Result<Link, Error> {
+    match open(&address, opening, patience) {
         Ok(stream) => Ok(Link::Plain(stream)),
         Err(error) => Err(Error::Connection(format!("the tunnel at {address} doesn't answer: {error}"))),
     }
 }
 
 /// Tries each address of the host in turn.
-fn dial(host: &str, patience: Duration) -> io::Result<TcpStream> {
+fn dial(host: &str, opening: Duration, patience: Duration) -> io::Result<TcpStream> {
     let mut result = Err(ErrorKind::NotFound.into());
     for address in (host, 443u16).to_socket_addrs()? {
-        result = open(&address, patience);
+        result = open(&address, opening, patience);
         if result.is_ok() {
             break;
         }
@@ -122,8 +126,8 @@ fn dial(host: &str, patience: Duration) -> io::Result<TcpStream> {
 }
 
 /// Opens a connection whose reads and writes give up after a while.
-fn open(address: &SocketAddr, patience: Duration) -> io::Result<TcpStream> {
-    let stream = TcpStream::connect_timeout(address, Duration::from_secs(10))?;
+fn open(address: &SocketAddr, opening: Duration, patience: Duration) -> io::Result<TcpStream> {
+    let stream = TcpStream::connect_timeout(address, opening)?;
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(patience))?;
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;

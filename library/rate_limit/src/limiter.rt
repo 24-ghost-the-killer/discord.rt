@@ -3,8 +3,8 @@
 use crate::Window;
 use std::collections::HashMap;
 
-/// Discord allows a bot 50 requests a second over all routes.
-const GLOBAL: u32 = 50;
+/// Requests don't all take equally long to reach Discord, so its second is counted a little longer here.
+const SECOND: u64 = 1050;
 /// Discord bans an address for a while after 10,000 refused requests in 10 minutes. This stops a little sooner.
 const REFUSED: u32 = 9000;
 const REFUSED_IN: u64 = 600000;
@@ -54,9 +54,10 @@ pub struct Limiter {
 }
 
 impl Limiter {
-    pub fn new() -> Limiter {
+    /// Allows `per_second` requests in any second, over all routes. Discord allows most bots 50.
+    pub fn new(per_second: u32) -> Limiter {
         Limiter {
-            global: Window::new(GLOBAL, 1000),
+            global: Window::new(per_second, SECOND),
             refused: Window::new(REFUSED, REFUSED_IN),
             blocked_until: 0,
             banned_until: 0,
@@ -154,6 +155,14 @@ impl Limiter {
         }
         self.names = names;
         self.clean_at = self.known().saturating_mul(2).max(MOST_KNOWN);
+    }
+
+    /// Changes how many requests may go out in a second. What went out just now has to be over first.
+    pub fn allow(&mut self, per_second: u32, now: u64) {
+        if !self.global.is_new() {
+            self.blocked_until = self.blocked_until.max(now.saturating_add(SECOND));
+        }
+        self.global = Window::new(per_second, SECOND);
     }
 
     pub(crate) fn known(&self) -> usize {

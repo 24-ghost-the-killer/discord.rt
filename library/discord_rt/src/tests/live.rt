@@ -1,6 +1,6 @@
 //! The whole library against the mock. Each script asserts what the bot sends, and a failure ends the test.
 
-use super::mock::{Peer, start};
+use super::mock::{CUT, Peer, SILENT, start};
 use crate::{Client, Command, Error, Event, NewMessage, Presence, Rest, Token, intents};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -267,7 +267,7 @@ fn waits_when_it_is_rate_limited() {
         0 => (429, "X-RateLimit-Bucket: b\r\n", "{\"retry_after\":0.4,\"global\":false}"),
         _ => (200, "", SENT),
     });
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     assert!(rest.send_message(80, &NewMessage::text("x")).is_ok());
     assert!(start.elapsed().as_millis() >= 400 && mock.calls_to("POST").len() == 2);
 }
@@ -277,7 +277,7 @@ fn waits_before_a_limit_is_reached() {
     let (mock, rest) = rest(|_, _| {
         (200, "X-RateLimit-Bucket: b\r\nX-RateLimit-Remaining: 0\r\nX-RateLimit-Reset-After: 0.3\r\n", SENT)
     });
-    let start = std::time::Instant::now();
+    let start = Instant::now();
     assert!(rest.send_message(80, &NewMessage::text("x")).is_ok());
     assert!(rest.send_message(80, &NewMessage::text("y")).is_ok());
     assert!(start.elapsed().as_millis() >= 300 && mock.calls_to("POST").len() == 2);
@@ -301,6 +301,97 @@ fn sends_a_message_again_with_the_same_nonce() {
     let nonce = |place: usize| calls.get(place).unwrap().body.get("nonce").as_text().unwrap().to_string();
     assert!(calls.len() == 3 && nonce(0).len() == 24 && nonce(0) == nonce(1) && nonce(1) != nonce(2));
     assert!(calls.first().unwrap().body.get("enforce_nonce").as_bool() == Some(true));
+}
+
+const TAKEN: &str = "{\"message\":\"Interaction has already been acknowledged.\",\"code\":40060}";
+
+#[test]
+fn answers_again_after_a_broken_connection() {
+    // Discord takes the answer, and the connection breaks before the bot hears of it.
+    let (mock, rest) = rest(|number, _| if number == 0 { (CUT, "", "") } else { (400, "", TAKEN) });
+    let start = Instant::now();
+    assert!(rest.answer(&interaction(), &crate::Reply::text("x")).is_ok());
+    assert!(mock.calls_to("POST").len() == 2 && start.elapsed().as_millis() < 3000);
+}
+
+#[test]
+fn answers_again_after_silence() {
+    let (mock, rest) = rest(|number, _| if number == 0 { (SILENT, "", "") } else { (204, "", "") });
+    let start = Instant::now();
+    assert!(rest.answer(&interaction(), &crate::Reply::text("x")).is_ok());
+    assert!(mock.calls_to("POST").len() == 2 && start.elapsed().as_millis() < 3000);
+}
+
+#[test]
+fn tells_when_an_answer_was_there_already() {
+    let (mock, rest) = rest(|_, _| (400, "", TAKEN));
+    // Nothing got lost here, so the bot itself answered twice.
+    let twice = rest.answer(&interaction(), &crate::Reply::text("x"));
+    assert!(matches!(twice, Err(Error::Discord { code: 40060, .. })) && mock.calls_to("POST").len() == 1);
+}
+
+#[test]
+fn stops_answering_when_the_time_is_over() {
+    let (mock, rest) = rest(|_, _| (CUT, "", ""));
+    let interaction = interaction();
+    let start = Instant::now();
+    assert!(matches!(rest.answer(&interaction, &crate::Reply::text("x")), Err(Error::Connection(_) | Error::BadAnswer(_))));
+    let took = start.elapsed().as_millis();
+    let tries = mock.calls_to("POST").len();
+    assert!(took >= 1500 && took < 3100 && tries >= 4 && tries < 10);
+    // One try is left for an answer that comes late.
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(rest.answer(&interaction, &crate::Reply::text("x")).is_err());
+    assert!(mock.calls_to("POST").len() == tries + 1);
+}
+
+#[test]
+fn sends_a_follow_up_again_only_if_it_never_left() {
+    let (mock, rest) = rest(|_, _| (CUT, "", ""));
+    assert!(rest.follow_up(&interaction(), &NewMessage::text("x")).is_err() && mock.calls_to("POST").len() == 1);
+
+    // Nobody listens on this port until a little later.
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0u16)).unwrap().local_addr().unwrap().port();
+    let rest = Rest::through(Token::new("mock-token").unwrap(), crate::Tunnel::on_ports(port, port)).unwrap();
+    let late = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        super::mock::serve_once(port, SENT)
+    });
+    assert!(rest.follow_up(&interaction(), &NewMessage::text("x")).is_ok());
+    assert!(late.join().starts_with("POST /api/v10/webhooks/2/tok "));
+}
+
+#[test]
+fn keeps_to_the_limit_for_each_second() {
+    let (mock, rest) = rest(|_, _| (200, "", "{\"id\":\"9\",\"username\":\"bot\"}"));
+    assert!(rest.clone().requests_per_second(0).is_err());
+    let rest = rest.requests_per_second(5).unwrap();
+    let start = Instant::now();
+    let mut threads = Vec::new();
+    for _ in 0..12 {
+        let rest = rest.clone();
+        threads.push(std::thread::spawn(move || rest.me().is_ok()));
+    }
+    for thread in threads {
+        assert!(thread.join());
+    }
+    // Five go out at once, five a second later, and two after another one.
+    assert!(start.elapsed().as_millis() >= 2100);
+    // The rate limiter has its own tests for the exact times. A busy computer may bring requests in late here.
+    let calls = mock.calls.lock();
+    for (first, last) in calls.iter().zip(calls.iter().skip(5)) {
+        assert!(last.at.duration_since(first.at).as_millis() >= 500);
+    }
+}
+
+#[test]
+fn hides_tokens_of_unknown_events() {
+    let data = json::parse("{\"token\":\"abc123\",\"guild_id\":\"1\"}").unwrap();
+    let event = Event::from_json("SOMETHING_NEW", &data);
+    let shown = format!("{event:?}");
+    assert!(!shown.contains("abc123") && shown.contains("hidden") && shown.contains("SOMETHING_NEW"));
+    // The bot itself can still read it.
+    assert!(matches!(&event, Event::Other { data, .. } if data.get("token").as_text() == Some("abc123")));
 }
 
 fn interaction() -> crate::Interaction {

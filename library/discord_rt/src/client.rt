@@ -4,6 +4,7 @@ use crate::link::Way;
 use crate::model::Channel;
 use crate::presence::Presence;
 use crate::queue::Queue;
+use crate::rest::PER_SECOND;
 use crate::session::Session;
 use crate::shards::{Shards, Start};
 use crate::{Error, Rest, Token, Tunnel, intents, permissions};
@@ -150,6 +151,7 @@ pub struct Client {
     interaction_workers: usize,
     /// How many events of a shard may wait for a worker.
     max_waiting: usize,
+    per_second: u32,
     /// How many milliseconds to wait at most before a new connection. Only tests change it.
     longest_wait: u64,
 }
@@ -174,6 +176,7 @@ impl Client {
             workers: 4,
             interaction_workers: 16,
             max_waiting: 10000,
+            per_second: PER_SECOND,
             longest_wait: u64::MAX,
         }
     }
@@ -264,6 +267,17 @@ impl Client {
         self
     }
 
+    /// How many requests may go out in any second, over all endpoints. Discord allows most bots 50, which is what this is
+    /// at first. Only raise it if Discord gave your bot more. Answers to interactions don't count.
+    ///
+    /// ```rattle
+    /// let client = client.requests_per_second(200);
+    /// ```
+    pub fn requests_per_second(mut self, count: u32) -> Client {
+        self.per_second = count;
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn impatient(mut self) -> Client {
         self.longest_wait = 200;
@@ -317,7 +331,7 @@ impl Client {
             return Err(Error::Invalid("at least one event has to be able to wait"));
         }
         let way = Way::new(self.tunnel)?;
-        let rest = Rest::over(self.token.clone(), way.clone());
+        let rest = Rest::over(self.token.clone(), way.clone()).requests_per_second(self.per_second)?;
         let Some(start) = self.may_start(&rest)? else { return Ok(()) };
         let (first, count, total) = match &self.shards {
             Some((which, total)) => (which.start, which.end - which.start, *total),

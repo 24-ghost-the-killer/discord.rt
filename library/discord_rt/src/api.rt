@@ -399,7 +399,7 @@ impl Rest {
         done(self.call("DELETE", path.as_str(), None))
     }
 
-    /// Answers an interaction. That works once, within 3 seconds.
+    /// Answers an interaction. That works once, within 3 seconds. If the connection breaks, it tries again in that time.
     ///
     /// ```rattle
     /// context.rest.answer(interaction, &Reply::text("Done."))?;
@@ -407,7 +407,7 @@ impl Rest {
     pub fn answer(&self, interaction: &Interaction, reply: &Reply) -> Result<(), Error> {
         reply.check()?;
         let path = format!("/interactions/{}/{}/callback", interaction.id, encode(interaction.token()));
-        done(self.call_for_interaction("POST", path.as_str(), reply.to_value(), reply.files()))
+        done(self.answer_in_time(path.as_str(), reply.to_value(), reply.files(), interaction.arrived()))
     }
 
     /// Changes the answer, or gives the one that `Reply::Later` promised. That works for 15 minutes.

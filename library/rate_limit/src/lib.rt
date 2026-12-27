@@ -8,6 +8,8 @@ mod limiter;
 
 pub use limiter::{Limiter, Report};
 
+use std::collections::VecDeque;
+
 /// Gives the new count if one more request fits.
 #[total]
 pub fn count(used: u32, limit: u32) -> Option<u32>
@@ -18,36 +20,56 @@ pub fn count(used: u32, limit: u32) -> Option<u32>
     if used < limit { Some(used + 1) } else { None }
 }
 
-/// A number of requests in a stretch of time.
-#[derive(Clone, Copy, Debug)]
+/// Allows a number of requests in any stretch of time, wherever it starts.
+#[derive(Clone, Debug, Drop)]
 pub struct Window {
     limit: u32,
+    /// How many times are kept.
     used: u32,
     length: u64,
-    /// When the count starts again. It is 0 before the first request.
-    ends_at: u64,
+    /// When the last requests went out, the oldest first. With `limit` of them, the oldest decides about the next one.
+    times: VecDeque<u64>,
     ghost within: { used ≤ limit },
 }
 
 impl Window {
-    /// Allows `limit` requests in each `length` milliseconds.
+    /// Allows `limit` requests in any `length` milliseconds.
     #[total]
     pub fn new(limit: u32, length: u64) -> Window {
-        Window { limit, used: 0, length, ends_at: 0 }
+        Window { limit, used: 0, length, times: VecDeque::new() }
+    }
+
+    /// Whether nothing was counted yet.
+    #[total]
+    pub fn is_new(&self) -> bool {
+        self.used == 0
     }
 
     /// Counts a request, or says how many milliseconds to wait first.
     #[total]
     pub fn take(&mut self, now: u64) -> Result<(), u64> {
-        if now >= self.ends_at {
-            *self = Window { limit: self.limit, used: 0, length: self.length, ends_at: now.saturating_add(self.length) };
+        let mut used = self.used;
+        let mut wait = self.length.max(1);
+        if used == self.limit {
+            if let Some(oldest) = self.times.front() {
+                let free_at = oldest.saturating_add(self.length);
+                if now >= free_at {
+                    used = used.saturating_sub(1);
+                } else {
+                    wait = free_at.saturating_sub(now);
+                }
+            }
         }
-        match count(self.used, self.limit) {
-            Some(used) => {
-                *self = Window { limit: self.limit, used, length: self.length, ends_at: self.ends_at };
+        match count(used, self.limit) {
+            Some(next) => {
+                if used < self.used {
+                    let _ = self.times.pop_front();
+                }
+                self.times.push_back(now);
+                self.used = next;
                 Ok(())
             }
-            None => Err(self.ends_at.saturating_sub(now).max(1)),
+            None => Err(wait),
         }
     }
 }

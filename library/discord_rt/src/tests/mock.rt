@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::{Client, Token, Tunnel, intents};
 
@@ -15,7 +15,12 @@ pub struct Call {
     pub line: String,
     pub head: String,
     pub body: Value,
+    pub at: Instant,
 }
+
+/// These in place of a status take the call, but break the connection or never answer.
+pub const CUT: u16 = 0;
+pub const SILENT: u16 = 1;
 
 #[derive(Clone, Drop)]
 pub struct Mock {
@@ -110,13 +115,30 @@ fn serve(mut stream: TcpStream, calls: &Mutex<Vec<Call>>, answer: fn(usize, &str
         let number = {
             let mut calls = calls.lock();
             let number = calls.len();
-            calls.push(Call { line: line.clone(), head, body });
+            calls.push(Call { line: line.clone(), head, body, at: Instant::now() });
             number
         };
         let (status, extra, text) = answer(number, line.as_str());
+        if status == CUT {
+            return;
+        }
+        if status == SILENT {
+            thread::sleep(Duration::from_secs(5));
+            return;
+        }
         let reply = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\n{extra}\r\n{text}", text.len());
         stream.write_all(reply.as_bytes()).unwrap();
     }
+}
+
+/// Listens on this port for one call, answers it, and gives its first line.
+pub fn serve_once(port: u16, text: &str) -> String {
+    let (mut stream, _) = TcpListener::bind(("127.0.0.1", port)).unwrap().accept().unwrap();
+    let head = read_head(&mut stream).unwrap();
+    let length = header(head.as_str(), "Content-Length").unwrap().parse::<usize>().unwrap();
+    stream.read_exact(vec![0u8; length].as_mut_slice()).unwrap();
+    stream.write_all(format!("HTTP/1.1 200 X\r\nContent-Length: {}\r\n\r\n{text}", text.len()).as_bytes()).unwrap();
+    head
 }
 
 /// The bot's end of a WebSocket.

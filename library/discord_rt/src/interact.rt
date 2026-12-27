@@ -7,6 +7,7 @@ use crate::generated::enums::ChannelKind;
 use crate::layout::OverflowMenu;
 use crate::model::{Attachment, Channel, Emoji, Member, Message, Role, User};
 use json::Value;
+use std::time::Instant;
 
 /// A command, to be registered with `Rest::set_commands`.
 ///
@@ -715,6 +716,8 @@ pub struct Interaction {
     pub data: Value,
     /// Lets anyone answer in the bot's name for 15 minutes, so `{:?}` hides it.
     token: Token,
+    /// When the bot got it.
+    arrived: Instant,
 }
 
 impl Interaction {
@@ -761,7 +764,12 @@ impl Interaction {
             },
             data: data.clone(),
             token: Token::new(value.get("token").as_text()?).ok()?,
+            arrived: Instant::now(),
         })
+    }
+
+    pub(crate) fn arrived(&self) -> Instant {
+        self.arrived
     }
 
     pub(crate) fn token(&self) -> &str {

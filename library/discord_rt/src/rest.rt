@@ -15,12 +15,24 @@ use std::time::{Duration, Instant};
 pub(crate) const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 1.0.1)";
 /// How often one request is tried.
 const TRIES: u32 = 4;
+/// How long Discord may take for its answer.
+const REPLY: Duration = Duration::from_secs(30);
+/// How many requests may go out in a second, unless Discord gave the bot more.
+pub(crate) const PER_SECOND: u32 = 50;
+/// Discord waits this long for the answer to an interaction.
+const TO_ANSWER: Duration = Duration::from_secs(3);
+/// With less time than this, trying to answer again makes no sense, so the last try waits longer for its result.
+const SHORT: Duration = Duration::from_millis(600);
+const LAST_REPLY: Duration = Duration::from_secs(5);
+/// Discord's code for an interaction that has its answer.
+const ANSWERED: u64 = 40060;
 /// A server may close a connection that rests for longer, just as a request goes out on it.
 const MAX_REST: Duration = Duration::from_secs(5);
 /// The longest wait for a rate limit, in milliseconds. After that, the caller gets an error.
 const PATIENCE: u64 = 60000;
 /// Discord's code for a search that isn't ready.
 const NOT_READY: u64 = 110000;
+pub(crate) const NO_REQUESTS: Error = Error::Invalid("a bot needs at least one request per second");
 /// How many connections stay open for the next requests.
 const SPARE: usize = 4;
 
@@ -34,6 +46,44 @@ struct Plan {
     is_for_interaction: bool,
     /// Whether a 401 is about a token in the path, and not about the bot's.
     has_own_token: bool,
+    /// When Discord stops waiting for the answer to an interaction.
+    until: Option<Instant>,
+}
+
+impl Plan {
+    fn left(&self) -> Option<Duration> {
+        Some(self.until?.saturating_duration_since(Instant::now()))
+    }
+
+    /// How long this try may take. Half of the time is kept for another one.
+    fn patience(&self) -> Duration {
+        match self.left() {
+            Some(left) if left >= SHORT => left / 2,
+            Some(_) => LAST_REPLY,
+            None => REPLY,
+        }
+    }
+
+    /// Whether nothing may be tried after this.
+    fn is_over(&self, tries: u32) -> bool {
+        let is_late = match self.left() {
+            Some(left) => left < SHORT,
+            None => false,
+        };
+        tries >= self.tries || is_late
+    }
+
+    /// Waits before the next try.
+    fn pause(&self, tries: u32) {
+        match self.left() {
+            // 0.1 seconds, then 0.2, then 0.4 and so on.
+            Some(left) => {
+                let wait = 50u64 << tries.min(6);
+                thread::sleep(Duration::from_millis(wait + random_thousandths() / 20).min(left / 2));
+            }
+            None => pause(tries),
+        }
+    }
 }
 
 /// Discord's HTTP API. It keeps to the rate limits by itself, so a call may take a while.
@@ -82,9 +132,24 @@ impl Rest {
     }
 
     pub(crate) fn over(token: Token, way: Way) -> Rest {
-        let state = State { limiter: Limiter::new(), spare: Vec::new(), is_unauthorized: false };
+        let state = State { limiter: Limiter::new(PER_SECOND), spare: Vec::new(), is_unauthorized: false };
         let shared = Shared { token, way, started: Instant::now(), state: Mutex::new(state) };
         Rest { shared: Arc::new(shared), reason: None }
+    }
+
+    /// How many requests may go out in any second, if Discord gave this bot more than the usual 50. This also holds
+    /// for the clones. A `Client` has a function for it too.
+    ///
+    /// ```rattle
+    /// let rest = Rest::new(Token::from_env()?)?.requests_per_second(200)?;
+    /// ```
+    pub fn requests_per_second(self, count: u32) -> Result<Rest, Error> {
+        if count == 0 {
+            return Err(NO_REQUESTS);
+        }
+        let now = self.now();
+        self.shared.state.lock().limiter.allow(count, now);
+        Ok(self)
     }
 
     /// The same API, but servers show this reason in their audit log for what it changes. Up to 512 characters.
@@ -132,7 +197,20 @@ impl Rest {
         self.prepare_and_send("POST", path, Some(body), files, plan)
     }
 
-    /// Answers an interaction, or changes its answer.
+    /// Answers an interaction that came at that moment. Discord takes one answer only, so trying again is safe.
+    pub(crate) fn answer_in_time(
+        &self,
+        path: &str,
+        body: Value,
+        files: &[(String, Vec<u8>)],
+        since: Instant,
+    ) -> Result<Value, Error> {
+        let until = Some(since + TO_ANSWER);
+        let plan = Plan { tries: 10, is_repeatable: true, is_for_interaction: true, until, ..usual("POST", path) };
+        self.prepare_and_send("POST", path, Some(body), files, plan)
+    }
+
+    /// Changes the answer to an interaction, or sends another message after it.
     pub(crate) fn call_for_interaction(
         &self,
         method: &str,
@@ -204,20 +282,36 @@ impl Rest {
     fn send(&self, route: &str, bytes: &[u8], plan: Plan) -> Result<Value, Error> {
         let is_repeatable = plan.is_repeatable;
         let mut tries = 0u32;
+        // Whether Discord may have done it although its answer got lost.
+        let mut may_be_done = false;
         loop {
             tries = tries.saturating_add(1);
-            let is_last = tries >= plan.tries;
-            self.wait_for_turn(route, plan.is_for_interaction)?;
-            let response = match self.exchange(bytes) {
+            let mut stream = match self.link_in_turn(route, &plan) {
+                Ok(stream) => stream,
+                // Nothing was sent yet, so another try is always safe.
+                Err(Error::Connection(_)) if !plan.is_over(tries) => {
+                    plan.pause(tries);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let result = exchange(&mut stream.0, bytes, &plan);
+            // A large file may have taken all the time that was left.
+            let is_last = plan.is_over(tries);
+            let response = match result {
                 Ok(response) => response,
                 Err(error) => {
                     if is_last || !is_repeatable {
                         return Err(error);
                     }
-                    pause(tries);
+                    may_be_done = true;
+                    plan.pause(tries);
                     continue;
                 }
             };
+            if response.keeps_open {
+                self.keep(stream.0, Instant::now());
+            }
             let body = read_body(&response);
             self.learn(route, &response, &body);
             match response.status {
@@ -240,7 +334,14 @@ impl Rest {
                 }
                 // The limiter knows now how long to wait.
                 429 if !is_last => {}
-                500 | 502 | 503 | 504 if !is_last && is_repeatable => pause(tries),
+                500 | 502 | 503 | 504 if !is_last && is_repeatable => {
+                    may_be_done = true;
+                    plan.pause(tries);
+                }
+                // An earlier try got through after all.
+                400..=499 if plan.until.is_some() && may_be_done && body.get("code").as_u64() == Some(ANSWERED) => {
+                    return Ok(Value::Null);
+                }
                 status => {
                     let code = body.get("code").as_u64().unwrap_or(0);
                     return Err(Error::Discord { status, code, message: explain(&body) });
@@ -253,52 +354,60 @@ impl Rest {
         self.shared.started.elapsed().as_millis() as u64
     }
 
-    fn wait_for_turn(&self, route: &str, is_for_interaction: bool) -> Result<(), Error> {
+    /// A connection on which the request may go out now. It is open before the request counts. Else requests that waited
+    /// for a connection could go out in the same second as later ones.
+    fn link_in_turn(&self, route: &str, plan: &Plan) -> Result<(Link, Instant), Error> {
         let start = self.now();
+        let mut held: Option<(Link, Instant)> = None;
         loop {
-            let now = self.now();
-            let turn = {
+            if self.shared.state.lock().is_unauthorized {
+                return Err(Error::Unauthorized);
+            }
+            let link = match held.take().or_else(|| self.spare()) {
+                Some(link) if link.1.elapsed() < MAX_REST => link,
+                _ => (self.shared.way.to_rest(plan.patience())?, Instant::now()),
+            };
+            let (now, turn) = {
                 let mut state = self.shared.state.lock();
+                // Another request may have learned this meanwhile.
                 if state.is_unauthorized {
                     return Err(Error::Unauthorized);
                 }
-                if is_for_interaction {
+                let now = self.now();
+                let turn = if plan.is_for_interaction {
                     state.limiter.take_for_interaction(route, now)
                 } else {
                     state.limiter.take(route, now)
-                }
+                };
+                (now, turn)
             };
-            let Err(wait) = turn else { return Ok(()) };
-            if now.saturating_sub(start).saturating_add(wait) > PATIENCE {
+            let Err(wait) = turn else { return Ok(link) };
+            let is_too_long = match plan.left() {
+                Some(left) => Duration::from_millis(wait) > left,
+                None => now.saturating_sub(start).saturating_add(wait) > PATIENCE,
+            };
+            if is_too_long {
+                self.keep(link.0, link.1);
                 return Err(Error::RateLimited(wait));
             }
+            held = Some(link);
             thread::sleep(Duration::from_millis(wait));
         }
     }
 
-    fn exchange(&self, bytes: &[u8]) -> Result<Response, Error> {
-        let mut stream = match self.spare() {
-            Some(stream) => stream,
-            None => self.shared.way.to_rest(Duration::from_secs(30))?,
-        };
-        if let Err(error) = stream.write_all(bytes) {
-            return Err(Error::Connection(error.to_string()));
+    /// Keeps a connection for the next request, if there aren't enough yet.
+    fn keep(&self, link: Link, since: Instant) {
+        let mut state = self.shared.state.lock();
+        if state.spare.len() < SPARE {
+            state.spare.push((link, since));
         }
-        let response = read_response(&mut stream)?;
-        if response.keeps_open {
-            let mut state = self.shared.state.lock();
-            if state.spare.len() < SPARE {
-                state.spare.push((stream, Instant::now()));
-            }
-        }
-        Ok(response)
     }
 
-    fn spare(&self) -> Option<Link> {
+    fn spare(&self) -> Option<(Link, Instant)> {
         let mut state = self.shared.state.lock();
-        while let Some((stream, since)) = state.spare.pop() {
-            if since.elapsed() < MAX_REST {
-                return Some(stream);
+        while let Some(link) = state.spare.pop() {
+            if link.1.elapsed() < MAX_REST {
+                return Some(link);
             }
         }
         None
@@ -347,6 +456,7 @@ fn usual(method: &str, path: &str) -> Plan {
         is_repeatable: method != "POST",
         is_for_interaction: false,
         has_own_token: has_own_token(path),
+        until: None,
     }
 }
 
@@ -366,6 +476,17 @@ pub(crate) fn millis(text: &str) -> Option<u64> {
     }
     let extra = if part.len() > 3 { 1 } else { 0 };
     Some(seconds.saturating_mul(1000).saturating_add(thousandths).saturating_add(extra))
+}
+
+fn exchange(stream: &mut Link, bytes: &[u8], plan: &Plan) -> Result<Response, Error> {
+    let sent = match stream.write_all(bytes) {
+        Ok(()) => stream.set_read_timeout(plan.patience()),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = sent {
+        return Err(Error::Connection(error.to_string()));
+    }
+    Ok(read_response(stream)?)
 }
 
 fn read_body(response: &Response) -> Value {
