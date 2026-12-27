@@ -1,3 +1,5 @@
+use crate::generated::read::{items, owned};
+use crate::model::Emoji;
 use json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -129,4 +131,116 @@ impl Presence {
 
 fn activity(kind: u64, name: &str) -> Value {
     Value::object().with("name", Value::from_text(name)).with("type", Value::from_u64(kind))
+}
+
+/// How a user shows in the list of members.
+#[derive(Clone, Debug, Drop, PartialEq, Eq)]
+pub enum OnlineStatus {
+    Online,
+    Idle,
+    DoNotDisturb,
+    /// Offline, or invisible.
+    Offline,
+    /// One that this library doesn't know. It is empty if Discord left it out.
+    Other(String),
+}
+
+impl OnlineStatus {
+    fn from_text(text: &str) -> OnlineStatus {
+        match text {
+            "online" => OnlineStatus::Online,
+            "idle" => OnlineStatus::Idle,
+            "dnd" => OnlineStatus::DoNotDisturb,
+            "offline" => OnlineStatus::Offline,
+            other => OnlineStatus::Other(other.to_string()),
+        }
+    }
+
+    fn from_json(value: &Value) -> Option<OnlineStatus> {
+        Some(OnlineStatus::from_text(value.as_text()?))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActivityKind {
+    Playing,
+    Streaming,
+    ListeningTo,
+    Watching,
+    /// Any text, which is in the activity's `state`.
+    Custom,
+    CompetingIn,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+/// What a user is doing.
+#[derive(Clone, Debug, Drop)]
+pub struct Activity {
+    pub kind: ActivityKind,
+    pub name: String,
+    /// The second line, such as the name of a song.
+    pub details: Option<String>,
+    /// The third line, or the text of `ActivityKind::Custom`.
+    pub state: Option<String>,
+    pub emoji: Option<Emoji>,
+    /// Where they stream.
+    pub url: Option<String>,
+    pub application_id: Option<u64>,
+    pub raw: Value,
+}
+
+impl Activity {
+    fn from_json(value: &Value) -> Option<Activity> {
+        Some(Activity {
+            kind: match value.get("type").as_u64()? {
+                0 => ActivityKind::Playing,
+                1 => ActivityKind::Streaming,
+                2 => ActivityKind::ListeningTo,
+                3 => ActivityKind::Watching,
+                4 => ActivityKind::Custom,
+                5 => ActivityKind::CompetingIn,
+                other => ActivityKind::Other(other),
+            },
+            name: value.get("name").as_text().unwrap_or("").to_string(),
+            details: owned(value.get("details")),
+            state: owned(value.get("state")),
+            emoji: Emoji::from_json(value.get("emoji")),
+            url: owned(value.get("url")),
+            application_id: value.get("application_id").as_id(),
+            raw: value.clone(),
+        })
+    }
+}
+
+/// How another user shows, and what they are doing. Discord doesn't promise that any part of it is there, except the id.
+#[derive(Clone, Debug, Drop)]
+pub struct UserPresence {
+    pub user_id: u64,
+    pub guild_id: Option<u64>,
+    pub status: OnlineStatus,
+    pub activities: Vec<Activity>,
+    /// The status on each kind of device, or `None` where they aren't online.
+    pub desktop: Option<OnlineStatus>,
+    pub mobile: Option<OnlineStatus>,
+    pub web: Option<OnlineStatus>,
+    pub vr: Option<OnlineStatus>,
+    pub raw: Value,
+}
+
+impl UserPresence {
+    pub(crate) fn from_json(value: &Value) -> Option<UserPresence> {
+        let devices = value.get("client_status");
+        Some(UserPresence {
+            user_id: value.get("user").get("id").as_id()?,
+            guild_id: value.get("guild_id").as_id(),
+            status: OnlineStatus::from_text(value.get("status").as_text().unwrap_or("")),
+            activities: items(value.get("activities"), Activity::from_json),
+            desktop: OnlineStatus::from_json(devices.get("desktop")),
+            mobile: OnlineStatus::from_json(devices.get("mobile")),
+            web: OnlineStatus::from_json(devices.get("web")),
+            vr: OnlineStatus::from_json(devices.get("vr")),
+            raw: value.clone(),
+        })
+    }
 }

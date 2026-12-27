@@ -6,7 +6,7 @@ use std::sync::Mutex;
 #[derive(Drop)]
 pub(crate) struct State {
     /// How often each kind of event came.
-    seen: Mutex<Vec<(&'static str, u64)>>,
+    seen: Mutex<Vec<(String, u64)>>,
     /// The servers that have the commands already.
     guilds: Mutex<Vec<u64>>,
     /// Whether `/testall` runs. Two at once would count each other's events.
@@ -31,7 +31,11 @@ impl State {
     }
 
     pub(crate) fn count(&self, event: &Event) {
-        let name = name_of(event);
+        // An event without a type counts under Discord's own name, to show that one is missing.
+        let name = match event {
+            Event::Other { name, .. } => format!("{name}, without a type"),
+            other => name_of(other).to_string(),
+        };
         let mut seen = self.seen.lock();
         for entry in seen.iter_mut() {
             if entry.0 == name {
@@ -42,13 +46,13 @@ impl State {
         seen.push((name, 1));
     }
 
-    pub(crate) fn seen(&self) -> Vec<(&'static str, u64)> {
+    pub(crate) fn seen(&self) -> Vec<(String, u64)> {
         self.seen.lock().clone()
     }
 
     pub(crate) fn times(&self, name: &str) -> u64 {
         for entry in self.seen().iter() {
-            if entry.0 == name {
+            if entry.0.as_str() == name {
                 return entry.1;
             }
         }
@@ -117,6 +121,39 @@ pub(crate) fn name_of(event: &Event) -> &'static str {
         Event::EntitlementCreated(_) => "EntitlementCreated",
         Event::EntitlementChanged(_) => "EntitlementChanged",
         Event::EntitlementDeleted(_) => "EntitlementDeleted",
+        Event::Resumed => "Resumed",
+        Event::MeChanged(_) => "MeChanged",
+        Event::EmojisChanged { .. } => "EmojisChanged",
+        Event::StickersChanged { .. } => "StickersChanged",
+        Event::PresenceChanged(_) => "PresenceChanged",
+        Event::ThreadsSynced { .. } => "ThreadsSynced",
+        Event::ThreadMemberChanged { .. } => "ThreadMemberChanged",
+        Event::ThreadMembersChanged { .. } => "ThreadMembersChanged",
+        Event::ScheduledEventUserAdded { .. } => "ScheduledEventUserAdded",
+        Event::ScheduledEventUserRemoved { .. } => "ScheduledEventUserRemoved",
+        Event::VoiceEffect(_) => "VoiceEffect",
+        Event::VoiceStatusChanged { .. } => "VoiceStatusChanged",
+        Event::VoiceStartChanged { .. } => "VoiceStartChanged",
+        Event::VoiceServer { .. } => "VoiceServer",
+        Event::ChannelInfo { .. } => "ChannelInfo",
+        Event::SoundCreated(_) => "SoundCreated",
+        Event::SoundChanged(_) => "SoundChanged",
+        Event::SoundDeleted { .. } => "SoundDeleted",
+        Event::SoundsChanged { .. } => "SoundsChanged",
+        Event::SoundsLoaded { .. } => "SoundsLoaded",
+        Event::AutoModRuleCreated(_) => "AutoModRuleCreated",
+        Event::AutoModRuleChanged(_) => "AutoModRuleChanged",
+        Event::AutoModRuleDeleted(_) => "AutoModRuleDeleted",
+        Event::WebhooksChanged { .. } => "WebhooksChanged",
+        Event::IntegrationsChanged { .. } => "IntegrationsChanged",
+        Event::IntegrationCreated { .. } => "IntegrationCreated",
+        Event::IntegrationChanged { .. } => "IntegrationChanged",
+        Event::IntegrationDeleted { .. } => "IntegrationDeleted",
+        Event::CommandPermissionsChanged(_) => "CommandPermissionsChanged",
+        Event::SubscriptionCreated(_) => "SubscriptionCreated",
+        Event::SubscriptionChanged(_) => "SubscriptionChanged",
+        Event::SubscriptionDeleted(_) => "SubscriptionDeleted",
+        Event::RateLimited { .. } => "RateLimited",
         Event::Lost { .. } => "Lost",
         _ => "Other",
     }

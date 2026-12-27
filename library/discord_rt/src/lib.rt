@@ -54,7 +54,7 @@ pub use build::{Embed, NewMessage};
 pub use cache::Cache;
 pub use client::{Client, Context, Stopper};
 pub use error::Error;
-pub use event::{AutoModHit, Event, PollVote};
+pub use event::{AutoModHit, Event, PollVote, VoiceEffect, VoiceInfo};
 pub use extra::{Sender, data_uri};
 pub use form::{Choice, Field, Modal, TextInput};
 pub use interact::{
@@ -64,9 +64,12 @@ pub use json::Value;
 pub use layout::{
     Block, CollapsibleItem, Container, Media, MenuAction, OverflowMenu, Section, ThumbnailSize,
 };
-pub use model::{Attachment, Channel, CommandKind, Emoji, Guild, Member, Message, Reaction, RegisteredCommand, Role, User};
+pub use model::{
+    Attachment, Channel, CommandKind, CommandPermissions, CommandRule, CommandRuleKind, Emoji, Guild, Member, Message, Reaction,
+    RegisteredCommand, Role, User,
+};
 pub use poll::NewPoll;
-pub use presence::Presence;
+pub use presence::{Activity, ActivityKind, OnlineStatus, Presence, UserPresence};
 pub use rest::Rest;
 pub use time::time_after;
 pub use token::{Secret, Token};

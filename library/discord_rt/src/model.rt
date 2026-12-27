@@ -229,6 +229,61 @@ impl RegisteredCommand {
     }
 }
 
+/// Who may use a command in one server. The server's own settings decide this.
+#[derive(Clone, Debug, Drop)]
+pub struct CommandPermissions {
+    /// The command, or the bot's application. That one is for all commands that have no rules of their own.
+    pub id: u64,
+    pub application_id: u64,
+    pub guild_id: u64,
+    pub rules: Vec<CommandRule>,
+}
+
+impl CommandPermissions {
+    pub(crate) fn from_json(value: &Value) -> Option<CommandPermissions> {
+        Some(CommandPermissions {
+            id: value.get("id").as_id()?,
+            application_id: value.get("application_id").as_id()?,
+            guild_id: value.get("guild_id").as_id()?,
+            rules: list(value, "permissions", CommandRule::from_json),
+        })
+    }
+}
+
+/// Whether a command is allowed for a role, for a user or in a channel.
+#[derive(Clone, Copy, Debug)]
+pub struct CommandRule {
+    /// The role, the user or the channel. The server's id as a role means everybody, and that id less 1 as a channel
+    /// means all channels.
+    pub id: u64,
+    pub kind: CommandRuleKind,
+    pub is_allowed: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandRuleKind {
+    Role,
+    User,
+    Channel,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl CommandRule {
+    fn from_json(value: &Value) -> Option<CommandRule> {
+        Some(CommandRule {
+            id: value.get("id").as_id()?,
+            kind: match value.get("type").as_u64()? {
+                1 => CommandRuleKind::Role,
+                2 => CommandRuleKind::User,
+                3 => CommandRuleKind::Channel,
+                other => CommandRuleKind::Other(other),
+            },
+            is_allowed: value.get("permission").as_bool()?,
+        })
+    }
+}
+
 /// A server.
 #[derive(Clone, Debug, Drop)]
 pub struct Guild {

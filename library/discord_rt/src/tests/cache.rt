@@ -52,6 +52,10 @@ fn keeps_servers_and_channels() {
     assert!(cache.role(1, 30).is_none());
     hear(&cache, "GUILD_EMOJIS_UPDATE", r#"{"guild_id":"1","emojis":[{"id":"3","name":"x"}]}"#);
     assert!(cache.guild(1).unwrap().raw.get("emojis").items().len() == 1);
+    hear(&cache, "GUILD_STICKERS_UPDATE", r#"{"guild_id":"1","stickers":[{"id":"4","name":"y","type":2},{"id":"5"}]}"#);
+    assert!(cache.guild(1).unwrap().raw.get("stickers").items().len() == 2);
+    hear(&cache, "USER_UPDATE", r#"{"id":"9","username":"renamed"}"#);
+    assert!(cache.me().unwrap().username.as_str() == "renamed");
 
     hear(&cache, "CHANNEL_CREATE", r#"{"id":"82","type":0,"guild_id":"1","name":"new"}"#);
     hear(&cache, "CHANNEL_UPDATE", r#"{"id":"82","type":0,"guild_id":"1","name":"newer"}"#);
@@ -62,8 +66,13 @@ fn keeps_servers_and_channels() {
     assert!(cache.channel(91).is_none() && cache.channel(90).is_some());
     hear(&cache, "THREAD_LIST_SYNC", r#"{"guild_id":"1","channel_ids":["80"],"threads":[{"id":"92","type":11,"parent_id":"80"}]}"#);
     assert!(cache.channel(90).is_none() && cache.channel(92).is_some());
+    // Other channels keep their threads. Without channels, it is about the whole server.
+    hear(&cache, "THREAD_LIST_SYNC", r#"{"guild_id":"1","channel_ids":["81"],"threads":[]}"#);
+    assert!(cache.channel(92).is_some());
+    hear(&cache, "THREAD_LIST_SYNC", r#"{"guild_id":"1","threads":[{"id":"93","type":11,"parent_id":"80"}]}"#);
+    assert!(cache.channel(92).is_none() && cache.channel(93).is_some());
     hear(&cache, "CHANNEL_DELETE", r#"{"id":"80","type":0,"guild_id":"1"}"#);
-    assert!(cache.channel(80).is_none() && cache.channel(92).is_none() && cache.channel(81).is_some());
+    assert!(cache.channel(80).is_none() && cache.channel(93).is_none() && cache.channel(81).is_some());
 
     hear(&cache, "VOICE_STATE_UPDATE", r#"{"guild_id":"1","user_id":"6","channel_id":null}"#);
     assert!(cache.voice(1, 6).is_none());

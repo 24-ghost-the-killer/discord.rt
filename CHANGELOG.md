@@ -8,6 +8,7 @@
 
 - **Messages:** `NewMessage::forward`, `NewMessage::voice`, `sticker`, `silent`, `no_previews`, `spoken`, `ping_author` for replies, and `no_embeds` for edits.
 - **Embeds:** `timestamp`, `author_url`, `author_icon` and `footer_icon`.
+- **Events:** every event that Discord documents has a type now. The 33 new ones are in the table below.
 - **The example bot:** `/testall` runs all its tests and writes a report, and `/messagetest` tries the new messages.
 
 ### Fixed
@@ -16,6 +17,45 @@
 
 ### Changed
 
+- **33 events no longer come as `Event::Other`.** A bot that looked for one of these names there still compiles, but has to look for the new type instead:
+
+  | Discord's name | Now |
+  |---|---|
+  | `RESUMED` | `Event::Resumed` |
+  | `USER_UPDATE` | `Event::MeChanged` |
+  | `GUILD_EMOJIS_UPDATE` | `Event::EmojisChanged` |
+  | `GUILD_STICKERS_UPDATE` | `Event::StickersChanged` |
+  | `PRESENCE_UPDATE` | `Event::PresenceChanged` |
+  | `THREAD_LIST_SYNC` | `Event::ThreadsSynced` |
+  | `THREAD_MEMBER_UPDATE` | `Event::ThreadMemberChanged` |
+  | `THREAD_MEMBERS_UPDATE` | `Event::ThreadMembersChanged` |
+  | `GUILD_SCHEDULED_EVENT_USER_ADD` | `Event::ScheduledEventUserAdded` |
+  | `GUILD_SCHEDULED_EVENT_USER_REMOVE` | `Event::ScheduledEventUserRemoved` |
+  | `VOICE_CHANNEL_EFFECT_SEND` | `Event::VoiceEffect` |
+  | `VOICE_CHANNEL_STATUS_UPDATE` | `Event::VoiceStatusChanged` |
+  | `VOICE_CHANNEL_START_TIME_UPDATE` | `Event::VoiceStartChanged` |
+  | `VOICE_SERVER_UPDATE` | `Event::VoiceServer` |
+  | `CHANNEL_INFO` | `Event::ChannelInfo` |
+  | `GUILD_SOUNDBOARD_SOUND_CREATE` | `Event::SoundCreated` |
+  | `GUILD_SOUNDBOARD_SOUND_UPDATE` | `Event::SoundChanged` |
+  | `GUILD_SOUNDBOARD_SOUND_DELETE` | `Event::SoundDeleted` |
+  | `GUILD_SOUNDBOARD_SOUNDS_UPDATE` | `Event::SoundsChanged` |
+  | `SOUNDBOARD_SOUNDS` | `Event::SoundsLoaded` |
+  | `AUTO_MODERATION_RULE_CREATE` | `Event::AutoModRuleCreated` |
+  | `AUTO_MODERATION_RULE_UPDATE` | `Event::AutoModRuleChanged` |
+  | `AUTO_MODERATION_RULE_DELETE` | `Event::AutoModRuleDeleted` |
+  | `WEBHOOKS_UPDATE` | `Event::WebhooksChanged` |
+  | `GUILD_INTEGRATIONS_UPDATE` | `Event::IntegrationsChanged` |
+  | `INTEGRATION_CREATE` | `Event::IntegrationCreated` |
+  | `INTEGRATION_UPDATE` | `Event::IntegrationChanged` |
+  | `INTEGRATION_DELETE` | `Event::IntegrationDeleted` |
+  | `APPLICATION_COMMAND_PERMISSIONS_UPDATE` | `Event::CommandPermissionsChanged` |
+  | `SUBSCRIPTION_CREATE` | `Event::SubscriptionCreated` |
+  | `SUBSCRIPTION_UPDATE` | `Event::SubscriptionChanged` |
+  | `SUBSCRIPTION_DELETE` | `Event::SubscriptionDeleted` |
+  | `RATE_LIMITED` | `Event::RateLimited` |
+
+- `Cache::me` follows changes to the bot's own user.
 - The library refuses a form without parts, or with more than 5, before it sends it. Discord refused those anyway.
 - The library refuses a message with both blocks and a poll before it sends it. Discord refused that anyway.
 

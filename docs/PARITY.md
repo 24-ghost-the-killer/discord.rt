@@ -38,17 +38,9 @@ This compares version 1.0.1 with what Discord offers a bot. It was checked on 27
 
 ## Events
 
-The library has a type for 46 events. These 33 come as `Event::Other` with all their data, and get types in 1.1:
+The library has a type for **all 79 events** that Discord documents, compared with its list on 27 December 2026. A new one, or one with a field missing, comes as `Event::Other` with all its data.
 
-- **AutoMod:** rules created, changed and deleted
-- **Servers:** emojis, stickers, integrations and webhooks changed
-- **Threads:** the list of threads, and who is in one
-- **Planned events:** somebody is interested, or not any more
-- **Sounds:** created, changed and deleted, and the list of them
-- **Voice:** effects, a channel's status and start time, and the address of a voice server
-- **People:** presence, and changes to the bot's own user
-- **Integrations and subscriptions:** created, changed and deleted
-- **The rest:** resumed, limited, channel info, and who may use a command
+Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to requests that the library can't send yet. Those are planned for 1.3.
 
 ## What a bot can ask over the gateway
 

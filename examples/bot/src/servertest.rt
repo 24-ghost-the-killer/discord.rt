@@ -8,9 +8,10 @@ use discord_rt::{Context, Error, Interaction, NewMessage, NewPoll, Rest, Sender,
 use std::time::Duration;
 
 const NAME: &str = "The server test";
-const EVENTS: [&str; 9] = [
+const EVENTS: [&str; 15] = [
     "ChannelCreated", "ChannelDeleted", "RoleCreated", "RoleChanged", "RoleDeleted", "ThreadCreated", "InviteCreated",
-    "ScheduledEventCreated", "PinsChanged",
+    "ScheduledEventCreated", "PinsChanged", "WebhooksChanged", "AutoModRuleCreated", "AutoModRuleChanged",
+    "AutoModRuleDeleted", "EmojisChanged", "StickersChanged",
 ];
 
 const VIEW_CHANNEL: u64 = 1 << 10;

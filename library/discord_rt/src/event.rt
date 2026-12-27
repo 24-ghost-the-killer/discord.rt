@@ -1,14 +1,24 @@
 use crate::interact::Interaction;
-use crate::model::{Channel, Emoji, Guild, Member, Message, Reaction, User};
-use crate::generated::models::{AuditLogEntry, AutoModAction, Entitlement, ScheduledEvent, Stage, VoiceState};
-use crate::model::Role;
+use crate::generated::models::{
+    AuditLogEntry, AutoModAction, AutoModRule, Entitlement, GuildEmoji, Integration, ScheduledEvent, Sound, Stage, Sticker,
+    Subscription, ThreadMember, VoiceState,
+};
+use crate::generated::read::{decimal, items, owned};
+use crate::model::{Channel, CommandPermissions, Emoji, Guild, Member, Message, Reaction, Role, User};
+use crate::presence::UserPresence;
+use crate::token::Secret;
 use json::Value;
+use std::time::Duration;
 
 /// Something that happened on Discord.
 #[derive(Clone, Debug, Drop)]
 pub enum Event {
     /// The bot is online, as this user. It comes for each shard, and again with each new session.
     Ready(User),
+    /// A shard is back after a lost connection, and nothing was missed. It comes instead of `Ready`.
+    Resumed,
+    /// Something about the bot's own user changed, such as its name.
+    MeChanged(User),
     Message(Message),
     MessageEdited(Message),
     MessageDeleted { id: u64, channel_id: u64, guild_id: Option<u64> },
@@ -25,6 +35,10 @@ pub enum Event {
     GuildChanged(Guild),
     /// The bot left the server, or the server is down for now.
     GuildGone { id: u64, is_outage: bool },
+    /// The server's emojis, as they are now.
+    EmojisChanged { guild_id: u64, emojis: Vec<GuildEmoji> },
+    /// The server's stickers, as they are now.
+    StickersChanged { guild_id: u64, stickers: Vec<Sticker> },
     ChannelCreated(Channel),
     ChannelChanged(Channel),
     ChannelDeleted(Channel),
@@ -36,6 +50,8 @@ pub enum Event {
     MembersLoaded { guild_id: u64, members: Vec<Member>, is_last: bool },
     MemberBanned { guild_id: u64, user: User },
     MemberUnbanned { guild_id: u64, user: User },
+    /// Somebody went online or offline, or does something else now. It needs the intent `GUILD_PRESENCES`.
+    PresenceChanged(UserPresence),
     RoleCreated { guild_id: u64, role: Role },
     RoleChanged { guild_id: u64, role: Role },
     RoleDeleted { guild_id: u64, role_id: u64 },
@@ -43,6 +59,14 @@ pub enum Event {
     ThreadCreated(Channel),
     ThreadChanged(Channel),
     ThreadDeleted { id: u64, guild_id: u64, parent_id: Option<u64> },
+    /// The bot can see more channels now, and these are their threads. Without `channel_ids`, they are of the whole
+    /// server. The `members` say which of the threads the bot is in.
+    ThreadsSynced { guild_id: u64, channel_ids: Option<Vec<u64>>, threads: Vec<Channel>, members: Vec<ThreadMember> },
+    /// The bot itself is in a thread, or something about that changed.
+    ThreadMemberChanged { guild_id: u64, member: ThreadMember },
+    /// Somebody joined or left a thread. Without the intent `GUILD_MEMBERS`, it only comes for the bot itself. Discord
+    /// stops counting at 50 members.
+    ThreadMembersChanged { thread_id: u64, guild_id: u64, member_count: u64, added: Vec<ThreadMember>, removed: Vec<u64> },
     /// A message was pinned or unpinned.
     PinsChanged { channel_id: u64, guild_id: Option<u64> },
     InviteCreated { code: String, channel_id: u64, guild_id: Option<u64>, inviter: Option<User> },
@@ -52,20 +76,60 @@ pub enum Event {
     ScheduledEventCreated(ScheduledEvent),
     ScheduledEventChanged(ScheduledEvent),
     ScheduledEventDeleted(ScheduledEvent),
+    /// Somebody is interested in a planned event.
+    ScheduledEventUserAdded { event_id: u64, user_id: u64, guild_id: u64 },
+    ScheduledEventUserRemoved { event_id: u64, user_id: u64, guild_id: u64 },
     StageStarted(Stage),
     StageChanged(Stage),
     StageEnded(Stage),
     /// Somebody joined or left voice, or was muted. Without a `channel_id`, they left.
     VoiceChanged(VoiceState),
+    /// Somebody sent an emoji or a sound in the voice channel that the bot is in.
+    VoiceEffect(VoiceEffect),
+    /// The text that a voice channel shows under its name, or none.
+    VoiceStatusChanged { channel_id: u64, guild_id: u64, status: Option<String> },
+    /// When somebody first joined the voice channel, in seconds since 1970. It is `None` when all have left.
+    VoiceStartChanged { channel_id: u64, guild_id: u64, started_at: Option<u64> },
+    /// Where to connect for voice. Without an `endpoint`, the server is gone, and another event brings a new one.
+    VoiceServer { guild_id: u64, endpoint: Option<String>, token: Secret },
+    /// The answer to a request for what a server's voice channels show.
+    ChannelInfo { guild_id: u64, channels: Vec<VoiceInfo> },
+    SoundCreated(Sound),
+    SoundChanged(Sound),
+    SoundDeleted { sound_id: u64, guild_id: u64 },
+    /// Several of the server's sounds changed at once.
+    SoundsChanged { guild_id: u64, sounds: Vec<Sound> },
+    /// The answer to a request for a server's sounds.
+    SoundsLoaded { guild_id: u64, sounds: Vec<Sound> },
     /// AutoMod did something.
     AutoMod(AutoModHit),
+    AutoModRuleCreated(AutoModRule),
+    AutoModRuleChanged(AutoModRule),
+    AutoModRuleDeleted(AutoModRule),
     /// The audit log has something new. The bot needs the permission to see it.
     Audit { guild_id: u64, entry: AuditLogEntry },
     Typing { user_id: u64, channel_id: u64, guild_id: Option<u64> },
+    /// A webhook of this channel was created, changed or deleted. Discord doesn't say which.
+    WebhooksChanged { guild_id: u64, channel_id: u64 },
+    /// Something about the server's integrations changed. Discord doesn't say what.
+    IntegrationsChanged { guild_id: u64 },
+    IntegrationCreated { guild_id: u64, integration: Integration },
+    IntegrationChanged { guild_id: u64, integration: Integration },
+    /// The application is the bot that belonged to it, if it had one.
+    IntegrationDeleted { id: u64, guild_id: u64, application_id: Option<u64> },
+    /// A server changed who may use one of the bot's commands.
+    CommandPermissionsChanged(CommandPermissions),
     /// Somebody bought something from the bot.
     EntitlementCreated(Entitlement),
     EntitlementChanged(Entitlement),
     EntitlementDeleted(Entitlement),
+    /// What a user may have depends on their entitlements, and not on this.
+    SubscriptionCreated(Subscription),
+    SubscriptionChanged(Subscription),
+    SubscriptionDeleted(Subscription),
+    /// Discord refused a request over the gateway, since there were too many. `opcode` is 8 for
+    /// `Context::load_members`, and the library sends that again by itself after this time.
+    RateLimited { opcode: u64, retry_after: Duration, guild_id: Option<u64> },
     /// The handlers were too slow, so this many events never got to them. The cache still has what they changed.
     /// `Client::queued_events` sets how many may wait.
     Lost { count: u64 },
@@ -129,6 +193,59 @@ impl AutoModHit {
     }
 }
 
+/// An emoji or a sound that somebody sent in a voice channel.
+#[derive(Clone, Debug, Drop)]
+pub struct VoiceEffect {
+    pub channel_id: u64,
+    pub guild_id: u64,
+    pub user_id: u64,
+    pub emoji: Option<Emoji>,
+    /// Which movement the emoji makes.
+    pub animation_id: Option<u64>,
+    /// Whether it is one of the larger movements, which need Nitro.
+    pub is_premium: bool,
+    /// It is only there for sounds. Discord's own sounds have small numbers.
+    pub sound_id: Option<u64>,
+    /// From 0 to 1.
+    pub volume: Option<f64>,
+}
+
+impl VoiceEffect {
+    fn from_json(value: &Value) -> Option<VoiceEffect> {
+        let sound_id = value.get("sound_id");
+        Some(VoiceEffect {
+            channel_id: value.get("channel_id").as_id()?,
+            guild_id: value.get("guild_id").as_id()?,
+            user_id: value.get("user_id").as_id()?,
+            emoji: Emoji::from_json(value.get("emoji")),
+            animation_id: value.get("animation_id").as_u64(),
+            is_premium: value.get("animation_type").as_u64() == Some(0),
+            // Discord documents both an id in quotes and a number.
+            sound_id: sound_id.as_id().or(sound_id.as_u64()),
+            volume: decimal(value.get("sound_volume")),
+        })
+    }
+}
+
+/// What a voice channel shows besides its name.
+#[derive(Clone, Debug, Drop)]
+pub struct VoiceInfo {
+    pub channel_id: u64,
+    pub status: Option<String>,
+    /// When somebody first joined, in seconds since 1970.
+    pub started_at: Option<u64>,
+}
+
+impl VoiceInfo {
+    fn from_json(value: &Value) -> Option<VoiceInfo> {
+        Some(VoiceInfo {
+            channel_id: value.get("id").as_id()?,
+            status: owned(value.get("status")),
+            started_at: value.get("voice_start_time").as_u64(),
+        })
+    }
+}
+
 impl Event {
     pub(crate) fn from_json(name: &str, data: &Value) -> Event {
         match known(name, data) {
@@ -142,6 +259,8 @@ fn known(name: &str, data: &Value) -> Option<Event> {
     let guild_id = data.get("guild_id").as_id();
     let event = match name {
         "READY" => Event::Ready(User::from_json(data.get("user"))?),
+        "RESUMED" => Event::Resumed,
+        "USER_UPDATE" => Event::MeChanged(User::from_json(data)?),
         "MESSAGE_CREATE" => Event::Message(Message::from_json(data)?),
         "MESSAGE_UPDATE" => Event::MessageEdited(Message::from_json(data)?),
         "MESSAGE_DELETE" => Event::MessageDeleted {
@@ -171,6 +290,12 @@ fn known(name: &str, data: &Value) -> Option<Event> {
             id: data.get("id").as_id()?,
             is_outage: data.get("unavailable").as_bool() == Some(true),
         },
+        "GUILD_EMOJIS_UPDATE" => {
+            Event::EmojisChanged { guild_id: guild_id?, emojis: items(data.get("emojis"), GuildEmoji::from_json) }
+        }
+        "GUILD_STICKERS_UPDATE" => {
+            Event::StickersChanged { guild_id: guild_id?, stickers: items(data.get("stickers"), Sticker::from_json) }
+        }
         "CHANNEL_CREATE" => Event::ChannelCreated(Channel::from_json(data)?),
         "CHANNEL_UPDATE" => Event::ChannelChanged(Channel::from_json(data)?),
         "CHANNEL_DELETE" => Event::ChannelDeleted(Channel::from_json(data)?),
@@ -189,6 +314,7 @@ fn known(name: &str, data: &Value) -> Option<Event> {
         }
         "GUILD_BAN_ADD" => Event::MemberBanned { guild_id: guild_id?, user: User::from_json(data.get("user"))? },
         "GUILD_BAN_REMOVE" => Event::MemberUnbanned { guild_id: guild_id?, user: User::from_json(data.get("user"))? },
+        "PRESENCE_UPDATE" => Event::PresenceChanged(UserPresence::from_json(data)?),
         "GUILD_ROLE_CREATE" => Event::RoleCreated { guild_id: guild_id?, role: Role::from_json(data.get("role"))? },
         "GUILD_ROLE_UPDATE" => Event::RoleChanged { guild_id: guild_id?, role: Role::from_json(data.get("role"))? },
         "GUILD_ROLE_DELETE" => Event::RoleDeleted { guild_id: guild_id?, role_id: data.get("role_id").as_id()? },
@@ -198,6 +324,25 @@ fn known(name: &str, data: &Value) -> Option<Event> {
             id: data.get("id").as_id()?,
             guild_id: guild_id?,
             parent_id: data.get("parent_id").as_id(),
+        },
+        "THREAD_LIST_SYNC" => Event::ThreadsSynced {
+            guild_id: guild_id?,
+            channel_ids: match data.get("channel_ids") {
+                Value::Array(_) => Some(items(data.get("channel_ids"), Value::as_id)),
+                _ => None,
+            },
+            threads: items(data.get("threads"), Channel::from_json),
+            members: items(data.get("members"), ThreadMember::from_json),
+        },
+        "THREAD_MEMBER_UPDATE" => {
+            Event::ThreadMemberChanged { guild_id: guild_id?, member: ThreadMember::from_json(data)? }
+        }
+        "THREAD_MEMBERS_UPDATE" => Event::ThreadMembersChanged {
+            thread_id: data.get("id").as_id()?,
+            guild_id: guild_id?,
+            member_count: data.get("member_count").as_u64().unwrap_or(0),
+            added: items(data.get("added_members"), ThreadMember::from_json),
+            removed: items(data.get("removed_member_ids"), Value::as_id),
         },
         "CHANNEL_PINS_UPDATE" => Event::PinsChanged { channel_id: data.get("channel_id").as_id()?, guild_id },
         "INVITE_CREATE" => Event::InviteCreated {
@@ -216,20 +361,88 @@ fn known(name: &str, data: &Value) -> Option<Event> {
         "GUILD_SCHEDULED_EVENT_CREATE" => Event::ScheduledEventCreated(ScheduledEvent::from_json(data)?),
         "GUILD_SCHEDULED_EVENT_UPDATE" => Event::ScheduledEventChanged(ScheduledEvent::from_json(data)?),
         "GUILD_SCHEDULED_EVENT_DELETE" => Event::ScheduledEventDeleted(ScheduledEvent::from_json(data)?),
+        "GUILD_SCHEDULED_EVENT_USER_ADD" => Event::ScheduledEventUserAdded {
+            event_id: data.get("guild_scheduled_event_id").as_id()?,
+            user_id: data.get("user_id").as_id()?,
+            guild_id: guild_id?,
+        },
+        "GUILD_SCHEDULED_EVENT_USER_REMOVE" => Event::ScheduledEventUserRemoved {
+            event_id: data.get("guild_scheduled_event_id").as_id()?,
+            user_id: data.get("user_id").as_id()?,
+            guild_id: guild_id?,
+        },
         "STAGE_INSTANCE_CREATE" => Event::StageStarted(Stage::from_json(data)?),
         "STAGE_INSTANCE_UPDATE" => Event::StageChanged(Stage::from_json(data)?),
         "STAGE_INSTANCE_DELETE" => Event::StageEnded(Stage::from_json(data)?),
         "VOICE_STATE_UPDATE" => Event::VoiceChanged(VoiceState::from_json(data)?),
+        "VOICE_CHANNEL_EFFECT_SEND" => Event::VoiceEffect(VoiceEffect::from_json(data)?),
+        "VOICE_CHANNEL_STATUS_UPDATE" => Event::VoiceStatusChanged {
+            channel_id: data.get("id").as_id()?,
+            guild_id: guild_id?,
+            status: owned(data.get("status")),
+        },
+        "VOICE_CHANNEL_START_TIME_UPDATE" => Event::VoiceStartChanged {
+            channel_id: data.get("id").as_id()?,
+            guild_id: guild_id?,
+            started_at: data.get("voice_start_time").as_u64(),
+        },
+        "VOICE_SERVER_UPDATE" => Event::VoiceServer {
+            guild_id: guild_id?,
+            endpoint: owned(data.get("endpoint")),
+            token: Secret::from_json(data.get("token"))?,
+        },
+        "CHANNEL_INFO" => {
+            Event::ChannelInfo { guild_id: guild_id?, channels: items(data.get("channels"), VoiceInfo::from_json) }
+        }
+        "GUILD_SOUNDBOARD_SOUND_CREATE" => Event::SoundCreated(Sound::from_json(data)?),
+        "GUILD_SOUNDBOARD_SOUND_UPDATE" => Event::SoundChanged(Sound::from_json(data)?),
+        "GUILD_SOUNDBOARD_SOUND_DELETE" => {
+            Event::SoundDeleted { sound_id: data.get("sound_id").as_id()?, guild_id: guild_id? }
+        }
+        "GUILD_SOUNDBOARD_SOUNDS_UPDATE" => {
+            Event::SoundsChanged { guild_id: guild_id?, sounds: items(data.get("soundboard_sounds"), Sound::from_json) }
+        }
+        "SOUNDBOARD_SOUNDS" => {
+            Event::SoundsLoaded { guild_id: guild_id?, sounds: items(data.get("soundboard_sounds"), Sound::from_json) }
+        }
         "AUTO_MODERATION_ACTION_EXECUTION" => Event::AutoMod(AutoModHit::from_json(data)?),
+        "AUTO_MODERATION_RULE_CREATE" => Event::AutoModRuleCreated(AutoModRule::from_json(data)?),
+        "AUTO_MODERATION_RULE_UPDATE" => Event::AutoModRuleChanged(AutoModRule::from_json(data)?),
+        "AUTO_MODERATION_RULE_DELETE" => Event::AutoModRuleDeleted(AutoModRule::from_json(data)?),
         "GUILD_AUDIT_LOG_ENTRY_CREATE" => Event::Audit { guild_id: guild_id?, entry: AuditLogEntry::from_json(data)? },
         "TYPING_START" => Event::Typing {
             user_id: data.get("user_id").as_id()?,
             channel_id: data.get("channel_id").as_id()?,
             guild_id,
         },
+        "WEBHOOKS_UPDATE" => Event::WebhooksChanged { guild_id: guild_id?, channel_id: data.get("channel_id").as_id()? },
+        "GUILD_INTEGRATIONS_UPDATE" => Event::IntegrationsChanged { guild_id: guild_id? },
+        "INTEGRATION_CREATE" => {
+            Event::IntegrationCreated { guild_id: guild_id?, integration: Integration::from_json(data)? }
+        }
+        "INTEGRATION_UPDATE" => {
+            Event::IntegrationChanged { guild_id: guild_id?, integration: Integration::from_json(data)? }
+        }
+        "INTEGRATION_DELETE" => Event::IntegrationDeleted {
+            id: data.get("id").as_id()?,
+            guild_id: guild_id?,
+            application_id: data.get("application_id").as_id(),
+        },
+        "APPLICATION_COMMAND_PERMISSIONS_UPDATE" => {
+            Event::CommandPermissionsChanged(CommandPermissions::from_json(data)?)
+        }
         "ENTITLEMENT_CREATE" => Event::EntitlementCreated(Entitlement::from_json(data)?),
         "ENTITLEMENT_UPDATE" => Event::EntitlementChanged(Entitlement::from_json(data)?),
         "ENTITLEMENT_DELETE" => Event::EntitlementDeleted(Entitlement::from_json(data)?),
+        "SUBSCRIPTION_CREATE" => Event::SubscriptionCreated(Subscription::from_json(data)?),
+        "SUBSCRIPTION_UPDATE" => Event::SubscriptionChanged(Subscription::from_json(data)?),
+        "SUBSCRIPTION_DELETE" => Event::SubscriptionDeleted(Subscription::from_json(data)?),
+        "RATE_LIMITED" => Event::RateLimited {
+            opcode: data.get("opcode").as_u64()?,
+            // A negative or endless time isn't one.
+            retry_after: Duration::try_from_secs_f64(decimal(data.get("retry_after"))?).ok()?,
+            guild_id: data.get("meta").get("guild_id").as_id(),
+        },
         _ => return None,
     };
     Some(event)
