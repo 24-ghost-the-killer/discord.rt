@@ -1,0 +1,133 @@
+//! A bot for moderators, with `/timeout`, `/free` and `/kick`. The terminal shows deleted messages.
+//!
+//! It checks everything before it acts: Discord only shows the commands to moderators, but a server can change that.
+
+#![targets("x86_64-linux")]
+
+use discord_rt::permissions::{self, KICK_MEMBERS, MODERATE_MEMBERS};
+use discord_rt::types::UpdateMember;
+use discord_rt::{
+    Client, Command, CommandOption, Context, Error, Event, Interaction, InteractionKind, NewMessage, OptionKind, Place,
+    Reply, Token, Value, intents, time_after,
+};
+use std::time::Duration;
+
+fn commands() -> [Command; 3] {
+    let who = || CommandOption::new(OptionKind::User, "member", "Who").required();
+    let why = || CommandOption::new(OptionKind::Text, "reason", "Why. The audit log shows it").length(1, 200);
+    let minutes = CommandOption::new(OptionKind::Integer, "minutes", "For how long").required().between(1, 40320);
+    [
+        Command::slash("timeout", "Stops a member from writing and talking for a while")
+            .needs_permissions(MODERATE_MEMBERS)
+            .only_in(&[Place::Server])
+            .option(who())
+            .option(minutes)
+            .option(why()),
+        Command::slash("free", "Ends a timeout")
+            .needs_permissions(MODERATE_MEMBERS)
+            .only_in(&[Place::Server])
+            .option(who()),
+        Command::slash("kick", "Removes a member, who can join again")
+            .needs_permissions(KICK_MEMBERS)
+            .only_in(&[Place::Server])
+            .option(who())
+            .option(why()),
+    ]
+}
+
+/// Does what a command asks, and gives the answer to show.
+fn moderate(context: &Context, interaction: &Interaction) -> Result<String, Error> {
+    let (Some(guild_id), Some(user_id)) = (interaction.guild_id, interaction.option("member").as_id()) else {
+        return Err(Error::Invalid("the command has no member"));
+    };
+    let needed = if interaction.name.as_str() == "kick" { KICK_MEMBERS } else { MODERATE_MEMBERS };
+    let theirs = interaction.member.as_ref().and_then(|it| it.permissions).unwrap_or(0);
+    if !permissions::allows(theirs, needed) {
+        return Ok(format!("You need the permission {}.", permissions::names(needed).join(", ")));
+    }
+    if !permissions::allows(interaction.bot_permissions.unwrap_or(0), needed) {
+        return Ok(format!("I need the permission {}.", permissions::names(needed).join(", ")));
+    }
+    // Discord checks that the bot's role is high enough, but knows nothing of who asked the bot.
+    let moderator = interaction.user.id;
+    match context.cache.is_above(guild_id, moderator, user_id) {
+        Some(true) => {}
+        Some(false) => return Ok("Your highest role isn't above theirs.".to_string()),
+        None => return Ok("I don't know them, or not yet. Try again in a moment.".to_string()),
+    }
+
+    let reason = interaction.option("reason").as_text().unwrap_or("No reason given");
+    let rest = context.rest.because(format!("{} ({moderator}): {reason}", interaction.user.username).as_str());
+    match interaction.name.as_str() {
+        "timeout" => {
+            let minutes = interaction.option("minutes").as_u64().unwrap_or(1).clamp(1, 40320);
+            let until = time_after(Duration::from_secs(minutes * 60));
+            rest.update_member(guild_id, user_id, &UpdateMember::new().communication_disabled_until(until.as_str()))?;
+            Ok(format!("<@{user_id}> is quiet for {minutes} minutes."))
+        }
+        "free" => {
+            let settings = UpdateMember::new().set("communication_disabled_until", Value::Null);
+            rest.update_member(guild_id, user_id, &settings)?;
+            Ok(format!("<@{user_id}> may write again."))
+        }
+        "kick" => {
+            rest.kick(guild_id, user_id)?;
+            Ok(format!("<@{user_id}> was kicked."))
+        }
+        _ => Err(Error::Invalid("there is no such command")),
+    }
+}
+
+fn handle(context: &Context, guild_id: u64, event: &Event) -> Result<(), Error> {
+    match event {
+        Event::Guild(guild) if guild.id == guild_id => {
+            context.rest.set_commands(context.rest.me()?.id, Some(guild_id), &commands())?;
+            // Comparing roles needs the members in the cache.
+            context.load_members(guild_id)?;
+            println!("Ready in {}.", guild.name);
+        }
+        Event::Interaction(interaction) if interaction.guild_id == Some(guild_id) => {
+            if interaction.kind == InteractionKind::Command {
+                context.rest.answer(interaction, &Reply::Later { is_hidden: true })?;
+                let text = match moderate(context, interaction) {
+                    Ok(text) => text,
+                    Err(error) => format!("That didn't work: {error}"),
+                };
+                context.rest.edit_answer(interaction, &NewMessage::text(text.as_str()))?;
+            }
+        }
+        Event::MessageDeleted { id, guild_id: Some(place), .. } if *place == guild_id => {
+            if let Some(message) = context.cache.message(*id) {
+                let name = message.author.as_ref().map(|it| it.username.clone()).unwrap_or("somebody".to_string());
+                println!("Deleted, by {name}: {:?}", message.content);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn run() -> Result<(), Error> {
+    let guild_id = match std::env::var("GUILD_ID") {
+        Ok(text) => text.trim().parse::<u64>().ok(),
+        Err(_) => None,
+    };
+    let guild_id = guild_id.ok_or(Error::Invalid("GUILD_ID has to be the id of your server"))?;
+    let wanted = intents::GUILDS | intents::GUILD_MEMBERS | intents::GUILD_MESSAGES | intents::MESSAGE_CONTENT;
+    let client = Client::new(Token::from_env()?, wanted).cached_messages(1000);
+    client.run(move |context, event| {
+        if let Err(error) = handle(context, guild_id, event) {
+            eprintln!("{error}");
+        }
+    })
+}
+
+fn main() -> u8 {
+    match run() {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    }
+}

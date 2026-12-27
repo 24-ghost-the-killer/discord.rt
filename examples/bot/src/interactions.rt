@@ -255,7 +255,7 @@ fn info(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
             embed
                 .title(channel.name.unwrap_or("A channel".to_string()).as_str())
                 .field("Id", channel.id.to_string().as_str(), true)
-                .field("Kind", channel.kind.to_string().as_str(), true)
+                .field("Kind", format!("{:?}", channel.kind).as_str(), true)
                 .field("Topic", if topic.is_empty() { "It has none." } else { topic.as_str() }, false)
         }
         "user" => {
@@ -273,7 +273,7 @@ fn info(rest: &Rest, interaction: &Interaction) -> Result<NewMessage, Error> {
         "list channels" => {
             let mut text = String::new();
             for channel in rest.guild_channels(guild_id)?.iter().take(40) {
-                text.push_str(format!("<#{}>, kind {}\n", channel.id, channel.kind).as_str());
+                text.push_str(format!("<#{}>, {:?}\n", channel.id, channel.kind).as_str());
             }
             embed.title("Channels").description(text.as_str())
         }

@@ -1,6 +1,7 @@
 //! Messages made of blocks and forms with every kind of field, which Discord calls Components V2.
 
 use crate::picture::PICTURE;
+use discord_rt::types::ChannelKind;
 use discord_rt::{
     Block, Button, ButtonStyle, Choice, CollapsibleItem, Component, Container, Emoji, Field, Interaction, Media,
     MenuAction, Modal, NewMessage, OverflowMenu, Reply, Section, Select, TextInput, ThumbnailSize,
@@ -89,7 +90,7 @@ pub(crate) fn survey() -> Modal {
         .field(Field::select("Friends", Select::users("users").between(0, 3)).optional())
         .field(Field::select("Roles", Select::roles("roles")).optional())
         .field(Field::select("Anyone", Select::mentionables("anyone")).optional())
-        .field(Field::select("Channel", Select::channels("channel").channel_kinds(&[0])).optional())
+        .field(Field::select("Channel", Select::channels("channel").channel_kinds(&[ChannelKind::GuildText])).optional())
         .field(Field::color("color", "Color", Some(0x5865f2)).optional())
         .field(Field::files_of("files", "Pictures", &["image"]).optional().between(0, 2))
 }
