@@ -2,7 +2,7 @@
 
 The library `discord_voice` joins voice channels, plays files there, and can listen to users who agree to it. It is written in Rattle like the rest, with no other program and no library in C.
 
-**It is new.** On the real Discord it has only been in a few short calls so far, with `/voicetest` of the example bot. The sound was heard there, and the privacy code was the same as in Discord's app. Long calls, and many people who come and go, have only been tried with the pretend Discord of its tests.
+**It is new.** On the real Discord it has only been in a few short calls so far, with `/voicetest` and `/listentest` of the example bot. Files, volume, a sound over another, MP3 and listening all passed there. In the first calls, the sound was heard and the privacy code was the same as in Discord's app. Long calls, and many people who come and go, have only been tried with the pretend Discord of its tests.
 
 ## Before you use it
 
@@ -164,7 +164,7 @@ fn agreed(call: &VoiceCall, interaction: &Interaction) -> Result<(), Error> {
 - **Everybody can see it:** while the bot listens to somebody, Discord doesn't show it as deafened.
 - Say what you do with the sound, and don't keep it longer than you need it. The library keeps nothing.
 - The first 20 ms or so of each user can be missing. Lost packets are filled in, as Opus does it.
-- **It is uncertain.** Discord doesn't promise that bots can hear, and it has only been tried with the pretend Discord of the tests, not in a real call. It may stop working.
+- **It is uncertain.** Discord doesn't promise that bots can hear, and doesn't describe how a bot asks for one user's sound. It worked in a real call on 27 December 2026, with one user. It may stop working.
 
 ## The network
 

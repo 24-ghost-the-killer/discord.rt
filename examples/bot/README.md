@@ -46,7 +46,7 @@ Start with `/testall`, in a channel that the bot can see. It runs the five tests
 | `/cachetest` | 29 checks or more that compare what the bot remembers with what Discord says: channels, roles, members, messages and permissions |
 | `/datatest` | 110 checks of the fields of what Discord sends, long lists, old values, collectors, limits, also those that processes share, questions for members and the latency |
 | `/voicetest` | Voice: join a voice channel first. The bot comes, plays a tune of 2.5 seconds, plays it again with a pause in it, plays it quietly with a bell over it, and leaves. Its answer has the code that Discord shows for the call, so that you can compare the two. `/testall` leaves this one out |
-| `/listentest` | Voice: the bot listens **to you alone** for 5 seconds after a bell, plays that back, and keeps nothing. By using it, you agree to that. Discord doesn't promise that bots can hear, so this may fail |
+| `/listentest` | Voice: the bot listens **to you alone** for 5 seconds after a bell, plays that back, and keeps nothing. By using it, you agree to that. Discord doesn't promise that bots can hear, so this may stop working |
 | `/permissions` | What a member may do in the channel |
 | `/status` | What the bot is doing, in the list of members |
 | `/help` `/ping` `/events` | An embed, editing an answer, and which events came |

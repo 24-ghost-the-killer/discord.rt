@@ -9,7 +9,7 @@
 - **Volume:** `Track::volume` for one sound, and `VoiceCall::set_volume` for all of a call, also while it plays.
 - **Several sounds at once:** `VoiceCall::play_over` plays a bell or a voice over the music.
 - **Sound from your own code:** `Track::samples`.
-- **Listening,** only to users who agreed: `Voice::on_sound`, `VoiceCall::listen_to`, `stop_listening_to` and `listening_to`. It has only been tried with the pretend Discord, and Discord doesn't promise that bots can hear.
+- **Listening,** only to users who agreed: `Voice::on_sound`, `VoiceCall::listen_to`, `stop_listening_to` and `listening_to`. It worked in a real call with one user, but Discord doesn't promise that bots can hear.
 - **`library/opus`,** a decoder and an encoder for Opus in Rattle. It gives the same numbers as the reference, and is proved to have no undefined behavior.
 - **MP3 files:** `Track::file`, `bytes` and `read` play them too. They look at what is in the file, not at its name.
 - **`library/mp3`,** a decoder for MPEG 1, 2 and 2.5 Layer III, and a change of any rate to 48000 samples a second. Its samples are the same as those of Apple's decoder but for rounding, with one rare exception that `PLAN.md` describes, and it is proved to have no undefined behavior.

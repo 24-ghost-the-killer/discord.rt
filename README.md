@@ -2,6 +2,8 @@
 
 A Discord bot library for [Rattle](https://github.com/anthropics/rattle), written in Rattle.
 
+This is an unofficial project. It has nothing to do with Discord Inc. or Anthropic.
+
 ```rattle
 use discord_rt::{Client, Error, Event, NewMessage, Token, intents};
 
@@ -49,6 +51,22 @@ fn main() -> u8 {
 - **Voice**: `discord_voice` joins voice channels, plays MP3 and Opus files, mixes sounds, and hears users who agree to it, with end-to-end encryption. All of that is in Rattle. It is new and has only been in a few short calls, and nobody has reviewed it. [docs/VOICE.md](docs/VOICE.md) shows how.
 - **Tests without Discord**: `discord_mock` pretends to be it. [docs/TESTING.md](docs/TESTING.md) shows how.
 - **Safe by default**: a message notifies nobody unless you name whom it may. The token can't be printed.
+
+## Use it in your project
+
+You need Docker, on a Mac or on Linux. Nobody has tried it on Windows. This makes a project with a bot and a test in it:
+
+```sh
+git clone https://github.com/24-ghost-the-killer/discord.rt.git
+cd discord.rt
+toolchain/install.sh              # once. It gets the compiler
+toolchain/new_bot.sh ../my_bot
+cd ../my_bot
+./bot.sh test                     # needs no token. The first time takes some minutes
+./bot.sh run                      # after you put the token in .env
+```
+
+Rattle has no package manager. A project that you have already gets the library with Bazel, from the tag of a version, and [docs/GUIDE.md](docs/GUIDE.md#by-hand) has the lines for that. Bots run on x86-64 Linux, also in Docker.
 
 ## The parts
 
