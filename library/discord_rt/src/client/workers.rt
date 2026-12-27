@@ -1,0 +1,77 @@
+//! The threads that take events in and call the handler.
+
+use crate::cache::Old;
+use crate::client::{Context, Listener};
+use crate::connection::session::Session;
+use crate::event::Event;
+use crate::client::queue::{Job, Queue};
+use crate::Error;
+use std::marker::Unconditional;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// An interaction that waited this long for a worker has little time left.
+const LATE: Duration = Duration::from_secs(2);
+
+/// Interactions have a queue and workers of their own. Else handlers that wait for a rate limit could hold them up.
+#[derive(Drop)]
+pub(crate) struct Queues {
+    pub(crate) events: Queue,
+    pub(crate) interactions: Queue,
+}
+
+/// Runs one shard until the bot is stopped.
+pub(super) fn connect(mut session: Session, shard: u64, context: &Context, queues: &Queues, listeners: &[Listener]) -> Result<(), Error> {
+    let mut result = Ok(());
+    while !context.stopper.is_stopped() {
+        match session.next() {
+            Ok(Some((name, data))) => {
+                let event = Event::from_json(name.as_str(), &data);
+                // The cache comes first, so that a handler finds at least what its event says.
+                let old = context.cache.learn(&event, &data, |guild_id| context.shards.of_guild(guild_id) == shard);
+                for listener in listeners.iter() {
+                    listener(context, &event);
+                }
+                let queue = if matches!(event, Event::Interaction(_)) { &queues.interactions } else { &queues.events };
+                if let Some(lost) = queue.push(event, old, Instant::now()) {
+                    let text = format!("the handlers are too slow, so {lost} events are lost by now");
+                    context.shards.log.warning(text.as_str());
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                result = Err(error);
+                break;
+            }
+        }
+    }
+    session.stop();
+    result
+}
+
+pub(super) fn work<H>(context: &Context, handler: &H, queues: &Queues, is_for_interactions: bool)
+where
+    H: Fn(&Context, &Event) + Unconditional,
+{
+    let queue = if is_for_interactions { &queues.interactions } else { &queues.events };
+    let mut context = context.clone();
+    while let Some(job) = queue.next() {
+        let next = match job {
+            Job::Handle(next) => next,
+            Job::End(ending) => {
+                context.old = Arc::new(Old::Nothing);
+                ending.run(&context);
+                continue;
+            }
+        };
+        let waited = next.since.elapsed();
+        if is_for_interactions && waited >= LATE && queue.may_warn(Instant::now()) {
+            let seconds = waited.as_secs();
+            let text = format!("an interaction waited {seconds} s for a worker. Client::interaction_workers sets how many there are");
+            context.shards.log.warning(text.as_str());
+        }
+        context.old = Arc::new(next.old);
+        context.is_collected = context.collectors.offer(&context, &next.event);
+        handler(&context, &next.event);
+    }
+}

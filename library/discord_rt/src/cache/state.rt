@@ -7,7 +7,7 @@ use crate::generated::models::VoiceState;
 use crate::model::{Channel, Guild, Member, Message, Role, User};
 use crate::cache::outside::Outside;
 use crate::permissions::is_thread;
-use crate::presence::{OnlineStatus, UserPresence};
+use crate::client::{OnlineStatus, UserPresence};
 use json::Value;
 use std::collections::BTreeMap;
 use std::sync::Arc;

@@ -1,0 +1,45 @@
+//! Ends the bot, also when a signal asks for it.
+
+use crate::log::Log;
+use std::signal::Signals;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Ends the bot from any thread.
+#[derive(Clone, Drop)]
+pub struct Stopper(pub(super) Arc<AtomicBool>);
+
+impl Stopper {
+    /// Makes `Client::run` return, within about a second.
+    ///
+    /// ```rattle
+    /// let stopper = client.stopper();
+    /// stopper.stop();
+    /// ```
+    pub fn stop(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    /// Whether the bot was told to stop. A thread of your own can end then.
+    ///
+    /// ```rattle
+    /// while !context.stopper.is_stopped() {
+    ///     std::thread::sleep(Duration::from_secs(1));
+    /// }
+    /// ```
+    pub fn is_stopped(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+/// Ends the bot at the first signal, and the program at one after that. Once `run` is over, any signal ends the program.
+pub(super) fn listen(signals: &Signals, stopper: &Stopper, log: &Log) {
+    while let Ok(signal) = signals.wait() {
+        if stopper.is_stopped() {
+            // What a shell gives for a program that this signal ended.
+            std::process::exit(128 + signal.number() as i32);
+        }
+        log.info("the bot stops, and another signal ends it at once");
+        stopper.stop();
+    }
+}

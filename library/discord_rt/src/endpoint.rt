@@ -1,6 +1,7 @@
 //! The bot's own server, for what Discord sends over HTTP and for the browsers of its users.
 
-use crate::client::{Context, Queues};
+use crate::client::Context;
+use crate::client::workers::Queues;
 use crate::event::Event;
 use crate::web::{Page, Visit};
 use crate::{Error, Value};

@@ -41,8 +41,6 @@ mod message;
 mod model;
 mod network;
 pub mod permissions;
-mod presence;
-mod queue;
 mod random;
 mod rest;
 mod shared;
@@ -54,7 +52,7 @@ mod web;
 pub use action::{Action, Cooldown};
 pub use cache::{Cache, Store};
 pub use call::{Call, FromOption};
-pub use client::{Client, Context, Stopper};
+pub use client::{Activity, ActivityKind, Client, Context, OnlineStatus, Presence, Stopper, UserPresence};
 pub use collect::{Collect, Collecting, Collector, EndReason};
 pub use component::{
     Block, Button, ButtonStyle, Choice, CollapsibleItem, Component, Container, Field, Media, MenuAction, Modal,
@@ -76,7 +74,6 @@ pub use model::{
     Role, User,
 };
 pub use network::Tunnel;
-pub use presence::{Activity, ActivityKind, OnlineStatus, Presence, UserPresence};
 pub use rest::{AGENT, Rest, Sender};
 pub use shared::{LimitServer, SharedLimits};
 pub use time::{seconds_of, time_after};

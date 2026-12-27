@@ -17,7 +17,7 @@ use crate::generated::models::{
 use crate::generated::read::{items, owned};
 use crate::interaction::{InstalledOn, Interaction};
 use crate::model::{Channel, CommandPermissions, Emoji, Guild, Member, Message, Reaction, Role, User};
-use crate::presence::UserPresence;
+use crate::client::UserPresence;
 use crate::token::Secret;
 use json::Value;
 use std::time::Duration;
