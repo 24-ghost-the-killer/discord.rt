@@ -218,8 +218,11 @@ pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewM
         }
         report.check("remove_command", rest.remove_command(app, Some(guild_id), added.id));
     }
+    // Without this, the next message would become the answer, and deleting it would leave no place for the result.
+    let answer = report.check("edit_answer", rest.edit_answer(interaction, &NewMessage::text("Still testing...")));
     let after = NewMessage::text("Self-test: a message after the answer.");
     if let Some(sent) = report.check("follow_up", rest.follow_up(interaction, &after)) {
+        report.expect("follow_up: it is another message", answer.is_some_and(|it| it.id != sent.id));
         report.check("edit_follow_up", rest.edit_follow_up(interaction, sent.id, &NewMessage::text("Changed.")));
         report.check("delete_follow_up", rest.delete_follow_up(interaction, sent.id));
     }

@@ -611,7 +611,7 @@ impl Component {
 pub enum Reply {
     Message(NewMessage),
     /// Shows that the bot is thinking. `Rest::edit_answer` then has 15 minutes to follow. If it is hidden, only the
-    /// user sees both.
+    /// user sees both. `Rest::follow_up` is only for what comes after that.
     Later { is_hidden: bool },
     /// Changes the message that has the button or the menu.
     Update(NewMessage),

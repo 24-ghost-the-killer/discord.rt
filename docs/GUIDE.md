@@ -60,6 +60,8 @@ if interaction.kind == InteractionKind::Command && interaction.name.as_str() == 
 }
 ```
 
+`follow_up` sends more messages after the answer. After `Reply::Later`, it only does that once `edit_answer` has filled in the answer.
+
 Buttons, menus and forms come as interactions too. [COMPONENTS.md](COMPONENTS.md) shows them.
 
 ## 5. Pings

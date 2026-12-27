@@ -424,6 +424,9 @@ impl Rest {
 
     /// Sends another message after the answer, for 15 minutes.
     ///
+    /// After `Reply::Later`, use `edit_answer` first. Until then, Discord takes the first message from here as the
+    /// answer itself, and shows it to the same people as the answer.
+    ///
     /// ```rattle
     /// rest.follow_up(interaction, &NewMessage::text("Only you see this.").hidden())?;
     /// ```
