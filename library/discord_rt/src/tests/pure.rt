@@ -16,10 +16,30 @@ fn hides_the_token() {
 }
 
 #[test]
+fn resumes_only_at_discord() {
+    let host = |url| crate::link::gateway_host(url);
+    assert_eq!(host("wss://gateway-us-east1-b.discord.gg"), Some("gateway-us-east1-b.discord.gg".to_string()));
+    assert_eq!(host("wss://a.discord.gg/?v=10"), Some("a.discord.gg".to_string()));
+    for url in [
+        "ws://a.discord.gg",
+        "wss://a.discord.gg.evil.example",
+        "wss://evildiscord.gg",
+        "wss://.discord.gg",
+        "wss://evil.example/.discord.gg",
+        "wss://evil.example?.discord.gg",
+        "wss://user@a.discord.gg",
+        "wss://a.discord.gg:80",
+        "",
+    ] {
+        assert_eq!(host(url), None);
+    }
+}
+
+#[test]
 fn refuses_a_tunnel_elsewhere() {
     let mut tunnel = Tunnel::new();
     tunnel.rest = SocketAddr::new(IpAddr::from([10u8, 0, 0, 1]), 4430);
-    assert!(matches!(Rest::new(Token::new("x").unwrap(), tunnel), Err(Error::TunnelNotLocal)));
+    assert!(matches!(Rest::through(Token::new("x").unwrap(), tunnel), Err(Error::TunnelNotLocal)));
 }
 
 #[test]

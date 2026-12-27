@@ -1,4 +1,5 @@
 use crate::event::Event;
+use crate::link::Way;
 use crate::session::Session;
 use crate::{Error, Rest, Token, Tunnel};
 use std::lang::rust::sync::mpsc::{Receiver, channel};
@@ -38,7 +39,7 @@ impl Stopper {
 #[derive(Drop)]
 pub struct Client {
     token: Token,
-    tunnel: Tunnel,
+    tunnel: Option<Tunnel>,
     intents: u64,
     stopper: Stopper,
 }
@@ -46,12 +47,16 @@ pub struct Client {
 impl Client {
     /// A bot that gets the events of these `intents`.
     pub fn new(token: Token, intents: u64) -> Client {
-        Client { token, tunnel: Tunnel::new(), intents, stopper: Stopper(Arc::new(AtomicBool::new(false))) }
+        Client { token, tunnel: None, intents, stopper: Stopper(Arc::new(AtomicBool::new(false))) }
     }
 
-    /// Uses another tunnel than the usual one.
+    /// Leaves the encryption to a tunnel on this machine.
+    ///
+    /// ```rattle
+    /// let client = Client::new(token, intents::GUILDS).tunnel(Tunnel::new());
+    /// ```
     pub fn tunnel(mut self, tunnel: Tunnel) -> Client {
-        self.tunnel = tunnel;
+        self.tunnel = Some(tunnel);
         self
     }
 
@@ -69,7 +74,8 @@ impl Client {
     where
         H: Fn(&Context, &Event) + Send + Sync + Unconditional + Drop + 'static,
     {
-        let rest = Rest::new(self.token.clone(), self.tunnel)?;
+        let way = Way::new(self.tunnel)?;
+        let rest = Rest::over(self.token.clone(), way.clone());
         let context = Context { rest: rest.clone(), stopper: self.stopper.clone() };
         let (events, waiting) = channel::<Event>();
         let handler = Arc::new(handler);
@@ -80,7 +86,7 @@ impl Client {
             workers.push(thread::spawn(move || work(&context, &*handler, &*waiting)));
         }
 
-        let mut session = Session::new(self.token.clone(), self.tunnel, rest, self.intents);
+        let mut session = Session::new(self.token.clone(), way, rest, self.intents);
         let mut result = Ok(());
         while !self.stopper.is_stopped() {
             match session.next() {

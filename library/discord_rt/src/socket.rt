@@ -1,19 +1,16 @@
+use crate::Error;
+use crate::link::{Link, Way};
 use crate::random::random;
 use crate::rest::AGENT;
-use crate::tunnel::connect;
-use crate::{Error, Tunnel};
 use json::Value;
 use std::io::{ErrorKind, Read, Write};
-use std::net::TcpStream;
 use std::time::Duration;
 use websocket::{Decoder, Message, accepts, close_frame, handshake, pong_frame, text_frame};
-
-const HOST: &str = "gateway.discord.gg";
 
 /// A WebSocket to Discord's gateway.
 #[derive(Drop)]
 pub(crate) struct Socket {
-    stream: TcpStream,
+    stream: Link,
     decoder: Decoder,
 }
 
@@ -28,10 +25,10 @@ pub(crate) enum Incoming {
 }
 
 impl Socket {
-    pub(crate) fn open(tunnel: &Tunnel) -> Result<Socket, Error> {
-        let mut stream = connect(tunnel.gateway, Duration::from_secs(15))?;
+    pub(crate) fn open(way: &Way, host: &str) -> Result<Socket, Error> {
+        let mut stream = way.to_gateway(host, Duration::from_secs(15))?;
         let nonce = random::<16>()?;
-        let request = handshake(HOST, "/?v=10&encoding=json", &nonce).header("User-Agent", AGENT).to_bytes()?;
+        let request = handshake(host, "/?v=10&encoding=json", &nonce).header("User-Agent", AGENT).to_bytes()?;
         if let Err(error) = stream.write_all(request.as_slice()) {
             return Err(Error::Connection(error.to_string()));
         }
@@ -96,7 +93,7 @@ impl Socket {
                 },
                 Ok(None) => {
                     // A timeout of zero would mean none.
-                    if self.stream.set_read_timeout(Some(wait.max(Duration::from_millis(1)))).is_err() {
+                    if self.stream.set_read_timeout(wait.max(Duration::from_millis(1))).is_err() {
                         return Incoming::Closed(None);
                     }
                     match self.stream.read(&mut buffer) {

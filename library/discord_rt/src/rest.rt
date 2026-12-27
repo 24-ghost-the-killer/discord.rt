@@ -1,23 +1,21 @@
+use crate::link::{Link, REST as HOST, Way};
 use crate::multipart::form;
 use crate::random::{random, random_thousandths};
 use crate::route::route_of;
-use crate::tunnel::connect;
 use crate::{Error, Token, Tunnel};
 use http::{Request, Response, read_response};
 use json::Value;
 use rate_limit::{Limiter, Report};
 use std::io::Write;
-use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub(crate) const HOST: &str = "discord.com";
 pub(crate) const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 0.1.0)";
 /// How often one request is tried.
 const TRIES: u32 = 4;
 /// A server may close a connection that rests for longer, just as a request goes out on it.
-const REST: Duration = Duration::from_secs(5);
+const MAX_REST: Duration = Duration::from_secs(5);
 /// The longest wait for a rate limit, in milliseconds. After that, the caller gets an error.
 const PATIENCE: u64 = 60000;
 /// How many connections stay open for the next requests.
@@ -34,7 +32,7 @@ pub struct Rest {
 #[derive(Drop)]
 struct Shared {
     token: Token,
-    tunnel: Tunnel,
+    way: Way,
     started: Instant,
     state: Mutex<State>,
 }
@@ -42,18 +40,34 @@ struct Shared {
 #[derive(Drop)]
 struct State {
     limiter: Limiter,
-    spare: Vec<(TcpStream, Instant)>,
+    spare: Vec<(Link, Instant)>,
     /// Discord refused the token. Going on would get the bot's address banned.
     is_unauthorized: bool,
 }
 
 impl Rest {
     /// The API for this bot. A `Client` makes one by itself.
-    pub fn new(token: Token, tunnel: Tunnel) -> Result<Rest, Error> {
-        tunnel.check()?;
+    ///
+    /// ```rattle
+    /// let rest = Rest::new(Token::from_env()?)?;
+    /// ```
+    pub fn new(token: Token) -> Result<Rest, Error> {
+        Ok(Rest::over(token, Way::new(None)?))
+    }
+
+    /// The same through a tunnel.
+    ///
+    /// ```rattle
+    /// let rest = Rest::through(Token::from_env()?, Tunnel::new())?;
+    /// ```
+    pub fn through(token: Token, tunnel: Tunnel) -> Result<Rest, Error> {
+        Ok(Rest::over(token, Way::new(Some(tunnel))?))
+    }
+
+    pub(crate) fn over(token: Token, way: Way) -> Rest {
         let state = State { limiter: Limiter::new(), spare: Vec::new(), is_unauthorized: false };
-        let shared = Shared { token, tunnel, started: Instant::now(), state: Mutex::new(state) };
-        Ok(Rest { shared: Arc::new(shared) })
+        let shared = Shared { token, way, started: Instant::now(), state: Mutex::new(state) };
+        Rest { shared: Arc::new(shared) }
     }
 
     /// Calls any endpoint, for those that have no function here. The path starts after `/api/v10`.
@@ -171,7 +185,7 @@ impl Rest {
     fn exchange(&self, bytes: &[u8]) -> Result<Response, Error> {
         let mut stream = match self.spare() {
             Some(stream) => stream,
-            None => connect(self.shared.tunnel.rest, Duration::from_secs(30))?,
+            None => self.shared.way.to_rest(Duration::from_secs(30))?,
         };
         if let Err(error) = stream.write_all(bytes) {
             return Err(Error::Connection(error.to_string()));
@@ -186,10 +200,10 @@ impl Rest {
         Ok(response)
     }
 
-    fn spare(&self) -> Option<TcpStream> {
+    fn spare(&self) -> Option<Link> {
         let mut state = self.shared.state.lock();
         while let Some((stream, since)) = state.spare.pop() {
-            if since.elapsed() < REST {
+            if since.elapsed() < MAX_REST {
                 return Some(stream);
             }
         }

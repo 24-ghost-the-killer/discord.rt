@@ -11,7 +11,8 @@
 //! })?;
 //! ```
 //!
-//! Rattle has no TLS, so a tunnel on the same machine has to encrypt the connections. See `Tunnel`.
+//! It encrypts its connections itself, with its own TLS 1.3 client, which no expert has reviewed. `Tunnel` is the way
+//! to let another program do that.
 
 #![targets("x86_64-linux")]
 
@@ -22,6 +23,7 @@ mod error;
 mod event;
 pub mod intents;
 mod interact;
+mod link;
 mod model;
 mod multipart;
 mod random;

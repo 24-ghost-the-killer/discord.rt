@@ -1,0 +1,147 @@
+//! Connections to Discord: encrypted by this library, or in the clear to a tunnel on this machine.
+
+use crate::{Error, Tunnel};
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::Arc;
+use std::time::Duration;
+use tls::{Roots, Stream};
+
+pub(crate) const REST: &str = "discord.com";
+pub(crate) const GATEWAY: &str = "gateway.discord.gg";
+
+/// The way to Discord. Clones share the trusted roots.
+#[derive(Clone, Drop)]
+pub(crate) enum Way {
+    Direct(Arc<Roots>),
+    Through(Tunnel),
+}
+
+impl Way {
+    pub(crate) fn new(tunnel: Option<Tunnel>) -> Result<Way, Error> {
+        if let Some(tunnel) = tunnel {
+            tunnel.check()?;
+            return Ok(Way::Through(tunnel));
+        }
+        match Roots::from_system() {
+            Ok(roots) => Ok(Way::Direct(Arc::new(roots))),
+            Err(error) => Err(Error::Connection(error.to_string())),
+        }
+    }
+
+    /// Whether it reaches any server, and not only the two that a tunnel leads to.
+    pub(crate) fn is_direct(&self) -> bool {
+        matches!(self, Way::Direct(_))
+    }
+
+    pub(crate) fn to_rest(&self, patience: Duration) -> Result<Link, Error> {
+        match self {
+            Way::Direct(roots) => encrypted(&**roots, REST, patience),
+            Way::Through(tunnel) => through(tunnel.rest, patience),
+        }
+    }
+
+    /// A tunnel leads to the usual gateway, whatever the host is.
+    pub(crate) fn to_gateway(&self, host: &str, patience: Duration) -> Result<Link, Error> {
+        match self {
+            Way::Direct(roots) => encrypted(&**roots, host, patience),
+            Way::Through(tunnel) => through(tunnel.gateway, patience),
+        }
+    }
+}
+
+/// An open connection.
+#[derive(Drop)]
+pub(crate) enum Link {
+    Encrypted(Stream<TcpStream>),
+    Plain(TcpStream),
+}
+
+impl Link {
+    pub(crate) fn set_read_timeout(&self, wait: Duration) -> io::Result<()> {
+        match self {
+            Link::Encrypted(stream) => stream.inner().set_read_timeout(Some(wait)),
+            Link::Plain(stream) => stream.set_read_timeout(Some(wait)),
+        }
+    }
+}
+
+impl Read for Link {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Link::Encrypted(stream) => stream.read(buffer),
+            Link::Plain(stream) => stream.read(buffer),
+        }
+    }
+}
+
+impl Write for Link {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match self {
+            Link::Encrypted(stream) => stream.write(bytes),
+            Link::Plain(stream) => stream.write(bytes),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Link::Encrypted(stream) => stream.flush(),
+            Link::Plain(stream) => stream.flush(),
+        }
+    }
+}
+
+fn encrypted(roots: &Roots, host: &str, patience: Duration) -> Result<Link, Error> {
+    let stream = match dial(host, patience) {
+        Ok(stream) => stream,
+        Err(error) => return Err(Error::Connection(format!("{host} doesn't answer: {error}"))),
+    };
+    match Stream::connect(stream, host, roots) {
+        Ok(stream) => Ok(Link::Encrypted(stream)),
+        Err(error) => Err(Error::Connection(format!("{host}: {error}"))),
+    }
+}
+
+fn through(address: SocketAddr, patience: Duration) -> Result<Link, Error> {
+    match open(&address, patience) {
+        Ok(stream) => Ok(Link::Plain(stream)),
+        Err(error) => Err(Error::Connection(format!("the tunnel at {address} doesn't answer: {error}"))),
+    }
+}
+
+/// Tries each address of the host in turn.
+fn dial(host: &str, patience: Duration) -> io::Result<TcpStream> {
+    let mut result = Err(ErrorKind::NotFound.into());
+    for address in (host, 443u16).to_socket_addrs()? {
+        result = open(&address, patience);
+        if result.is_ok() {
+            break;
+        }
+    }
+    result
+}
+
+/// Opens a connection whose reads and writes give up after a while.
+fn open(address: &SocketAddr, patience: Duration) -> io::Result<TcpStream> {
+    let stream = TcpStream::connect_timeout(address, Duration::from_secs(10))?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(patience))?;
+    stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+    Ok(stream)
+}
+
+/// The host in the address that Discord gives for resuming, such as `wss://gateway-us-east1-b.discord.gg`. The token
+/// goes there, so it has to be one of Discord's.
+pub(crate) fn gateway_host(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("wss://")?;
+    let host = match rest.split_once('/') {
+        Some((host, _)) => host,
+        None => rest,
+    };
+    let name = host.strip_suffix(".discord.gg")?;
+    let is_plain = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'-' || *byte == b'.';
+    if name.is_empty() || host.len() > 253 || !name.as_bytes().iter().all(is_plain) {
+        return None;
+    }
+    Some(host.to_string())
+}

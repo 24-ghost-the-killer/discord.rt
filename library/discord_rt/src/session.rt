@@ -2,9 +2,10 @@
 //!
 //! The crate `gateway` decides which step may follow which. This does what the step asks for.
 
+use crate::link::{GATEWAY, Way, gateway_host};
 use crate::random::random_thousandths;
 use crate::socket::{Incoming, Socket};
-use crate::{Error, Rest, Token, Tunnel};
+use crate::{Error, Rest, Token};
 use gateway::{AfterClose, Event as Step, Phase, after_close, step, wait_before_retry};
 use json::Value;
 use std::time::{Duration, Instant};
@@ -19,7 +20,7 @@ const MAX_RESUMES: u32 = 3;
 #[derive(Drop)]
 pub(crate) struct Session {
     token: Token,
-    tunnel: Tunnel,
+    way: Way,
     rest: Rest,
     intents: u64,
 
@@ -28,6 +29,8 @@ pub(crate) struct Session {
     /// The session's id, once Discord gave one, and the number of the last event.
     id: Option<String>,
     sequence: Option<u64>,
+    /// The server that keeps the session, if Discord named one.
+    resume_host: Option<String>,
 
     heartbeat: Duration,
     next_heartbeat: Option<Instant>,
@@ -41,16 +44,17 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(crate) fn new(token: Token, tunnel: Tunnel, rest: Rest, intents: u64) -> Session {
+    pub(crate) fn new(token: Token, way: Way, rest: Rest, intents: u64) -> Session {
         Session {
             token,
-            tunnel,
+            way,
             rest,
             intents,
             phase: Phase::Offline,
             socket: None,
             id: None,
             sequence: None,
+            resume_host: None,
             heartbeat: Duration::from_secs(40),
             next_heartbeat: None,
             is_acknowledged: true,
@@ -121,7 +125,11 @@ impl Session {
         if !self.advance(Step::Dial) {
             return Ok(());
         }
-        match Socket::open(&self.tunnel) {
+        let host = match &self.resume_host {
+            Some(host) => host.clone(),
+            None => GATEWAY.to_string(),
+        };
+        match Socket::open(&self.way, host.as_str()) {
             Ok(socket) => {
                 self.socket = Some(socket);
                 self.advance(Step::Opened);
@@ -196,6 +204,10 @@ impl Session {
             self.id = match data.get("session_id").as_text() {
                 Some(id) => Some(id.to_string()),
                 None => None,
+            };
+            self.resume_host = match data.get("resume_gateway_url").as_text() {
+                Some(url) if self.way.is_direct() => gateway_host(url),
+                _ => None,
             };
         } else if name != "RESUMED" {
             return;
@@ -274,6 +286,7 @@ impl Session {
     fn forget(&mut self) {
         self.id = None;
         self.sequence = None;
+        self.resume_host = None;
     }
 
     /// Leaves this connection for a new one. This code keeps the session alive.

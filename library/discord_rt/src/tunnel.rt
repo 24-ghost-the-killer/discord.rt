@@ -1,11 +1,11 @@
 use crate::Error;
-use std::net::{IpAddr, SocketAddr, TcpStream};
-use std::time::Duration;
+use std::net::{IpAddr, SocketAddr};
 
-/// Where the encryption happens.
+/// Another program that does the encryption, instead of this library.
 ///
-/// Rattle has no TLS, so a program such as stunnel does it. It listens on this machine, and passes what it gets on to
-/// Discord over TLS. It has to check Discord's certificate. `docs/TUNNEL.md` has a configuration.
+/// No expert has reviewed this library's own TLS. If that matters to you, let a program such as stunnel do it: it
+/// listens on this machine, and passes what it gets on to Discord over TLS. It has to check Discord's certificate.
+/// `docs/TUNNEL.md` has a configuration.
 #[derive(Clone, Copy, Debug)]
 pub struct Tunnel {
     /// Leads to `discord.com:443`.
@@ -29,20 +29,5 @@ impl Tunnel {
     /// Refuses an address on another machine, since the token goes there in the clear.
     pub(crate) fn check(&self) -> Result<(), Error> {
         if self.rest.ip().is_loopback() && self.gateway.ip().is_loopback() { Ok(()) } else { Err(Error::TunnelNotLocal) }
-    }
-}
-
-/// Opens a connection whose reads and writes give up after a while.
-pub(crate) fn connect(address: SocketAddr, patience: Duration) -> Result<TcpStream, Error> {
-    let open = || -> std::io::Result<TcpStream> {
-        let stream = TcpStream::connect_timeout(&address, Duration::from_secs(10))?;
-        stream.set_nodelay(true)?;
-        stream.set_read_timeout(Some(patience))?;
-        stream.set_write_timeout(Some(Duration::from_secs(10)))?;
-        Ok(stream)
-    };
-    match open() {
-        Ok(stream) => Ok(stream),
-        Err(error) => Err(Error::Connection(format!("the tunnel at {address} doesn't answer: {error}"))),
     }
 }

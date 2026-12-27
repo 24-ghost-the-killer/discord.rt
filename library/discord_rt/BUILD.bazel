@@ -10,6 +10,7 @@ rattle_library(
         "//library/http",
         "//library/json",
         "//library/rate_limit",
+        "//library/tls",
         "//library/websocket",
         "@rattle//library/std",
     ],

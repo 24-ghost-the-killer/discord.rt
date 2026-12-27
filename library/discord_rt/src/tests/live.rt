@@ -150,7 +150,7 @@ fn nobody(_: usize, _: &mut Peer) {}
 
 fn rest(answer: fn(usize, &str) -> (u16, &'static str, &'static str)) -> (super::mock::Mock, Rest) {
     let mock = start(answer, nobody);
-    let rest = Rest::new(Token::new("mock-token").unwrap(), mock.tunnel).unwrap();
+    let rest = Rest::through(Token::new("mock-token").unwrap(), mock.tunnel).unwrap();
     (mock, rest)
 }
 
@@ -217,6 +217,6 @@ fn uploads_files_and_registers_commands() {
 
 #[test]
 fn says_when_the_tunnel_is_missing() {
-    let rest = Rest::new(Token::new("mock-token").unwrap(), crate::Tunnel::on_ports(1, 1)).unwrap();
+    let rest = Rest::through(Token::new("mock-token").unwrap(), crate::Tunnel::on_ports(1, 1)).unwrap();
     assert!(matches!(rest.send_message(80, &NewMessage::text("x")), Err(Error::Connection(_))));
 }
