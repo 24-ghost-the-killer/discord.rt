@@ -1,6 +1,6 @@
 //! What the bot remembers while it runs. Handlers run on several threads, so each part has a lock.
 
-use discord_rt::Event;
+use discord_rt::{Context, Event};
 use std::sync::Mutex;
 
 #[derive(Drop)]
@@ -30,12 +30,28 @@ impl State {
         *self.is_testing.lock() = false;
     }
 
-    pub(crate) fn count(&self, event: &Event) {
+    pub(crate) fn count(&self, context: &Context, event: &Event) {
+        let old = match event {
+            Event::MessageEdited(_) if context.old_message().is_some() => "MessageEdited, with the old text",
+            Event::MessageDeleted { .. } if context.old_message().is_some() => "MessageDeleted, with the old text",
+            Event::RoleChanged { .. } if context.old_role().is_some() => "RoleChanged, with the old role",
+            Event::RoleDeleted { .. } if context.old_role().is_some() => "RoleDeleted, with the old role",
+            Event::ChannelChanged(_) if context.old_channel().is_some() => "ChannelChanged, with the old channel",
+            Event::ChannelDeleted(_) if context.old_channel().is_some() => "ChannelDeleted, with the old channel",
+            _ => "",
+        };
+        if !old.is_empty() {
+            self.count_name(old.to_string());
+        }
         // An event without a type counts under Discord's own name, to show that one is missing.
         let name = match event {
             Event::Other { name, .. } => format!("{name}, without a type"),
             other => name_of(other).to_string(),
         };
+        self.count_name(name);
+    }
+
+    fn count_name(&self, name: String) {
         let mut seen = self.seen.lock();
         for entry in seen.iter_mut() {
             if entry.0 == name {

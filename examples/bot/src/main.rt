@@ -5,6 +5,7 @@
 mod blocks;
 mod cachetest;
 mod commands;
+mod datatest;
 mod interactions;
 mod messagetest;
 mod picture;
@@ -46,13 +47,16 @@ fn run() -> Result<(), Error> {
         | intents::DIRECT_MESSAGES
         | intents::DIRECT_MESSAGE_REACTIONS
         | intents::MESSAGE_CONTENT;
+    // The first line that starts a thread has to come after `stops_on_signals`.
     let client = Client::new(Token::from_env()?, wanted)
+        .stops_on_signals()?
+        .compressed()
         .presence(Presence::online().watching("the tests"))
         .cached_messages(100);
     let state = State::new();
     println!("Connecting to Discord...");
     client.run(move |context, event| {
-        state.count(event);
+        state.count(context, event);
         if let Err(error) = handle(context, &state, event) {
             eprintln!("{} went wrong: {error}", state::name_of(event));
         }

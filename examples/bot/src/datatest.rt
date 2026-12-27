@@ -1,0 +1,187 @@
+//! Tries the fields of what Discord sends, the long lists, and what handlers get to know about the time before a change.
+
+use crate::picture::PICTURE;
+use crate::report::Report;
+use crate::state::State;
+use discord_rt::types::*;
+use discord_rt::{
+    Context, Embed, Emoji, Error, Interaction, MessageKind, NewMessage, Place, Rest, created_at, seconds_of,
+};
+use std::time::Duration;
+
+const NAME: &str = "The data test";
+const EVENTS: [&str; 6] = [
+    "MessageEdited, with the old text", "MessageDeleted, with the old text", "RoleChanged, with the old role",
+    "RoleDeleted, with the old role", "ChannelChanged, with the old channel", "ChannelDeleted, with the old channel",
+];
+
+/// Whether two times in seconds are nearly the same.
+fn is_near(one: Option<u64>, other: u64) -> bool {
+    one.is_some_and(|one| one.abs_diff(other) <= 5)
+}
+
+pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -> Report {
+    let (Some(guild_id), Some(channel_id)) = (interaction.guild_id, interaction.channel_id) else {
+        return Report::only_in_servers(NAME);
+    };
+    let before = EVENTS.map(|name| state.times(name));
+    let mut report = Report::new(NAME);
+    let rest = &context.rest.because("Self-test");
+
+    command(rest, &mut report, interaction, guild_id, channel_id);
+    let Some(me) = report.check("me", rest.me()) else { return report.end() };
+    messages(rest, &mut report, channel_id, me.id);
+    server(rest, &mut report, guild_id, me.id);
+    channel(rest, &mut report, guild_id);
+
+    report.wait_for(state, &EVENTS, &before);
+    // Discord gets the first heartbeat within some 40 seconds.
+    let mut wait = 0u32;
+    while wait < 225 && context.latency(context.shard_of(guild_id)).is_none() {
+        std::thread::sleep(Duration::from_millis(200));
+        wait = wait.saturating_add(1);
+    }
+    let latency = context.latency(context.shard_of(guild_id));
+    report.expect("latency: Discord answers heartbeats", latency.is_some_and(|it| it < Duration::from_secs(10)));
+    report.end()
+}
+
+/// What came with the command itself.
+fn command(rest: &Rest, report: &mut Report, interaction: &Interaction, guild_id: u64, channel_id: u64) {
+    report.expect("interaction: it is from a server", interaction.place == Some(Place::Server));
+    report.expect("interaction: the server has the bot", interaction.installed_by_server == Some(guild_id));
+    report.expect("interaction: both languages", interaction.language.is_some() && interaction.server_language.is_some());
+    report.expect("interaction: the channel", interaction.channel.as_ref().is_some_and(|it| it.id == channel_id));
+    report.expect("interaction: how large files may be", interaction.max_file_size.is_some_and(|it| it > 1000000));
+    let is_hidden = !interaction.raw.is_null() && interaction.raw.get("token").is_null();
+    report.expect("interaction: raw has no token", is_hidden);
+
+    if let Some(changed) = report.check("edit_answer", rest.edit_answer(interaction, &NewMessage::text("Testing data..."))) {
+        if let Some(read) = report.check("read_answer", rest.read_answer(interaction)) {
+            report.expect("read_answer: it is the same one", read.id == changed.id && read.content == changed.content);
+        }
+    }
+    let app = interaction.application_id;
+    if let Some(id) = interaction.data.get("id").as_id() {
+        if let Some(command) = report.check("command", rest.command(app, Some(guild_id), id)) {
+            report.expect("command: it is the one that ran", command.name == interaction.name);
+        }
+        // Discord knows none until the server's owner sets some.
+        let is_right = match rest.command_permissions(app, guild_id, id) {
+            Ok(it) => it.id == id,
+            Err(Error::Discord { status, .. }) => status == 404,
+            Err(_) => false,
+        };
+        report.expect("command_permissions", is_right);
+    }
+    report.check("all_command_permissions", rest.all_command_permissions(app, guild_id));
+}
+
+fn messages(rest: &Rest, report: &mut Report, channel_id: u64, my_id: u64) {
+    let embed = Embed::new()
+        .title("Data test")
+        .description("It goes in a moment")
+        .color(0x5865f2)
+        .author("An author")
+        .footer("A footer")
+        .image("attachment://picture.png")
+        .field("One", "1", true);
+    let first = NewMessage::text("Data test").embed(embed).file("picture.png", PICTURE.to_vec());
+    let Some(first) = report.check("send_message", rest.send_message(channel_id, &first)) else { return };
+    report.expect("message: when it was sent", is_near(seconds_of(first.sent_at.as_str()), created_at(first.id)));
+    report.expect("message: it wasn't edited", first.kind == MessageKind::Normal && first.edited_at.is_none());
+    let is_right = first.embeds.first().is_some_and(|it| {
+        it.title.as_deref() == Some("Data test")
+            && it.color == Some(0x5865f2)
+            && it.author.as_deref() == Some("An author")
+            && it.footer.as_deref() == Some("A footer")
+            && it.image.is_some()
+            && it.fields.first().is_some_and(|it| it.is_inline && it.value.as_str() == "1")
+    });
+    report.expect("message: the embed comes back", is_right);
+
+    let mut all = vec![first.id];
+    if let Some(reply) = report.check("reply", rest.reply(&first, &NewMessage::text("Data test: a reply"))) {
+        all.push(reply.id);
+        report.expect("reply: its kind", reply.kind == MessageKind::Reply);
+        report.expect("reply: what it is about", reply.reference.is_some_and(|it| it.message_id == Some(first.id)));
+        report.expect("reply: the first message is in it", reply.replied_to.as_ref().is_some_and(|it| it.id == first.id));
+        let file = NewMessage::text("Data test: a picture").file("small.png", PICTURE.to_vec());
+        if let Some(sent) = report.check("a picture", rest.send_message(channel_id, &file)) {
+            all.push(sent.id);
+            let is_right = sent.attachments.first().is_some_and(|it| {
+                it.width.is_some() && it.height.is_some() && it.content_type.as_deref() == Some("image/png")
+            });
+            report.expect("a picture: its size and kind", is_right);
+        }
+        let thumb = Emoji::unicode("\u{1f44d}");
+        report.check("react", rest.react(channel_id, reply.id, &thumb));
+        report.check("edit_message", rest.edit_message(channel_id, reply.id, &NewMessage::text("Data test: edited")));
+        if let Some(read) = report.check("message", rest.message(channel_id, reply.id)) {
+            report.expect("message: when it was edited", read.edited_at.as_deref().and_then(seconds_of).is_some());
+            report.expect("message: its reactions", read.reactions.first().is_some_and(|it| it.count == 1 && it.is_mine));
+        }
+        if let Some(users) = report.check("all_reactions", rest.all_reactions(channel_id, reply.id, &thumb, 300)) {
+            report.expect("all_reactions: only the bot", users.len() == 1 && users.iter().all(|it| it.id == my_id));
+        }
+    }
+    if let Some(found) = report.check("all_messages", rest.all_messages(channel_id, 150)) {
+        let is_sorted = found.iter().zip(found.iter().skip(1)).all(|(one, next)| one.id > next.id);
+        report.expect("all_messages: the newest first, each once", is_sorted);
+        report.expect("all_messages: the new ones are there", all.iter().all(|id| found.iter().any(|it| it.id == *id)));
+    }
+    for id in all.iter() {
+        report.check("delete_message", rest.delete_message(channel_id, *id));
+    }
+}
+
+fn server(rest: &Rest, report: &mut Report, guild_id: u64, my_id: u64) {
+    if let Some(guild) = report.check("guild", rest.guild(guild_id)) {
+        report.expect("guild: how many members", guild.member_count.is_some_and(|it| it >= 1));
+        report.expect("guild: its language and level", guild.language.is_some() && guild.boost_level <= 3);
+        report.expect("guild: who may write there", guild.verification.is_some());
+    }
+    if let Some(member) = report.check("member", rest.member(guild_id, my_id)) {
+        let joined = member.joined_at.as_deref().and_then(seconds_of);
+        report.expect("member: when the bot joined", joined.is_some_and(|it| it >= created_at(guild_id)));
+        report.expect("member: no timeout", !member.is_in_timeout());
+    }
+    if let Some(all) = report.check("all_members", rest.all_members(guild_id, 3000)) {
+        let is_there = all.iter().any(|it| it.user.as_ref().is_some_and(|user| user.id == my_id));
+        report.expect("all_members: the bot is there", is_there);
+    }
+    report.check("all_bans", rest.all_bans(guild_id, 2000));
+
+    let settings = CreateRole::new().name("datatest").hoist(true).colors(&NewRoleColors::new().primary_color(0x57f287));
+    if let Some(role) = report.check("create_role", rest.create_role(guild_id, &settings)) {
+        report.expect("create_role: its color", role.color == 0x57f287);
+        report.expect("create_role: the rest", role.is_shown_apart && !role.is_managed && !role.is_mentionable);
+        report.check("update_role", rest.update_role(guild_id, role.id, &UpdateRole::new().name("datatest 2")));
+        report.check("delete_role", rest.delete_role(guild_id, role.id));
+        let query = AuditLogQuery::new().user_id(my_id);
+        if let Some(entries) = report.check("all_audit_log", rest.all_audit_log(guild_id, &query, 150)) {
+            report.expect("all_audit_log: the role is there", entries.iter().any(|it| it.target_id == Some(role.id)));
+        }
+    }
+}
+
+fn channel(rest: &Rest, report: &mut Report, guild_id: u64) {
+    let everyone = NewPermissionOverwrite::new(guild_id, OverwriteKind::Role).deny(1 << 6);
+    let settings = CreateChannel::new("datatest").rate_limit_per_user(5).permission_overwrites(&[everyone]);
+    let Some(channel) = report.check("create_channel", rest.create_channel(guild_id, &settings)) else { return };
+    report.expect("create_channel: its slowmode", channel.slowmode == 5 && !channel.is_age_restricted);
+    let is_right = channel.overwrites().iter().any(|it| it.id == guild_id && it.deny == 1 << 6);
+    report.expect("create_channel: what it denies", is_right);
+    report.check("update_channel", rest.update_channel(channel.id, &UpdateChannel::new().topic("Changed")));
+    if let Some(sent) = report.check("a message", rest.send_message(channel.id, &NewMessage::text("A thread"))) {
+        let settings = CreateThreadFromMessage::new("datatest").auto_archive_duration(ArchiveAfter::OneHour);
+        if let Some(thread) = report.check("a thread", rest.create_thread_from_message(channel.id, sent.id, &settings)) {
+            report.expect("a thread: it is open", !thread.is_archived && !thread.is_locked);
+            report.check("archive it", rest.update_channel(thread.id, &UpdateChannel::new().archived(true)));
+            if let Some(all) = report.check("all_archived_threads", rest.all_archived_threads(channel.id, false, 150)) {
+                report.expect("all_archived_threads: it is there", all.iter().any(|it| it.id == thread.id && it.is_archived));
+            }
+        }
+    }
+    report.check("delete_channel", rest.delete_channel(channel.id));
+}

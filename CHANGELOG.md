@@ -10,7 +10,21 @@
 - **Embeds:** `timestamp`, `author_url`, `author_icon` and `footer_icon`.
 - **Events:** every event that Discord documents has a type now. The 33 new ones are in the table below.
 - **What was there before:** in a handler, `context.old_message()`, `old_messages()`, `old_member()`, `old_role()`, `old_channel()`, `old_guild()` and `old_voice()` give what the cache had before the event changed or removed it.
-- **The example bot:** `/testall` runs all its tests and writes a report, and `/messagetest` tries the new messages.
+- **Typed fields** for what was only in `raw` before, which is still there:
+  - `Message`: `kind`, `sent_at`, `edited_at`, `embeds`, `reactions`, `mentions_everyone`, `mentioned_roles`, `is_pinned`, `reference`, `replied_to`, `forwarded`, `stickers`, `thread`, `application_id` and `flags`
+  - `User`: `avatar`, `banner`, `accent_color`, `is_system` and `flags`. `Member`: `avatar`, `joined_at`, `boosts_since`, `timeout_until`, `is_mute`, `is_deaf`, `is_pending` and `flags`
+  - `Channel`: `position`, `is_age_restricted`, `slowmode`, `last_message_id`, `user_limit`, `owner_id`, `is_archived`, `is_locked`, `member_count`, `message_count`, `tags` and `flags`. `overwrites()` reads its special permissions
+  - `Role`: `color`, `is_shown_apart`, `is_mentionable`, `is_managed`, `bot_id`, `icon` and `emoji`
+  - `Guild`: `icon`, `banner`, `description`, `features`, `member_count`, `boost_level`, `boosts`, `language`, `verification`, `system_channel_id`, `rules_channel_id` and `afk_channel_id`
+  - `Attachment`: `content_type`, `description`, `width`, `height` and `seconds`
+- **Interactions:** `raw` without the token, `entitlements`, `place`, `installed_by_server`, `installed_by_user`, `server_language`, `channel` and `max_file_size`.
+- `Command::installed_on`, for commands that users take along to every server.
+- **Five endpoints:** `read_answer`, `command`, `command_permissions` and `all_command_permissions`. `command` is two of them, for one server and for all.
+- **Long lists:** `all_messages`, `all_members`, `all_bans`, `all_audit_log`, `all_reactions` and `all_archived_threads` get page after page, up to a number that you give.
+- **Text:** `timestamp` in all 9 styles, `bold`, `spoiler`, `code_block` and `escape`.
+- **Links and times:** `avatar_link`, `banner_link`, `icon_link`, `emoji_link`, `message.link()`, `created_at(id)` and `seconds_of(time)`. `user.name()` is the name to show, and `member.is_in_timeout()` says what it says.
+- **Running:** `Client::logger` and `log_level`, `Client::stops_on_signals` for Ctrl-C and `docker stop`, `context.latency(shard)`, `context.shard_of(guild_id)`, and `Client::compressed`.
+- **The example bot:** `/testall` runs all its tests and writes a report. `/messagetest` tries the new messages, and `/datatest` the new fields, long lists and old values.
 
 ### Fixed
 
@@ -56,6 +70,7 @@
   | `SUBSCRIPTION_DELETE` | `Event::SubscriptionDeleted` |
   | `RATE_LIMITED` | `Event::RateLimited` |
 
+- The library uses the part of Rattle's own zlib example that unpacks, for `Client::compressed`. Nothing has to be installed for it.
 - `Cache::me` follows changes to the bot's own user.
 - The library refuses a form without parts, or with more than 5, before it sends it. Discord refused those anyway.
 - The library refuses a message with both blocks and a poll before it sends it. Discord refused that anyway.

@@ -41,6 +41,7 @@ fn main() -> u8 {
 - **Interactions**: slash commands with translations and limits, entries in menus, autocomplete, buttons, selects and forms.
 - **Components V2**: messages made of blocks, and forms with every kind of field. [docs/COMPONENTS.md](docs/COMPONENTS.md) shows how.
 - **Cache and permissions**: what the bot knows of its servers without asking, and what a member may do in a channel. [docs/CACHE.md](docs/CACHE.md) shows how.
+- **Helpers**: long lists page by page, links to pictures, times that everyone sees in their own time zone, and text that shows as it was typed.
 - **Shards**: as many connections as Discord wants, in one process or several.
 - **Safe by default**: a message notifies nobody unless you name whom it may. The token can't be printed.
 

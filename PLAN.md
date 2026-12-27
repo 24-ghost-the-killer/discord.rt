@@ -2,7 +2,9 @@
 
 **Status:** 1.0.1 is on `main` with the tags `v1.0.0` and `v1.0.1`. The release page on GitHub needs the user's click, since `gh` isn't installed.
 
-**1.1 has started on `version-1.1`.** Done: messages and embeds, and `/messagetest` and `/testall` in the example bot. `/testall` runs all tests and writes `build/report/report.md`, which the user can hand over; it says too that no tunnel was used. On 27 December 2026 all 207 checks passed on the real Discord, at 03b42ff. `/survey` failed there, since a form holds 5 parts and not 40 as the OpenAPI file says; fixed in 230c554, with which `/testall` passed there again. All 33 events have types, in `event.rt` with tests in `tests/events.rt`, not yet tried on the real Discord. Old values are done too: `Cache::learn` gives them, and they wait in the queue beside their event. Next, in this order: data, helpers, running, `/selftest` checks, documents and `PARITY.md`. The version in `MODULE.bazel` and the User-Agent changes at the end.
+**1.1 is done on `version-1.1`, and not released.** 109 library tests, all doctests and the examples pass, and `/testall` passes with 279 checks against the pretend Discord. On the real Discord, `/testall` passed with 207 checks at 230c554; `/datatest`, the 33 new events, old values, signals and compression haven't been tried there. The memory of a message is about 10 KB, half of it `raw`. Pushing and releasing wait for the user.
+
+**Next: 1.2 on `version-1.2`**, from the outline below.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 

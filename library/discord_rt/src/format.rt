@@ -73,7 +73,7 @@ pub fn bold(text: &str) -> String {
 /// Text that is hidden until somebody clicks on it. Use `escape` for text from users, which could end it early.
 ///
 /// ```rattle
-/// let text = format!("The murderer is {}", spoiler(escape(name).as_str()));
+/// let text = format!("The murderer is {}", spoiler(escape("Ann").as_str()));
 /// ```
 pub fn spoiler(text: &str) -> String {
     format!("||{text}||")

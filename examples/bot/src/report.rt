@@ -1,7 +1,7 @@
 //! What the tests found, for Discord and for `report.md`.
 
 use crate::state::State;
-use crate::{cachetest, messagetest, selftest, servertest};
+use crate::{cachetest, datatest, messagetest, selftest, servertest};
 use discord_rt::{Context, Embed, Error, Interaction, NewMessage, time_after};
 use std::time::{Duration, Instant};
 
@@ -110,11 +110,12 @@ impl Report {
 
 /// Runs every test, answers with a summary, and writes `report.md`.
 pub(crate) fn run_all(context: &Context, state: &State, interaction: &Interaction) -> Result<(), Error> {
-    let tests: [(&str, fn(&Context, &State, &Interaction) -> Report); 4] = [
+    let tests: [(&str, fn(&Context, &State, &Interaction) -> Report); 5] = [
         ("the self-test", selftest::run),
         ("the message test", messagetest::run),
         ("the server test", servertest::run),
         ("the cache test", cachetest::run),
+        ("the data test", datatest::run),
     ];
     let mut reports: Vec<Report> = Vec::new();
     for (name, run) in tests.iter() {

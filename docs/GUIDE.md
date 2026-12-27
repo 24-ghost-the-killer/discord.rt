@@ -17,7 +17,7 @@ bazel_dep(name = "discord_rt")
 git_override(
     module_name = "discord_rt",
     remote = "https://github.com/24-ghost-the-killer/discord.rt.git",
-    tag = "v1.0.1",
+    tag = "v1.1.0",
 )
 
 bazel_dep(name = "rattle")
@@ -80,9 +80,19 @@ client.run(|context, event| match event {
 
 - **Intents** say which events Discord sends. Without the right one, an event never comes. `GUILD_MEMBERS`, `GUILD_PRESENCES` and `MESSAGE_CONTENT` also have to be turned on in the developer portal.
 - **Several threads** run your function, so a slow event doesn't hold up others. Shared data needs a `Mutex`, and two events may be handled in another order than they came. Interactions have 16 threads of their own, and all other events share 4. `client.interaction_workers(32)` and `client.workers(8)` change that.
-- **Slow handlers** make events wait. If over 10000 wait, the newest are lost. The terminal says so, and your function gets an `Event::Lost`. `client.queued_events(2000)` changes the limit.
+- **Slow handlers** make events wait. If over 10000 wait, the newest are lost. The terminal says so, and your function gets an `Event::Lost`. That many messages take some 100 MB. `client.queued_events(2000)` changes the limit.
 - **A panic ends the whole bot**, since Rattle can't catch one. So handle errors with `match` or `?`, and not with `unwrap`. [HOSTING.md](HOSTING.md) shows how a server starts the bot again after that.
 - **Other bots** write messages too. `message.is_from_bot()` keeps two bots from answering each other forever.
+
+**What changed?** `context.old_message()` gives a message as it was before it was edited or deleted, if [the cache](CACHE.md) had it. Members, roles, channels, servers and voice states have the same:
+
+```rattle
+if let (Event::MemberChanged { member, .. }, Some(old)) = (event, context.old_member()) {
+    if member.nick != old.nick {
+        println!("{:?} is now {:?}", old.nick, member.nick);
+    }
+}
+```
 
 ## 5. Commands
 
@@ -118,6 +128,13 @@ let message = NewMessage::text(format!("Hello <@{user_id}>!").as_str()).allow_us
 rest.send_message(channel_id, &message)?;
 ```
 
+Text from users can have formatting in it. `escape` shows it as it was typed, and there are helpers for the rest:
+
+```rattle
+let joined = member.joined_at.as_deref().and_then(seconds_of).unwrap_or(0);
+let text = format!("{} came {}", bold(escape(user.name()).as_str()), timestamp(joined, TimeStyle::Relative));
+```
+
 ## 7. Errors
 
 | Error | What it means |
@@ -136,6 +153,20 @@ Discord allows most bots 50 requests a second, and the library never sends more.
 ## 8. The token
 
 Whoever has the token controls the bot. `Token::from_env` reads it from `DISCORD_TOKEN`. The library never prints it, also not with `{:?}`. Data from Discord can have other secrets, such as the token of a webhook. `{:?}` hides those too, but `to_json` doesn't, so use `to_log` for a log. Keep all of them out of the code and out of git.
+
+## 9. Log, latency and a clean stop
+
+```rattle
+let client = Client::new(Token::from_env()?, intents::GUILDS)
+    .stops_on_signals()?
+    .log_level(LogLevel::Debug)
+    .logger(|level, text| println!("[{level:?}] {text}"));
+```
+
+- **`stops_on_signals`** ends the bot well at Ctrl-C, `docker stop` and `systemctl stop`: it shows as offline at once, and handlers finish. A second Ctrl-C doesn't wait for them. It has to come before your program starts a thread.
+- **`logger`** gets the lines that the library writes about itself, which go to standard error otherwise. No token is in them. `log_level` leaves out what matters less, and at first that is only `Debug`.
+- **`context.latency(shard)`** says how long Discord took to answer the last heartbeat.
+- **`compressed`** lets Discord compress what it sends. That is worth it for bots in many large servers.
 
 ## More
 

@@ -2,6 +2,7 @@
 
 use crate::blocks;
 use crate::cachetest;
+use crate::datatest;
 use crate::commands::help;
 use crate::messagetest;
 use crate::picture::PICTURE;
@@ -68,7 +69,7 @@ fn command(context: &Context, state: &State, interaction: &Interaction) -> Resul
     let rest = &context.rest;
     let name = interaction.name.as_str();
     let needed = match name {
-        "testall" | "selftest" | "messagetest" | "servertest" | "cachetest" | "status" | "role" | "kick" | "ban" | "unban" | "stop" => ADMINISTRATOR,
+        "testall" | "selftest" | "messagetest" | "servertest" | "cachetest" | "datatest" | "status" | "role" | "kick" | "ban" | "unban" | "stop" => ADMINISTRATOR,
         "purge" => MANAGE_MESSAGES,
         _ => 0,
     };
@@ -179,6 +180,7 @@ fn command(context: &Context, state: &State, interaction: &Interaction) -> Resul
         "messagetest" => test(context, state, interaction, messagetest::run),
         "servertest" => test(context, state, interaction, servertest::run),
         "cachetest" => test(context, state, interaction, cachetest::run),
+        "datatest" => test(context, state, interaction, datatest::run),
         "testall" => {
             if !state.start_testing() {
                 return rest.answer(interaction, &hidden("The tests are running already."));

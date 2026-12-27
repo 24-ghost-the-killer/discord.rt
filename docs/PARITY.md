@@ -1,6 +1,6 @@
 # What the library covers
 
-This compares version 1.0.1 with what Discord offers a bot. It was checked on 27 December 2026 against:
+This compares version 1.1.0 with what Discord offers a bot. It was checked on 27 December 2026 against:
 
 - Discord's [OpenAPI file](https://github.com/discord/discord-api-spec), which has the same 250 endpoints as our copy
 - Discord's [list of Gateway events](https://discord.com/developers/docs/events/gateway-events)
@@ -12,15 +12,8 @@ This compares version 1.0.1 with what Discord offers a bot. It was checked on 27
 
 | How many | What |
 |---|---|
-| 197 | Have a function |
-| 5 | Come in 1.1 |
+| 202 | Have a function |
 | 48 | Are left out |
-
-**In 1.1:**
-
-- Reading the answer to an interaction. Until then, `edit_answer` gives it back too
-- Reading one command, for all servers or for one. `commands` reads all of them
-- Reading who may use a command, for one command or all
 
 **Left out:**
 
@@ -57,12 +50,14 @@ Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to requests that the 
 | Slash commands, menus, buttons, selects, forms, Components V2 | Yes |
 | A cache for servers, channels, roles, members, voice states and messages | Yes |
 | A cache for presences | 1.3 |
-| The old value of something that changed | 1.1 |
+| The old value of something that changed | Yes, from the cache |
 | Permissions of a member in a channel | Yes |
 | Shards in one process or several | Yes, but the bot starts its processes itself |
-| Latency, events for each shard, and a way to replace the log | 1.1 |
-| Forwarding, stickers in messages, silent messages, voice messages | 1.1 |
-| Links to pictures, timestamps, markdown helpers | 1.1 |
+| Latency of each shard, and a way to replace the log | Yes |
+| Events for each shard, such as when it connects | In the log, with `LogLevel::Debug` |
+| Forwarding, stickers in messages, silent messages, voice messages | Yes |
+| Links to pictures, timestamps, markdown helpers | Yes |
+| Compression | For single payloads. discord.js also has `zlib-stream` and `zstd-stream`, which need more than Rattle's zlib example offers |
 | Collectors for messages, reactions and components | 1.2 |
 | A check of limits before sending | In part. The rest comes in 1.3 |
 | Voice | 2.0 |

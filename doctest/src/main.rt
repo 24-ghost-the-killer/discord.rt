@@ -9,7 +9,7 @@
 use std::fs;
 
 /// What an example may use. Besides these, a name that ends with `_id` is a `u64`.
-const GIVEN: [(&str, &str); 15] = [
+const GIVEN: [(&str, &str); 16] = [
     ("rest", "&Rest"),
     ("context", "&Context"),
     ("cache", "&Cache"),
@@ -21,6 +21,7 @@ const GIVEN: [(&str, &str); 15] = [
     ("role", "&Role"),
     ("author", "&User"),
     ("member", "&Member"),
+    ("user", "&User"),
     ("emoji", "&Emoji"),
     ("value", "&Value"),
     ("token", "Token"),

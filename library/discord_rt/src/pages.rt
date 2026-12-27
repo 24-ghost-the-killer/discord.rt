@@ -100,7 +100,7 @@ impl Rest {
     /// ```rattle
     /// let is_private = false;
     /// for thread in rest.all_archived_threads(channel_id, is_private, 200)?.iter() {
-    ///     println!("{}", thread.name);
+    ///     println!("{:?}", thread.name);
     /// }
     /// ```
     pub fn all_archived_threads(&self, channel_id: u64, is_private: bool, most: usize) -> Result<Vec<Channel>, Error> {

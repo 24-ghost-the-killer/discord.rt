@@ -33,17 +33,18 @@ It builds the bot, starts it, and prints a link. Open the link to add the bot to
 
 ## 4. Try it
 
-Start with `/testall`, in a channel that the bot can see. It runs the four tests below one after the other, which takes a few minutes, and deletes what it makes.
+Start with `/testall`, in a channel that the bot can see. It runs the five tests below one after the other, which takes a few minutes, and deletes what it makes.
 
 **Then it writes `build/report/report.md`**, and attaches the same file to its answer. The report says what failed and why, and lists every check. It has names of your channels in it, but no token. If something failed, the terminal may say more.
 
 | Command | What it tries |
 |---|---|
-| `/testall` | All four tests below, with a report |
+| `/testall` | All five tests below, with a report |
 | `/messagetest` | 30 checks of forwarded, silent, spoken and voice messages, stickers, replies and embeds |
 | `/selftest` | 64 checks of messages, blocks, reactions, files, channels, members, errors and events |
 | `/servertest` | 84 checks of channels, threads, roles, polls, pins, invites, webhooks, planned events, AutoMod, emojis, stickers and the audit log. It deletes all it makes |
 | `/cachetest` | 29 checks or more that compare what the bot remembers with what Discord says: channels, roles, members, messages and permissions |
+| `/datatest` | 72 checks of the fields of what Discord sends, long lists, old values and the latency |
 | `/permissions` | What a member may do in the channel |
 | `/status` | What the bot is doing, in the list of members |
 | `/help` `/ping` `/events` | An embed, editing an answer, and which events came |
@@ -62,7 +63,7 @@ Start with `/testall`, in a channel that the bot can see. It runs the four tests
 | `/purge` | Deleting many messages. You need the permission Manage Messages |
 | `/role add` `/role remove` | Roles. Only for administrators, as are the next four |
 | `/kick` `/ban` `/unban` | Moderation |
-| `/stop` | Ends the bot |
+| `/stop` | Ends the bot. So does Ctrl-C in the terminal, which lets it finish what it does |
 | Right click a user or a message, then **Apps** | `Show user` and `Quote message` |
 | `!ping` `!react` `!help` | Plain messages |
 
