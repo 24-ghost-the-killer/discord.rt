@@ -11,6 +11,7 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 | `json` | Reading and printing never panic, on any text or value |
 | `http`, `websocket` | No undefined behavior, whatever bytes come in. A panic isn't ruled out |
 | `opus` | The same, whatever is in a packet. That it gives the right sound is only tested, against the reference |
+| `mp3` | The same, whatever is in a file. That it gives the right sound is only tested, against Apple's decoder |
 | `crypto`, `tls`, `mls`, `dave` | The same, also for the check of Discord's Ed25519 signatures and for messages and sound from strangers in a call. This doesn't mean that the encryption or the signatures are secure |
 | Rattle's own `inflate`, for `Client::compressed` | It unpacks exactly what the zlib format says, and never panics. That proof comes with Rattle |
 

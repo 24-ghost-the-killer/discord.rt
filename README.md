@@ -46,7 +46,7 @@ fn main() -> u8 {
 - **Shards**: as many connections as Discord wants, in one process or several.
 - **Without the gateway**: commands and webhook events over HTTP, with checked signatures. Users can sign in, and get linked roles. [docs/HTTP.md](docs/HTTP.md) shows how.
 - **Large bots**: several processes share Discord's limits, and a copy of the cache can be in a database. [docs/LARGE_BOTS.md](docs/LARGE_BOTS.md) shows how.
-- **Voice**: `discord_voice` joins voice channels and plays files, with end-to-end encryption that is all in Rattle. It is new and has only been in a few short calls, and nobody has reviewed it. [docs/VOICE.md](docs/VOICE.md) shows how.
+- **Voice**: `discord_voice` joins voice channels, plays MP3 and Opus files, mixes sounds, and hears users who agree to it, with end-to-end encryption. All of that is in Rattle. It is new and has only been in a few short calls, and nobody has reviewed it. [docs/VOICE.md](docs/VOICE.md) shows how.
 - **Tests without Discord**: `discord_mock` pretends to be it. [docs/TESTING.md](docs/TESTING.md) shows how.
 - **Safe by default**: a message notifies nobody unless you name whom it may. The token can't be printed.
 
@@ -65,6 +65,7 @@ fn main() -> u8 {
 | `library/rate_limit` | Discord's rate limits |
 | `library/tls`, `library/crypto` | The encryption |
 | `library/opus` | Packs and unpacks sound, for the volume, mixing and listening |
+| `library/mp3` | Unpacks MP3 files |
 | `library/voice` | The steps, packets and files of a voice connection |
 | `library/dave`, `library/mls` | The end-to-end encryption of voice |
 | `library/websocket`, `library/http`, `library/json` | The formats on the wire |

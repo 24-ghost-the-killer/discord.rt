@@ -7,6 +7,7 @@ rattle_binary(
     deps = [
         "//library/discord_rt",
         "//library/discord_voice",
+        "//tests/mp3:files",
         "//tests/voice:tones",
         "@rattle//library/std",
     ],

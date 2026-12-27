@@ -1,6 +1,6 @@
 # What the library covers
 
-This compares version 2.0.0 with what Discord offers a bot. It was checked on 27 December 2026 against:
+This compares version 2.1.0 with what Discord offers a bot. It was checked on 27 December 2026 against:
 
 - Discord's [OpenAPI file](https://github.com/discord/discord-api-spec), which has the same 250 endpoints as our copy
 - Discord's [list of Gateway events](https://discord.com/developers/docs/events/gateway-events)
@@ -74,7 +74,7 @@ Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to `context.load_chan
 | A pretend Discord for tests | Yes. discord.js has none |
 | Voice: joining, playing Opus files, coming back after a break, DAVE | Yes, with [`discord_voice`](VOICE.md). discord.js leaves it to another package |
 | Voice: volume, several sounds at once, listening to those who agree | Yes. Listening has only been tried with the pretend Discord |
-| Voice: MP3 and other kinds of files | No, only Opus in Ogg |
+| Voice: kinds of files | MP3, and Opus in Ogg. For others, `ffmpeg` makes one of these |
 | Commands in files that load themselves | No. discord.js only has a guide for it. Here is [a framework](FRAMEWORK.md), which discord.js leaves to others |
 
 ## Never

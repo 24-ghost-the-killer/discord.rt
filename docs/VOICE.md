@@ -61,10 +61,15 @@ fn main() {
 
 ## Files
 
-Discord takes sound that is packed with Opus. The library sends what is in the file as it is, so the file has to be Opus in Ogg, with one or two channels. `ffmpeg` makes that from nearly anything:
+`Track::file` plays two kinds of files. It looks at what is in the file, so the name doesn't matter.
+
+- **Opus in Ogg,** with one or two channels. Discord takes sound that is packed with Opus, so what is in the file goes out as it is. That sounds best and needs the least work.
+- **MP3,** with any usual rate and one or two channels. The library unpacks it, and packs it again for Discord with 128 kbit/s. That takes about a tenth of a processor core for each call. It can't read MP3 in "free format", MP2, or MP1.
+
+For other kinds, or to save the work, `ffmpeg` makes Opus from nearly anything:
 
 ```sh
-ffmpeg -i song.mp3 -c:a libopus -ar 48000 -ac 2 -b:a 96k -frame_duration 20 song.ogg
+ffmpeg -i song.wav -c:a libopus -ar 48000 -ac 2 -b:a 96k -frame_duration 20 song.ogg
 ```
 
 `Track::file` reads the file while it plays, so a long one takes no memory. `Track::bytes` plays from memory, `Track::read` from anything else that can be read, and `Track::packets` takes packets of Opus from your own code.
@@ -86,7 +91,7 @@ fn with_a_bell(call: &VoiceCall) -> Result<(), Error> {
 
 - **`Track::volume` is for one sound, and `call.set_volume` for all in the call.** Both are in percent, from 0 to 200, and both count. The second one also works while something plays, and glides there so that nothing clicks.
 - **`call.play_over` starts at once, over what plays.** That goes on meanwhile. Up to 16 sounds can play over another. If all of them together are too loud, all get quieter for that moment.
-- **What needs no change goes out as it is in the file.** Only while a volume isn't 100, or while sounds play over each other, the library unpacks them and packs them again, with 128 kbit/s. That loses a little quality, and takes about a tenth of a processor core for each call.
+- **Opus that needs no change goes out as it is in the file.** Only while a volume isn't 100, or while sounds play over each other, the library unpacks them and packs them again, with 128 kbit/s. That loses a little quality, and takes about a tenth of a processor core for each call.
 
 ## While it plays
 

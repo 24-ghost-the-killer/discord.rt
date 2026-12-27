@@ -1,9 +1,11 @@
-//! Joins the voice channel of whoever asks, plays a tune there three times, and leaves. Another test listens to them.
+//! Joins the voice channel of whoever asks, plays a tune there three times and another one from an MP3 file, and leaves. Another
+//! test listens to them.
 
 use crate::report::Report;
 use crate::state::State;
 use discord_rt::{Context, Interaction};
 use discord_voice::{Track, VoiceCall};
+use files::TUNE;
 use std::thread;
 use std::time::{Duration, Instant};
 use tones::TONES;
@@ -79,10 +81,17 @@ pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -
         thread::sleep(Duration::from_millis(900));
         call.set_volume(200);
         report.expect("volume: both tracks end", wait_until(Duration::from_secs(15), || is_quiet(&call)) && call.volume() == 200);
+        call.set_volume(100);
+    }
+    let start = Instant::now();
+    if report.check("play an MP3 file", call.play(Track::bytes(TUNE.to_vec()))).is_some() {
+        report.expect("MP3: the four notes end", wait_until(Duration::from_secs(15), || is_quiet(&call)));
+        let took = start.elapsed();
+        report.expect("MP3: they took between 1.7 and 3 seconds", took > Duration::from_millis(1700) && took < Duration::from_secs(3));
     }
     report.expect("the call still lasts", !call.is_over());
     leave(context, &call, guild_id, &mut report);
-    let question = "did you hear a tune three times? The second one had a pause in it, and the third was quiet, got louder, and had a bell over it";
+    let question = "did you hear a tune three times? The second one had a pause in it, and the third was quiet, got louder, and had a bell over it. After that, there were four notes going up";
     report.expect(format!("{question}. Only you can tell").as_str(), true);
     report.end()
 }

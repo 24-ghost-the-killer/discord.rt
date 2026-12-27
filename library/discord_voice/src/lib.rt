@@ -26,10 +26,11 @@
 //! }
 //! ```
 //!
-//! It plays files with Opus in them, which is what Discord wants. `ffmpeg` makes one from nearly anything:
+//! It plays MP3 files, and those with Opus in them. Opus is what Discord wants, so it goes out as it is, and needs the least
+//! work. `ffmpeg` makes such a file from nearly anything:
 //!
 //! ```text
-//! ffmpeg -i song.mp3 -c:a libopus -ar 48000 -ac 2 -b:a 96k -frame_duration 20 song.ogg
+//! ffmpeg -i song.wav -c:a libopus -ar 48000 -ac 2 -b:a 96k -frame_duration 20 song.ogg
 //! ```
 //!
 //! # Encryption
