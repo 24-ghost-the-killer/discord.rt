@@ -3,7 +3,7 @@
 use super::mock::start;
 use crate::cache::Cache;
 use crate::log::Log;
-use crate::outside::Outside;
+use crate::cache::outside::Outside;
 use crate::{Error, Event, LimitServer, Rest, Secret, SharedLimits, Store, Token};
 use json::Value;
 use rate_limit::Report;

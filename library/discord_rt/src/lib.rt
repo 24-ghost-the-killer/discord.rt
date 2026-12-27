@@ -40,7 +40,6 @@ mod login;
 mod message;
 mod model;
 mod network;
-mod outside;
 pub mod permissions;
 mod presence;
 mod queue;
@@ -53,7 +52,7 @@ pub mod types;
 mod web;
 
 pub use action::{Action, Cooldown};
-pub use cache::Cache;
+pub use cache::{Cache, Store};
 pub use call::{Call, FromOption};
 pub use client::{Client, Context, Stopper};
 pub use collect::{Collect, Collecting, Collector, EndReason};
@@ -77,7 +76,6 @@ pub use model::{
     Role, User,
 };
 pub use network::Tunnel;
-pub use outside::Store;
 pub use presence::{Activity, ActivityKind, OnlineStatus, Presence, UserPresence};
 pub use rest::{AGENT, Rest, Sender};
 pub use shared::{LimitServer, SharedLimits};

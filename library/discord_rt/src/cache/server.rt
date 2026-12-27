@@ -1,0 +1,85 @@
+//! What the cache holds of one server.
+
+use crate::generated::models::VoiceState;
+use crate::model::{Channel, Guild, Member, Role};
+use crate::permissions;
+use json::Value;
+use std::collections::BTreeMap;
+
+/// These are kept on their own, or change without an event that has all of the server.
+pub(super) const LISTS: [&str; 10] = [
+    "roles",
+    "channels",
+    "threads",
+    "members",
+    "presences",
+    "voice_states",
+    "stage_instances",
+    "guild_scheduled_events",
+    "soundboard_sounds",
+    "member_count",
+];
+
+#[derive(Drop)]
+pub(super) struct Server {
+    /// Without its lists.
+    pub(super) guild: Guild,
+    pub(super) roles: BTreeMap<u64, Role>,
+    /// Threads too, unless they are archived.
+    pub(super) channels: BTreeMap<u64, Channel>,
+    /// As Discord sent them, which takes half the memory of a `Member`.
+    pub(super) members: BTreeMap<u64, Value>,
+    pub(super) voices: BTreeMap<u64, VoiceState>,
+    /// Those who are online, as Discord sent them, which is smaller.
+    pub(super) presences: BTreeMap<u64, Value>,
+}
+
+impl Server {
+    /// What a member may do in the whole server.
+    pub(super) fn permissions(&self, user_id: u64, member: &Member) -> Option<u64> {
+        let mut roles = Vec::new();
+        for id in member.roles.iter() {
+            // A role that was deleted just now gives nothing.
+            if let Some(role) = self.roles.get(id) {
+                roles.push(role.permissions);
+            }
+        }
+        let everyone = self.roles.get(&self.guild.id)?.permissions;
+        Some(permissions::in_server(self.guild.owner_id == Some(user_id), everyone, roles.as_slice()))
+    }
+
+    /// The place of a member's highest role. Of two roles in the same place, the older one is higher.
+    pub(super) fn rank(&self, member: &Member) -> (i64, u64) {
+        let mut highest = (0, 0);
+        for id in member.roles.iter() {
+            if let Some(role) = self.roles.get(id) {
+                let rank = (role.position, u64::MAX - role.id);
+                if rank > highest {
+                    highest = rank;
+                }
+            }
+        }
+        highest
+    }
+}
+
+pub(super) fn by_id(roles: &Vec<Role>) -> BTreeMap<u64, Role> {
+    let mut all = BTreeMap::new();
+    for role in roles.iter() {
+        let _ = all.insert(role.id, role.clone());
+    }
+    all
+}
+
+pub(super) fn without_lists(guild: &Guild) -> Guild {
+    let mut fields = Vec::new();
+    for (name, value) in guild.raw.fields().iter() {
+        if !LISTS.contains(&name.as_str()) {
+            fields.push((name.clone(), value.clone()));
+        }
+    }
+    match Guild::from_json(&Value::Object(fields)) {
+        Some(guild) => guild,
+        None => guild.clone(),
+    }
+}

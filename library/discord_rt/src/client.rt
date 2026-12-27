@@ -7,7 +7,7 @@ use crate::log::{Log, LogLevel};
 use crate::generated::models::VoiceState;
 use crate::generated::write::ids;
 use crate::model::{Channel, Guild, Member, Message, Role};
-use crate::outside::Outside;
+use crate::cache::outside::Outside;
 use crate::presence::{Presence, UserPresence};
 use crate::queue::{Job, Queue};
 use crate::rest::PER_SECOND;
