@@ -5,8 +5,9 @@ use crate::report::Report;
 use crate::state::State;
 use discord_rt::types::*;
 use discord_rt::{
-    Context, Embed, Emoji, Error, Interaction, MessageKind, NewMessage, Place, Rest, created_at, seconds_of,
+    Collector, Context, Embed, Emoji, EndReason, Error, Interaction, MessageKind, NewMessage, Place, Rest, created_at, seconds_of,
 };
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const NAME: &str = "The data test";
@@ -31,6 +32,7 @@ pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -
     command(rest, &mut report, interaction, guild_id, channel_id);
     let Some(me) = report.check("me", rest.me()) else { return report.end() };
     messages(rest, &mut report, channel_id, me.id);
+    collectors(context, &mut report, channel_id);
     server(rest, &mut report, guild_id, me.id);
     channel(rest, &mut report, guild_id);
 
@@ -74,7 +76,51 @@ fn command(rest: &Rest, report: &mut Report, interaction: &Interaction, guild_id
         };
         report.expect("command_permissions", is_right);
     }
+    // The bot has just registered them, so this also shows that Discord gives back what the library sent.
+    let all = crate::commands::all();
+    if let Some((_, has_changed)) = report.check("update_commands", rest.update_commands(app, Some(guild_id), all.as_slice())) {
+        report.expect("update_commands: it sees that nothing changed", !has_changed);
+    }
     report.check("all_command_permissions", rest.all_command_permissions(app, guild_id));
+}
+
+/// Collects the bot's own messages and reactions.
+fn collectors(context: &Context, report: &mut Report, channel_id: u64) {
+    let rest = &context.rest;
+    let ends: Arc<Mutex<Vec<(&'static str, usize, EndReason)>>> = Arc::new(Mutex::new(Vec::new()));
+    let (messages, reactions, forms) = (ends.clone(), ends.clone(), ends.clone());
+    let time = Duration::from_secs(15);
+    let wanted = Collector::messages(channel_id, time).with_bots().filter(|it| it.content.starts_with("Collect ")).most(2);
+    context.collect(wanted, |_, _| {}, move |_, all, reason| messages.lock().push(("messages", all.len(), reason)));
+    let never = Collector::form("never", Duration::from_millis(300));
+    context.collect(never, |_, _| {}, move |_, all, reason| forms.lock().push(("forms", all.len(), reason)));
+
+    let mut sent = Vec::new();
+    for text in ["Collect one", "Not this", "Collect two"] {
+        if let Some(message) = report.check("collect: a message", rest.send_message(channel_id, &NewMessage::text(text))) {
+            sent.push(message.id);
+        }
+    }
+    if let Some(id) = sent.first() {
+        let wanted = Collector::reactions(*id, time).with_bots().most(1);
+        context.collect(wanted, |_, _| {}, move |_, all, reason| reactions.lock().push(("reactions", all.len(), reason)));
+        report.check("collect: a reaction", rest.react(channel_id, *id, &Emoji::unicode("\u{1f980}")));
+    }
+    let mut wait = 0u32;
+    while wait < 100 && ends.lock().len() < 3 {
+        std::thread::sleep(Duration::from_millis(200));
+        wait = wait.saturating_add(1);
+    }
+    for (name, wanted) in [
+        ("messages", ("messages", 2usize, EndReason::Enough)), ("reactions", ("reactions", 1, EndReason::Enough)),
+        ("forms", ("forms", 0, EndReason::Time)),
+    ] {
+        let is_right = ends.lock().iter().filter(|it| **it == wanted).count() == 1;
+        report.expect(format!("collect: the {name} end once, with the right reason").as_str(), is_right);
+    }
+    for id in sent.iter() {
+        report.check("collect: delete", rest.delete_message(channel_id, *id));
+    }
 }
 
 fn messages(rest: &Rest, report: &mut Report, channel_id: u64, my_id: u64) {

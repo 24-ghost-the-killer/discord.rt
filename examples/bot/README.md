@@ -44,7 +44,7 @@ Start with `/testall`, in a channel that the bot can see. It runs the five tests
 | `/selftest` | 64 checks of messages, blocks, reactions, files, channels, members, errors and events |
 | `/servertest` | 84 checks of channels, threads, roles, polls, pins, invites, webhooks, planned events, AutoMod, emojis, stickers and the audit log. It deletes all it makes |
 | `/cachetest` | 29 checks or more that compare what the bot remembers with what Discord says: channels, roles, members, messages and permissions |
-| `/datatest` | 72 checks of the fields of what Discord sends, long lists, old values and the latency |
+| `/datatest` | 84 checks of the fields of what Discord sends, long lists, old values and the latency |
 | `/permissions` | What a member may do in the channel |
 | `/status` | What the bot is doing, in the list of members |
 | `/help` `/ping` `/events` | An embed, editing an answer, and which events came |
@@ -54,6 +54,9 @@ Start with `/testall`, in a channel that the bot can see. It runs the five tests
 | `/buttons` `/menus` `/form` | Buttons, all kinds of menus, and a form |
 | `/layout` | Components V2: a message with every kind of block. Try its buttons, its menu of actions and its parts that open |
 | `/survey` | Three forms, one after the other, with every kind of field: texts, choices, menus, a color and files |
+| `/vote` | A collector: two buttons for 20 seconds, and who pressed which |
+| `/cookie give` `/cookie count` | The framework: subcommands, and a cooldown that starts with the third use in 10 seconds |
+| `/owner` | The framework: only the bot's owner gets a yes |
 | `/slow` | Thinking, a late answer, and a message after it |
 | `/file` | Files, with a picture in an embed |
 | `/mention` | A ping that the message allows |

@@ -34,6 +34,7 @@ pub struct Framework {
     components: Vec<(String, Handler)>,
     forms: Vec<(String, Handler)>,
     guild_id: Option<u64>,
+    is_by_hand: bool,
     owners: Vec<u64>,
     help: Option<(String, String)>,
     before: Option<Before>,
@@ -64,6 +65,7 @@ impl Framework {
             components: Vec::new(),
             forms: Vec::new(),
             guild_id: None,
+            is_by_hand: false,
             owners: Vec::new(),
             help: None,
             before: None,
@@ -126,6 +128,20 @@ impl Framework {
     /// ```
     pub fn in_guild(mut self, id: u64) -> Framework {
         self.guild_id = Some(id);
+        self
+    }
+
+    /// Leaves it to you to register the commands. A bot that has others too needs this, since registering replaces all
+    /// commands of the bot. `commands` gives those of the framework.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().registered_by_hand().help("Shows what I can do");
+    /// let mut all = framework.commands();
+    /// all.push(Command::slash("other", "Isn't in the framework"));
+    /// rest.update_commands(rest.me()?.id, Some(guild_id), all.as_slice())?;
+    /// ```
+    pub fn registered_by_hand(mut self) -> Framework {
+        self.is_by_hand = true;
         self
     }
 
@@ -219,7 +235,9 @@ impl Framework {
     pub fn handle(&self, context: &Context, event: &Event) -> bool {
         let interaction = match event {
             Event::Ready(_) => {
-                self.register_once(context);
+                if !self.is_by_hand {
+                    self.register_once(context);
+                }
                 return false;
             }
             Event::Interaction(interaction) => interaction,
@@ -235,7 +253,13 @@ impl Framework {
 
     // ---- Registering
 
-    fn commands(&self) -> Vec<Command> {
+    /// All its commands, as Discord gets them.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().help("Shows what I can do");
+    /// assert!(framework.commands().len() == 1);
+    /// ```
+    pub fn commands(&self) -> Vec<Command> {
         let mut all = Vec::new();
         if let Some((name, description)) = &self.help {
             all.push(Command::slash(name.as_str(), description.as_str()));

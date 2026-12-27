@@ -4,10 +4,10 @@ use discord_rt::permissions::{ADMINISTRATOR, MANAGE_MESSAGES};
 use discord_rt::{Command, CommandOption, Embed, NewMessage, OptionKind};
 
 /// The names of all commands below.
-pub(crate) const NAMES: [&str; 35] = [
+pub(crate) const NAMES: [&str; 38] = [
     "info", "options", "help", "testall", "selftest", "messagetest", "servertest", "cachetest", "datatest", "permissions", "status", "ping", "events", "echo", "roll", "color", "fruit", "buttons", "menus",
     "layout", "survey", "form", "slow", "file", "mention", "dm", "raw", "purge", "role", "kick", "ban", "unban", "stop", "Show user",
-    "Quote message",
+    "Quote message", "cookie", "owner", "vote",
 ];
 
 fn user(description: &str) -> CommandOption {
@@ -21,6 +21,13 @@ fn role(name: &str, description: &str) -> CommandOption {
 }
 
 pub(crate) fn all() -> Vec<Command> {
+    let mut all = own();
+    all.append(&mut crate::actions::framework().commands());
+    all
+}
+
+/// Those that don't use the framework.
+fn own() -> Vec<Command> {
     let info = Command::slash("info", "Shows what Discord knows")
         .option(CommandOption::new(OptionKind::Subcommand, "server", "About this server"))
         .option(CommandOption::new(OptionKind::Subcommand, "channel", "About this channel"))
@@ -125,6 +132,7 @@ pub(crate) fn help() -> NewMessage {
         .field("Answers", "`/ping` `/echo` `/roll` `/color` `/file` `/mention` `/dm` `/slow` `/raw` `/events`", false)
         .field("Input", "`/options` `/fruit` `/buttons` `/menus` `/form`", false)
         .field("Components V2", "`/layout` `/survey`", false)
+        .field("The framework and collectors", "`/cookie give` `/cookie count` `/owner` `/vote`", false)
         .field("Server", "`/permissions` `/status` `/info server` `/info channel` `/info user` `/info list roles` `/info list channels`", false)
         .field("Moderation", "`/purge` `/role add` `/role remove` `/kick` `/ban` `/unban` `/stop`", false)
         .field("Right click, then Apps", "`Show user` on a user, `Quote message` on a message", false)

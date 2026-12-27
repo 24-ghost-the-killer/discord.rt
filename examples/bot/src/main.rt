@@ -2,6 +2,7 @@
 
 #![targets("x86_64-linux")]
 
+mod actions;
 mod blocks;
 mod cachetest;
 mod commands;
@@ -16,7 +17,7 @@ mod sound;
 mod state;
 
 use discord_rt::permissions::*;
-use discord_rt::{Client, Context, Emoji, Error, Event, Guild, Message, NewMessage, Presence, Token, intents};
+use discord_rt::{Client, Context, Emoji, Error, Event, Framework, Guild, Message, NewMessage, Presence, Token, intents};
 use state::State;
 
 /// What the bot may do in a server: see channels, send messages, files and embeds, read the history, react, manage
@@ -54,16 +55,17 @@ fn run() -> Result<(), Error> {
         .presence(Presence::online().watching("the tests"))
         .cached_messages(100);
     let state = State::new();
+    let framework = actions::framework();
     println!("Connecting to Discord...");
     client.run(move |context, event| {
         state.count(context, event);
-        if let Err(error) = handle(context, &state, event) {
+        if let Err(error) = handle(context, &state, &framework, event) {
             eprintln!("{} went wrong: {error}", state::name_of(event));
         }
     })
 }
 
-fn handle(context: &Context, state: &State, event: &Event) -> Result<(), Error> {
+fn handle(context: &Context, state: &State, framework: &Framework, event: &Event) -> Result<(), Error> {
     match event {
         Event::Ready(user) => {
             println!("Online as {} ({}).", user.username, user.id);
@@ -105,7 +107,9 @@ fn handle(context: &Context, state: &State, event: &Event) -> Result<(), Error> 
         }
         Event::ReactionsCleared { message_id, .. } => println!("The reactions to message {message_id} were cleared."),
         Event::Interaction(interaction) => {
-            if is_for_testing(interaction.guild_id) {
+            // The clicks of a vote were dealt with already.
+            let is_mine = is_for_testing(interaction.guild_id) && !context.is_collected();
+            if is_mine && !framework.handle(context, event) {
                 interactions::handle(context, state, interaction);
             }
         }
@@ -156,7 +160,8 @@ fn register(context: &Context, guild: &Guild) -> Result<(), Error> {
     let path = format!("/applications/{}/guilds/{}/commands", me.id, guild.id);
     let old = old_commands(context, path.as_str(), |name| commands::NAMES.contains(&name))?;
     // This replaces the whole list, so what isn't in the new one is gone.
-    context.rest.set_commands(me.id, Some(guild.id), commands::all().as_slice())?;
+    let (_, has_changed) = context.rest.update_commands(me.id, Some(guild.id), commands::all().as_slice())?;
+    println!("{}", if has_changed { "The commands were changed." } else { "Discord has the newest commands already." });
     if !old.is_empty() {
         println!("Removed old commands from {}:{old}", guild.name);
     }

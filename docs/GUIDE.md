@@ -17,7 +17,7 @@ bazel_dep(name = "discord_rt")
 git_override(
     module_name = "discord_rt",
     remote = "https://github.com/24-ghost-the-killer/discord.rt.git",
-    tag = "v1.1.0",
+    tag = "v1.2.0",
 )
 
 bazel_dep(name = "rattle")
@@ -119,6 +119,8 @@ If the connection breaks during `answer`, the library tries again until the 3 se
 
 Buttons, menus and forms come as interactions too. [COMPONENTS.md](COMPONENTS.md) shows them.
 
+A bot with many commands can use the framework instead, which registers them, reads the options and checks who may use them. [FRAMEWORK.md](FRAMEWORK.md) shows it, and collectors, which wait for the next messages or clicks.
+
 ## 6. Pings
 
 A message pings nobody unless you allow it, even if its text has `@everyone` or a mention from a user:
@@ -145,6 +147,7 @@ let text = format!("{} came {}", bold(escape(user.name()).as_str()), timestamp(j
 | `Unauthorized` | The token is wrong. The bot stops asking, since Discord blocks those who go on |
 | `BadAnswer(why)` | Discord's answer makes no sense. What you asked for may have happened |
 | `Invalid(why)` | The library didn't send it, since Discord would refuse it |
+| `Say(text)` | A text for the user, from a function of [the framework](FRAMEWORK.md). The library itself gives it nowhere else |
 
 `Client::run` only returns an error that trying again can't help.
 
@@ -173,6 +176,7 @@ let client = Client::new(Token::from_env()?, intents::GUILDS)
 - [API.md](API.md): channels, roles, webhooks, polls and everything else about servers
 - [HOSTING.md](HOSTING.md): keeping the bot running, with systemd or Docker
 - [CACHE.md](CACHE.md): what the bot knows without asking, permissions, shards and presence
+- [FRAMEWORK.md](FRAMEWORK.md): commands with less code, and collectors
 - [COMPONENTS.md](COMPONENTS.md): messages made of blocks, and forms
 - [STABILITY.md](STABILITY.md): what can change in later versions, and [the changelog](../CHANGELOG.md)
 - [PROOFS.md](PROOFS.md) and [TLS.md](TLS.md): what is proved, and what isn't

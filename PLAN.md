@@ -4,7 +4,9 @@
 
 **1.1 is done on `version-1.1`, and not released.** 109 library tests, all doctests and the examples pass, and `/testall` passes with 279 checks against the pretend Discord. On the real Discord, `/testall` passed with 207 checks at 230c554; `/datatest`, the 33 new events, old values, signals and compression haven't been tried there. The memory of a message is about 10 KB, half of it `raw`. Pushing and releasing wait for the user.
 
-**Next: 1.2 on `version-1.2`**, from the outline below.
+**1.2 is done on `version-1.2`, and not released.** 122 library tests pass, and `/testall` passes with 291 checks against the pretend Discord. On the real Discord, nothing of it was tried yet: `/testall`, `/vote`, `/cookie`, `/owner` and the moderator bot.
+
+**Next: 1.3 on `version-1.3`**, from the outline below.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 

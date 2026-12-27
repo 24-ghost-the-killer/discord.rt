@@ -2,6 +2,16 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## 1.2.0, not released yet
+
+### Added
+
+- **Collectors:** `context.collect` waits for messages, reactions, clicks or a form, with a filter, a time and a largest number. It holds no thread, and always says why it ended. `context.is_collected()` tells a handler that a collector took the event.
+- **A framework for commands**, for those who want it: `Framework`, `Action`, `Call` and `Cooldown`. It registers commands, reads options as the type you ask for, checks permissions, owners, servers and cooldowns, and has hooks, one place for errors and `/help`. [docs/FRAMEWORK.md](docs/FRAMEWORK.md) shows both.
+- `rest.update_commands` compares the bot's commands with those that Discord has, and only writes them if something is different.
+- `Error::Say`, an error whose text is for the user.
+- **The example bots:** `moderator` uses the framework now. `bot` has `/vote`, `/cookie` and `/owner`, and `/datatest` tries collectors.
+
 ## 1.1.0, not released yet
 
 ### Added

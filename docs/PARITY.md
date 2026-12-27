@@ -1,6 +1,6 @@
 # What the library covers
 
-This compares version 1.1.0 with what Discord offers a bot. It was checked on 27 December 2026 against:
+This compares version 1.2.0 with what Discord offers a bot. It was checked on 27 December 2026 against:
 
 - Discord's [OpenAPI file](https://github.com/discord/discord-api-spec), which has the same 250 endpoints as our copy
 - Discord's [list of Gateway events](https://discord.com/developers/docs/events/gateway-events)
@@ -58,10 +58,10 @@ Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to requests that the 
 | Forwarding, stickers in messages, silent messages, voice messages | Yes |
 | Links to pictures, timestamps, markdown helpers | Yes |
 | Compression | For single payloads. discord.js also has `zlib-stream` and `zstd-stream`, which need more than Rattle's zlib example offers |
-| Collectors for messages, reactions and components | 1.2 |
+| Collectors for messages, reactions and components | Yes, and for forms |
 | A check of limits before sending | In part. The rest comes in 1.3 |
 | Voice | 2.0 |
-| Commands in files that load themselves | No. discord.js only has a guide for it. A framework comes in 1.2 |
+| Commands in files that load themselves | No. discord.js only has a guide for it. Here is [a framework](FRAMEWORK.md), which discord.js leaves to others |
 
 ## Never
 
