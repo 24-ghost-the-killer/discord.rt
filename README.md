@@ -59,7 +59,7 @@ There is no voice yet.
 | `library/tls`, `library/crypto` | The encryption |
 | `library/websocket`, `library/http`, `library/json` | The formats on the wire |
 
-[docs/PROOFS.md](docs/PROOFS.md) says what is proved. [docs/STABILITY.md](docs/STABILITY.md) says what can change in later versions, and [CHANGELOG.md](CHANGELOG.md) what did.
+[docs/PARITY.md](docs/PARITY.md) compares the library with all that Discord offers. [docs/PROOFS.md](docs/PROOFS.md) says what is proved. [docs/STABILITY.md](docs/STABILITY.md) says what can change in later versions, and [CHANGELOG.md](CHANGELOG.md) what did.
 
 ## Building
 
@@ -71,7 +71,9 @@ toolchain/run.sh bazel test //...      # the tests, which need no token
 toolchain/run.sh bazel build //...     # the proofs too
 ```
 
-The machine that a bot runs on needs its list of trusted roots, which is the package `ca-certificates` on Debian or Ubuntu.
+The machine that a bot runs on needs its list of trusted roots, which is the package `ca-certificates` on Debian or Ubuntu. [docs/HOSTING.md](docs/HOSTING.md) keeps a bot running, with systemd or Docker.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) is for those who want to help, and [SECURITY.md](SECURITY.md) says how to report a security problem.
 
 ## Encryption
 

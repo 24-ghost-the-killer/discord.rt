@@ -81,7 +81,7 @@ client.run(|context, event| match event {
 - **Intents** say which events Discord sends. Without the right one, an event never comes. `GUILD_MEMBERS`, `GUILD_PRESENCES` and `MESSAGE_CONTENT` also have to be turned on in the developer portal.
 - **Several threads** run your function, so a slow event doesn't hold up others. Shared data needs a `Mutex`, and two events may be handled in another order than they came. Interactions have 16 threads of their own, and all other events share 4. `client.interaction_workers(32)` and `client.workers(8)` change that.
 - **Slow handlers** make events wait. If over 10000 wait, the newest are lost. The terminal says so, and your function gets an `Event::Lost`. `client.queued_events(2000)` changes the limit.
-- **A panic ends the whole bot**, since Rattle can't catch one. So handle errors with `match` or `?`, and not with `unwrap`. Let something start the bot again if it ends, such as `docker run --restart on-failure`.
+- **A panic ends the whole bot**, since Rattle can't catch one. So handle errors with `match` or `?`, and not with `unwrap`. [HOSTING.md](HOSTING.md) shows how a server starts the bot again after that.
 - **Other bots** write messages too. `message.is_from_bot()` keeps two bots from answering each other forever.
 
 ## 5. Commands
@@ -103,7 +103,9 @@ if interaction.kind == InteractionKind::Command && interaction.name.as_str() == 
 }
 ```
 
-`follow_up` sends more messages after the answer. After `Reply::Later`, it only does that once `edit_answer` has filled in the answer.
+If the connection breaks during `answer`, the library tries again until the 3 seconds are over.
+
+`follow_up` sends more messages after the answer. If the connection breaks there, you get an error, and the message may have arrived. Sending it again could show it twice. After `Reply::Later`, it only does that once `edit_answer` has filled in the answer.
 
 Buttons, menus and forms come as interactions too. [COMPONENTS.md](COMPONENTS.md) shows them.
 
@@ -129,13 +131,16 @@ rest.send_message(channel_id, &message)?;
 
 `Client::run` only returns an error that trying again can't help.
 
+Discord allows most bots 50 requests a second, and the library never sends more. If Discord gave your bot more, `client.requests_per_second(200)` says so.
+
 ## 8. The token
 
-Whoever has the token controls the bot. `Token::from_env` reads it from `DISCORD_TOKEN`. The library never prints it, also not with `{:?}`. Keep it out of the code and out of git.
+Whoever has the token controls the bot. `Token::from_env` reads it from `DISCORD_TOKEN`. The library never prints it, also not with `{:?}`. Data from Discord can have other secrets, such as the token of a webhook. `{:?}` hides those too, but `to_json` doesn't, so use `to_log` for a log. Keep all of them out of the code and out of git.
 
 ## More
 
 - [API.md](API.md): channels, roles, webhooks, polls and everything else about servers
+- [HOSTING.md](HOSTING.md): keeping the bot running, with systemd or Docker
 - [CACHE.md](CACHE.md): what the bot knows without asking, permissions, shards and presence
 - [COMPONENTS.md](COMPONENTS.md): messages made of blocks, and forms
 - [STABILITY.md](STABILITY.md): what can change in later versions, and [the changelog](../CHANGELOG.md)

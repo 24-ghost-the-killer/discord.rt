@@ -1,6 +1,6 @@
 # Plan: complete discord.rt, 1.0.1 to 2.0
 
-**Status:** the newest code is on `version-1.0.1` (228fc80), not on `milestone-1.0`. Half of your 1.0.1 list is done there already. That version isn't released, so the rest goes on top of it.
+**Status:** 1.0.1 is finished on `version-1.0.1`. It waits for the user's word on the push, `main`, the tags and the release. `TLS.md` waits for the answer to question 1. Next is 1.1, on a branch of its own, after the user's go-ahead.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 
@@ -55,6 +55,7 @@
 - **Interaction:** `raw` (with the token taken out, not only hidden), `entitlements`, `place`, `installed_by`, `server_language`, `channel` and `max_file_size`.
 - **Models:** typed fields for what is now only in `raw`, such as times, flags, embeds, reactions and references of a message, a member's timeout, avatars, a channel's position and slowmode, a role's color, a server's features, and a file's type and size. I measure the memory per event again after that.
 - `Command::installed_on(...)` for apps that users install for themselves.
+- Five endpoints that `PARITY.md` found missing: reading an answer, reading one command, and reading who may use a command.
 
 **Helpers**
 - Links to pictures, `created_at(id)`, all 9 timestamp styles, `bold`, `code_block`, `spoiler`, `escape`.

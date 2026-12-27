@@ -8,10 +8,19 @@
 
 - **Interactions have workers of their own.** Before, four handlers that waited for a rate limit held up everything, so commands and buttons missed Discord's 3 seconds. Now 16 workers handle interactions, and 4 handle the other events. `Client::workers` and `Client::interaction_workers` change that.
 - **The queue of events has a limit.** Before, slow handlers could fill the memory. Now 10000 events of each shard may wait, and 1000 interactions. `Client::queued_events` changes the first. If there is no room, the newest event is lost, the terminal says so, and the handler gets the new `Event::Lost`. The cache still learns from every event.
+- **Answers to interactions are sent again** if the connection breaks or Discord has a problem, until the 3 seconds are over. If Discord then says that it has the answer already, that counts as success. Follow-ups aren't sent again, since they could show twice.
+- **Never over 50 requests in any second.** Before, almost 100 could go out around the edge of a second. The same mistake was in the count of refused requests, for which Discord bans an address. A request also waits for its connection first now, and is counted after that.
+- **`{:?}` hides secrets in data from Discord**, such as in `Event::Other` and `raw`: tokens, session ids and the addresses of webhooks. `to_json` still gives the real text.
+- A request is sent again if no connection could be opened, whatever it does. Nothing was sent then, so that is safe.
 - `toolchain/bootstrap.sh`, which `install.sh` spoke of, exists now. It builds the compiler from its source.
 
 ### Added
 
+- `requests_per_second` on `Client` and `Rest`, for bots that Discord gave a higher limit.
+- `Value::to_log`, which is `to_json` with the secrets hidden.
+- [HOSTING.md](docs/HOSTING.md) shows how to restart a bot after a crash, with systemd and Docker.
+- [PARITY.md](docs/PARITY.md) compares the library with everything that Discord offers.
+- [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 - A warning in the terminal if an interaction waited over 2 seconds for a worker.
 - The guide says how to use the library from a project of its own, and `tests/outside` is one.
 - GitHub runs the tests on each push and pull request, and the proofs once a week.

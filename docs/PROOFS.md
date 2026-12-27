@@ -5,7 +5,7 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 | Part | What is proved |
 |---|---|
 | `gateway` | `step` only ever makes a transition that the table in `specs/Lib.antt` allows, and always returns |
-| `rate_limit` | `count` never grants a request over the limit, and only refuses at the limit |
+| `rate_limit` | `count` never grants a request over the limit, and only refuses at the limit. `Window` never counts more than its limit, and always returns |
 | `permissions` | Owners and administrators may do everything. A denied permission is gone unless something allows it, for each single bit. It never panics and always returns |
 | `json` | Reading and printing never panic, on any text or value |
 | `http`, `websocket` | No undefined behavior, whatever bytes come in. A panic isn't ruled out |
@@ -17,7 +17,7 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 
 - That stack or memory never run out. The JSON parser stops at 128 levels, which is tested and not proved.
 - That JSON is read correctly. That is only tested.
-- That the bot as a whole keeps to Discord's limits. The proof is about `count`, which counts for one window. How `Limiter` puts windows together, and what it learns from Discord's answers, is only tested.
+- That the bot as a whole keeps to Discord's limits. The proof is about `count`, which counts for one window. That no second has more than 50 requests, wherever it starts, is only tested, with 20,000 random times. How `Limiter` puts windows together, and what it learns from Discord's answers, is only tested.
 - That `in_channel` and `usable` follow all of Discord's rules. That is only tested, also against a second calculator.
 - That the queue of events keeps to its limit, and tells of each loss. That is only tested.
 - That shards keep to one Identify in 5 seconds. That is only tested.
