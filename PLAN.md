@@ -25,7 +25,7 @@
 3. **Listening**, done, only to users whom the bot's code names. How to ask for one user's sound (opcode 15 with the number of that sound) isn't in Discord's documents, but it works there: `/listentest` of the example bot passed on the real Discord.
 4. **MP3 files**, done and proved: `library/mp3` unpacks them and makes 48000 samples a second. The numbers of the standard's tables come from minimp3 (CC0), and the rest is written here. It was compared with Apple's `afconvert`: 32 real files, and 162 that a script made from chance numbers to use everything the format has. All real ones and 156 of the others are the same but for rounding. The other 6 have places between left and right for MPEG 2 that are extremely quiet on one side (an odd `scalefac_compress`, with places of 5 bits). There the formula of the standard is used, and Apple does something else. `//tests/mp3` keeps 34 of these files, with samples of Apple's. "Free format" is left out.
 
-On 27 December 2026 the user ran the example bot at d49cd5e on the real Discord: `/testall` passed with 324 checks, `/voicetest` with 21, and `/listentest` with 14. What is left is the release.
+On 27 December 2026 the user ran the example bot at d49cd5e on the real Discord: `/testall` passed with 324 checks, `/voicetest` with 21, and `/listentest` with 14. The user then approved the release: 2.1.0 went to `main` with the tag `v2.1.0`, and has 1.1 to 2.0 in it.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 

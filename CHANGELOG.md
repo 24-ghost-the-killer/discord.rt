@@ -2,7 +2,9 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
-## 2.1.0, not released yet
+## 2.1.0, 27 December 2026
+
+The first release since 1.0.1. It has everything from 1.1.0 to 2.0.0 in it, which never came out on their own.
 
 ### Added
 
@@ -21,7 +23,7 @@
 
 - `VoiceCall::stop` also ends what `play_over` started.
 
-## 2.0.0, not released yet
+## 2.0.0, released as part of 2.1.0
 
 Voice, all in Rattle. A bot for 1.x compiles without a change. **Voice has only been in a few short calls on the real Discord, and no expert has reviewed its encryption.** [docs/VOICE.md](docs/VOICE.md) says what that means.
 
@@ -43,7 +45,7 @@ Voice, all in Rattle. A bot for 1.x compiles without a change. **Voice has only 
 
 - **Volume, mixing, other kinds of files, and listening.** They need code that unpacks and packs Opus.
 
-## 1.4.0, not released yet
+## 1.4.0, released as part of 2.1.0
 
 ### Added
 
@@ -64,7 +66,7 @@ Voice, all in Rattle. A bot for 1.x compiles without a change. **Voice has only 
 
 - **AES-128-GCM.** Rattle has no way to use the processor's instructions for it, and doing without them safely can't be checked. [docs/TLS.md](docs/TLS.md) says more. Discord takes the cipher that is there.
 
-## 1.3.0, not released yet
+## 1.3.0, released as part of 2.1.0
 
 ### Added
 
@@ -78,7 +80,7 @@ Voice, all in Rattle. A bot for 1.x compiles without a change. **Voice has only 
 
 - What Discord would refuse for its length or number now gives an `Error::Limit`, and no `Error::Discord` with the status 400. Nothing is sent. What was an `Error::Invalid` before still is one.
 
-## 1.2.0, not released yet
+## 1.2.0, released as part of 2.1.0
 
 ### Added
 
@@ -88,7 +90,7 @@ Voice, all in Rattle. A bot for 1.x compiles without a change. **Voice has only 
 - `Error::Say`, an error whose text is for the user.
 - **The example bots:** `moderator` uses the framework now. `bot` has `/vote`, `/cookie` and `/owner`, and `/datatest` tries collectors.
 
-## 1.1.0, not released yet
+## 1.1.0, released as part of 2.1.0
 
 ### Added
 
