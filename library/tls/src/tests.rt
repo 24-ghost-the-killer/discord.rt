@@ -218,17 +218,31 @@ impl Random {
         (self.next() & 0xff) as u8
     }
 
+    fn choose(&mut self, from: &[u8]) -> u8 {
+        let at = self.below(from.len());
+        from.get(at).copied().unwrap_or(0)
+    }
+
     /// Changes, drops or adds a few bytes.
     fn breaks(&mut self, bytes: &mut Vec<u8>) {
-        for _ in 0..self.below(3) + 1 {
+        for _ in 0..self.below(3).saturating_add(1) {
             let at = self.below(bytes.len());
             match self.below(4) {
                 0 => bytes.truncate(at),
                 1 => bytes.insert(at, self.byte()),
-                _ if bytes.is_empty() => {}
                 // The start is where the lengths and kinds are.
-                2 => bytes[at.min(self.below(48))] = [0, 1, 0x7f, 0xff][self.below(4)],
-                _ => bytes[at] = self.byte(),
+                2 => {
+                    let (at, new) = (at.min(self.below(48)), self.choose(&[0, 1, 0x7f, 0xff]));
+                    if let Some(byte) = bytes.get_mut(at) {
+                        *byte = new;
+                    }
+                }
+                _ => {
+                    let new = self.byte();
+                    if let Some(byte) = bytes.get_mut(at) {
+                        *byte = new;
+                    }
+                }
             }
         }
     }
@@ -259,7 +273,8 @@ impl Write for Sink {
 /// is broken gets as far as it can.
 fn lie(random: &mut Random, breaks: Option<usize>) -> Vec<u8> {
     let field = |bytes: usize, content: &[u8]| {
-        let mut out = (content.len() as u32).to_be_bytes().get(4 - bytes..).unwrap().to_vec();
+        let length = ((content.len() & 0xffffff) as u32).to_be_bytes().to_vec();
+        let mut out = length.get(4usize.saturating_sub(bytes)..).unwrap().to_vec();
         out.extend_from_slice(content);
         out
     };
@@ -278,22 +293,28 @@ fn lie(random: &mut Random, breaks: Option<usize>) -> Vec<u8> {
     }
     let mut certificates: Vec<u8> = vec![0];
     certificates.extend_from_slice(field(3, list.as_slice()).as_slice());
-    let mut messages = [
-        handshake::message(handshake::SERVER_HELLO, hello.as_slice()),
+    let mut greeting = handshake::message(handshake::SERVER_HELLO, hello.as_slice());
+    let mut messages = vec![
         handshake::message(handshake::EXTENSIONS, &[0, 4, 0, 0, 0, 0]),
         handshake::message(handshake::CERTIFICATE, certificates.as_slice()),
         handshake::message(handshake::VERIFY, &[4, 3, 0, 8, 0x30, 6, 2, 1, 1, 2, 1, 1]),
         handshake::message(handshake::FINISHED, &[5; 32]),
     ];
-    if let Some(number) = breaks {
-        random.breaks(&mut messages[number]);
+    match breaks {
+        Some(0) => random.breaks(&mut greeting),
+        Some(number) => {
+            if let Some(message) = messages.get_mut(number.saturating_sub(1)) {
+                random.breaks(message);
+            }
+        }
+        None => {}
     }
 
     let mut server = Records::new(Sink(Vec::new()));
-    server.write(MESSAGE, messages[0].as_slice()).unwrap();
+    server.write(MESSAGE, greeting.as_slice()).unwrap();
     server.write_change().unwrap();
     let mut said = client_hello("discord.com", &[2; 32], &[3; 32], &public_key(&[1; 32]));
-    said.extend_from_slice(messages[0].as_slice());
+    said.extend_from_slice(greeting.as_slice());
     let nothing = Hash::Sha256.digest(&[]);
     let early = extract(Hash::Sha256, &[], &[0; 32]);
     let next = derive(early.as_slice(), "derived", nothing.as_slice(), 32);
@@ -302,13 +323,13 @@ fn lie(random: &mut Random, breaks: Option<usize>) -> Vec<u8> {
     let digest = Hash::Sha256.digest(said.as_slice());
     server.writing = Protection::new(derive(middle.as_slice(), "s hs traffic", digest.as_slice(), 32));
     let mut rest: Vec<u8> = Vec::new();
-    for message in messages.iter().skip(1) {
+    for message in messages.iter() {
         rest.extend_from_slice(message.as_slice());
     }
     // The messages may be cut into records anywhere.
     let mut rest = rest.as_slice();
     while !rest.is_empty() {
-        let (part, after) = rest.split_at((random.below(3000) + 1).min(rest.len()));
+        let (part, after) = rest.split_at(random.below(3000).saturating_add(1).min(rest.len()));
         server.write(MESSAGE, part).unwrap();
         rest = after;
     }
@@ -346,7 +367,7 @@ fn survives_a_lying_server() {
 #[test]
 fn survives_a_broken_connection() {
     let mut random = Random(7);
-    let (mut good, mut bad) = (0, 0);
+    let (mut good, mut bad) = (0u32, 0u32);
     for _ in 0..3000 {
         let mut server = Records::new(Sink(Vec::new()));
         server.writing = Protection::new(vec![8; 32]);
@@ -355,13 +376,13 @@ fn survives_a_broken_connection() {
         for _ in 0..random.below(6) {
             match random.below(if is_honest { 4 } else { 7 }) {
                 0 | 1 => {
-                    let part = format!("part {} ", random.next()).repeat(random.below(40) + 1);
+                    let part = format!("part {} ", random.next()).repeat(random.below(40).saturating_add(1));
                     data.extend_from_slice(part.as_bytes());
                     server.write(DATA, part.as_bytes()).unwrap();
                 }
                 2 => {
                     let ticket = handshake::message(handshake::TICKET, vec![random.byte(); random.below(300)].as_slice());
-                    let (first, second) = ticket.split_at(random.below(ticket.len()));
+                    let (first, second) = ticket.split_at(random.below(ticket.len()).min(ticket.len()));
                     server.write(MESSAGE, first).unwrap();
                     server.write(MESSAGE, second).unwrap();
                 }
@@ -376,7 +397,7 @@ fn survives_a_broken_connection() {
                     random.breaks(&mut message);
                     server.write(MESSAGE, message.as_slice()).unwrap();
                 }
-                _ => server.write([ALERT, CHANGE, 0, 99][random.below(4)], &[random.byte(), random.byte()]).unwrap(),
+                _ => server.write(random.choose(&[ALERT, CHANGE, 0, 99]), &[random.byte(), random.byte()]).unwrap(),
             }
         }
         server.write(ALERT, &[1, 0]).unwrap();
@@ -385,12 +406,16 @@ fn survives_a_broken_connection() {
             random.breaks(&mut bytes);
         }
         let sent = Arc::new(Mutex::new(Vec::new()));
-        let replay = Replay { server: bytes, at: 0, step: random.below(5000) + 1, has_gaps: false, is_gap: false, sent };
+        let replay = Replay { server: bytes, at: 0, step: random.below(5000).saturating_add(1), has_gaps: false, is_gap: false, sent };
         let mut stream = Stream::already_open(replay, vec![8; 32], vec![9; 32]);
         let mut got: Vec<u8> = Vec::new();
         let is_good = stream.read_to_end(&mut got).is_ok();
         assert!(data.as_slice().starts_with(got.as_slice()));
-        if is_good { good += 1 } else { bad += 1 }
+        if is_good {
+            good = good.saturating_add(1);
+        } else {
+            bad = bad.saturating_add(1);
+        }
         assert!(!is_honest || (is_good && got == data));
     }
     assert!(good > 500 && bad > 500);
