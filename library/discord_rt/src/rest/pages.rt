@@ -1,6 +1,6 @@
 //! Long lists, which Discord gives in pages.
 
-use crate::api::emoji_part;
+use crate::rest::reactions::emoji_part;
 use crate::generated::models::{AuditLogEntry, Ban};
 use crate::generated::read::items;
 use crate::generated::requests::AuditLogQuery;

@@ -1,0 +1,125 @@
+//! Messages of channels.
+
+use crate::build::{Goal, NewMessage};
+use crate::generated::read::{done, read, read_list};
+use crate::model::Message;
+use crate::{Error, Rest};
+use json::Value;
+
+impl Rest {
+    // ---- Messages
+
+    /// Sends a message. If the connection breaks, it tries again, and the message still only shows once.
+    ///
+    /// ```rattle
+    /// let sent = rest.send_message(channel_id, &NewMessage::text("Hello!"))?;
+    /// ```
+    pub fn send_message(&self, channel_id: u64, message: &NewMessage) -> Result<Message, Error> {
+        message.check(Goal::Channel)?;
+        let path = format!("/channels/{channel_id}/messages");
+        read(self.send_once(path.as_str(), message.to_value(), message.files())?, Message::from_json)
+    }
+
+    /// Answers a message, in its channel.
+    ///
+    /// ```rattle
+    /// rest.reply(message, &NewMessage::text("Pong!"))?;
+    /// ```
+    pub fn reply(&self, to: &Message, message: &NewMessage) -> Result<Message, Error> {
+        self.send_message(to.channel_id, &message.clone().reply_to(to.id))
+    }
+
+    /// One message.
+    ///
+    /// ```rattle
+    /// let message = rest.message(channel_id, message_id)?;
+    /// ```
+    pub fn message(&self, channel_id: u64, id: u64) -> Result<Message, Error> {
+        read(self.call("GET", format!("/channels/{channel_id}/messages/{id}").as_str(), None)?, Message::from_json)
+    }
+
+    /// The newest messages, the newest first. Discord gives up to 100 at once.
+    ///
+    /// ```rattle
+    /// for message in rest.messages(channel_id, 50)?.iter() {
+    ///     println!("{}", message.content);
+    /// }
+    /// ```
+    pub fn messages(&self, channel_id: u64, count: u32) -> Result<Vec<Message>, Error> {
+        let path = format!("/channels/{channel_id}/messages?limit={}", count.clamp(1, 100));
+        read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
+    }
+
+    /// The messages right before this one, the newest first. It may be deleted already, so any id can mark the place.
+    ///
+    /// ```rattle
+    /// let mut page = rest.messages(channel_id, 100)?;
+    /// while let Some(oldest) = page.last() {
+    ///     page = rest.messages_before(channel_id, oldest.id, 100)?;
+    /// }
+    /// ```
+    pub fn messages_before(&self, channel_id: u64, id: u64, count: u32) -> Result<Vec<Message>, Error> {
+        let path = format!("/channels/{channel_id}/messages?limit={}&before={id}", count.clamp(1, 100));
+        read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
+    }
+
+    /// The messages right after this one, the newest first.
+    ///
+    /// ```rattle
+    /// let newer = rest.messages_after(channel_id, message_id, 100)?;
+    /// ```
+    pub fn messages_after(&self, channel_id: u64, id: u64, count: u32) -> Result<Vec<Message>, Error> {
+        let path = format!("/channels/{channel_id}/messages?limit={}&after={id}", count.clamp(1, 100));
+        read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
+    }
+
+    /// Changes a message of the bot. What the new one leaves out stays as it is, but blocks replace everything.
+    ///
+    /// ```rattle
+    /// rest.edit_message(channel_id, message_id, &NewMessage::text("Done."))?;
+    /// ```
+    pub fn edit_message(&self, channel_id: u64, id: u64, message: &NewMessage) -> Result<Message, Error> {
+        message.check(Goal::Edit)?;
+        let path = format!("/channels/{channel_id}/messages/{id}");
+        read(self.call_with_files("PATCH", path.as_str(), Some(message.to_edit()), message.files())?, Message::from_json)
+    }
+
+    /// Deletes one message. Those of others need the permission `MANAGE_MESSAGES`.
+    ///
+    /// ```rattle
+    /// rest.delete_message(message.channel_id, message.id)?;
+    /// ```
+    pub fn delete_message(&self, channel_id: u64, id: u64) -> Result<(), Error> {
+        done(self.call("DELETE", format!("/channels/{channel_id}/messages/{id}").as_str(), None))
+    }
+
+    /// Deletes 2 to 100 messages at once. None may be older than two weeks.
+    ///
+    /// ```rattle
+    /// let mut ids = Vec::new();
+    /// for message in rest.messages(channel_id, 20)?.iter() {
+    ///     ids.push(message.id);
+    /// }
+    /// rest.delete_messages(channel_id, ids.as_slice())?;
+    /// ```
+    pub fn delete_messages(&self, channel_id: u64, ids: &[u64]) -> Result<(), Error> {
+        if ids.len() < 2 || ids.len() > 100 {
+            return Err(Error::Invalid("only 2 to 100 messages can be deleted at once"));
+        }
+        let mut all = Vec::new();
+        for id in ids.iter() {
+            all.push(Value::from_id(*id));
+        }
+        let body = Value::object().with("messages", Value::Array(all));
+        done(self.call("POST", format!("/channels/{channel_id}/messages/bulk-delete").as_str(), Some(body)))
+    }
+
+    /// Shows that the bot is typing, for 10 seconds or until its next message.
+    ///
+    /// ```rattle
+    /// rest.show_typing(message.channel_id)?;
+    /// ```
+    pub fn show_typing(&self, channel_id: u64) -> Result<(), Error> {
+        done(self.call("POST", format!("/channels/{channel_id}/typing").as_str(), None))
+    }
+}

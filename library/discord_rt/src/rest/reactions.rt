@@ -1,0 +1,81 @@
+//! Reactions to messages.
+
+use crate::generated::read::{done, read_list};
+use crate::model::{Emoji, User};
+use crate::rest::route::encode;
+use crate::{Error, Rest};
+
+/// An emoji as a part of a path.
+pub(super) fn emoji_part(emoji: &Emoji) -> String {
+    match emoji.id {
+        Some(id) => encode(format!("{}:{id}", emoji.name.as_str()).as_str()),
+        None => encode(emoji.name.as_str()),
+    }
+}
+
+impl Rest {
+    // ---- Reactions
+
+    /// Adds a reaction of the bot.
+    ///
+    /// ```rattle
+    /// rest.react(message.channel_id, message.id, &Emoji::unicode("\u{1f44d}"))?;
+    /// ```
+    pub fn react(&self, channel_id: u64, message_id: u64, emoji: &Emoji) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}/@me", emoji_part(emoji));
+        done(self.call("PUT", path.as_str(), None))
+    }
+
+    /// Takes the bot's own reaction back.
+    ///
+    /// ```rattle
+    /// rest.unreact(message.channel_id, message.id, &Emoji::unicode("\u{1f44d}"))?;
+    /// ```
+    pub fn unreact(&self, channel_id: u64, message_id: u64, emoji: &Emoji) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}/@me", emoji_part(emoji));
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Takes somebody else's reaction away.
+    ///
+    /// ```rattle
+    /// rest.remove_reaction(channel_id, message_id, &Emoji::unicode("\u{1f44d}"), user_id)?;
+    /// ```
+    pub fn remove_reaction(&self, channel_id: u64, message_id: u64, emoji: &Emoji, user_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}/{user_id}", emoji_part(emoji));
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Who reacted with this emoji: up to 100 users, by their id, that come after the one in `after`. Start with 0.
+    ///
+    /// ```rattle
+    /// let users = rest.who_reacted(channel_id, message_id, &Emoji::unicode("\u{1f44d}"), 0)?;
+    /// println!("{} votes", users.len());
+    /// ```
+    pub fn who_reacted(&self, channel_id: u64, message_id: u64, emoji: &Emoji, after: u64) -> Result<Vec<User>, Error> {
+        let path = format!(
+            "/channels/{channel_id}/messages/{message_id}/reactions/{}?limit=100&after={after}",
+            emoji_part(emoji)
+        );
+        read_list(self.call("GET", path.as_str(), None)?, User::from_json)
+    }
+
+    /// Takes all reactions with this emoji away.
+    ///
+    /// ```rattle
+    /// rest.clear_emoji(channel_id, message_id, &Emoji::unicode("\u{1f44d}"))?;
+    /// ```
+    pub fn clear_emoji(&self, channel_id: u64, message_id: u64, emoji: &Emoji) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}", emoji_part(emoji));
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Takes all reactions away.
+    ///
+    /// ```rattle
+    /// rest.clear_reactions(channel_id, message_id)?;
+    /// ```
+    pub fn clear_reactions(&self, channel_id: u64, message_id: u64) -> Result<(), Error> {
+        done(self.call("DELETE", format!("/channels/{channel_id}/messages/{message_id}/reactions").as_str(), None))
+    }
+}

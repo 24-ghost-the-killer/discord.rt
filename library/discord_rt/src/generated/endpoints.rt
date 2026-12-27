@@ -6,7 +6,7 @@ use crate::generated::enums::*;
 use crate::generated::models::*;
 use crate::generated::requests::*;
 use crate::model::*;
-use crate::route::encode;
+use crate::rest::route::encode;
 use crate::{Error, Rest};
 use json::Value;
 

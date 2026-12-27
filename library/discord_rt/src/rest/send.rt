@@ -1,0 +1,345 @@
+//! How a request goes out: its turn, its tries, and what the answer says about the limits.
+
+use crate::network::link::{Link, REST as HOST};
+use crate::random::random_thousandths;
+use crate::rest::{AGENT, millis};
+use crate::rest::explain::explain;
+use crate::rest::route::{has_own_token, route_of};
+use crate::{Error, Rest};
+use http::{Request, Response, read_response};
+use json::Value;
+use rate_limit::Report;
+use std::io::Write;
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How often one request is tried.
+const TRIES: u32 = 4;
+
+/// How long Discord may take for its answer.
+const REPLY: Duration = Duration::from_secs(30);
+
+/// With less time than this, trying to answer again makes no sense, so the last try waits longer for its result.
+const SHORT: Duration = Duration::from_millis(600);
+
+const LAST_REPLY: Duration = Duration::from_secs(5);
+
+/// Discord's code for an interaction that has its answer.
+const ANSWERED: u64 = 40060;
+
+/// A server may close a connection that rests for longer, just as a request goes out on it.
+const MAX_REST: Duration = Duration::from_secs(5);
+
+/// The longest wait for a rate limit, in milliseconds. After that, the caller gets an error.
+const PATIENCE: u64 = 60000;
+
+/// Discord's code for a search that isn't ready.
+const NOT_READY: u64 = 110000;
+
+/// How many connections stay open for the next requests.
+const SPARE: usize = 4;
+
+/// How a request is sent.
+#[derive(Clone, Copy)]
+pub(super) struct Plan {
+    pub(super) tries: u32,
+    /// Whether nothing happens twice if Discord gets it twice.
+    pub(super) is_repeatable: bool,
+    /// Whether it answers an interaction. Discord doesn't count those for the whole bot.
+    pub(super) is_for_interaction: bool,
+    /// Whether a 401 is about a token in the path, and not about the bot's.
+    pub(super) has_own_token: bool,
+    /// When Discord stops waiting for the answer to an interaction.
+    pub(super) until: Option<Instant>,
+}
+
+impl Plan {
+    fn left(&self) -> Option<Duration> {
+        Some(self.until?.saturating_duration_since(Instant::now()))
+    }
+
+    /// How long this try may take. Half of the time is kept for another one.
+    fn patience(&self) -> Duration {
+        match self.left() {
+            Some(left) if left >= SHORT => left / 2,
+            Some(_) => LAST_REPLY,
+            None => REPLY,
+        }
+    }
+
+    /// Whether nothing may be tried after this.
+    fn is_over(&self, tries: u32) -> bool {
+        let is_late = match self.left() {
+            Some(left) => left < SHORT,
+            None => false,
+        };
+        tries >= self.tries || is_late
+    }
+
+    /// Waits before the next try.
+    fn pause(&self, tries: u32) {
+        match self.left() {
+            // 0.1 seconds, then 0.2, then 0.4 and so on.
+            Some(left) => {
+                let wait = 50u64 << tries.min(6);
+                thread::sleep(Duration::from_millis(wait + random_thousandths() / 20).min(left / 2));
+            }
+            None => pause(tries),
+        }
+    }
+}
+
+impl Rest {
+    pub(super) fn deliver(
+        &self,
+        method: &str,
+        path: &str,
+        content: Option<(String, Vec<u8>)>,
+        plan: Plan,
+    ) -> Result<Value, Error> {
+        self.deliver_as(self.shared.authorization.as_str(), method, path, content, plan)
+    }
+
+    pub(super) fn deliver_as(
+        &self,
+        authorization: &str,
+        method: &str,
+        path: &str,
+        content: Option<(String, Vec<u8>)>,
+        plan: Plan,
+    ) -> Result<Value, Error> {
+        let mut full = "/api/v10".to_string();
+        full.push_str(path);
+        let mut request = Request::new(method, full.as_str(), HOST)
+            .header("User-Agent", AGENT)
+            .header("Authorization", authorization);
+        if let Some(reason) = &self.reason {
+            request = request.header("X-Audit-Log-Reason", reason.as_str());
+        }
+        if let Some((kind, bytes)) = content {
+            request = request.body(kind.as_str(), bytes);
+        }
+        let bytes = request.to_bytes()?;
+        self.send(route_of(method, path).as_str(), bytes.as_slice(), plan)
+    }
+
+    fn send(&self, route: &str, bytes: &[u8], plan: Plan) -> Result<Value, Error> {
+        let is_repeatable = plan.is_repeatable;
+        let mut tries = 0u32;
+        // Whether Discord may have done it although its answer got lost.
+        let mut may_be_done = false;
+        loop {
+            tries = tries.saturating_add(1);
+            let mut stream = match self.link_in_turn(route, &plan) {
+                Ok(stream) => stream,
+                // Nothing was sent yet, so another try is always safe.
+                Err(Error::Connection(_)) if !plan.is_over(tries) => {
+                    plan.pause(tries);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            let result = exchange(&mut stream.0, bytes, &plan);
+            // A large file may have taken all the time that was left.
+            let is_last = plan.is_over(tries);
+            let response = match result {
+                Ok(response) => response,
+                Err(error) => {
+                    if is_last || !is_repeatable {
+                        return Err(error);
+                    }
+                    may_be_done = true;
+                    plan.pause(tries);
+                    continue;
+                }
+            };
+            if response.keeps_open {
+                self.keep(stream.0, Instant::now());
+            }
+            let body = read_body(&response);
+            self.learn(route, &response, &body, plan.is_for_interaction);
+            match response.status {
+                // A search that Discord has to prepare first.
+                202 if body.get("code").as_u64() == Some(NOT_READY) => {
+                    if is_last {
+                        let message = "the search isn't ready yet, so try again later".to_string();
+                        return Err(Error::Discord { status: 202, code: NOT_READY, message });
+                    }
+                    let wait = match body.get("retry_after") {
+                        Value::Number(text) => millis(text.as_str()).unwrap_or(0),
+                        _ => 0,
+                    };
+                    thread::sleep(Duration::from_millis(wait.clamp(1000, 15000)));
+                }
+                200..=299 => return Ok(body),
+                401 if !plan.has_own_token => {
+                    self.shared.state.lock().is_unauthorized = true;
+                    return Err(Error::Unauthorized);
+                }
+                // The limiter knows now how long to wait.
+                429 if !is_last => {}
+                500 | 502 | 503 | 504 if !is_last && is_repeatable => {
+                    may_be_done = true;
+                    plan.pause(tries);
+                }
+                // An earlier try got through after all.
+                400..=499 if plan.until.is_some() && may_be_done && body.get("code").as_u64() == Some(ANSWERED) => {
+                    return Ok(Value::Null);
+                }
+                status => {
+                    let code = body.get("code").as_u64().unwrap_or(0);
+                    return Err(Error::Discord { status, code, message: explain(&body) });
+                }
+            }
+        }
+    }
+
+    pub(super) fn now(&self) -> u64 {
+        self.shared.started.elapsed().as_millis() as u64
+    }
+
+    /// A connection on which the request may go out now. It is open before the request counts. Else requests that waited
+    /// for a connection could go out in the same second as later ones.
+    fn link_in_turn(&self, route: &str, plan: &Plan) -> Result<(Link, Instant), Error> {
+        let start = self.now();
+        let mut held: Option<(Link, Instant)> = None;
+        loop {
+            if self.shared.state.lock().is_unauthorized {
+                return Err(Error::Unauthorized);
+            }
+            let link = match held.take().or_else(|| self.spare()) {
+                Some(link) if link.1.elapsed() < MAX_REST => link,
+                _ => (self.shared.way.to_rest(plan.patience())?, Instant::now()),
+            };
+            let shared = if plan.is_for_interaction { None } else { self.shared.state.lock().shared.clone() };
+            let common = match &shared {
+                Some(shared) => shared.take(route)?,
+                None => Ok(()),
+            };
+            let (now, turn) = {
+                let mut state = self.shared.state.lock();
+                // Another request may have learned this meanwhile.
+                if state.is_unauthorized {
+                    return Err(Error::Unauthorized);
+                }
+                let now = self.now();
+                let turn = match common {
+                    Err(wait) => Err(wait),
+                    Ok(()) if plan.is_for_interaction => state.limiter.take_for_interaction(route, now),
+                    Ok(()) => state.limiter.take(route, now),
+                };
+                (now, turn)
+            };
+            let Err(wait) = turn else { return Ok(link) };
+            let is_too_long = match plan.left() {
+                Some(left) => Duration::from_millis(wait) > left,
+                None => now.saturating_sub(start).saturating_add(wait) > PATIENCE,
+            };
+            if is_too_long {
+                self.keep(link.0, link.1);
+                return Err(Error::RateLimited(wait));
+            }
+            held = Some(link);
+            thread::sleep(Duration::from_millis(wait));
+        }
+    }
+
+    /// Keeps a connection for the next request, if there aren't enough yet.
+    fn keep(&self, link: Link, since: Instant) {
+        let mut state = self.shared.state.lock();
+        if state.spare.len() < SPARE {
+            state.spare.push((link, since));
+        }
+    }
+
+    fn spare(&self) -> Option<(Link, Instant)> {
+        let mut state = self.shared.state.lock();
+        while let Some(link) = state.spare.pop() {
+            if link.1.elapsed() < MAX_REST {
+                return Some(link);
+            }
+        }
+        None
+    }
+
+    fn learn(&self, route: &str, response: &Response, body: &Value, is_for_interaction: bool) {
+        let is_refused = response.status == 429;
+        let mut reset_after = match response.header("X-RateLimit-Reset-After") {
+            Some(text) => millis(text),
+            None => None,
+        };
+        if is_refused {
+            let told = match body.get("retry_after") {
+                Value::Number(text) => millis(text.as_str()),
+                _ => None,
+            };
+            let header = match response.header("Retry-After") {
+                Some(text) => millis(text),
+                None => None,
+            };
+            reset_after = told.or(header).or(reset_after);
+        }
+        let remaining = match response.header("X-RateLimit-Remaining") {
+            Some(text) => text.parse::<u32>().ok(),
+            None => None,
+        };
+        let bucket = match response.header("X-RateLimit-Bucket") {
+            Some(text) => Some(text.to_string()),
+            None => None,
+        };
+        let is_global = response.header("X-RateLimit-Global").is_some() || body.get("global").as_bool() == Some(true);
+        // Discord's own refusals are JSON. The service before it that bans addresses sends a page.
+        let is_ban = is_refused && body.is_null();
+        let is_shared = response.header("X-RateLimit-Scope").as_deref() == Some("shared");
+        let is_counted = matches!(response.status, 401 | 403) || (is_refused && !is_shared);
+        let report = Report { bucket, remaining, reset_after, is_refused, is_global, is_ban, is_counted };
+        let shared = self.shared.state.lock().shared.clone();
+        if let Some(shared) = shared {
+            // Whatever comes of this, at least this process knows it.
+            if !is_for_interaction || is_counted {
+                let _ = shared.tell(route, &report);
+            }
+        }
+        let now = self.now();
+        self.shared.state.lock().limiter.update(route, report, now);
+    }
+}
+
+/// Everything but POST can be sent again. Two equal messages would show twice.
+pub(super) fn usual(method: &str, path: &str) -> Plan {
+    Plan {
+        tries: TRIES,
+        is_repeatable: method != "POST",
+        is_for_interaction: false,
+        has_own_token: has_own_token(path),
+        until: None,
+    }
+}
+
+fn exchange(stream: &mut Link, bytes: &[u8], plan: &Plan) -> Result<Response, Error> {
+    let sent = match stream.write_all(bytes) {
+        Ok(()) => stream.set_read_timeout(plan.patience()),
+        Err(error) => Err(error),
+    };
+    if let Err(error) = sent {
+        return Err(Error::Connection(error.to_string()));
+    }
+    Ok(read_response(stream)?)
+}
+
+fn read_body(response: &Response) -> Value {
+    match std::str::from_utf8(response.body.as_slice()) {
+        Ok(text) => json::parse(text).unwrap_or(Value::Null),
+        Err(_) => Value::Null,
+    }
+}
+
+/// Waits about half a second, then one, then two.
+fn pause(tries: u32) {
+    let base = match tries {
+        1 => 500,
+        2 => 1000,
+        _ => 2000,
+    };
+    thread::sleep(Duration::from_millis(random_thousandths().saturating_add(base)));
+}

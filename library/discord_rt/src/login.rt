@@ -2,7 +2,7 @@
 
 use crate::generated::read::{done, items, owned, read};
 use crate::random::random;
-use crate::route::encode;
+use crate::rest::route::encode;
 use crate::web::{Page, Visit};
 use crate::{Error, Rest, Secret};
 use crypto::{Hash, same};

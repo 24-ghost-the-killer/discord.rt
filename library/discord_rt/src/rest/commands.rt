@@ -1,0 +1,133 @@
+//! The bot's commands, and who may use them.
+
+use crate::generated::read::{done, read, read_list};
+use crate::interact::Command;
+use crate::model::{CommandPermissions, CommandRule, RegisteredCommand};
+use crate::{Error, Rest, limits};
+use json::Value;
+
+pub(super) fn commands_path(application_id: u64, guild_id: Option<u64>) -> String {
+    match guild_id {
+        Some(guild_id) => format!("/applications/{application_id}/guilds/{guild_id}/commands"),
+        None => format!("/applications/{application_id}/commands"),
+    }
+}
+
+impl Rest {
+    // ---- Commands and interactions
+
+    /// Replaces all of the bot's commands, in one server or everywhere. In a server they change at once, which is
+    /// good for trying them out. The application's id is the bot's user id, except for very old bots.
+    ///
+    /// ```rattle
+    /// let commands = [Command::slash("ping", "Says pong")];
+    /// rest.set_commands(rest.me()?.id, Some(guild_id), &commands)?;
+    /// ```
+    pub fn set_commands(&self, application_id: u64, guild_id: Option<u64>, commands: &[Command]) -> Result<(), Error> {
+        let mut all = Vec::new();
+        for command in commands.iter() {
+            all.push(command.to_value());
+        }
+        limits::commands(all.as_slice())?;
+        let path = commands_path(application_id, guild_id);
+        done(self.call("PUT", path.as_str(), Some(Value::Array(all))))
+    }
+
+    /// The bot's commands in one server, or those for all servers.
+    ///
+    /// ```rattle
+    /// for command in rest.commands(rest.me()?.id, None)?.iter() {
+    ///     println!("{}", command.name);
+    /// }
+    /// ```
+    pub fn commands(&self, application_id: u64, guild_id: Option<u64>) -> Result<Vec<RegisteredCommand>, Error> {
+        let path = commands_path(application_id, guild_id);
+        read_list(self.call("GET", path.as_str(), None)?, RegisteredCommand::from_json)
+    }
+
+    /// Adds one command and leaves the others, or replaces the one with the same name.
+    ///
+    /// ```rattle
+    /// let command = rest.add_command(rest.me()?.id, None, &Command::slash("ping", "Says pong"))?;
+    /// println!("{}", command.mention());
+    /// ```
+    pub fn add_command(
+        &self,
+        application_id: u64,
+        guild_id: Option<u64>,
+        command: &Command,
+    ) -> Result<RegisteredCommand, Error> {
+        let path = commands_path(application_id, guild_id);
+        let command = command.to_value();
+        limits::command(&command)?;
+        read(self.call("POST", path.as_str(), Some(command))?, RegisteredCommand::from_json)
+    }
+
+    /// One of the bot's commands.
+    ///
+    /// ```rattle
+    /// let command = rest.command(interaction.application_id, None, command_id)?;
+    /// ```
+    pub fn command(&self, application_id: u64, guild_id: Option<u64>, id: u64) -> Result<RegisteredCommand, Error> {
+        let path = format!("{}/{id}", commands_path(application_id, guild_id));
+        read(self.call("GET", path.as_str(), None)?, RegisteredCommand::from_json)
+    }
+
+    /// Who may use one of the bot's commands in a server. It gives an error 404 if the server set nothing for this
+    /// command, and then what the server set for the whole bot counts. That has the application's id.
+    ///
+    /// ```rattle
+    /// for rule in rest.command_permissions(interaction.application_id, guild_id, command_id)?.rules.iter() {
+    ///     println!("{:?} {}: {}", rule.kind, rule.id, rule.is_allowed);
+    /// }
+    /// ```
+    pub fn command_permissions(&self, application_id: u64, guild_id: u64, id: u64) -> Result<CommandPermissions, Error> {
+        let path = format!("{}/{id}/permissions", commands_path(application_id, Some(guild_id)));
+        read(self.call("GET", path.as_str(), None)?, CommandPermissions::from_json)
+    }
+
+    /// The same for every command that the server set something for, and for the whole bot.
+    ///
+    /// ```rattle
+    /// let all = rest.all_command_permissions(interaction.application_id, guild_id)?;
+    /// ```
+    pub fn all_command_permissions(&self, application_id: u64, guild_id: u64) -> Result<Vec<CommandPermissions>, Error> {
+        let path = format!("{}/permissions", commands_path(application_id, Some(guild_id)));
+        read_list(self.call("GET", path.as_str(), None)?, CommandPermissions::from_json)
+    }
+
+    /// Changes who may use a command of the bot in a server, in place of the rules there. It needs `for_user`: a user who may
+    /// manage the server and its roles, and the scope `applications.commands.permissions.update`. Up to 100 rules.
+    ///
+    /// ```rattle
+    /// fn only_here(rest: &Rest, token: &UserToken, application_id: u64, guild_id: u64, id: u64) -> Result<(), Error> {
+    ///     let nobody_else = [CommandRule::role(guild_id, false), CommandRule::user(rest.for_user(token).me()?.id, true)];
+    ///     rest.for_user(token).set_command_permissions(application_id, guild_id, id, &nobody_else)
+    /// }
+    /// ```
+    pub fn set_command_permissions(
+        &self,
+        application_id: u64,
+        guild_id: u64,
+        id: u64,
+        rules: &[CommandRule],
+    ) -> Result<(), Error> {
+        let mut all = Vec::new();
+        for rule in rules.iter() {
+            all.push(rule.to_value());
+        }
+        let path = format!("{}/{id}/permissions", commands_path(application_id, Some(guild_id)));
+        done(self.call("PUT", path.as_str(), Some(Value::object().with("permissions", Value::Array(all)))))
+    }
+
+    /// Removes one command, by the id that `commands` gives.
+    ///
+    /// ```rattle
+    /// rest.remove_command(rest.me()?.id, None, command_id)?;
+    /// ```
+    pub fn remove_command(&self, application_id: u64, guild_id: Option<u64>, id: u64) -> Result<(), Error> {
+        let mut path = commands_path(application_id, guild_id);
+        path.push_str(format!("/{id}").as_str());
+        done(self.call("DELETE", path.as_str(), None))
+    }
+}

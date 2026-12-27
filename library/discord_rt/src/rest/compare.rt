@@ -1,6 +1,6 @@
 //! Finds out whether Discord has the bot's commands as they should be.
 
-use crate::api::commands_path;
+use crate::rest::commands::commands_path;
 use crate::generated::read::read_list;
 use crate::interact::Command;
 use crate::model::RegisteredCommand;

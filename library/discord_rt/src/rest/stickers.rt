@@ -1,0 +1,27 @@
+//! Stickers. Their endpoint takes a file in a way of its own, so that `codegen` can't write it.
+
+use crate::generated::models::Sticker;
+use crate::generated::read::read;
+use crate::{Error, Rest};
+
+impl Rest {
+    /// Adds a sticker to a server, from a PNG, APNG, GIF or Lottie file of up to 512 KiB. The tags help to find it.
+    ///
+    /// ```rattle
+    /// let picture = std::fs::read("wave.png").unwrap();
+    /// let sticker = rest.create_sticker(guild_id, "Wave", "A hand", "wave", "wave.png", &picture)?;
+    /// ```
+    pub fn create_sticker(
+        &self,
+        guild_id: u64,
+        name: &str,
+        description: &str,
+        tags: &str,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<Sticker, Error> {
+        let fields = [("name", name), ("description", description), ("tags", tags)];
+        let path = format!("/guilds/{guild_id}/stickers");
+        read(self.call_with_form(path.as_str(), &fields, file_name, bytes)?, Sticker::from_json)
+    }
+}

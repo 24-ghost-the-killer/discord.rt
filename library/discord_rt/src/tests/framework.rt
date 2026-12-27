@@ -2,7 +2,7 @@
 
 use super::mock::{Mock, Peer, start};
 use crate::action::{Counters, Usage};
-use crate::compare::has_all;
+use crate::rest::compare::has_all;
 use crate::*;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

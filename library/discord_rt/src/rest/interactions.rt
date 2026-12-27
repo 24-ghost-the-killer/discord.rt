@@ -1,0 +1,99 @@
+//! Answers to interactions.
+
+use crate::build::{Goal, NewMessage};
+use crate::generated::read::{done, read};
+use crate::interact::{Interaction, Reply};
+use crate::model::Message;
+use crate::rest::route::encode;
+use crate::{Error, Rest};
+use json::Value;
+
+/// The answer to an interaction, or one of the messages after it.
+fn answer_path(interaction: &Interaction, id: Option<u64>) -> String {
+    let id = match id {
+        Some(id) => id.to_string(),
+        None => "@original".to_string(),
+    };
+    format!("/webhooks/{}/{}/messages/{id}", interaction.application_id, encode(interaction.token()))
+}
+
+impl Rest {
+    /// Answers an interaction. That works once, within 3 seconds. If the connection breaks, it tries again in that time.
+    ///
+    /// ```rattle
+    /// context.rest.answer(interaction, &Reply::text("Done."))?;
+    /// ```
+    pub fn answer(&self, interaction: &Interaction, reply: &Reply) -> Result<(), Error> {
+        reply.check()?;
+        let path = format!("/interactions/{}/{}/callback", interaction.id, encode(interaction.token()));
+        done(self.answer_in_time(path.as_str(), reply.to_value(), reply.files(), interaction.arrived()))
+    }
+
+    /// The answer as it is now, such as for its id. That works for 15 minutes.
+    ///
+    /// ```rattle
+    /// rest.answer(interaction, &Reply::text("Vote!"))?;
+    /// let sent = rest.read_answer(interaction)?;
+    /// rest.react(sent.channel_id, sent.id, &Emoji::unicode("\u{1f44d}"))?;
+    /// ```
+    pub fn read_answer(&self, interaction: &Interaction) -> Result<Message, Error> {
+        let path = answer_path(interaction, None);
+        read(self.call_for_interaction("GET", path.as_str(), Value::Null, &[])?, Message::from_json)
+    }
+
+    /// Changes the answer, or gives the one that `Reply::Later` promised. That works for 15 minutes.
+    ///
+    /// ```rattle
+    /// rest.answer(interaction, &Reply::Later { is_hidden: false })?;
+    /// rest.edit_answer(interaction, &NewMessage::text("It took a while."))?;
+    /// ```
+    pub fn edit_answer(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
+        message.check(Goal::Edit)?;
+        let path = answer_path(interaction, None);
+        read(self.call_for_interaction("PATCH", path.as_str(), message.to_edit(), message.files())?, Message::from_json)
+    }
+
+    /// Sends another message after the answer, for 15 minutes.
+    ///
+    /// After `Reply::Later`, use `edit_answer` first. Until then, Discord takes the first message from here as the
+    /// answer itself, and shows it to the same people as the answer.
+    ///
+    /// ```rattle
+    /// rest.follow_up(interaction, &NewMessage::text("Only you see this.").hidden())?;
+    /// ```
+    pub fn follow_up(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
+        message.check(Goal::Webhook)?;
+        let path = format!("/webhooks/{}/{}", interaction.application_id, encode(interaction.token()));
+        read(self.call_for_interaction("POST", path.as_str(), message.to_value(), message.files())?, Message::from_json)
+    }
+
+    /// Takes the answer away.
+    ///
+    /// ```rattle
+    /// rest.delete_answer(interaction)?;
+    /// ```
+    pub fn delete_answer(&self, interaction: &Interaction) -> Result<(), Error> {
+        done(self.call_for_interaction("DELETE", answer_path(interaction, None).as_str(), Value::Null, &[]))
+    }
+
+    /// Changes a message that `follow_up` sent.
+    ///
+    /// ```rattle
+    /// let sent = rest.follow_up(interaction, &NewMessage::text("1"))?;
+    /// rest.edit_follow_up(interaction, sent.id, &NewMessage::text("2"))?;
+    /// ```
+    pub fn edit_follow_up(&self, interaction: &Interaction, id: u64, message: &NewMessage) -> Result<Message, Error> {
+        message.check(Goal::Edit)?;
+        let path = answer_path(interaction, Some(id));
+        read(self.call_for_interaction("PATCH", path.as_str(), message.to_edit(), message.files())?, Message::from_json)
+    }
+
+    /// Deletes a message that `follow_up` sent.
+    ///
+    /// ```rattle
+    /// rest.delete_follow_up(interaction, message_id)?;
+    /// ```
+    pub fn delete_follow_up(&self, interaction: &Interaction, id: u64) -> Result<(), Error> {
+        done(self.call_for_interaction("DELETE", answer_path(interaction, Some(id)).as_str(), Value::Null, &[]))
+    }
+}

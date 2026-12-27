@@ -1,0 +1,65 @@
+//! Members of servers.
+
+use crate::generated::read::{done, read};
+use crate::model::Member;
+use crate::{Error, Rest};
+use json::Value;
+
+impl Rest {
+    /// One member of a server.
+    ///
+    /// ```rattle
+    /// let member = rest.member(guild_id, user_id)?;
+    /// println!("{} roles", member.roles.len());
+    /// ```
+    pub fn member(&self, guild_id: u64, user_id: u64) -> Result<Member, Error> {
+        read(self.call("GET", format!("/guilds/{guild_id}/members/{user_id}").as_str(), None)?, Member::from_json)
+    }
+
+    /// Gives a member a role. The bot's own highest role has to be above it.
+    ///
+    /// ```rattle
+    /// rest.because("Passed the quiz").add_role(guild_id, user_id, role_id)?;
+    /// ```
+    pub fn add_role(&self, guild_id: u64, user_id: u64, role_id: u64) -> Result<(), Error> {
+        done(self.call("PUT", format!("/guilds/{guild_id}/members/{user_id}/roles/{role_id}").as_str(), None))
+    }
+
+    /// Takes a role from a member.
+    ///
+    /// ```rattle
+    /// rest.remove_role(guild_id, user_id, role_id)?;
+    /// ```
+    pub fn remove_role(&self, guild_id: u64, user_id: u64, role_id: u64) -> Result<(), Error> {
+        done(self.call("DELETE", format!("/guilds/{guild_id}/members/{user_id}/roles/{role_id}").as_str(), None))
+    }
+
+    /// Removes a member, who can join again.
+    ///
+    /// ```rattle
+    /// rest.because("Spam").kick(guild_id, user_id)?;
+    /// ```
+    pub fn kick(&self, guild_id: u64, user_id: u64) -> Result<(), Error> {
+        done(self.call("DELETE", format!("/guilds/{guild_id}/members/{user_id}").as_str(), None))
+    }
+
+    /// Bans a user, and deletes their messages of the last `delete_seconds`, up to a week.
+    ///
+    /// ```rattle
+    /// // This also deletes what they wrote in the last hour.
+    /// rest.because("Spam").ban(guild_id, user_id, 3600)?;
+    /// ```
+    pub fn ban(&self, guild_id: u64, user_id: u64, delete_seconds: u32) -> Result<(), Error> {
+        let body = Value::object().with("delete_message_seconds", Value::from_u64(delete_seconds.min(604800) as u64));
+        done(self.call("PUT", format!("/guilds/{guild_id}/bans/{user_id}").as_str(), Some(body)))
+    }
+
+    /// Lifts a ban.
+    ///
+    /// ```rattle
+    /// rest.unban(guild_id, user_id)?;
+    /// ```
+    pub fn unban(&self, guild_id: u64, user_id: u64) -> Result<(), Error> {
+        done(self.call("DELETE", format!("/guilds/{guild_id}/bans/{user_id}").as_str(), None))
+    }
+}

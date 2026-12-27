@@ -1,0 +1,37 @@
+//! Servers, their channels and their roles.
+
+use crate::generated::read::{read, read_list};
+use crate::model::{Channel, Guild, Role};
+use crate::{Error, Rest};
+
+impl Rest {
+    /// One server, with its roles and without its channels.
+    ///
+    /// ```rattle
+    /// let guild = rest.guild(guild_id)?;
+    /// println!("{}", guild.name);
+    /// ```
+    pub fn guild(&self, id: u64) -> Result<Guild, Error> {
+        read(self.call("GET", format!("/guilds/{id}?with_counts=true").as_str(), None)?, Guild::from_json)
+    }
+
+    /// The channels of a server that the bot can see, without threads.
+    ///
+    /// ```rattle
+    /// for channel in rest.guild_channels(guild_id)?.iter() {
+    ///     println!("{}", channel.mention());
+    /// }
+    /// ```
+    pub fn guild_channels(&self, guild_id: u64) -> Result<Vec<Channel>, Error> {
+        read_list(self.call("GET", format!("/guilds/{guild_id}/channels").as_str(), None)?, Channel::from_json)
+    }
+
+    /// All roles of a server.
+    ///
+    /// ```rattle
+    /// let roles = rest.guild_roles(guild_id)?;
+    /// ```
+    pub fn guild_roles(&self, guild_id: u64) -> Result<Vec<Role>, Error> {
+        read_list(self.call("GET", format!("/guilds/{guild_id}/roles").as_str(), None)?, Role::from_json)
+    }
+}

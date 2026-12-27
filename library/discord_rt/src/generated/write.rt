@@ -1,6 +1,6 @@
 //! Writes requests. This file is written by hand.
 
-use crate::route::encode;
+use crate::rest::route::encode;
 use json::Value;
 
 /// These lists are one text with commas. Discord wants the others as `a=1&a=2`.

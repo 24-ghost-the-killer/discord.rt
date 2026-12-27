@@ -4,7 +4,7 @@ use crate::build::Goal;
 use crate::interact::{Interaction, InteractionKind};
 use crate::types::ChannelKind;
 use crate::rest::millis;
-use crate::route::{encode, route_of};
+use crate::rest::route::{encode, route_of};
 use crate::{
     Block, Button, ButtonStyle, Choice, CollapsibleItem, Command, CommandOption, Component, Container, Embed, Emoji, Error,
     Event, Field, Media, MenuAction, Modal, NewMessage, NewPoll, OptionKind, OverflowMenu, Place, Reply, Rest, Section, Select, TextInput, ThumbnailSize, Token, Tunnel,

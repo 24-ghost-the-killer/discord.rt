@@ -542,7 +542,7 @@ impl<'a> Writer<'a> {
         format!(
             "{HEAD}use crate::generated::read::*;\nuse crate::generated::write::*;\n\
             use crate::generated::enums::*;\nuse crate::generated::models::*;\nuse crate::generated::requests::*;\n\
-            use crate::model::*;\nuse crate::route::encode;\nuse crate::{{Error, Rest}};\nuse json::Value;\n\n\
+            use crate::model::*;\nuse crate::rest::route::encode;\nuse crate::{{Error, Rest}};\nuse json::Value;\n\n\
             impl Rest {{\n{}}}\n",
             self.with_values(self.endpoints.join("\n").as_str())
         )

@@ -1,0 +1,38 @@
+//! Users, and the bot itself.
+
+use crate::generated::read::read;
+use crate::model::{Channel, User};
+use crate::{Error, Rest};
+use json::Value;
+
+impl Rest {
+    /// The bot's own user.
+    ///
+    /// ```rattle
+    /// let me = rest.me()?;
+    /// println!("{}", me.username);
+    /// ```
+    pub fn me(&self) -> Result<User, Error> {
+        read(self.call("GET", "/users/@me", None)?, User::from_json)
+    }
+
+    /// Any user on Discord.
+    ///
+    /// ```rattle
+    /// let user = rest.user(user_id)?;
+    /// ```
+    pub fn user(&self, id: u64) -> Result<User, Error> {
+        read(self.call("GET", format!("/users/{id}").as_str(), None)?, User::from_json)
+    }
+
+    /// Opens the channel for direct messages with a user, or finds it.
+    ///
+    /// ```rattle
+    /// let channel = rest.direct_channel(user_id)?;
+    /// rest.send_message(channel.id, &NewMessage::text("Hello!"))?;
+    /// ```
+    pub fn direct_channel(&self, user_id: u64) -> Result<Channel, Error> {
+        let body = Value::object().with("recipient_id", Value::from_id(user_id));
+        read(self.call("POST", "/users/@me/channels", Some(body))?, Channel::from_json)
+    }
+}

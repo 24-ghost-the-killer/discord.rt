@@ -1,0 +1,38 @@
+//! Channels and the posts of forums.
+
+use crate::build::{Goal, NewMessage};
+use crate::generated::read::read;
+use crate::generated::write::ids;
+use crate::model::Channel;
+use crate::{Error, Rest};
+use json::Value;
+
+impl Rest {
+    // ---- Channels, servers and users
+
+    /// One channel or thread. `Cache::channel` has most of them without a request.
+    ///
+    /// ```rattle
+    /// let channel = rest.channel(channel_id)?;
+    /// ```
+    pub fn channel(&self, id: u64) -> Result<Channel, Error> {
+        read(self.call("GET", format!("/channels/{id}").as_str(), None)?, Channel::from_json)
+    }
+}
+
+impl Rest {
+    /// Starts a post in a forum, with its first message. The tags are ids of the forum's own tags.
+    ///
+    /// ```rattle
+    /// let post = rest.create_post(forum_id, "It crashes", &NewMessage::text("How to fix this?"), &[])?;
+    /// ```
+    pub fn create_post(&self, forum_id: u64, title: &str, message: &NewMessage, tags: &[u64]) -> Result<Channel, Error> {
+        message.check(Goal::Post)?;
+        let mut body = Value::object().with("name", Value::from_text(title)).with("message", message.to_value());
+        if !tags.is_empty() {
+            body = body.with("applied_tags", ids(tags));
+        }
+        let path = format!("/channels/{forum_id}/threads");
+        read(self.call_with_files("POST", path.as_str(), Some(body), message.files())?, Channel::from_json)
+    }
+}
