@@ -1,0 +1,28 @@
+//! The smallest bot: it answers "!ping".
+
+#![targets("x86_64-linux")]
+
+use discord_rt::{Client, Error, Event, NewMessage, Token, intents};
+
+fn run() -> Result<(), Error> {
+    let wanted = intents::GUILD_MESSAGES | intents::DIRECT_MESSAGES | intents::MESSAGE_CONTENT;
+    Client::new(Token::from_env()?, wanted).run(|context, event| match event {
+        Event::Ready(me) => println!("Online as {}.", me.username),
+        Event::Message(message) if message.content.as_str() == "!ping" && !message.is_from_bot() => {
+            if let Err(error) = context.rest.reply(message, &NewMessage::text("Pong!")) {
+                eprintln!("{error}");
+            }
+        }
+        _ => {}
+    })
+}
+
+fn main() -> u8 {
+    match run() {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!("{error}");
+            1
+        }
+    }
+}

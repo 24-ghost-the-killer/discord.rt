@@ -1,0 +1,17 @@
+"""A bot in a project of its own. `docs/GUIDE.md` says how to make one."""
+
+module(name = "mybot")
+
+# Another project names this repository by git_override. Here it is the folder above, to test what is there now.
+bazel_dep(name = "discord_rt")
+local_path_override(
+    module_name = "discord_rt",
+    path = "../..",
+)
+
+# Bazel only follows overrides in the project that it builds, so the one in discord_rt doesn't count.
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "/rattle/rattle",
+)

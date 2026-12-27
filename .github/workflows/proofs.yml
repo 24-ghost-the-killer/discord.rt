@@ -1,0 +1,37 @@
+# Checks every proof again, Rattle's own library included. That takes hours, so it runs once a week, or by hand.
+name: Proofs
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  proofs:
+    runs-on: ubuntu-24.04
+    # GitHub ends a job after 6 hours.
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fit the container to this machine
+        run: |
+          memory=$(awk '/MemTotal/ {print int($2 / 1048576) - 1}' /proc/meminfo)
+          echo "CPUS=0-$(($(nproc) - 1))" >> "$GITHUB_ENV"
+          echo "MEMORY=${memory}g" >> "$GITHUB_ENV"
+          echo "MEMORY_SWAP=${memory}g" >> "$GITHUB_ENV"
+
+      - name: Install the compiler
+        run: toolchain/install.sh
+
+      - name: Check the proofs
+        run: toolchain/run.sh bazel build --color=no --curses=no --show_progress_rate_limit=60 //library/...
+
+      - name: Show how much room is left
+        if: always()
+        run: df -h /

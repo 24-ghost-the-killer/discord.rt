@@ -1,0 +1,45 @@
+# Every run starts from nothing. That takes some minutes more than a cache would, but nobody can put anything into it.
+name: Tests
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # GitHub's machines have 4 processors and 16 GB for public repositories, and 2 with 8 GB for private ones.
+      - name: Fit the container to this machine
+        run: |
+          memory=$(awk '/MemTotal/ {print int($2 / 1048576) - 1}' /proc/meminfo)
+          echo "CPUS=0-$(($(nproc) - 1))" >> "$GITHUB_ENV"
+          echo "MEMORY=${memory}g" >> "$GITHUB_ENV"
+          echo "MEMORY_SWAP=${memory}g" >> "$GITHUB_ENV"
+
+      - name: Install the compiler
+        run: toolchain/install.sh
+
+      - name: Run the tests, and compile every example
+        run: toolchain/run.sh bazel test --color=no --curses=no --show_progress_rate_limit=60 //...
+
+      - name: Build the bots
+        run: toolchain/run.sh bazel build --color=no --curses=no --show_progress_rate_limit=60 //examples/...
+
+      - name: Check that the generated code is up to date
+        run: >
+          toolchain/run.sh bazel run --color=no --curses=no //codegen --
+          /work/codegen/openapi.json /work/codegen/names.json /work/library/discord_rt/src/generated --check
+
+      - name: Build a bot in a project of its own
+        run: toolchain/run.sh bash -c 'cd tests/outside && bazel build --color=no --curses=no --show_progress_rate_limit=60 //...'
