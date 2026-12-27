@@ -1,0 +1,192 @@
+//! Checks ECDSA signatures (FIPS 186-5) over P-256 and P-384.
+
+use crate::number::{Modulus, Number, from_bytes, is_below, is_zero};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Curve {
+    P256,
+    P384,
+}
+
+/// The curve y^2 = x^3 - 3x + b over a prime field.
+#[derive(Drop)]
+struct Group {
+    field: Modulus,
+    order: Modulus,
+    /// 3 and 3b, in Montgomery's form.
+    three: Number,
+    triple_b: Number,
+    b: Number,
+    base: Point,
+}
+
+/// A point as X/Z and Y/Z. The one at infinity has Z = 0.
+#[derive(Clone, Drop)]
+struct Point {
+    x: Number,
+    y: Number,
+    z: Number,
+}
+
+fn hex(text: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for pair in text.as_bytes().chunks(2) {
+        let mut byte = 0u32;
+        for digit in pair.iter() {
+            byte = byte << 4 | (*digit as char).to_digit(16).unwrap_or(0);
+        }
+        out.push(byte as u8);
+    }
+    out
+}
+
+impl Curve {
+    /// How many bytes a coordinate has.
+    pub fn size(self) -> usize {
+        match self {
+            Curve::P256 => 32,
+            Curve::P384 => 48,
+        }
+    }
+
+    fn group(self) -> Option<Group> {
+        let (p, n, b, x, y) = match self {
+            Curve::P256 => (
+                "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
+                "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+                "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b",
+                "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296",
+                "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5",
+            ),
+            Curve::P384 => (
+                "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff",
+                "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973",
+                "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef",
+                "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7",
+                "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f",
+            ),
+        };
+        let words = self.size() / 8;
+        let read = |text: &str| from_bytes(hex(text).as_slice(), words);
+        let (field, order) = (Modulus::new(read(p))?, Modulus::new(read(n))?);
+        let b = field.enter(&read(b));
+        let triple_b = field.add(&field.add(&b, &b), &b);
+        let base = Point { x: field.enter(&read(x)), y: field.enter(&read(y)), z: field.enter(&from_bytes(&[1], words)) };
+        let three = field.enter(&from_bytes(&[3], words));
+        Some(Group { field, order, three, triple_b, b, base })
+    }
+
+    /// Whether the signature `(r, s)` of this digest was made with the key of the point `(x, y)`. All numbers have
+    /// their highest byte first, and `r` and `s` may be shorter or longer than the curve's size.
+    pub fn verify(self, x: &[u8], y: &[u8], digest: &[u8], r: &[u8], s: &[u8]) -> bool {
+        self.check(x, y, digest, r, s).unwrap_or(false)
+    }
+
+    fn check(self, x: &[u8], y: &[u8], digest: &[u8], r: &[u8], s: &[u8]) -> Option<bool> {
+        let group = self.group()?;
+        let (field, order) = (&group.field, &group.order);
+        let (size, words) = (self.size(), self.size() / 8);
+        if x.len() != size || y.len() != size {
+            return None;
+        }
+        let (x, y) = (from_bytes(x, words), from_bytes(y, words));
+        let (r, s) = (from_bytes(trimmed(r), words), from_bytes(trimmed(s), words));
+        if r.len() != words || s.len() != words || is_zero(&r) || is_zero(&s) {
+            return None;
+        }
+        if !is_below(&r, &order.value) || !is_below(&s, &order.value) {
+            return None;
+        }
+        if !is_below(&x, &field.value) || !is_below(&y, &field.value) {
+            return None;
+        }
+        let key = Point { x: field.enter(&x), y: field.enter(&y), z: group.base.z.clone() };
+        if !group.contains(&key) {
+            return None;
+        }
+
+        // Only as many bits of the digest count as the order has.
+        let hash = match digest.get(..size) {
+            Some(first) => from_bytes(first, words),
+            None => from_bytes(digest, words),
+        };
+        let inverse = order.power(&order.enter(&s), &order.subtract(&order.value, &from_bytes(&[2], words)));
+        let hash = order.enter(&hash);
+        let one = order.leave(&order.times(&hash, &inverse));
+        let two = order.leave(&order.times(&order.enter(&r), &inverse));
+        let sum = group.combine(&one, &two, &key);
+        if is_zero(&sum.z) {
+            return None;
+        }
+        let two = from_bytes(&[2], words);
+        let inverse = field.power(&sum.z, &field.subtract(&field.value, &two));
+        let mut found = field.leave(&field.times(&sum.x, &inverse));
+        // The order is a little below the field's prime.
+        if !is_below(&found, &order.value) {
+            found = order.subtract(&found, &order.value);
+        }
+        Some(found == r)
+    }
+}
+
+/// The bytes without zeros in front.
+fn trimmed(bytes: &[u8]) -> &[u8] {
+    let mut rest = bytes;
+    while let Some((0, after)) = rest.split_first() {
+        rest = after;
+    }
+    rest
+}
+
+impl Group {
+    /// Whether an affine point fits the equation. The curves have a prime order, so it is then in the right group.
+    fn contains(&self, point: &Point) -> bool {
+        let field = &self.field;
+        let cube = field.times(&field.times(&point.x, &point.x), &point.x);
+        let right = field.add(&field.subtract(&cube, &field.times(&self.three, &point.x)), &self.b);
+        field.times(&point.y, &point.y) == right
+    }
+
+    /// Adds any two points, also equal ones. This is the complete formula of Renes, Costello and Batina (2015).
+    fn add(&self, p: &Point, q: &Point) -> Point {
+        let f = &self.field;
+        let cross = |a: &Number, b: &Number, c: &Number, d: &Number| f.add(&f.times(a, d), &f.times(b, c));
+        let xx = f.times(&p.x, &q.x);
+        let yy = f.times(&p.y, &q.y);
+        let zz = f.times(&p.z, &q.z);
+        let xy = cross(&p.x, &p.y, &q.x, &q.y);
+        let xz = cross(&p.x, &p.z, &q.x, &q.z);
+        let yz = cross(&p.y, &p.z, &q.y, &q.z);
+        let triple = |a: &Number| f.times(&self.three, a);
+
+        // With a = -3: t = a xz + 3b zz, u = a xx + 3b xz - a^2 zz, v = 3 xx + a zz.
+        let t = f.subtract(&f.times(&self.triple_b, &zz), &triple(&xz));
+        let u = f.subtract(&f.subtract(&f.times(&self.triple_b, &xz), &triple(&xx)), &triple(&triple(&zz)));
+        let v = f.subtract(&triple(&xx), &triple(&zz));
+        let (less, more) = (f.subtract(&yy, &t), f.add(&yy, &t));
+        Point {
+            x: f.subtract(&f.times(&xy, &less), &f.times(&yz, &u)),
+            y: f.add(&f.times(&v, &u), &f.times(&more, &less)),
+            z: f.add(&f.times(&yz, &more), &f.times(&xy, &v)),
+        }
+    }
+
+    /// `one` times the base point, plus `two` times this one.
+    fn combine(&self, one: &Number, two: &Number, point: &Point) -> Point {
+        let words = self.field.words();
+        let both = self.add(&self.base, point);
+        let mut out = Point { x: vec![0; words], y: self.base.z.clone(), z: vec![0; words] };
+        for (x, y) in one.iter().rev().zip(two.iter().rev()) {
+            for shift in (0..64u32).rev() {
+                out = self.add(&out, &out);
+                match ((*x >> shift) & 1, (*y >> shift) & 1) {
+                    (0, 0) => {}
+                    (1, 0) => out = self.add(&out, &self.base),
+                    (0, _) => out = self.add(&out, point),
+                    _ => out = self.add(&out, &both),
+                }
+            }
+        }
+        out
+    }
+}

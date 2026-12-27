@@ -1,0 +1,25 @@
+//! The cryptography that a TLS 1.3 client needs, and no more.
+//!
+//! No expert has reviewed it. What touches secrets (`x25519`, `aead`, `hmac` and the hashes) has no branch and no
+//! index that depends on them. But Rattle promises nothing about timing, so the compiler could still add one.
+//! `ecdsa`, `rsa` and `number` do have such branches, and are only for checking signatures, where all is public.
+
+#![targets("x86_64-linux")]
+
+mod aead;
+mod ecdsa;
+mod hmac;
+mod number;
+mod rsa;
+mod sha2;
+mod x25519;
+
+pub use aead::{Key, open, same, seal};
+pub use ecdsa::Curve;
+pub use hmac::{expand, extract, hmac};
+pub use rsa::RsaKey;
+pub use sha2::Hash;
+pub use x25519::{public_key, shared_secret};
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "crypto",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "crypto_test",
+    # The signatures are slow on an emulated processor.
+    size = "medium",
+    crate = ":crypto",
+    # This only skips the proof of the program that runs the tests.
+    proved = False,
+)

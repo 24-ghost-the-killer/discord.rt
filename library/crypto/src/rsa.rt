@@ -1,0 +1,126 @@
+//! Checks RSA signatures (RFC 8017), of both kinds that TLS and certificates use.
+
+use crate::Hash;
+use crate::number::{Modulus, Number, from_bytes, is_below, to_bytes};
+
+#[derive(Clone, Drop)]
+pub struct RsaKey {
+    modulus: Vec<u8>,
+    exponent: Vec<u8>,
+}
+
+impl RsaKey {
+    /// Takes both numbers with their highest byte first. It refuses keys under 2048 or over 8192 bits, and exponents
+    /// that are even, below 3 or over 32 bits.
+    pub fn new(modulus: &[u8], exponent: &[u8]) -> Option<RsaKey> {
+        let (modulus, exponent) = (trimmed(modulus), trimmed(exponent));
+        let is_short = modulus.len() < 256 || (modulus.len() == 256 && *modulus.first()? < 0x80);
+        let is_odd = *modulus.last()? & 1 == 1 && *exponent.last()? & 1 == 1;
+        if is_short || modulus.len() > 1024 || !is_odd || exponent.len() > 4 || exponent == &[1u8] {
+            return None;
+        }
+        Some(RsaKey { modulus: modulus.to_vec(), exponent: exponent.to_vec() })
+    }
+
+    /// What was signed, with its padding, in as many bytes as the modulus has.
+    fn recover(&self, signature: &[u8]) -> Option<Vec<u8>> {
+        if signature.len() != self.modulus.len() {
+            return None;
+        }
+        let modulus = Modulus::new(from_bytes(self.modulus.as_slice(), 0))?;
+        let number: Number = from_bytes(signature, modulus.words());
+        if !is_below(&number, &modulus.value) {
+            return None;
+        }
+        let exponent = from_bytes(self.exponent.as_slice(), 1);
+        let opened = modulus.leave(&modulus.power(&modulus.enter(&number), &exponent));
+        Some(to_bytes(&opened, self.modulus.len()))
+    }
+
+    /// Checks a signature of the kind PKCS #1 v1.5. It builds the only right padding and compares, so there is nothing
+    /// to read that could be read wrongly.
+    pub fn verify_pkcs1(&self, hash: Hash, message: &[u8], signature: &[u8]) -> bool {
+        let Some(opened) = self.recover(signature) else { return false };
+        let prefix: &[u8] = match hash {
+            Hash::Sha256 => &[0x30, 0x31, 0x30, 0x0d, 6, 9, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, 1, 5, 0, 4, 32],
+            Hash::Sha384 => &[0x30, 0x41, 0x30, 0x0d, 6, 9, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, 2, 5, 0, 4, 48],
+            Hash::Sha512 => &[0x30, 0x51, 0x30, 0x0d, 6, 9, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, 3, 5, 0, 4, 64],
+        };
+        let filling = opened.len().saturating_sub(prefix.len()).saturating_sub(hash.size()).saturating_sub(3);
+        let mut expected: Vec<u8> = vec![0, 1];
+        expected.resize(filling.saturating_add(2), 0xff);
+        expected.push(0);
+        expected.extend_from_slice(prefix);
+        expected.extend_from_slice(hash.digest(message).as_slice());
+        expected == opened
+    }
+
+    /// Checks a signature of the kind PSS, with a salt as long as the digest.
+    pub fn verify_pss(&self, hash: Hash, message: &[u8], signature: &[u8]) -> bool {
+        self.check_pss(hash, message, signature).unwrap_or(false)
+    }
+
+    fn check_pss(&self, hash: Hash, message: &[u8], signature: &[u8]) -> Option<bool> {
+        let opened = self.recover(signature)?;
+        // The padding has a bit less than the modulus. If that is a multiple of 8, it lacks the first byte.
+        let top = *self.modulus.first()?;
+        let spare = top.leading_zeros().wrapping_add(1);
+        let encoded = if spare == 8 {
+            if *opened.first()? != 0 {
+                return None;
+            }
+            opened.get(1..)?
+        } else {
+            opened.as_slice()
+        };
+        let unused = if spare == 8 { 0 } else { spare };
+
+        let size = hash.size();
+        let masked_length = encoded.len().checked_sub(size)?.checked_sub(1)?;
+        let masked = encoded.get(..masked_length)?;
+        let given = encoded.get(masked_length..masked_length.checked_add(size)?)?;
+        if *encoded.last()? != 0xbc || (*masked.first()? as u32) >> 8u32.wrapping_sub(unused) != 0 {
+            return None;
+        }
+
+        let mut block: Vec<u8> = Vec::new();
+        for (byte, mask) in masked.iter().zip(mask(hash, given, masked_length).iter()) {
+            block.push(*byte ^ *mask);
+        }
+        if let Some(first) = block.first_mut() {
+            *first = *first & (0xffu32 >> unused) as u8;
+        }
+        // Zeros, then a 1, then the salt.
+        let salt_at = masked_length.checked_sub(size)?;
+        let one_at = salt_at.checked_sub(1)?;
+        if !block.get(..one_at)?.iter().all(|byte| *byte == 0) || *block.get(one_at)? != 1 {
+            return None;
+        }
+        let mut signed: Vec<u8> = vec![0; 8];
+        signed.extend_from_slice(hash.digest(message).as_slice());
+        signed.extend_from_slice(block.get(salt_at..)?);
+        Some(hash.digest(signed.as_slice()).as_slice() == given)
+    }
+}
+
+/// The mask generation function MGF1.
+fn mask(hash: Hash, seed: &[u8], length: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut counter = 0u32;
+    while out.len() < length {
+        let mut block = seed.to_vec();
+        block.extend_from_slice(&counter.to_be_bytes());
+        out.extend_from_slice(hash.digest(block.as_slice()).as_slice());
+        counter = counter.wrapping_add(1);
+    }
+    out.truncate(length);
+    out
+}
+
+fn trimmed(bytes: &[u8]) -> &[u8] {
+    let mut rest = bytes;
+    while let Some((0, after)) = rest.split_first() {
+        rest = after;
+    }
+    rest
+}

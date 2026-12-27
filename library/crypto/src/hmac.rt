@@ -1,0 +1,38 @@
+//! HMAC (RFC 2104) and HKDF (RFC 5869).
+
+use crate::Hash;
+
+pub fn hmac(hash: Hash, key: &[u8], message: &[u8]) -> Vec<u8> {
+    let mut block = if key.len() > hash.block() { hash.digest(key) } else { key.to_vec() };
+    block.resize(hash.block(), 0);
+    let mut inner: Vec<u8> = Vec::new();
+    let mut outer: Vec<u8> = Vec::new();
+    for byte in block.iter() {
+        inner.push(*byte ^ 0x36);
+        outer.push(*byte ^ 0x5c);
+    }
+    inner.extend_from_slice(message);
+    outer.extend_from_slice(hash.digest(inner.as_slice()).as_slice());
+    hash.digest(outer.as_slice())
+}
+
+pub fn extract(hash: Hash, salt: &[u8], secret: &[u8]) -> Vec<u8> {
+    hmac(hash, salt, secret)
+}
+
+/// Gives this many bytes, up to 255 digests' worth.
+pub fn expand(hash: Hash, key: &[u8], info: &[u8], length: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut last: Vec<u8> = Vec::new();
+    for counter in 1..=255u8 {
+        if out.len() >= length {
+            break;
+        }
+        last.extend_from_slice(info);
+        last.push(counter);
+        last = hmac(hash, key, last.as_slice());
+        out.extend_from_slice(last.as_slice());
+    }
+    out.truncate(length);
+    out
+}

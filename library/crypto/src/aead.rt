@@ -1,0 +1,203 @@
+//! ChaCha20-Poly1305 (RFC 8439).
+
+/// A key, which `{:?}` can't show since it has none.
+#[derive(Clone, Drop)]
+pub struct Key([u32; 8]);
+
+impl Key {
+    /// Takes 32 bytes.
+    pub fn new(bytes: &[u8]) -> Option<Key> {
+        if bytes.len() != 32 {
+            return None;
+        }
+        let mut words = [0u32; 8];
+        for (word, part) in words.iter_mut().zip(bytes.chunks(4)) {
+            *word = little(part);
+        }
+        Some(Key(words))
+    }
+}
+
+fn little(part: &[u8]) -> u32 {
+    let mut word = 0u32;
+    for byte in part.iter().rev() {
+        word = word << 8 | *byte as u32;
+    }
+    word
+}
+
+/// Encrypts, and puts the tag after it. A nonce may only be used once with a key.
+pub fn seal(key: &Key, nonce: &[u8; 12], extra: &[u8], plain: &[u8]) -> Vec<u8> {
+    let mut out = chacha20(key, nonce, 1, plain);
+    let tag = tag(key, nonce, extra, out.as_slice());
+    out.extend_from_slice(&tag);
+    out
+}
+
+/// Decrypts, or gives `None` if a byte of the message or of `extra` was changed.
+pub fn open(key: &Key, nonce: &[u8; 12], extra: &[u8], sealed: &[u8]) -> Option<Vec<u8>> {
+    let length = sealed.len().checked_sub(16)?;
+    let (body, given) = (sealed.get(..length)?, sealed.get(length..)?);
+    if !same(&tag(key, nonce, extra, body), given) {
+        return None;
+    }
+    Some(chacha20(key, nonce, 1, body))
+}
+
+/// Compares in a time that says nothing about where they differ.
+pub fn same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut difference = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        difference = std::hint::black_box(difference | (*x ^ *y));
+    }
+    difference == 0
+}
+
+fn quarter(a: u32, b: u32, c: u32, d: u32) -> (u32, u32, u32, u32) {
+    let a = a.wrapping_add(b);
+    let d = (d ^ a).rotate_left(16);
+    let c = c.wrapping_add(d);
+    let b = (b ^ c).rotate_left(12);
+    let a = a.wrapping_add(b);
+    let d = (d ^ a).rotate_left(8);
+    let c = c.wrapping_add(d);
+    let b = (b ^ c).rotate_left(7);
+    (a, b, c, d)
+}
+
+fn block(key: &Key, nonce: &[u8; 12], counter: u32) -> [u8; 64] {
+    let [k0, k1, k2, k3, k4, k5, k6, k7] = key.0;
+    let mut n = [0u32; 3];
+    for (word, part) in n.iter_mut().zip(nonce.chunks(4)) {
+        *word = little(part);
+    }
+    let [n0, n1, n2] = n;
+    let start =
+        [0x61707865u32, 0x3320646e, 0x79622d32, 0x6b206574, k0, k1, k2, k3, k4, k5, k6, k7, counter, n0, n1, n2];
+    let [mut a0, mut a1, mut a2, mut a3, mut b0, mut b1, mut b2, mut b3, mut c0, mut c1, mut c2, mut c3, mut d0, mut d1, mut d2, mut d3] =
+        start;
+    for _ in 0..10 {
+        (a0, b0, c0, d0) = quarter(a0, b0, c0, d0);
+        (a1, b1, c1, d1) = quarter(a1, b1, c1, d1);
+        (a2, b2, c2, d2) = quarter(a2, b2, c2, d2);
+        (a3, b3, c3, d3) = quarter(a3, b3, c3, d3);
+        (a0, b1, c2, d3) = quarter(a0, b1, c2, d3);
+        (a1, b2, c3, d0) = quarter(a1, b2, c3, d0);
+        (a2, b3, c0, d1) = quarter(a2, b3, c0, d1);
+        (a3, b0, c1, d2) = quarter(a3, b0, c1, d2);
+    }
+    let end = [a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3, d0, d1, d2, d3];
+    let mut out = [0u8; 64];
+    for (place, (x, y)) in out.chunks_mut(4).zip(start.iter().zip(end.iter())) {
+        for (byte, value) in place.iter_mut().zip(x.wrapping_add(*y).to_le_bytes().iter()) {
+            *byte = *value;
+        }
+    }
+    out
+}
+
+fn chacha20(key: &Key, nonce: &[u8; 12], first: u32, text: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    let mut counter = first;
+    for part in text.chunks(64) {
+        let stream = block(key, nonce, counter);
+        for (byte, mask) in part.iter().zip(stream.iter()) {
+            out.push(*byte ^ *mask);
+        }
+        counter = counter.wrapping_add(1);
+    }
+    out
+}
+
+fn tag(key: &Key, nonce: &[u8; 12], extra: &[u8], body: &[u8]) -> [u8; 16] {
+    let mut message: Vec<u8> = Vec::new();
+    for part in [extra, body] {
+        message.extend_from_slice(part);
+        while message.len() & 15 != 0 {
+            message.push(0);
+        }
+    }
+    message.extend_from_slice(&(extra.len() as u64).to_le_bytes());
+    message.extend_from_slice(&(body.len() as u64).to_le_bytes());
+    poly1305(&block(key, nonce, 0), message.as_slice())
+}
+
+/// Four words of 32 bits as five parts of 26, with this in the highest place.
+fn parts(words: [u32; 4], high: u64) -> [u64; 5] {
+    let [w0, w1, w2, w3] = words;
+    let (w0, w1, w2, w3) = (w0 as u64, w1 as u64, w2 as u64, w3 as u64);
+    let low = 0x3ffffffu64;
+    [
+        w0 & low,
+        (w0 >> 26 | w1 << 6) & low,
+        (w1 >> 20 | w2 << 12) & low,
+        (w2 >> 14 | w3 << 18) & low,
+        w3 >> 8 | high << 24,
+    ]
+}
+
+/// The tag for a message whose length is a multiple of 16. The key is the first half of the block.
+fn poly1305(key: &[u8; 64], message: &[u8]) -> [u8; 16] {
+    let mut words = [0u32; 8];
+    for (word, part) in words.iter_mut().zip(key.chunks(4)) {
+        *word = little(part);
+    }
+    let [k0, k1, k2, k3, s0, s1, s2, s3] = words;
+    let [r0, r1, r2, r3, r4] = parts([k0 & 0x0fffffff, k1 & 0x0ffffffc, k2 & 0x0ffffffc, k3 & 0x0ffffffc], 0);
+    let (t1, t2, t3, t4) = (r1.wrapping_mul(5), r2.wrapping_mul(5), r3.wrapping_mul(5), r4.wrapping_mul(5));
+    let low = 0x3ffffffu64;
+    let dot = |a: [u64; 5], b: [u64; 5]| {
+        let mut sum = 0u64;
+        for (x, y) in a.iter().zip(b.iter()) {
+            sum = sum.wrapping_add(x.wrapping_mul(*y));
+        }
+        sum
+    };
+
+    let mut hash = [0u64; 5];
+    for part in message.chunks(16) {
+        let mut words = [0u32; 4];
+        for (word, bytes) in words.iter_mut().zip(part.chunks(4)) {
+            *word = little(bytes);
+        }
+        for (h, m) in hash.iter_mut().zip(parts(words, 1).iter()) {
+            *h = h.wrapping_add(*m);
+        }
+        let d0 = dot(hash, [r0, t4, t3, t2, t1]);
+        let d1 = dot(hash, [r1, r0, t4, t3, t2]).wrapping_add(d0 >> 26);
+        let d2 = dot(hash, [r2, r1, r0, t4, t3]).wrapping_add(d1 >> 26);
+        let d3 = dot(hash, [r3, r2, r1, r0, t4]).wrapping_add(d2 >> 26);
+        let d4 = dot(hash, [r4, r3, r2, r1, r0]).wrapping_add(d3 >> 26);
+        let first = (d0 & low).wrapping_add((d4 >> 26).wrapping_mul(5));
+        hash = [first & low, (d1 & low).wrapping_add(first >> 26), d2 & low, d3 & low, d4 & low];
+    }
+
+    let [h0, h1, h2, h3, h4] = hash;
+    let h2 = h2.wrapping_add(h1 >> 26);
+    let h3 = h3.wrapping_add(h2 >> 26);
+    let h4 = h4.wrapping_add(h3 >> 26);
+    let h0 = h0.wrapping_add((h4 >> 26).wrapping_mul(5));
+    let h1 = (h1 & low).wrapping_add(h0 >> 26);
+    let (h0, h2, h3, h4) = (h0 & low, h2 & low, h3 & low, h4 & low);
+    // Adding 5 carries into bit 130 exactly if the number isn't below 2^130 - 5.
+    let g0 = h0.wrapping_add(5);
+    let g1 = h1.wrapping_add(g0 >> 26);
+    let g2 = h2.wrapping_add(g1 >> 26);
+    let g3 = h3.wrapping_add(g2 >> 26);
+    let g4 = h4.wrapping_add(g3 >> 26);
+    let mask = 0u64.wrapping_sub(g4 >> 26 & 1);
+    let pick = |plain: u64, reduced: u64| (plain & !mask) | (reduced & low & mask);
+    let (h0, h1, h2, h3, h4) = (pick(h0, g0), pick(h1, g1), pick(h2, g2), pick(h3, g3), pick(h4, g4));
+
+    // One of the parts may be a bit too long still, so this adds rather than joins.
+    let whole = (h0 as u128)
+        .wrapping_add((h1 as u128) << 26)
+        .wrapping_add((h2 as u128) << 52)
+        .wrapping_add((h3 as u128) << 78)
+        .wrapping_add((h4 as u128) << 104);
+    let added = (s0 as u128) | (s1 as u128) << 32 | (s2 as u128) << 64 | (s3 as u128) << 96;
+    whole.wrapping_add(added).to_le_bytes()
+}

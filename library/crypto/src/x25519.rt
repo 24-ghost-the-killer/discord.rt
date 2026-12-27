@@ -1,0 +1,190 @@
+//! Key exchange over Curve25519 (RFC 7748).
+
+/// A number modulo 2^255 - 19, as five parts of 51 bits. A part may be a few bits longer between steps.
+type Field = [u64; 5];
+
+const LOW: u64 = 0x7ffffffffffff;
+
+/// The public key of a secret one, which has to be random.
+pub fn public_key(secret: &[u8; 32]) -> [u8; 32] {
+    let mut base = [0u8; 32];
+    if let Some(first) = base.first_mut() {
+        *first = 9;
+    }
+    multiply(secret, &base)
+}
+
+/// The secret that both sides share, or `None` if the other key is one of the few that make it 0.
+pub fn shared_secret(secret: &[u8; 32], other: &[u8; 32]) -> Option<[u8; 32]> {
+    let shared = multiply(secret, other);
+    let mut all = 0u8;
+    for byte in shared.iter() {
+        all = all | *byte;
+    }
+    if all == 0 { None } else { Some(shared) }
+}
+
+fn multiply(secret: &[u8; 32], point: &[u8; 32]) -> [u8; 32] {
+    let x1 = from_bytes(point);
+    let mut x2: Field = [1, 0, 0, 0, 0];
+    let mut z2: Field = [0; 5];
+    let mut x3 = x1;
+    let mut z3: Field = [1, 0, 0, 0, 0];
+    let mut swapped = 0u64;
+
+    let mut place = 32u32;
+    for byte in secret.iter().rev() {
+        place = place.wrapping_sub(1);
+        // The highest bit is off, the one below it on, and the lowest three off.
+        let byte = if place == 31 {
+            *byte & 0x7f | 0x40
+        } else if place == 0 {
+            *byte & 0xf8
+        } else {
+            *byte
+        };
+        for shift in [7u32, 6, 5, 4, 3, 2, 1, 0] {
+            let bit = (byte as u64 >> shift) & 1;
+            swap(bit ^ swapped, &mut x2, &mut x3);
+            swap(bit ^ swapped, &mut z2, &mut z3);
+            swapped = bit;
+
+            let a = add(&x2, &z2);
+            let b = subtract(&x2, &z2);
+            let da = times(&subtract(&x3, &z3), &a);
+            let cb = times(&add(&x3, &z3), &b);
+            let aa = times(&a, &a);
+            let bb = times(&b, &b);
+            let e = subtract(&aa, &bb);
+            let sum = add(&da, &cb);
+            let difference = subtract(&da, &cb);
+            x3 = times(&sum, &sum);
+            z3 = times(&x1, &times(&difference, &difference));
+            x2 = times(&aa, &bb);
+            z2 = times(&e, &add(&aa, &times(&e, &[121665, 0, 0, 0, 0])));
+        }
+    }
+    swap(swapped, &mut x2, &mut x3);
+    swap(swapped, &mut z2, &mut z3);
+    to_bytes(&times(&x2, &inverse(&z2)))
+}
+
+/// Swaps them if the bit is 1, and does the same work if it is 0.
+fn swap(bit: u64, a: &mut Field, b: &mut Field) {
+    let mask = std::hint::black_box(0u64.wrapping_sub(bit));
+    for (x, y) in a.iter_mut().zip(b.iter_mut()) {
+        let change = (*x ^ *y) & mask;
+        *x = *x ^ change;
+        *y = *y ^ change;
+    }
+}
+
+fn add(a: &Field, b: &Field) -> Field {
+    let ([a0, a1, a2, a3, a4], [b0, b1, b2, b3, b4]) = (*a, *b);
+    [a0.wrapping_add(b0), a1.wrapping_add(b1), a2.wrapping_add(b2), a3.wrapping_add(b3), a4.wrapping_add(b4)]
+}
+
+/// Adds four times the modulus first, so that no part goes below 0.
+fn subtract(a: &Field, b: &Field) -> Field {
+    let ([a0, a1, a2, a3, a4], [b0, b1, b2, b3, b4]) = (*a, *b);
+    [
+        a0.wrapping_add(0x1fffffffffffb4).wrapping_sub(b0),
+        a1.wrapping_add(0x1ffffffffffffc).wrapping_sub(b1),
+        a2.wrapping_add(0x1ffffffffffffc).wrapping_sub(b2),
+        a3.wrapping_add(0x1ffffffffffffc).wrapping_sub(b3),
+        a4.wrapping_add(0x1ffffffffffffc).wrapping_sub(b4),
+    ]
+}
+
+fn wide(a: u64, b: u64) -> u128 {
+    (a as u128).wrapping_mul(b as u128)
+}
+
+fn sum(a: u128, b: u128, c: u128, d: u128, e: u128) -> u128 {
+    a.wrapping_add(b).wrapping_add(c).wrapping_add(d).wrapping_add(e)
+}
+
+fn low(a: u128) -> u64 {
+    (a & 0x7ffffffffffff) as u64
+}
+
+fn times(a: &Field, b: &Field) -> Field {
+    let ([a0, a1, a2, a3, a4], [b0, b1, b2, b3, b4]) = (*a, *b);
+    // 2^255 is 19, so what goes over the top comes back in as 19 times that.
+    let (c1, c2, c3, c4) = (b1.wrapping_mul(19), b2.wrapping_mul(19), b3.wrapping_mul(19), b4.wrapping_mul(19));
+    let r0 = sum(wide(a0, b0), wide(a1, c4), wide(a2, c3), wide(a3, c2), wide(a4, c1));
+    let r1 = sum(wide(a0, b1), wide(a1, b0), wide(a2, c4), wide(a3, c3), wide(a4, c2)).wrapping_add(r0 >> 51);
+    let r2 = sum(wide(a0, b2), wide(a1, b1), wide(a2, b0), wide(a3, c4), wide(a4, c3)).wrapping_add(r1 >> 51);
+    let r3 = sum(wide(a0, b3), wide(a1, b2), wide(a2, b1), wide(a3, b0), wide(a4, c4)).wrapping_add(r2 >> 51);
+    let r4 = sum(wide(a0, b4), wide(a1, b3), wide(a2, b2), wide(a3, b1), wide(a4, b0)).wrapping_add(r3 >> 51);
+    let first = (low(r0) as u128).wrapping_add((r4 >> 51).wrapping_mul(19));
+    let second = low(r1).wrapping_add((first >> 51) as u64);
+    [low(first), second, low(r2), low(r3), low(r4)]
+}
+
+/// Raises it to 2^255 - 21, whose bits are all 1 but two. The exponent is no secret.
+fn inverse(a: &Field) -> Field {
+    let mut out: Field = [1, 0, 0, 0, 0];
+    for bit in (0..255u32).rev() {
+        out = times(&out, &out);
+        if bit != 2 && bit != 4 {
+            out = times(&out, a);
+        }
+    }
+    out
+}
+
+fn from_bytes(bytes: &[u8; 32]) -> Field {
+    let mut words = [0u64; 4];
+    for (word, part) in words.iter_mut().zip(bytes.chunks(8)) {
+        for byte in part.iter().rev() {
+            *word = *word << 8 | *byte as u64;
+        }
+    }
+    let [w0, w1, w2, w3] = words;
+    [
+        w0 & LOW,
+        (w0 >> 51 | w1 << 13) & LOW,
+        (w1 >> 38 | w2 << 26) & LOW,
+        (w2 >> 25 | w3 << 39) & LOW,
+        (w3 >> 12) & LOW,
+    ]
+}
+
+fn carry(a: Field) -> Field {
+    let [a0, a1, a2, a3, a4] = a;
+    let a1 = a1.wrapping_add(a0 >> 51);
+    let a2 = a2.wrapping_add(a1 >> 51);
+    let a3 = a3.wrapping_add(a2 >> 51);
+    let a4 = a4.wrapping_add(a3 >> 51);
+    [(a0 & LOW).wrapping_add((a4 >> 51).wrapping_mul(19)), a1 & LOW, a2 & LOW, a3 & LOW, a4 & LOW]
+}
+
+fn to_bytes(a: &Field) -> [u8; 32] {
+    let a = carry(carry(*a));
+    // Adding 19 carries into the top bit exactly if the number isn't below the modulus.
+    let [b0, b1, b2, b3, b4] = carry_up(add(&a, &[19, 0, 0, 0, 0]));
+    let over = b4 >> 51;
+    let mask = 0u64.wrapping_sub(over);
+    let [a0, a1, a2, a3, a4] = a;
+    let pick = |plain: u64, reduced: u64| (plain & !mask) | (reduced & LOW & mask);
+    let (a0, a1, a2, a3, a4) = (pick(a0, b0), pick(a1, b1), pick(a2, b2), pick(a3, b3), pick(a4, b4));
+    let words = [a0 | a1 << 51, a1 >> 13 | a2 << 38, a2 >> 26 | a3 << 25, a3 >> 39 | a4 << 12];
+    let mut out = [0u8; 32];
+    for (place, word) in out.chunks_mut(8).zip(words.iter()) {
+        for (byte, value) in place.iter_mut().zip(word.to_le_bytes().iter()) {
+            *byte = *value;
+        }
+    }
+    out
+}
+
+/// Carries without bringing the top back in.
+fn carry_up(a: Field) -> Field {
+    let [a0, a1, a2, a3, a4] = a;
+    let a1 = a1.wrapping_add(a0 >> 51);
+    let a2 = a2.wrapping_add(a1 >> 51);
+    let a3 = a3.wrapping_add(a2 >> 51);
+    let a4 = a4.wrapping_add(a3 >> 51);
+    [a0 & LOW, a1 & LOW, a2 & LOW, a3 & LOW, a4]
+}

@@ -1,0 +1,181 @@
+//! Arithmetic with long numbers modulo an odd one. Its time depends on the numbers, so none may be secret.
+
+/// A long number, its lowest 64 bits first.
+pub(crate) type Number = Vec<u64>;
+
+/// Reads a number whose highest byte comes first, in at least this many words.
+pub(crate) fn from_bytes(bytes: &[u8], words: usize) -> Number {
+    let mut out: Number = Vec::new();
+    for part in bytes.rchunks(8) {
+        let mut word = 0u64;
+        for byte in part.iter() {
+            word = word << 8 | *byte as u64;
+        }
+        out.push(word);
+    }
+    while out.len() < words {
+        out.push(0);
+    }
+    out
+}
+
+/// Writes the lowest `length` bytes, the highest first.
+pub(crate) fn to_bytes(number: &Number, length: usize) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for word in number.iter() {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
+    out.resize(length, 0);
+    out.reverse();
+    out
+}
+
+pub(crate) fn is_zero(number: &Number) -> bool {
+    number.iter().all(|word| *word == 0)
+}
+
+/// Whether `a` is below `b`. Both have the same number of words.
+pub(crate) fn is_below(a: &Number, b: &Number) -> bool {
+    for (x, y) in a.iter().rev().zip(b.iter().rev()) {
+        if *x != *y {
+            return *x < *y;
+        }
+    }
+    false
+}
+
+/// The difference, and whether it went below 0.
+fn minus(a: &Number, b: &Number) -> (Number, bool) {
+    let mut out: Number = Vec::new();
+    let mut borrow = 0u64;
+    for (x, y) in a.iter().zip(b.iter()) {
+        let (first, one) = x.overflowing_sub(*y);
+        let (second, two) = first.overflowing_sub(borrow);
+        out.push(second);
+        borrow = if one || two { 1 } else { 0 };
+    }
+    (out, borrow == 1)
+}
+
+fn plus(a: &Number, b: &Number) -> (Number, bool) {
+    let mut out: Number = Vec::new();
+    let mut carry = 0u64;
+    for (x, y) in a.iter().zip(b.iter()) {
+        let sum = (*x as u128).wrapping_add(*y as u128).wrapping_add(carry as u128);
+        out.push(sum as u64);
+        carry = (sum >> 64) as u64;
+    }
+    (out, carry == 1)
+}
+
+/// An odd number that others are taken modulo. They are kept in Montgomery's form, so `enter` and `leave` it.
+#[derive(Drop)]
+pub(crate) struct Modulus {
+    pub(crate) value: Number,
+    /// Minus the inverse of the lowest word.
+    inverse: u64,
+    /// 2^(128 * words), for `enter`.
+    square: Number,
+}
+
+impl Modulus {
+    /// It has to be odd and above 1.
+    pub(crate) fn new(value: Number) -> Option<Modulus> {
+        let lowest = *value.first()?;
+        let is_one = lowest == 1 && value.iter().skip(1).all(|word| *word == 0);
+        if lowest & 1 == 0 || is_one {
+            return None;
+        }
+        // Each step doubles the number of bits that are right.
+        let mut inverse = 1u64;
+        for _ in 0..6 {
+            inverse = inverse.wrapping_mul(2u64.wrapping_sub(lowest.wrapping_mul(inverse)));
+        }
+        let mut modulus = Modulus { value, inverse: 0u64.wrapping_sub(inverse), square: Vec::new() };
+        let words = modulus.value.len();
+        let mut power = from_bytes(&[1], words);
+        for _ in 0..words.saturating_mul(128) {
+            power = modulus.add(&power, &power);
+        }
+        modulus.square = power;
+        Some(modulus)
+    }
+
+    pub(crate) fn words(&self) -> usize {
+        self.value.len()
+    }
+
+    pub(crate) fn add(&self, a: &Number, b: &Number) -> Number {
+        let (sum, carry) = plus(a, b);
+        self.reduce(sum, carry)
+    }
+
+    pub(crate) fn subtract(&self, a: &Number, b: &Number) -> Number {
+        let (difference, is_negative) = minus(a, b);
+        if is_negative { plus(&difference, &self.value).0 } else { difference }
+    }
+
+    /// Takes the modulus off once, if the number with this carry isn't below it.
+    fn reduce(&self, number: Number, carry: bool) -> Number {
+        if carry || !is_below(&number, &self.value) { minus(&number, &self.value).0 } else { number }
+    }
+
+    /// The product of two numbers in Montgomery's form, in the same form.
+    pub(crate) fn times(&self, a: &Number, b: &Number) -> Number {
+        // One word more than the modulus has.
+        let mut total: Number = vec![0; self.words().saturating_add(1)];
+        for x in a.iter() {
+            let one = add_product(&mut total, *x, b);
+            let lowest = match total.first() {
+                Some(word) => *word,
+                None => 0,
+            };
+            let two = add_product(&mut total, lowest.wrapping_mul(self.inverse), &self.value);
+            // The lowest word is 0 now, so all move down by one.
+            total.remove(0);
+            total.push(one.wrapping_add(two));
+        }
+        let carry = total.pop() != Some(0);
+        self.reduce(total, carry)
+    }
+
+    pub(crate) fn enter(&self, number: &Number) -> Number {
+        self.times(number, &self.square)
+    }
+
+    pub(crate) fn leave(&self, number: &Number) -> Number {
+        self.times(number, &from_bytes(&[1], self.words()))
+    }
+
+    /// Raises a number in Montgomery's form to a power.
+    pub(crate) fn power(&self, base: &Number, exponent: &Number) -> Number {
+        let mut out = self.enter(&from_bytes(&[1], self.words()));
+        for word in exponent.iter().rev() {
+            for shift in (0..64u32).rev() {
+                out = self.times(&out, &out);
+                if (*word >> shift) & 1 == 1 {
+                    out = self.times(&out, base);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Adds `x` times `b` to the total, which has a word more than `b`. Gives what goes over its top.
+fn add_product(total: &mut Number, x: u64, b: &Number) -> u64 {
+    let mut carry = 0u64;
+    let mut places = total.iter_mut();
+    for y in b.iter() {
+        let Some(place) = places.next() else { break };
+        let sum = (x as u128).wrapping_mul(*y as u128).wrapping_add(*place as u128).wrapping_add(carry as u128);
+        *place = sum as u64;
+        carry = (sum >> 64) as u64;
+    }
+    if let Some(place) = places.next() {
+        let (sum, is_over) = place.overflowing_add(carry);
+        *place = sum;
+        return if is_over { 1 } else { 0 };
+    }
+    0
+}
