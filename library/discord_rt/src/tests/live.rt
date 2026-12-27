@@ -209,10 +209,27 @@ fn uploads_files_and_registers_commands() {
     assert!(form.contains("name=\"payload_json\"") && form.contains("name=\"files[0]\"; filename=\"a_.txt\""));
     assert!(form.contains("\r\n\r\nhello\r\n--discord-rt-"));
 
-    assert!(rest.set_commands(9, Some(3), &[Command::slash("roll", "Rolls a die")]).is_ok());
+    let commands = [Command::slash("roll", "Rolls a die"), Command::on_user("Show user")];
+    assert!(rest.set_commands(9, Some(3), &commands).is_ok());
     let calls = mock.calls_to("PUT /api/v10/applications/9/guilds/3/commands ");
     let body = calls.first().unwrap().body.to_json();
-    assert!(body.as_str() == "[{\"type\":1,\"name\":\"roll\",\"description\":\"Rolls a die\",\"options\":[]}]");
+    // Neither has options, and an entry in a menu may not even have an empty list of them.
+    assert_eq!(
+        body.as_str(),
+        "[{\"type\":1,\"name\":\"roll\",\"description\":\"Rolls a die\"},{\"type\":2,\"name\":\"Show user\"}]"
+    );
+}
+
+#[test]
+fn sends_blocks_and_refuses_mixtures() {
+    let (mock, rest) = rest(usual);
+    let mixed = NewMessage::text("see").block(crate::Block::line());
+    assert!(matches!(rest.send_message(80, &mixed), Err(Error::Invalid(_))));
+    assert!(matches!(rest.edit_message(80, 5, &mixed), Err(Error::Invalid(_))));
+    assert!(mock.calls_to("P").is_empty());
+    assert!(rest.send_message(80, &NewMessage::new().block(crate::Block::text("x"))).is_ok());
+    let calls = mock.calls_to("POST");
+    assert!(calls.first().unwrap().body.get("flags").as_u64() == Some(32768));
 }
 
 #[test]

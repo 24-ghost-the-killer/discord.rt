@@ -1,0 +1,236 @@
+//! Forms, which Discord calls modals.
+
+use crate::interact::Select;
+use crate::layout::text;
+use crate::model::Emoji;
+use json::Value;
+
+/// A form that opens over Discord, as an answer to a command or a button.
+///
+/// ```rattle
+/// let form = Modal::new("signup", "Sign up")
+///     .text("We only use this for the tournament.")
+///     .input(TextInput::line("name", "Your name"))
+///     .field(Field::choose_one("team", "Team", vec![Choice::new("red", "Red"), Choice::new("blue", "Blue")]))
+///     .field(Field::files("photo", "A photo").optional());
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct Modal {
+    id: String,
+    title: String,
+    parts: Vec<Value>,
+}
+
+impl Modal {
+    pub fn new(id: &str, title: &str) -> Modal {
+        Modal { id: id.to_string(), title: title.to_string(), parts: Vec::new() }
+    }
+
+    /// Adds a field for text.
+    pub fn input(mut self, input: TextInput) -> Modal {
+        let TextInput(field) = input;
+        self.parts.push(field.into_value());
+        self
+    }
+
+    /// Adds any other field.
+    pub fn field(mut self, field: Field) -> Modal {
+        self.parts.push(field.into_value());
+        self
+    }
+
+    /// Adds text to read, with Discord's formatting.
+    pub fn text(mut self, content: &str) -> Modal {
+        self.parts.push(text(content));
+        self
+    }
+
+    pub(crate) fn to_value(&self) -> Value {
+        Value::object()
+            .with("custom_id", Value::from_text(self.id.as_str()))
+            .with("title", Value::from_text(self.title.as_str()))
+            .with("components", Value::Array(self.parts.clone()))
+    }
+}
+
+/// A form's field for text. It has to be filled in, unless it is optional.
+#[derive(Clone, Debug, Drop)]
+pub struct TextInput(Field);
+
+impl TextInput {
+    /// A field with one line.
+    pub fn line(id: &str, label: &str) -> TextInput {
+        TextInput::of_style(1, id, label)
+    }
+
+    /// A field with many lines.
+    pub fn paragraph(id: &str, label: &str) -> TextInput {
+        TextInput::of_style(2, id, label)
+    }
+
+    fn of_style(style: u64, id: &str, label: &str) -> TextInput {
+        TextInput(Field::of_kind(4, id, label).set("style", Value::from_u64(style)))
+    }
+
+    fn set(self, name: &str, value: Value) -> TextInput {
+        let TextInput(field) = self;
+        TextInput(field.set(name, value))
+    }
+
+    pub fn optional(self) -> TextInput {
+        self.set("required", Value::Bool(false))
+    }
+
+    /// A smaller text that explains the field.
+    pub fn description(self, text: &str) -> TextInput {
+        let TextInput(field) = self;
+        TextInput(field.description(text))
+    }
+
+    /// What shows while the field is empty.
+    pub fn placeholder(self, text: &str) -> TextInput {
+        self.set("placeholder", Value::from_text(text))
+    }
+
+    /// Fills it in already.
+    pub fn value(self, text: &str) -> TextInput {
+        self.set("value", Value::from_text(text))
+    }
+
+    /// How many characters it takes, up to 4000.
+    pub fn length(self, least: u64, most: u64) -> TextInput {
+        self.set("min_length", Value::from_u64(least)).set("max_length", Value::from_u64(most))
+    }
+}
+
+/// A form's field for something other than text. It has to be filled in, unless it is optional.
+///
+/// `Interaction::field` reads what came back, and `Interaction::files` the files.
+#[derive(Clone, Debug, Drop)]
+pub struct Field {
+    label: String,
+    description: Option<String>,
+    input: Value,
+}
+
+impl Field {
+    fn of_kind(kind: u64, id: &str, label: &str) -> Field {
+        let input = Value::object().with("type", Value::from_u64(kind)).with("custom_id", Value::from_text(id));
+        Field { label: label.to_string(), description: None, input }
+    }
+
+    fn set(self, name: &str, value: Value) -> Field {
+        let Field { label, description, input } = self;
+        Field { label, description, input: input.with(name, value) }
+    }
+
+    /// A menu, of any kind. Its id is the one that it was made with.
+    pub fn select(label: &str, select: Select) -> Field {
+        Field { label: label.to_string(), description: None, input: select.into_value() }
+    }
+
+    /// 2 to 10 choices, of which one can be chosen.
+    pub fn choose_one(id: &str, label: &str, choices: Vec<Choice>) -> Field {
+        Field::of_kind(21, id, label).set("options", Choice::join(choices))
+    }
+
+    /// 1 to 10 choices, of which any can be chosen. `between` sets how many.
+    pub fn choose_many(id: &str, label: &str, choices: Vec<Choice>) -> Field {
+        Field::of_kind(22, id, label).set("options", Choice::join(choices))
+    }
+
+    /// A box to tick. It is never required, so for that take `choose_many` with one choice.
+    pub fn checkbox(id: &str, label: &str, is_ticked: bool) -> Field {
+        Field::of_kind(23, id, label).set("default", Value::Bool(is_ticked))
+    }
+
+    /// One file, or up to 10 with `between`.
+    pub fn files(id: &str, label: &str) -> Field {
+        Field::of_kind(19, id, label)
+    }
+
+    /// The same for some kinds of files: `image`, `video`, `audio`, or endings such as `.pdf`. This only looks at
+    /// their names, so what comes may still be something else.
+    pub fn files_of(id: &str, label: &str, kinds: &[&str]) -> Field {
+        let mut all = Vec::new();
+        for kind in kinds.iter() {
+            all.push(Value::from_text(*kind));
+        }
+        Field::files(id, label).set("file_types", Value::Array(all))
+    }
+
+    /// A color, maybe with one that is chosen already.
+    pub fn color(id: &str, label: &str, chosen: Option<u32>) -> Field {
+        let field = Field::of_kind(28, id, label);
+        match chosen {
+            Some(color) => field.set("default", Value::from_u64(color as u64)),
+            None => field,
+        }
+    }
+
+    /// Lets users leave it empty. A box to tick always is.
+    pub fn optional(self) -> Field {
+        self.set("required", Value::Bool(false))
+    }
+
+    /// How many can be chosen, for a menu, files or `choose_many`. The least is 1 or more, unless it is optional.
+    pub fn between(self, least: u64, most: u64) -> Field {
+        self.set("min_values", Value::from_u64(least)).set("max_values", Value::from_u64(most))
+    }
+
+    /// A smaller text that explains the field.
+    pub fn description(mut self, text: &str) -> Field {
+        self.description = Some(text.to_string());
+        self
+    }
+
+    pub(crate) fn into_value(self) -> Value {
+        let Field { label, description, input } = self;
+        let description = match description {
+            Some(text) => Some(Value::Text(text)),
+            None => None,
+        };
+        Value::object()
+            .with("type", Value::from_u64(18))
+            .with("label", Value::Text(label))
+            .with_some("description", description)
+            .with("component", input)
+    }
+}
+
+/// Something to choose, in a menu or a form. The value comes back, and the label shows.
+#[derive(Clone, Debug, Drop)]
+pub struct Choice(pub(crate) Value);
+
+impl Choice {
+    pub fn new(value: &str, label: &str) -> Choice {
+        Choice(Value::object().with("label", Value::from_text(label)).with("value", Value::from_text(value)))
+    }
+
+    /// A smaller text below the label.
+    pub fn description(self, text: &str) -> Choice {
+        let Choice(value) = self;
+        Choice(value.with("description", Value::from_text(text)))
+    }
+
+    /// Chooses it at first.
+    pub fn chosen(self) -> Choice {
+        let Choice(value) = self;
+        Choice(value.with("default", Value::Bool(true)))
+    }
+
+    /// An emoji before the label. Only menus have those.
+    pub fn emoji(self, emoji: &Emoji) -> Choice {
+        let Choice(value) = self;
+        Choice(value.with("emoji", emoji.to_value()))
+    }
+
+    fn join(choices: Vec<Choice>) -> Value {
+        let mut all = Vec::new();
+        for choice in choices {
+            let Choice(value) = choice;
+            all.push(value);
+        }
+        Value::Array(all)
+    }
+}

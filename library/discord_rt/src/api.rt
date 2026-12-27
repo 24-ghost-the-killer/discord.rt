@@ -43,6 +43,7 @@ impl Rest {
     // ---- Messages
 
     pub fn send_message(&self, channel_id: u64, message: &NewMessage) -> Result<Message, Error> {
+        message.check()?;
         let path = format!("/channels/{channel_id}/messages");
         read(self.call_with_files("POST", path.as_str(), Some(message.to_value()), message.files())?, Message::from_json)
     }
@@ -62,10 +63,11 @@ impl Rest {
         Ok(read_all(self.call("GET", path.as_str(), None)?, Message::from_json))
     }
 
-    /// Changes a message of the bot. What the new one leaves out stays as it is.
+    /// Changes a message of the bot. What the new one leaves out stays as it is, but blocks replace everything.
     pub fn edit_message(&self, channel_id: u64, id: u64, message: &NewMessage) -> Result<Message, Error> {
+        message.check()?;
         let path = format!("/channels/{channel_id}/messages/{id}");
-        read(self.call_with_files("PATCH", path.as_str(), Some(message.to_value()), message.files())?, Message::from_json)
+        read(self.call_with_files("PATCH", path.as_str(), Some(message.to_edit()), message.files())?, Message::from_json)
     }
 
     pub fn delete_message(&self, channel_id: u64, id: u64) -> Result<(), Error> {
@@ -189,22 +191,25 @@ impl Rest {
     /// context.rest.answer(interaction, &Reply::text("Done."))?;
     /// ```
     pub fn answer(&self, interaction: &Interaction, reply: &Reply) -> Result<(), Error> {
+        reply.check()?;
         let path = format!("/interactions/{}/{}/callback", interaction.id, encode(interaction.token()));
         done(self.call_with_files("POST", path.as_str(), Some(reply.to_value()), reply.files()))
     }
 
     /// Changes the answer, or gives the one that `Reply::Later` promised. That works for 15 minutes.
     pub fn edit_answer(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
+        message.check()?;
         let path = format!(
             "/webhooks/{}/{}/messages/@original",
             interaction.application_id,
             encode(interaction.token())
         );
-        read(self.call_with_files("PATCH", path.as_str(), Some(message.to_value()), message.files())?, Message::from_json)
+        read(self.call_with_files("PATCH", path.as_str(), Some(message.to_edit()), message.files())?, Message::from_json)
     }
 
     /// Sends another message after the answer, for 15 minutes.
     pub fn follow_up(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
+        message.check()?;
         let path = format!("/webhooks/{}/{}", interaction.application_id, encode(interaction.token()));
         read(self.call_with_files("POST", path.as_str(), Some(message.to_value()), message.files())?, Message::from_json)
     }

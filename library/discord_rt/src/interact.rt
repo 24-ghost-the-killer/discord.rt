@@ -1,8 +1,10 @@
-//! Commands, buttons, menus and forms: what Discord offers a user, and what comes back.
+//! Commands, buttons and menus, and what comes back from them and from forms.
 
-use crate::Token;
+use crate::{Error, Token};
 use crate::build::NewMessage;
-use crate::model::{Emoji, Member, Message, User};
+use crate::form::{Choice, Modal};
+use crate::layout::OverflowMenu;
+use crate::model::{Attachment, Emoji, Member, Message, User};
 use json::Value;
 
 /// A command, to be registered with `Rest::set_commands`.
@@ -51,7 +53,9 @@ impl Command {
     }
 
     pub(crate) fn to_value(&self) -> Value {
-        self.value.clone().with("options", options_value(&self.options))
+        // Entries in a menu can have none, so an empty list stays out.
+        let options = if self.options.is_empty() { None } else { Some(options_value(&self.options)) };
+        self.value.clone().with_some("options", options)
     }
 }
 
@@ -155,7 +159,7 @@ pub enum ButtonStyle {
 
 /// A button. Its id comes back when somebody presses it.
 #[derive(Clone, Debug, Drop)]
-pub struct Button(Value);
+pub struct Button(pub(crate) Value);
 
 impl Button {
     pub fn new(style: ButtonStyle, id: &str, label: &str) -> Button {
@@ -171,6 +175,12 @@ impl Button {
     /// A button that opens a page. The bot isn't told.
     pub fn link(url: &str, label: &str) -> Button {
         Button(Button::of_style(5, label).with("url", Value::from_text(url)))
+    }
+
+    /// A button that sells something, which Discord calls an SKU. It has its name and price, and the bot isn't told.
+    pub fn premium(sku_id: u64) -> Button {
+        let value = Value::object().with("type", Value::from_u64(2)).with("style", Value::from_u64(6));
+        Button(value.with("sku_id", Value::from_id(sku_id)))
     }
 
     fn of_style(style: u64, label: &str) -> Value {
@@ -196,24 +206,34 @@ impl Button {
 pub struct Select {
     value: Value,
     options: Option<Vec<Value>>,
+    preselected: Vec<Value>,
 }
 
 impl Select {
     /// A menu of texts, which `option` adds.
     pub fn texts(id: &str) -> Select {
-        Select { value: Select::of_kind(3, id), options: Some(Vec::new()) }
+        Select { value: Select::of_kind(3, id), options: Some(Vec::new()), preselected: Vec::new() }
     }
 
     pub fn users(id: &str) -> Select {
-        Select { value: Select::of_kind(5, id), options: None }
+        Select::of_ids(5, id)
     }
 
     pub fn roles(id: &str) -> Select {
-        Select { value: Select::of_kind(6, id), options: None }
+        Select::of_ids(6, id)
+    }
+
+    /// A menu of users and roles.
+    pub fn mentionables(id: &str) -> Select {
+        Select::of_ids(7, id)
     }
 
     pub fn channels(id: &str) -> Select {
-        Select { value: Select::of_kind(8, id), options: None }
+        Select::of_ids(8, id)
+    }
+
+    fn of_ids(kind: u64, id: &str) -> Select {
+        Select { value: Select::of_kind(kind, id), options: None, preselected: Vec::new() }
     }
 
     fn of_kind(kind: u64, id: &str) -> Value {
@@ -221,16 +241,56 @@ impl Select {
     }
 
     /// Adds a text to choose. The value comes back, and the label shows.
-    pub fn option(mut self, value: &str, label: &str) -> Select {
+    pub fn option(self, value: &str, label: &str) -> Select {
+        self.choice(Choice::new(value, label))
+    }
+
+    /// The same for a text with a description or an emoji, or one that is chosen at first.
+    pub fn choice(mut self, choice: Choice) -> Select {
+        let Choice(value) = choice;
         if let Some(options) = &mut self.options {
-            options.push(Value::object().with("label", Value::from_text(label)).with("value", Value::from_text(value)));
+            options.push(value);
         }
         self
     }
 
+    /// Chooses this user at first, in a menu that has users.
+    pub fn preselect_user(self, id: u64) -> Select {
+        self.preselect("user", id)
+    }
+
+    /// Chooses this role at first, in a menu that has roles.
+    pub fn preselect_role(self, id: u64) -> Select {
+        self.preselect("role", id)
+    }
+
+    /// Chooses this channel at first, in a menu of channels.
+    pub fn preselect_channel(self, id: u64) -> Select {
+        self.preselect("channel", id)
+    }
+
+    fn preselect(mut self, kind: &str, id: u64) -> Select {
+        self.preselected.push(Value::object().with("type", Value::from_text(kind)).with("id", Value::from_id(id)));
+        self
+    }
+
+    /// Only offers channels of these kinds, such as 0 for text and 2 for voice.
+    pub fn channel_kinds(self, kinds: &[u64]) -> Select {
+        let mut all = Vec::new();
+        for kind in kinds.iter() {
+            all.push(Value::from_u64(*kind));
+        }
+        self.set("channel_types", Value::Array(all))
+    }
+
+    /// Shows it, but nobody can use it. Forms can't have such a menu.
+    pub fn disabled(self) -> Select {
+        self.set("disabled", Value::Bool(true))
+    }
+
     fn set(self, name: &str, value: Value) -> Select {
-        let Select { value: old, options } = self;
-        Select { value: old.with(name, value), options }
+        let Select { value: old, options, preselected } = self;
+        Select { value: old.with(name, value), options, preselected }
     }
 
     /// What shows before anything is chosen.
@@ -242,6 +302,16 @@ impl Select {
     pub fn between(self, least: u64, most: u64) -> Select {
         self.set("min_values", Value::from_u64(least)).set("max_values", Value::from_u64(most))
     }
+
+    pub(crate) fn into_value(self) -> Value {
+        let Select { value, options, preselected } = self;
+        let options = match options {
+            Some(options) => Some(Value::Array(options)),
+            None => None,
+        };
+        let preselected = if preselected.is_empty() { None } else { Some(Value::Array(preselected)) };
+        value.with_some("options", options).with_some("default_values", preselected)
+    }
 }
 
 /// What a row of a message can hold.
@@ -249,6 +319,8 @@ impl Select {
 pub enum Component {
     Button(Button),
     Select(Select),
+    /// This one only works in messages made of blocks.
+    Overflow(OverflowMenu),
 }
 
 impl Component {
@@ -257,71 +329,11 @@ impl Component {
         for component in components {
             all.push(match component {
                 Component::Button(Button(value)) => value,
-                Component::Select(Select { value, options }) => match options {
-                    Some(options) => value.with("options", Value::Array(options)),
-                    None => value,
-                },
+                Component::Select(select) => select.into_value(),
+                Component::Overflow(menu) => menu.into_value(),
             });
         }
         Value::object().with("type", Value::from_u64(1)).with("components", Value::Array(all))
-    }
-}
-
-/// A form that opens over Discord, as an answer to a command or a button.
-#[derive(Clone, Debug, Drop)]
-pub struct Modal {
-    id: String,
-    title: String,
-    rows: Vec<Value>,
-}
-
-impl Modal {
-    pub fn new(id: &str, title: &str) -> Modal {
-        Modal { id: id.to_string(), title: title.to_string(), rows: Vec::new() }
-    }
-
-    /// Adds a field. Discord takes five.
-    pub fn input(mut self, input: TextInput) -> Modal {
-        let TextInput(value) = input;
-        self.rows.push(Value::object().with("type", Value::from_u64(1)).with("components", Value::Array(vec![value])));
-        self
-    }
-
-    fn to_value(&self) -> Value {
-        Value::object()
-            .with("custom_id", Value::from_text(self.id.as_str()))
-            .with("title", Value::from_text(self.title.as_str()))
-            .with("components", Value::Array(self.rows.clone()))
-    }
-}
-
-/// A form's field for text. It has to be filled in, unless it is optional.
-#[derive(Clone, Debug, Drop)]
-pub struct TextInput(Value);
-
-impl TextInput {
-    /// A field with one line.
-    pub fn line(id: &str, label: &str) -> TextInput {
-        TextInput::of_style(1, id, label)
-    }
-
-    /// A field with many lines.
-    pub fn paragraph(id: &str, label: &str) -> TextInput {
-        TextInput::of_style(2, id, label)
-    }
-
-    fn of_style(style: u64, id: &str, label: &str) -> TextInput {
-        let value = Value::object()
-            .with("type", Value::from_u64(4))
-            .with("style", Value::from_u64(style))
-            .with("custom_id", Value::from_text(id))
-            .with("label", Value::from_text(label));
-        TextInput(value)
-    }
-
-    pub fn optional(self) -> TextInput {
-        let TextInput(value) = self;
-        TextInput(value.with("required", Value::Bool(false)))
     }
 }
 
@@ -354,7 +366,7 @@ impl Reply {
                 (5, Value::object().with("flags", Value::from_u64(if *is_hidden { 64 } else { 0 })))
             }
             Reply::Nothing => (6, Value::object()),
-            Reply::Update(message) => (7, message.to_value()),
+            Reply::Update(message) => (7, message.to_edit()),
             Reply::Suggestions(all) => {
                 let mut choices = Vec::new();
                 for it in all.iter() {
@@ -365,6 +377,14 @@ impl Reply {
             Reply::Modal(modal) => (9, modal.to_value()),
         };
         Value::object().with("type", Value::from_u64(kind)).with("data", data)
+    }
+
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        match self {
+            Reply::Message(message) => message.check(),
+            Reply::Update(message) => message.check(),
+            _ => Ok(()),
+        }
     }
 
     pub(crate) fn files(&self) -> &[(String, Vec<u8>)] {
@@ -379,7 +399,7 @@ impl Reply {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InteractionKind {
     Command,
-    /// A button or a menu.
+    /// A button, a menu or an action of an overflow menu.
     Component,
     Autocomplete,
     /// A form was sent.
@@ -511,15 +531,46 @@ impl Interaction {
         None
     }
 
-    /// What was written in a form's field.
+    /// What was written in a form's field for text, or which value was chosen in `Field::choose_one`.
     pub fn input(&self, id: &str) -> Option<&str> {
-        for row in self.data.get("components").items().iter() {
-            for field in row.get("components").items().iter() {
+        self.field(id).as_text()
+    }
+
+    /// What came back in any field of a form. It is `Null` if the field was left empty.
+    ///
+    /// ```rattle
+    /// let color = interaction.field("color").as_u64();
+    /// let agrees = interaction.field("rules").as_bool() == Some(true);
+    /// for name in interaction.field("toppings").items().iter() { }
+    /// ```
+    ///
+    /// A menu, files and `Field::choose_many` give a list of texts. Users, roles and channels are ids, which `as_id`
+    /// reads.
+    pub fn field(&self, id: &str) -> &Value {
+        for part in self.data.get("components").items().iter() {
+            let field = part.get("component");
+            if field.get("custom_id").as_text() == Some(id) {
+                return if field.get("values").is_null() { field.get("value") } else { field.get("values") };
+            }
+            // Forms from before Discord had labels.
+            for field in part.get("components").items().iter() {
                 if field.get("custom_id").as_text() == Some(id) {
-                    return field.get("value").as_text();
+                    return field.get("value");
                 }
             }
         }
-        None
+        self.data.get("no such field")
+    }
+
+    /// The files that came with `Field::files`. Their addresses stop working after a while.
+    pub fn files(&self, id: &str) -> Vec<Attachment> {
+        let known = self.data.get("resolved").get("attachments");
+        let mut all = Vec::new();
+        for file in self.field(id).items().iter() {
+            if let Some(file) = Attachment::from_json(known.get(file.as_text().unwrap_or(""))) {
+                all.push(file);
+            }
+        }
+        all
     }
 }

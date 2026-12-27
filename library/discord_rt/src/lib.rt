@@ -21,8 +21,10 @@ mod build;
 mod client;
 mod error;
 mod event;
+mod form;
 pub mod intents;
 mod interact;
+mod layout;
 mod link;
 mod model;
 mod multipart;
@@ -38,11 +40,14 @@ pub use build::{Embed, NewMessage};
 pub use client::{Client, Context, Stopper};
 pub use error::Error;
 pub use event::Event;
+pub use form::{Choice, Field, Modal, TextInput};
 pub use interact::{
-    Button, ButtonStyle, Command, CommandOption, Component, Interaction, InteractionKind, Modal, OptionKind, Reply,
-    Select, TextInput,
+    Button, ButtonStyle, Command, CommandOption, Component, Interaction, InteractionKind, OptionKind, Reply, Select,
 };
 pub use json::Value;
+pub use layout::{
+    Block, CollapsibleItem, Container, Media, MenuAction, OverflowMenu, Section, ThumbnailSize,
+};
 pub use model::{Attachment, Channel, Emoji, Guild, Member, Message, Reaction, Role, User};
 pub use rest::Rest;
 pub use token::Token;

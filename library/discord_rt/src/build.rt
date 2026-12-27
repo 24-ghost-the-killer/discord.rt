@@ -1,6 +1,8 @@
 //! Messages to send.
 
+use crate::Error;
 use crate::interact::Component;
+use crate::layout::{Block, CollapsibleItem, Container, check};
 use json::Value;
 
 /// A message to send, or what an edit changes.
@@ -10,11 +12,19 @@ use json::Value;
 /// ```rattle
 /// let message = NewMessage::text("Hello <@42>!").allow_user(42).embed(Embed::new().title("News"));
 /// ```
+///
+/// It is made either of a text, embeds and rows, or of blocks, which Discord calls Components V2. A message with blocks
+/// can't have the others, and never goes back to them.
+///
+/// ```rattle
+/// let message = NewMessage::new().container(Container::new().color(0x57f287).block(Block::text("## Saved")));
+/// ```
 #[derive(Clone, Debug, Drop)]
 pub struct NewMessage {
     content: Option<String>,
     embeds: Vec<Value>,
     rows: Option<Vec<Value>>,
+    blocks: Vec<Value>,
     files: Vec<(String, Vec<u8>)>,
     users: Vec<Value>,
     roles: Vec<Value>,
@@ -29,6 +39,7 @@ impl NewMessage {
             content: None,
             embeds: Vec::new(),
             rows: None,
+            blocks: Vec::new(),
             files: Vec::new(),
             users: Vec::new(),
             roles: Vec::new(),
@@ -63,7 +74,26 @@ impl NewMessage {
         self
     }
 
-    /// Adds a file. An embed can show it as `attachment://NAME`.
+    /// Adds a part that takes the full width.
+    pub fn block(mut self, block: Block) -> NewMessage {
+        let Block(value) = block;
+        self.blocks.push(value);
+        self
+    }
+
+    /// Adds a box with blocks in it.
+    pub fn container(mut self, container: Container) -> NewMessage {
+        self.blocks.push(container.into_value());
+        self
+    }
+
+    /// Adds 1 to 10 items that users can open and close.
+    pub fn collapsible(mut self, items: Vec<CollapsibleItem>) -> NewMessage {
+        self.blocks.push(CollapsibleItem::join(items));
+        self
+    }
+
+    /// Adds a file. An embed can show it as `attachment://NAME`. With blocks, it needs `Block::file` or `Media::file`.
     pub fn file(mut self, name: &str, bytes: Vec<u8>) -> NewMessage {
         self.files.push((name.to_string(), bytes));
         self
@@ -103,6 +133,28 @@ impl NewMessage {
         self.files.as_slice()
     }
 
+    /// Whether Discord can take it.
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        if self.blocks.is_empty() {
+            return Ok(());
+        }
+        if self.content.is_some() || !self.embeds.is_empty() || self.rows.is_some() {
+            return Err(Error::Invalid(
+                "a message with blocks can't have a text, embeds or rows too. Use Block::text and Block::row",
+            ));
+        }
+        check(&self.blocks)
+    }
+
+    /// The same as an edit. A message only turns into one with blocks if its old text and embeds go.
+    pub(crate) fn to_edit(&self) -> Value {
+        let value = self.to_value();
+        if self.blocks.is_empty() {
+            return value;
+        }
+        value.with("content", Value::Null).with("embeds", Value::Array(Vec::new()))
+    }
+
     pub(crate) fn to_value(&self) -> Value {
         let parse = if self.allows_everyone { vec![Value::from_text("everyone")] } else { Vec::new() };
         let allowed = Value::object()
@@ -117,13 +169,16 @@ impl NewMessage {
         let embeds = if self.embeds.is_empty() { None } else { Some(Value::Array(self.embeds.clone())) };
         let rows = match &self.rows {
             Some(rows) => Some(Value::Array(rows.clone())),
-            None => None,
+            None if self.blocks.is_empty() => None,
+            None => Some(Value::Array(self.blocks.clone())),
         };
         let reference = match self.reply_to {
             Some(id) => Some(Value::object().with("message_id", Value::from_id(id))),
             None => None,
         };
-        let flags = if self.is_hidden { Some(Value::from_u64(64)) } else { None };
+        let hidden = if self.is_hidden { 64 } else { 0 };
+        let flags = hidden | if self.blocks.is_empty() { 0 } else { 32768 };
+        let flags = if flags == 0 { None } else { Some(Value::from_u64(flags)) };
         Value::object()
             .with_some("content", content)
             .with_some("embeds", embeds)
