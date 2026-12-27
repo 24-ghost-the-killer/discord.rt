@@ -8,7 +8,7 @@ A project that `toolchain/new_bot.sh` made has it already, with a first test in 
 rattle_library(
     name = "bot",
     ...
-    test_deps = ["@discord_rt//library/discord_mock"],
+    test_deps = ["@discord_rt//:discord_mock"],
 )
 ```
 

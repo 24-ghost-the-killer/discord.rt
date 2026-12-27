@@ -15,6 +15,7 @@
 - **`library/mp3`,** a decoder for MPEG 1, 2 and 2.5 Layer III, and a change of any rate to 48000 samples a second. Its samples are the same as those of Apple's decoder but for rounding, with one rare exception that `PLAN.md` describes, and it is proved to have no undefined behavior.
 - `/listentest` in the example bot, and volume, a bell and an MP3 file in `/voicetest`.
 - `speak`, `is_listened_to` and `is_listening` in `discord_mock`.
+- **Short names for Bazel:** `@discord_rt`, `@discord_rt//:discord_voice` and `@discord_rt//:discord_mock`. The long ones still work.
 
 ### Changed
 

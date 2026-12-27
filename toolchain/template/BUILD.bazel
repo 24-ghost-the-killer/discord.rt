@@ -7,10 +7,10 @@ rattle_library(
     # It uses `discord_rt`, which isn't proved.
     proved = False,
     test_deps = [
-        "@discord_rt//library/discord_mock",
+        "@discord_rt//:discord_mock",
     ],
     deps = [
-        "@discord_rt//library/discord_rt",
+        "@discord_rt",
         "@rattle//library/std",
     ],
 )
@@ -22,7 +22,7 @@ rattle_binary(
     root = "src/main.rt",
     deps = [
         ":bot",
-        "@discord_rt//library/discord_rt",
+        "@discord_rt",
         "@rattle//library/std",
     ],
 )

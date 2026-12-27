@@ -50,7 +50,7 @@ rattle_binary(
     name = "mybot",
     proved = False,
     deps = [
-        "@discord_rt//library/discord_rt",
+        "@discord_rt",
         "@rattle//library/std",
     ],
 )

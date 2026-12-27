@@ -18,7 +18,7 @@ If a call has to stay secret, don't bring this bot into it. For music in a serve
 The bot needs one more library in its `BUILD.bazel`, next to `discord_rt`:
 
 ```python
-"@discord_rt//library/discord_voice",
+"@discord_rt//:discord_voice",
 ```
 
 It also needs the intent `GUILD_VOICE_STATES`, and the permissions to see the channel, to connect and to speak.
