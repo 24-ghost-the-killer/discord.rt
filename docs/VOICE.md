@@ -2,7 +2,7 @@
 
 The library `discord_voice` joins voice channels and plays files there. It is written in Rattle like the rest, with no other program and no library in C.
 
-**It is new.** On the real Discord it has only been in a few short calls so far, with `/voicetest` of the example bot. Long calls, and many people who come and go, have only been tried with the pretend Discord of its tests.
+**It is new.** On the real Discord it has only been in a few short calls so far, with `/voicetest` of the example bot. The sound was heard there, and the privacy code was the same as in Discord's app. Long calls, and many people who come and go, have only been tried with the pretend Discord of its tests.
 
 ## Before you use it
 
@@ -106,7 +106,7 @@ If the connection breaks, the library comes back by itself, and the track goes o
 
 - **Nobody hears a track before they have its key.** A track waits for that, up to 5 seconds.
 - **The bot never sends sound that Discord could hear**, unless Discord itself runs the call without this encryption. Then `call.is_encrypted()` is `false`, and `VoiceEvent::Encryption` says when that changes. A bot that doesn't want it can leave.
-- **`call.privacy_code()`** has the 30 digits that Discord's apps show for the call. If they are the same there, nobody is in between.
+- **`call.privacy_code()`** has the 30 digits that Discord's apps show for the call. If they are the same there, nobody is in between. On a computer, they are in the Privacy tab of the voice details, at the bottom left. They change whenever somebody comes or goes.
 - The call's keys, the token for the voice server and the sound never get into the log.
 - `Client::tunnel` doesn't lead to voice servers. The bot always connects to those itself, with its own TLS.
 
