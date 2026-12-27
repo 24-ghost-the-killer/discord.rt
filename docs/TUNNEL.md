@@ -1,6 +1,6 @@
 # The tunnel
 
-Discord only takes encrypted connections, and Rattle has no TLS library. So the library speaks HTTP and WebSocket itself, and leaves the encryption to [stunnel](https://www.stunnel.org), which runs beside the bot.
+The library encrypts its connections itself, so you don't need this. But no expert has reviewed [that code](TLS.md). If you would rather trust a well-known program, [stunnel](https://www.stunnel.org) can do the encryption, beside the bot.
 
 ```
 your bot  --plain, on this machine-->  stunnel  --TLS-->  Discord
@@ -13,7 +13,13 @@ sudo apt install stunnel4 ca-certificates
 stunnel docs/stunnel.conf
 ```
 
-Then start the bot in the same machine or container. `Client` looks for the tunnel at `127.0.0.1`, with port 4430 for `discord.com` and 4431 for `gateway.discord.gg`. `Tunnel::on_ports` sets others.
+Then tell the bot to use it, and start it in the same machine or container:
+
+```rattle
+let client = Client::new(Token::from_env()?, intents::GUILD_MESSAGES).tunnel(Tunnel::new());
+```
+
+`Tunnel::new` means `127.0.0.1`, with port 4430 for `discord.com` and 4431 for `gateway.discord.gg`. `Tunnel::on_ports` sets others.
 
 ## What this means for the token
 

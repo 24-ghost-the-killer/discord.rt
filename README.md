@@ -45,6 +45,7 @@ There is no cache, permission calculator, sharding or voice yet.
 | `library/discord_rt` | The public library |
 | `library/gateway` | Which step of a connection may follow which |
 | `library/rate_limit` | Discord's rate limits |
+| `library/tls`, `library/crypto` | The encryption |
 | `library/websocket`, `library/http`, `library/json` | The formats on the wire |
 
 [docs/PROOFS.md](docs/PROOFS.md) says what is proved. Rattle is a research preview, so neither it nor this library is ready for anything that matters.
@@ -59,4 +60,8 @@ toolchain/run.sh bazel test //...      # the tests, which need no token
 toolchain/run.sh bazel build //...     # the proofs too
 ```
 
-A bot also needs [a tunnel](docs/TUNNEL.md), since Rattle has no TLS.
+The machine that a bot runs on needs its list of trusted roots, which is the package `ca-certificates` on Debian or Ubuntu.
+
+## Encryption
+
+The library encrypts its connections itself, with a TLS 1.3 client in Rattle. **No expert has reviewed that code.** [docs/TLS.md](docs/TLS.md) says what it checks and what it leaves out. [A tunnel](docs/TUNNEL.md) can do the encryption instead.
