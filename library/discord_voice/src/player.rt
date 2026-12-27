@@ -93,6 +93,10 @@ impl<'a> Player<'a> {
     fn start(&mut self, mut desk: std::sync::MutexGuard<'_, Desk>, number: u64) {
         desk.wants_to_speak = true;
         drop(desk);
+        // Only now, since nobody else gets on while the desk is locked.
+        for it in self.main.iter_mut().chain(self.over.iter_mut()) {
+            it.open();
+        }
         if !self.is_loud {
             self.due = self.due.max(Instant::now());
         }

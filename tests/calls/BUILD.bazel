@@ -26,6 +26,7 @@ _PARTS = [
             "//library/discord_voice",
             "//library/opus",
             "//library/voice",
+            "//tests/mp3:files",
             "//tests/voice:tones",
             "@rattle//library/std",
         ],

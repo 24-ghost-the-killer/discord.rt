@@ -11,6 +11,7 @@ rattle_library(
         "//library/discord_rt",
         "//library/http",
         "//library/json",
+        "//library/mp3",
         "//library/opus",
         "//library/tls",
         "//library/voice",

@@ -6,6 +6,7 @@
 mod support;
 
 use discord_voice::{Track, TrackEnd, VoiceEvent};
+use files::TUNE;
 use opus::Decoder;
 use support::*;
 use tones::TONES;
@@ -201,4 +202,43 @@ fn ends_the_right_one() {
     assert!(matches!(bot.wait_for_end(over), TrackEnd::Stopped));
     let last = call.play_over(tone(900.0, 100.0, 5)).unwrap();
     assert!(matches!(bot.wait_for_end(last), TrackEnd::Finished));
+}
+
+#[test]
+fn an_mp3_file() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    // It is known by what is in it, however it is read.
+    let number = call.play(Track::read(Slow(TUNE.to_vec()))).unwrap();
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
+    // 1829 ms at 44100 Hz, which are 92 packets, and the silence.
+    wait_for("all is heard", || bot.heard().len() >= 97);
+    let packets = bot.heard();
+    assert_eq!(packets.len(), 97);
+    let all = unpack(&packets[..92]);
+    let notes = [523.25f64, 659.26, 783.99, 1046.5];
+    for i in 0..4 {
+        let from = 2000 + 16800 * i + 3000;
+        for (k, hertz) in notes.iter().enumerate() {
+            let found = loudness(&all[from..from + 9000], *hertz);
+            // The last one is also the first overtone of the first.
+            assert!(if k == i { found > 6500.0 } else { found < 700.0 || (i, k) == (0, 3) });
+        }
+    }
+}
+
+/// Gives only a few bytes at each call, like something from far away.
+#[derive(Drop)]
+struct Slow(Vec<u8>);
+
+impl std::io::Read for Slow {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        let count = self.0.len().min(buffer.len()).min(3);
+        let rest = self.0.split_off(count);
+        buffer[..count].copy_from_slice(self.0.as_slice());
+        self.0 = rest;
+        Ok(count)
+    }
 }

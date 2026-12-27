@@ -3,16 +3,30 @@ use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{Cursor, Read};
 use std::marker::Unconditional;
-use voice::Ogg;
 
-type Next<T> = Box<dyn FnMut() -> Result<Option<Vec<T>>, Error> + Unconditional + Drop + Send>;
+pub(crate) type Next<T> = Box<dyn FnMut() -> Result<Option<Vec<T>>, Error> + Unconditional + Drop + Send>;
 
 #[derive(Drop)]
 pub(crate) enum Source {
+    /// A file that nobody has looked into yet.
+    File(Next<u8>),
     /// Packets of Opus, which can go out as they are.
     Packets(Next<u8>),
     /// Samples, 48000 a second, for the left and the right channel in turn.
     Samples(Next<i16>),
+}
+
+/// The next piece of a file.
+fn piece<R: Read>(source: &mut R) -> Result<Option<Vec<u8>>, Error> {
+    let mut buffer = vec![0u8; 8192];
+    match source.read(buffer.as_mut_slice()) {
+        Ok(0) => Ok(None),
+        Ok(count) => {
+            buffer.truncate(count);
+            Ok(Some(buffer))
+        }
+        Err(error) => Err(Error::Connection(error.to_string())),
+    }
 }
 
 /// Something to play. It is read while it plays, so a long file takes no memory.
@@ -24,11 +38,12 @@ pub struct Track {
 }
 
 impl Track {
-    /// A file with Opus in it, such as `.opus` and some `.ogg`. It gives an error if the file isn't there. If something else
-    /// is in the file, that comes out when it is played, as `TrackEnd::Failed`.
+    /// An MP3 file, or one with Opus in it, such as `.opus` and some `.ogg`. What is in the file counts, not its name. It
+    /// gives an error if the file isn't there. If something else is in it, that comes out when it is played, as
+    /// `TrackEnd::Failed`.
     ///
     /// ```rattle
-    /// let track = Track::file("music/song.ogg")?;
+    /// let track = Track::file("music/song.mp3")?;
     /// ```
     pub fn file(path: &str) -> Result<Track, Error> {
         match File::open(path) {
@@ -53,20 +68,7 @@ impl Track {
     /// let track = Track::read(std::fs::File::open("bell.ogg").unwrap());
     /// ```
     pub fn read<R: Read + Unconditional + Drop + Send + 'static>(mut source: R) -> Track {
-        let mut ogg = Ogg::new();
-        let mut buffer = vec![0u8; 8192];
-        Track::new(Source::Packets(Box::new(move || loop {
-            match ogg.next() {
-                Ok(Some(packet)) => return Ok(Some(packet)),
-                Ok(None) => {}
-                Err(broken) => return Err(Error::Invalid(broken.0)),
-            }
-            match source.read(buffer.as_mut_slice()) {
-                Ok(0) => return Ok(None),
-                Ok(count) => ogg.push(buffer.get(..count).unwrap_or(&[])),
-                Err(error) => return Err(Error::Connection(error.to_string())),
-            }
-        })))
+        Track::new(Source::File(Box::new(move || piece(&mut source))))
     }
 
     /// Packets of Opus from your own code, one at each call, until it gives `None`. Discord wants 48000 samples a second and

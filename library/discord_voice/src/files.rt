@@ -1,0 +1,87 @@
+//! Finds out what is in a file, and reads it while it plays.
+
+use crate::track::{Next, Source};
+use discord_rt::Error;
+use mp3::{Mp3, Resampler};
+use voice::Ogg;
+
+/// Reads the first bytes, which say what the file is.
+pub(crate) fn open(mut input: Next<u8>) -> Source {
+    let mut start = Vec::new();
+    while start.len() < 4 {
+        match input() {
+            Ok(None) => break,
+            Ok(Some(piece)) => start.extend(piece),
+            Err(error) => {
+                let mut error = Some(error);
+                return Source::Packets(Box::new(move || match error.take() {
+                    Some(error) => Err(error),
+                    None => Ok(None),
+                }));
+            }
+        }
+    }
+    if start.starts_with(b"OggS") { Source::Packets(opus(input, start)) } else { Source::Samples(mp3(input, start)) }
+}
+
+fn opus(mut input: Next<u8>, start: Vec<u8>) -> Next<u8> {
+    let mut ogg = Ogg::new();
+    ogg.push(start.as_slice());
+    Box::new(move || loop {
+        match ogg.next() {
+            Ok(Some(packet)) => return Ok(Some(packet)),
+            Ok(None) => {}
+            Err(broken) => return Err(Error::Invalid(broken.0)),
+        }
+        match input()? {
+            Some(piece) => ogg.push(piece.as_slice()),
+            None => return Ok(None),
+        }
+    })
+}
+
+/// Anything that isn't Ogg is searched for MP3, since other things can stand before the sound.
+fn mp3(mut input: Next<u8>, start: Vec<u8>) -> Next<i16> {
+    let mut mp3 = Mp3::new();
+    mp3.push(start.as_slice());
+    let mut resampler: Option<(u32, Resampler)> = None;
+    let (mut has_sound, mut is_over) = (false, false);
+    Box::new(move || loop {
+        let samples = match mp3.next() {
+            Ok(Some(sound)) => {
+                has_sound = true;
+                let mut samples = Vec::new();
+                if !matches!(&resampler, Some((rate, _)) if *rate == sound.rate) {
+                    if let Some((_, old)) = &mut resampler {
+                        samples = old.finish();
+                    }
+                    resampler = Resampler::new(sound.rate).map(|it| (sound.rate, it));
+                }
+                if let Some((_, resampler)) = &mut resampler {
+                    samples.extend(resampler.push(sound.samples.as_slice()));
+                }
+                samples
+            }
+            Ok(None) if is_over => {
+                // What is left comes once, and then nothing.
+                return Ok(resampler.take().map(|(_, mut it)| it.finish()));
+            }
+            Ok(None) => {
+                match input()? {
+                    Some(piece) => mp3.push(piece.as_slice()),
+                    None => {
+                        mp3.finish();
+                        is_over = true;
+                    }
+                }
+                continue;
+            }
+            Err(broken) if has_sound => return Err(Error::Invalid(broken.0)),
+            Err(_) => return Err(Error::Invalid("the file is neither MP3 nor Opus in Ogg")),
+        };
+        // Nothing at all would be the end.
+        if !samples.is_empty() {
+            return Ok(Some(samples));
+        }
+    })
+}

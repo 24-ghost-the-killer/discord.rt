@@ -43,6 +43,7 @@
 
 mod call;
 mod connection;
+mod files;
 mod hearing;
 mod mixer;
 mod player;

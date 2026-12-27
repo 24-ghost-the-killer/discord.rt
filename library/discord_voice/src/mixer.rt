@@ -1,6 +1,7 @@
 //! Puts all sounds that play into one. If there is only one, and as loud as it is in its file, its packets go out as they
 //! are. Otherwise everything is unpacked, added up, and packed again.
 
+use crate::files::open;
 use crate::track::{Source, Track};
 use discord_rt::Error;
 use opus::{Decoder, Encoder};
@@ -36,6 +37,16 @@ pub(crate) struct Playing {
 impl Playing {
     pub(crate) fn new(number: u64, track: Track) -> Playing {
         Playing { number, track, recent: VecDeque::new(), decoder: None, ready: VecDeque::new(), gain: None, has_ended: false }
+    }
+
+    /// Finds out what is in a file. This can take a while, if it comes from somewhere far away.
+    pub(crate) fn open(&mut self) {
+        if let Source::File(_) = &self.track.source {
+            let nothing = Source::Samples(Box::new(|| Ok(None)));
+            if let Source::File(input) = std::mem::replace(&mut self.track.source, nothing) {
+                self.track.source = open(input);
+            }
+        }
     }
 
     /// Whether its packets can go out as they are.
@@ -79,9 +90,11 @@ impl Playing {
 
     /// Reads on until there are so many samples, or the sound is over.
     fn fill(&mut self, count: usize) -> Result<(), Error> {
+        self.open();
         while self.ready.len() < count && !self.has_ended {
             let samples = match &mut self.track.source {
                 Source::Samples(next) => next()?,
+                Source::File(_) => None,
                 Source::Packets(next) => match (next()?, &mut self.decoder) {
                     (Some(packet), Some(decoder)) => {
                         let sound = decoder.decode(packet.as_slice());

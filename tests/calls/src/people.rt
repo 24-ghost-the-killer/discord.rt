@@ -68,7 +68,7 @@ fn can_be_told_what_to_do() {
     bot.discord.enter_voice(bot.channel_id, ann);
     let call = bot.join();
     let first = call.play(numbers(1000)).unwrap();
-    let second = call.play(Track::bytes(b"RIFF is no Ogg".to_vec())).unwrap();
+    let second = call.play(Track::bytes(b"RIFF is no Ogg and no MP3".to_vec())).unwrap();
     let third = call.play(numbers(1000)).unwrap();
     let last = call.play(numbers(3)).unwrap();
     assert!(call.waiting() >= 3);
