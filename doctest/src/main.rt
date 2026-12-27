@@ -9,7 +9,7 @@
 use std::fs;
 
 /// What an example may use. Besides these, a name that ends with `_id` is a `u64`.
-const GIVEN: [(&str, &str); 16] = [
+const GIVEN: [(&str, &str); 18] = [
     ("rest", "&Rest"),
     ("context", "&Context"),
     ("cache", "&Cache"),
@@ -26,10 +26,12 @@ const GIVEN: [(&str, &str); 16] = [
     ("value", "&Value"),
     ("token", "Token"),
     ("client", "Client"),
+    ("voice", "&Voice"),
+    ("call", "&VoiceCall"),
 ];
 
 const USES: &str = "    use discord_rt::permissions::{self, *};\n    use discord_rt::types::{self, *};\n    \
-    use discord_rt::*;\n    use std::time::Duration;\n";
+    use discord_rt::*;\n    use discord_voice::*;\n    use std::time::Duration;\n";
 
 fn main() {
     let mut arguments = Vec::new();

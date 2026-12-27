@@ -96,7 +96,7 @@ pub use outside::Store;
 pub use parts::{EmbedField, Forwarded, MessageEmbed, MessageKind, MessageReference, ReactionCount};
 pub use poll::NewPoll;
 pub use presence::{Activity, ActivityKind, OnlineStatus, Presence, UserPresence};
-pub use rest::Rest;
+pub use rest::{AGENT, Rest};
 pub use shared::{LimitServer, SharedLimits};
 pub use time::{seconds_of, time_after};
 pub use token::{Secret, Token};

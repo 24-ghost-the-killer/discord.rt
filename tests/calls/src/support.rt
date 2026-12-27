@@ -1,0 +1,141 @@
+//! A bot on the pretend Discord, and sounds with numbers in them.
+
+use discord_mock::Discord;
+use discord_rt::{Context, Event, intents};
+use discord_voice::{Track, TrackEnd, Voice, VoiceCall, VoiceEvent};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+use tones::TONES;
+use voice::Ogg;
+
+pub const SILENCE: &[u8] = &[0xf8, 0xff, 0xfe];
+
+/// A bot that is online, with what happened to its calls.
+#[derive(Drop)]
+pub struct Bot {
+    pub discord: Discord,
+    pub guild_id: u64,
+    pub channel_id: u64,
+    pub voice: Voice,
+    pub context: Context,
+    pub events: Arc<Mutex<Vec<VoiceEvent>>>,
+}
+
+pub fn wait_for(what: &str, is_true: impl Fn() -> bool + Drop) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while !is_true() {
+        if Instant::now() > until {
+            eprintln!("this never happens: {what}");
+            panic!("{what}");
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+impl Bot {
+    pub fn start() -> Bot {
+        let discord = Discord::start();
+        let guild_id = discord.add_guild("Home");
+        let channel_id = discord.add_voice_channel(guild_id, "Music");
+        let events: Arc<Mutex<Vec<VoiceEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let log = events.clone();
+        let voice = Voice::for_tests().on_event(move |_, event| log.lock().push(event.clone()));
+        let client = voice.attach(discord.client(intents::GUILDS | intents::GUILD_VOICE_STATES));
+        let found: Arc<Mutex<Option<Context>>> = Arc::new(Mutex::new(None));
+        let to = found.clone();
+        thread::spawn_detached(move || {
+            let _ = client.run(move |context, event| {
+                if let Event::Guild(_) = event {
+                    *to.lock() = Some(context.clone());
+                }
+            });
+        });
+        wait_for("the bot is online", || found.lock().is_some());
+        let context = found.lock().clone().unwrap();
+        Bot { discord, guild_id, channel_id, voice, context, events }
+    }
+
+    pub fn user(&self, name: &str) -> u64 {
+        let user = self.discord.add_user(name);
+        self.discord.join(self.guild_id, user);
+        user
+    }
+
+    pub fn join(&self) -> VoiceCall {
+        self.voice.join(&self.context, self.guild_id, self.channel_id).unwrap()
+    }
+
+    pub fn has(&self, is_it: impl Fn(&VoiceEvent) -> bool + Drop) -> bool {
+        self.events.lock().iter().any(|it| is_it(it))
+    }
+
+    pub fn wait_for_end(&self, number: u64) -> TrackEnd {
+        wait_for("the sound ends", || self.has(|it| matches!(it, VoiceEvent::Ended { track, .. } if *track == number)));
+        for event in self.events.lock().iter() {
+            if let VoiceEvent::Ended { track, why } = event {
+                if *track == number {
+                    return why.clone();
+                }
+            }
+        }
+        panic!("it was there")
+    }
+
+    pub fn heard(&self) -> Vec<Vec<u8>> {
+        self.discord.heard(self.channel_id)
+    }
+}
+
+/// The packets of the test file.
+pub fn packets() -> Vec<Vec<u8>> {
+    let mut ogg = Ogg::new();
+    ogg.push(TONES);
+    let mut all = Vec::new();
+    while let Some(packet) = ogg.next().unwrap() {
+        all.push(packet);
+    }
+    all
+}
+
+/// That many packets of 20 ms, each with its number in it.
+pub fn numbers(count: u32) -> Track {
+    let mut next = 0u32;
+    Track::packets(move || {
+        if next == count {
+            return None;
+        }
+        next += 1;
+        let mut packet: Vec<u8> = vec![0xfc];
+        packet.extend_from_slice(&next.to_be_bytes());
+        Some(packet)
+    })
+}
+
+/// The numbers in what was heard, without the silence.
+pub fn read(heard: &[Vec<u8>]) -> Vec<u32> {
+    let mut all = Vec::new();
+    for packet in heard.iter() {
+        if packet.as_slice() != SILENCE {
+            all.push(u32::from_be_bytes(packet[1..5].try_into().unwrap()));
+        }
+    }
+    all
+}
+
+/// Everybody heard all of `numbers(count)`, each once and in order.
+pub fn check_all(heard: &[Vec<u8>], count: u32) {
+    let found = read(heard);
+    let mut wanted = 1u32;
+    for number in found.iter() {
+        if *number != wanted {
+            eprintln!("after {} comes {number}", wanted - 1);
+            panic!("a packet is missing or comes twice");
+        }
+        wanted += 1;
+    }
+    if wanted != count + 1 {
+        eprintln!("only {} of {count} came", wanted - 1);
+        panic!("the end is missing");
+    }
+}

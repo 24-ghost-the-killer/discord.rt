@@ -6,9 +6,11 @@ rattle_library(
     proved = False,
     visibility = ["//visibility:public"],
     deps = [
+        "//library/dave",
         "//library/discord_rt",
         "//library/http",
         "//library/json",
+        "//library/voice",
         "//library/websocket",
         "@rattle//library/std",
     ],

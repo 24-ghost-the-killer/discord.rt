@@ -32,6 +32,11 @@ pub fn text_frame(text: &str, mask: [u8; 4]) -> Vec<u8> {
     frame(TEXT, text.as_bytes(), mask)
 }
 
+/// A frame with bytes. The mask has to be random, and new for each frame.
+pub fn binary_frame(bytes: &[u8], mask: [u8; 4]) -> Vec<u8> {
+    frame(BINARY, bytes, mask)
+}
+
 /// The answer to a ping. A longer payload than a control frame can have is cut off.
 pub fn pong_frame(payload: &[u8], mask: [u8; 4]) -> Vec<u8> {
     frame(PONG, control_part(payload), mask)

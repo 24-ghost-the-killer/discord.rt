@@ -1,0 +1,189 @@
+//! What the threads of a call share.
+
+use crate::track::Waiting;
+use dave::Outgoing;
+use discord_rt::{Context, Error, LogLevel, Secret};
+use std::collections::{BTreeSet, VecDeque};
+use std::marker::Unconditional;
+use std::net::UdpSocket;
+use std::sync::{Arc, Condvar, Mutex};
+use voice::Transport;
+
+/// What happens to a call.
+#[derive(Clone, Debug, Drop)]
+pub enum VoiceEvent {
+    /// The bot is in the channel, and can be heard. It comes again after `Interrupted`, and when somebody moved the bot.
+    Connected { channel_id: u64 },
+    /// The connection broke. The library connects again by itself.
+    Interrupted,
+    /// A sound starts. The number is the one from `VoiceCall::play`.
+    Started { track: u64 },
+    /// A sound is over.
+    Ended { track: u64, why: TrackEnd },
+    /// Whether the sound is encrypted from end to end. It comes when that changes, as when somebody with an old app joins.
+    Encryption { is_on: bool },
+    /// The call is over, for this reason. It is the last event, and `Voice::join` starts a new call.
+    Over { why: String },
+}
+
+/// Why a sound is over.
+#[derive(Clone, Debug, Drop)]
+pub enum TrackEnd {
+    /// It played to its end.
+    Finished,
+    /// `VoiceCall::skip` or `VoiceCall::stop` ended it, or the end of the call did.
+    Stopped,
+    /// The file is broken, or has no Opus in it.
+    Failed(Error),
+}
+
+/// How far a call is.
+#[derive(Clone, Debug, Drop)]
+pub(crate) enum Status {
+    Joining,
+    Online,
+    /// It was online, and tries to be so again.
+    Interrupted,
+    Over(Error),
+}
+
+/// Where Discord says that the bot is, and how to get there.
+#[derive(Drop)]
+pub(crate) struct State {
+    /// The channel that the bot is asked to be in.
+    pub(crate) wanted: u64,
+    /// Where Discord says it is. It is `None` until Discord said something.
+    pub(crate) channel_id: Option<u64>,
+    pub(crate) session_id: String,
+    /// The voice server and the token for it.
+    pub(crate) server: Option<(String, Secret)>,
+    /// It counts up with each server that Discord names.
+    pub(crate) servers: u64,
+    /// Somebody took the bot out of the channel.
+    pub(crate) is_out: bool,
+    /// The bot's own code wants to leave.
+    pub(crate) is_leaving: bool,
+    pub(crate) status: Status,
+    /// The channel that the connection is for.
+    pub(crate) connected_to: u64,
+    pub(crate) is_encrypted: bool,
+    pub(crate) code: Option<String>,
+    pub(crate) others: BTreeSet<u64>,
+}
+
+/// What a packet needs besides its sound.
+#[derive(Drop)]
+pub(crate) struct Line {
+    pub(crate) socket: Arc<UdpSocket>,
+    pub(crate) ssrc: u32,
+    pub(crate) transport: Transport,
+    pub(crate) sequence: u16,
+    pub(crate) timestamp: u32,
+}
+
+/// All that the thread for sound needs.
+#[derive(Drop)]
+pub(crate) struct Desk {
+    pub(crate) waiting: Waiting,
+    pub(crate) last_number: u64,
+    /// The sound that plays now.
+    pub(crate) current: Option<u64>,
+    /// How many samples of it went out.
+    pub(crate) played: u64,
+    pub(crate) is_paused: bool,
+    /// The one that plays has to end.
+    pub(crate) is_skipped: bool,
+    pub(crate) is_over: bool,
+    /// Nothing goes out without a line.
+    pub(crate) line: Option<Line>,
+    pub(crate) outgoing: Outgoing,
+    /// Whether others have the key by now.
+    pub(crate) is_heard: bool,
+    /// Discord has to know that sound comes before it does.
+    pub(crate) wants_to_speak: bool,
+    pub(crate) may_speak: bool,
+}
+
+/// Everything about one call.
+#[derive(Drop)]
+pub(crate) struct Inner {
+    pub(crate) guild_id: u64,
+    pub(crate) user_id: u64,
+    pub(crate) context: Context,
+    pub(crate) is_pretend: bool,
+    pub(crate) state: Mutex<State>,
+    pub(crate) desk: Mutex<Desk>,
+    pub(crate) desk_changed: Condvar,
+    pub(crate) events: Mutex<VecDeque<VoiceEvent>>,
+    pub(crate) events_changed: Condvar,
+    pub(crate) has_handler: bool,
+}
+
+/// The reason alone, without what `Error` says around it.
+pub(crate) fn reason(error: &Error) -> String {
+    match error {
+        Error::Refused(why) | Error::Connection(why) => why.clone(),
+        _ => error.to_string(),
+    }
+}
+
+impl Inner {
+    pub(crate) fn new(context: &Context, guild_id: u64, user_id: u64, channel_id: u64, is_pretend: bool, has_handler: bool) -> Inner {
+        let state = State {
+            wanted: channel_id,
+            channel_id: None,
+            session_id: String::new(),
+            server: None,
+            servers: 0,
+            is_out: false,
+            is_leaving: false,
+            status: Status::Joining,
+            connected_to: 0,
+            is_encrypted: true,
+            code: None,
+            others: BTreeSet::new(),
+        };
+        let desk = Desk {
+            waiting: VecDeque::new(),
+            last_number: 0,
+            current: None,
+            played: 0,
+            is_paused: false,
+            is_skipped: false,
+            is_over: false,
+            line: None,
+            outgoing: Outgoing::nothing(),
+            is_heard: false,
+            wants_to_speak: false,
+            may_speak: false,
+        };
+        Inner {
+            guild_id,
+            user_id,
+            context: context.clone(),
+            is_pretend,
+            state: Mutex::new(state),
+            desk: Mutex::new(desk),
+            desk_changed: Condvar::new(),
+            events: Mutex::new(VecDeque::new()),
+            events_changed: Condvar::new(),
+            has_handler,
+        }
+    }
+
+    pub(crate) fn tell(&self, event: VoiceEvent) {
+        if self.has_handler {
+            self.events.lock().push_back(event);
+            self.events_changed.notify_all();
+        }
+    }
+
+    pub(crate) fn log(&self, level: LogLevel, text: &str) {
+        self.context.write_log(level, format!("voice in server {}: {text}", self.guild_id).as_str());
+    }
+
+    pub(crate) fn change_desk(&self, how: impl FnOnce(&mut Desk) + Unconditional + Drop) {
+        how(&mut *self.desk.lock());
+        self.desk_changed.notify_all();
+    }
+}

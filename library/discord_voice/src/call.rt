@@ -1,0 +1,396 @@
+use crate::track::Track;
+use crate::state::{Inner, State, Status, VoiceEvent, reason};
+use crate::{connection, player};
+use discord_rt::{Client, Context, Error, Event, intents};
+use std::collections::BTreeMap;
+use std::fmt::{self, Debug, Formatter};
+use std::marker::Unconditional;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// How long `Voice::join` waits. The connection itself gives up sooner.
+const UNTIL_JOINED: Duration = Duration::from_secs(45);
+/// How many sounds may wait in one call.
+const MAX_WAITING: usize = 10000;
+
+type Handler = Box<dyn Fn(&VoiceCall, &VoiceEvent) + Unconditional + Drop + Send + Sync>;
+
+/// All calls of a bot, with at most one for each server. Clones are the same one.
+#[derive(Clone, Drop)]
+pub struct Voice {
+    calls: Arc<Mutex<BTreeMap<u64, VoiceCall>>>,
+    handler: Option<Arc<Handler>>,
+    is_pretend: bool,
+}
+
+impl Voice {
+    /// ```rattle
+    /// let voice = Voice::new();
+    /// ```
+    pub fn new() -> Voice {
+        Voice { calls: Arc::new(Mutex::new(BTreeMap::new())), handler: None, is_pretend: false }
+    }
+
+    /// Only for tests with `discord_mock`: it connects without TLS, and to this machine alone.
+    ///
+    /// ```rattle
+    /// let voice = Voice::for_tests();
+    /// ```
+    pub fn for_tests() -> Voice {
+        let mut voice = Voice::new();
+        voice.is_pretend = true;
+        voice
+    }
+
+    /// Calls this with what happens to the calls. Each call has a thread for it, so it may take its time.
+    ///
+    /// ```rattle
+    /// let voice = Voice::new().on_event(|call, event| {
+    ///     if let VoiceEvent::Ended { track, why } = event {
+    ///         println!("Track {track} in server {} is over: {why:?}", call.guild_id());
+    ///     }
+    /// });
+    /// ```
+    pub fn on_event<H>(mut self, handler: H) -> Voice
+    where
+        H: Fn(&VoiceCall, &VoiceEvent) + Send + Sync + Unconditional + Drop + 'static,
+    {
+        self.handler = Some(Arc::new(Box::new(handler)));
+        self
+    }
+
+    /// Lets it hear what Discord says about voice. Without this, `join` can't work.
+    ///
+    /// ```rattle
+    /// let voice = Voice::new();
+    /// let client = voice.attach(Client::new(Token::from_env()?, intents::GUILDS | intents::GUILD_VOICE_STATES));
+    /// ```
+    pub fn attach(&self, client: Client) -> Client {
+        let voice = self.clone();
+        client.before_handlers(move |context, event| voice.hear(context, event))
+    }
+
+    fn hear(&self, context: &Context, event: &Event) {
+        match event {
+            Event::VoiceServer { guild_id, endpoint, token } => {
+                // Without an endpoint, the server is gone, and Discord names another one soon.
+                if let (Some(call), Some(endpoint)) = (self.call(*guild_id), endpoint) {
+                    let mut state = call.0.state.lock();
+                    state.server = Some((endpoint.clone(), token.clone()));
+                    state.servers = state.servers.saturating_add(1);
+                }
+            }
+            Event::VoiceChanged(voice) => {
+                let Some(call) = voice.guild_id.and_then(|it| self.call(it)) else { return };
+                if voice.user_id != call.0.user_id {
+                    return;
+                }
+                let _ = context;
+                let mut state = call.0.state.lock();
+                match voice.channel_id {
+                    Some(channel_id) => {
+                        if state.channel_id.is_some_and(|it| it != channel_id) {
+                            // Somebody moved the bot, or the bot itself did.
+                            state.wanted = channel_id;
+                        }
+                        state.channel_id = Some(channel_id);
+                        state.session_id = voice.session_id.clone();
+                    }
+                    // Before anything else, this is about an earlier call.
+                    None => state.is_out = state.channel_id.is_some(),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The call in this server, if there is one.
+    ///
+    /// ```rattle
+    /// if let Some(call) = voice.call(guild_id) {
+    ///     call.leave();
+    /// }
+    /// ```
+    pub fn call(&self, guild_id: u64) -> Option<VoiceCall> {
+        let mut calls = self.calls.lock();
+        let call = calls.get(&guild_id)?.clone();
+        if call.is_over() {
+            let _ = calls.remove(&guild_id);
+            return None;
+        }
+        Some(call)
+    }
+
+    /// Joins a voice channel, and waits until the bot can be heard there. If the bot is in another channel of the server,
+    /// it moves, and what plays goes on there. If it is in this one, nothing changes.
+    ///
+    /// The bot needs the permissions `VIEW_CHANNEL`, `CONNECT` and `SPEAK`, and the intent `GUILD_VOICE_STATES`. Joining
+    /// takes a second or so. Answer an interaction before it.
+    ///
+    /// ```rattle
+    /// let call = voice.join(context, guild_id, channel_id)?;
+    /// ```
+    pub fn join(&self, context: &Context, guild_id: u64, channel_id: u64) -> Result<VoiceCall, Error> {
+        if context.intents() & intents::GUILD_VOICE_STATES == 0 {
+            return Err(Error::Invalid("voice needs the intent GUILD_VOICE_STATES"));
+        }
+        let Some(me) = context.cache.me() else { return Err(Error::Invalid("the bot isn't online yet")) };
+        let (call, is_new) = {
+            let _ = self.call(guild_id);
+            let mut calls = self.calls.lock();
+            match calls.get(&guild_id) {
+                Some(call) => (call.clone(), false),
+                None => {
+                    let inner = Inner::new(context, guild_id, me.id, channel_id, self.is_pretend, self.handler.is_some());
+                    let call = VoiceCall(Arc::new(inner));
+                    let _ = calls.insert(guild_id, call.clone());
+                    (call, true)
+                }
+            }
+        };
+        if is_new {
+            context.set_voice_channel(guild_id, Some(channel_id), false, true).inspect_err(|_| {
+                let _ = self.calls.lock().remove(&guild_id);
+            })?;
+            call.start(self.handler.clone());
+        } else if !call.is_in(channel_id) && call.0.state.lock().wanted != channel_id {
+            call.0.state.lock().wanted = channel_id;
+            context.set_voice_channel(guild_id, Some(channel_id), false, true)?;
+        }
+        let until = Instant::now() + if is_new { UNTIL_JOINED } else { Duration::from_secs(20) };
+        while !call.is_in(channel_id) {
+            if let Status::Over(error) = &call.0.state.lock().status {
+                return Err(error.clone());
+            }
+            if Instant::now() >= until {
+                if !is_new {
+                    let mut state = call.0.state.lock();
+                    state.wanted = state.channel_id.unwrap_or(state.wanted);
+                }
+                return Err(Error::Refused("Discord doesn't let the bot into the voice channel".to_string()));
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(call)
+    }
+}
+
+/// The bot in a voice channel. Clones are the same call, which lasts until `leave`, even if you keep none of them.
+#[derive(Clone, Drop)]
+pub struct VoiceCall(Arc<Inner>);
+
+impl Debug for VoiceCall {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        write!(f, "VoiceCall {{ guild_id: {} }}", self.0.guild_id)
+    }
+}
+
+impl VoiceCall {
+    fn start(&self, handler: Option<Arc<Handler>>) {
+        let (one, two) = (self.0.clone(), self.0.clone());
+        thread::spawn_detached(move || {
+            let sound = {
+                let two = two.clone();
+                thread::spawn(move || player::run(&*two))
+            };
+            connection::run(&*one);
+            // The last sound ends before the call does.
+            sound.join();
+            let why = match &one.state.lock().status {
+                Status::Over(error) => reason(error),
+                _ => String::new(),
+            };
+            one.tell(VoiceEvent::Over { why });
+        });
+        let Some(handler) = handler else { return };
+        let call = self.clone();
+        thread::spawn_detached(move || loop {
+            let event = {
+                let mut events = call.0.events_changed.wait_while(call.0.events.lock(), |it| it.is_empty());
+                events.pop_front()
+            };
+            let Some(event) = event else { continue };
+            (**handler)(&call, &event);
+            if matches!(event, VoiceEvent::Over { .. }) {
+                return;
+            }
+        });
+    }
+
+    fn with<T>(&self, read: impl FnOnce(&State) -> T + Unconditional + Drop) -> T {
+        read(&*self.0.state.lock())
+    }
+
+    fn is_in(&self, channel_id: u64) -> bool {
+        self.with(|it| matches!(it.status, Status::Online) && it.connected_to == channel_id)
+    }
+
+    /// Plays a sound once those before it are over, and gives its number, which is new for each sound of a call. It gives an
+    /// error if the call is over, or if 10000 sounds wait already.
+    ///
+    /// ```rattle
+    /// let number = call.play(Track::file("song.ogg")?)?;
+    /// println!("Track {number} comes next");
+    /// ```
+    pub fn play(&self, track: Track) -> Result<u64, Error> {
+        let mut desk = self.0.desk.lock();
+        if desk.is_over || self.is_over() {
+            return Err(Error::Refused("the call is over".to_string()));
+        }
+        if desk.waiting.len() >= MAX_WAITING {
+            return Err(Error::Limit("10000 sounds wait already".to_string()));
+        }
+        desk.last_number = desk.last_number.saturating_add(1);
+        let number = desk.last_number;
+        desk.waiting.push_back((number, track));
+        drop(desk);
+        self.0.desk_changed.notify_all();
+        Ok(number)
+    }
+
+    /// Ends the sound that plays now. The next one starts.
+    ///
+    /// ```rattle
+    /// call.skip();
+    /// ```
+    pub fn skip(&self) {
+        self.0.change_desk(|it| it.is_skipped = it.current.is_some());
+    }
+
+    /// Ends the sound that plays now, and forgets those that wait. The bot stays in the channel.
+    ///
+    /// ```rattle
+    /// call.stop();
+    /// ```
+    pub fn stop(&self) {
+        self.0.change_desk(|it| {
+            it.waiting.clear();
+            it.is_skipped = it.current.is_some();
+            it.is_paused = false;
+        });
+    }
+
+    /// Holds the sound until `resume`.
+    ///
+    /// ```rattle
+    /// call.pause();
+    /// ```
+    pub fn pause(&self) {
+        self.0.change_desk(|it| it.is_paused = true);
+    }
+
+    /// Goes on after `pause`.
+    ///
+    /// ```rattle
+    /// call.resume();
+    /// ```
+    pub fn resume(&self) {
+        self.0.change_desk(|it| it.is_paused = false);
+    }
+
+    /// Whether `pause` holds the sound.
+    ///
+    /// ```rattle
+    /// if call.is_paused() { call.resume() } else { call.pause() }
+    /// ```
+    pub fn is_paused(&self) -> bool {
+        self.0.desk.lock().is_paused
+    }
+
+    /// The number of the sound that plays now, and how much of it is over.
+    ///
+    /// ```rattle
+    /// if let Some((track, position)) = call.playing() {
+    ///     println!("Track {track} is at {} s", position.as_secs());
+    /// }
+    /// ```
+    pub fn playing(&self) -> Option<(u64, Duration)> {
+        let desk = self.0.desk.lock();
+        Some((desk.current?, Duration::from_millis(desk.played / 48)))
+    }
+
+    /// How many sounds wait for their turn.
+    ///
+    /// ```rattle
+    /// println!("{} more to come", call.waiting());
+    /// ```
+    pub fn waiting(&self) -> usize {
+        self.0.desk.lock().waiting.len()
+    }
+
+    /// The server of the call.
+    ///
+    /// ```rattle
+    /// let guild_id = call.guild_id();
+    /// ```
+    pub fn guild_id(&self) -> u64 {
+        self.0.guild_id
+    }
+
+    /// The channel. Somebody with the permission can move the bot to another one.
+    ///
+    /// ```rattle
+    /// let channel_id = call.channel_id();
+    /// ```
+    pub fn channel_id(&self) -> u64 {
+        self.with(|it| it.channel_id.unwrap_or(it.wanted))
+    }
+
+    /// The other users in the call, as the voice server says.
+    ///
+    /// ```rattle
+    /// if call.users().is_empty() {
+    ///     call.leave();
+    /// }
+    /// ```
+    pub fn users(&self) -> Vec<u64> {
+        self.with(|it| it.others.iter().copied().collect())
+    }
+
+    /// Whether the sound is encrypted from end to end. It isn't only if Discord runs the call without that.
+    ///
+    /// ```rattle
+    /// if !call.is_encrypted() {
+    ///     call.leave();
+    /// }
+    /// ```
+    pub fn is_encrypted(&self) -> bool {
+        self.with(|it| it.is_encrypted)
+    }
+
+    /// The 30 digits that Discord's apps show as the call's "Voice Privacy Code". If they are the same there, nobody listens
+    /// in between. It is `None` as long as nobody else is in the call. It changes whenever somebody comes or goes.
+    ///
+    /// ```rattle
+    /// if let Some(code) = call.privacy_code() {
+    ///     println!("{code}");
+    /// }
+    /// ```
+    pub fn privacy_code(&self) -> Option<String> {
+        self.with(|it| it.code.clone())
+    }
+
+    /// Whether the call is over. `Voice::join` starts a new one.
+    ///
+    /// ```rattle
+    /// if call.is_over() { return Ok(()); }
+    /// ```
+    pub fn is_over(&self) -> bool {
+        self.with(|it| it.is_leaving || matches!(it.status, Status::Over(_)))
+    }
+
+    /// Leaves the channel. All sounds end.
+    ///
+    /// ```rattle
+    /// call.leave();
+    /// ```
+    pub fn leave(&self) {
+        let was_over = self.is_over();
+        self.0.state.lock().is_leaving = true;
+        if !was_over {
+            // It fails only if another process has the shard, and then the bot couldn't have joined.
+            let _ = self.0.context.set_voice_channel(self.0.guild_id, None, false, true);
+        }
+    }
+}

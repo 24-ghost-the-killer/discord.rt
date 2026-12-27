@@ -1,0 +1,151 @@
+//! The thread that sends sound, one packet at a time and at the right moment.
+
+use crate::track::Track;
+use crate::state::{Desk, Inner, TrackEnd, VoiceEvent};
+use discord_rt::{Error, LogLevel};
+use std::thread;
+use std::time::{Duration, Instant};
+use voice::{header, samples};
+
+/// A packet of 20 ms without sound. Discord wants five of them at the end, or the last tone would go on.
+const SILENCE: &[u8] = &[0xf8, 0xff, 0xfe];
+/// How long a sound waits at most until the others have the key for it.
+const UNTIL_HEARD: Duration = Duration::from_secs(5);
+/// After this much delay, the packets that are late don't follow all at once.
+const TOO_LATE: Duration = Duration::from_millis(500);
+
+fn length_of(count: u32) -> Duration {
+    Duration::from_micros(count as u64 * 125 / 6)
+}
+
+#[derive(Drop)]
+struct Player<'a> {
+    call: &'a Inner,
+    /// When the next packet is due.
+    due: Instant,
+}
+
+/// Runs until the call is over.
+pub(crate) fn run(call: &Inner) {
+    let mut player = Player { call, due: Instant::now() };
+    loop {
+        let (number, track) = {
+            let mut desk = call.desk_changed.wait_while(call.desk.lock(), |it| it.waiting.is_empty() && !it.is_over);
+            if desk.is_over {
+                return;
+            }
+            let Some((number, track)) = desk.waiting.pop_front() else { continue };
+            desk.current = Some(number);
+            desk.played = 0;
+            desk.is_skipped = false;
+            desk.wants_to_speak = true;
+            (number, track)
+        };
+        call.tell(VoiceEvent::Started { track: number });
+        let why = player.play(track);
+        if let TrackEnd::Failed(error) = &why {
+            call.log(LogLevel::Warning, format!("track {number} can't be played: {error}").as_str());
+        }
+        let is_last = {
+            let mut desk = call.desk.lock();
+            desk.current = None;
+            desk.waiting.is_empty()
+        };
+        if is_last {
+            player.fall_silent();
+        }
+        call.tell(VoiceEvent::Ended { track: number, why });
+        call.desk_changed.notify_all();
+    }
+}
+
+impl<'a> Player<'a> {
+    fn play(&mut self, mut track: Track) -> TrackEnd {
+        self.due = self.due.max(Instant::now());
+        loop {
+            let packet = match track.next() {
+                Ok(Some(packet)) => packet,
+                Ok(None) => return TrackEnd::Finished,
+                Err(error) => return TrackEnd::Failed(error),
+            };
+            let Some(count) = samples(packet.as_slice()) else {
+                return TrackEnd::Failed(Error::Invalid("this is no packet of Opus"));
+            };
+            loop {
+                if !self.wait_for_line() {
+                    return TrackEnd::Stopped;
+                }
+                // The line can break in the last moment. The packet then waits for the next one.
+                if self.send(packet.as_slice(), count) {
+                    break;
+                }
+            }
+            let mut desk = self.call.desk.lock();
+            desk.played = desk.played.saturating_add(count as u64);
+        }
+    }
+
+    /// Waits until a packet can go out. It gives `false` if the sound is to end.
+    fn wait_for_line(&mut self) -> bool {
+        let mut since = Instant::now();
+        let mut has_waited = false;
+        loop {
+            let desk = self.call.desk.lock();
+            if desk.is_skipped || desk.is_over {
+                return false;
+            }
+            if desk.is_paused {
+                drop(desk);
+                self.fall_silent();
+                let mut desk = self.call.desk_changed.wait_while(self.call.desk.lock(), |it| it.is_paused && !it.is_skipped && !it.is_over);
+                desk.wants_to_speak = true;
+                since = Instant::now();
+                has_waited = true;
+                continue;
+            }
+            if desk.line.is_some() && desk.may_speak && (desk.is_heard || since.elapsed() > UNTIL_HEARD) {
+                break;
+            }
+            drop(desk);
+            has_waited = true;
+            thread::sleep(Duration::from_millis(10));
+        }
+        let now = Instant::now();
+        // Only a short delay in the middle of a sound is made up for.
+        if has_waited || self.due + TOO_LATE < now {
+            self.due = self.due.max(now);
+        }
+        thread::sleep(self.due.saturating_duration_since(now));
+        true
+    }
+
+    /// Ends a sound as Discord wants it.
+    fn fall_silent(&mut self) {
+        for _ in 0..5 {
+            thread::sleep(self.due.saturating_duration_since(Instant::now()));
+            let _ = self.send(SILENCE, 960);
+        }
+        let mut desk = self.call.desk.lock();
+        if desk.waiting.is_empty() || desk.is_paused {
+            desk.wants_to_speak = false;
+        }
+    }
+
+    /// Sends a packet, and gives `false` if there is no line or no key.
+    fn send(&mut self, packet: &[u8], count: u32) -> bool {
+        self.due = self.due + length_of(count);
+        let mut desk = self.call.desk.lock();
+        let Desk { line, outgoing, .. } = &mut *desk;
+        let Some(line) = line else { return false };
+        // Without a key there is no sound, and never one that isn't encrypted.
+        let Some(sealed) = outgoing.seal(packet) else { return false };
+        let head = header(line.sequence, line.timestamp, line.ssrc);
+        line.sequence = line.sequence.wrapping_add(1);
+        line.timestamp = line.timestamp.wrapping_add(count);
+        if let Some(whole) = line.transport.seal(&head, sealed.as_slice()) {
+            // A packet may get lost, here as on its way. If the network is gone, the other connection finds out.
+            let _ = line.socket.send(whole.as_slice());
+        }
+        true
+    }
+}

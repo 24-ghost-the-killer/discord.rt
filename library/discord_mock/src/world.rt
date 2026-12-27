@@ -1,6 +1,7 @@
 //! What there is on the pretend Discord.
 
 use crate::Request;
+use crate::voice::Calls;
 use discord_rt::{Value, intents, time_after};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -78,6 +79,7 @@ pub struct World {
     /// The last message of each channel that a test was told of.
     pub seen: BTreeMap<u64, u64>,
     pub presence: Value,
+    pub voice: Calls,
 }
 
 /// Ends the test. The program that runs tests doesn't show why one panicked, so this says it first.
@@ -151,6 +153,8 @@ fn intents_for(name: &str) -> (u64, u64) {
         (intents::GUILD_MESSAGES, intents::DIRECT_MESSAGES)
     } else if name.starts_with("GUILD_MEMBER_") {
         (intents::GUILD_MEMBERS, 0)
+    } else if name == "VOICE_STATE_UPDATE" {
+        (intents::GUILD_VOICE_STATES, 0)
     } else if name.starts_with("GUILD_BAN_") {
         (intents::GUILD_MODERATION, 0)
     } else if name.starts_with("GUILD_") || name.starts_with("CHANNEL_") {
@@ -185,6 +189,7 @@ impl World {
             nonces: BTreeMap::new(),
             seen: BTreeMap::new(),
             presence: Value::Null,
+            voice: Calls::new(),
         }
     }
 
@@ -252,7 +257,7 @@ impl World {
             .with("threads", Value::Array(threads))
             .with("members", Value::Array(members))
             .with("member_count", Value::from_u64(place.members.len() as u64))
-            .with("voice_states", Value::Array(Vec::new()))
+            .with("voice_states", self.voice.states_in(id))
             .with("presences", Value::Array(Vec::new()))
     }
 

@@ -37,11 +37,12 @@
 mod act;
 mod gateway;
 mod rest;
+mod voice;
 mod world;
 
 use discord_rt::{Client, Message, Token, Tunnel, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::TcpListener;
+use std::net::{TcpListener, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -113,10 +114,19 @@ impl Discord {
     pub fn start() -> Discord {
         let listen = || TcpListener::bind(("127.0.0.1", 0u16)).expect("a port on this machine");
         let (http, sockets) = (listen(), listen());
+        let calls = listen();
+        let packets = UdpSocket::bind(("127.0.0.1", 0u16)).expect("a port on this machine");
         let port = |listener: &TcpListener| listener.local_addr().unwrap().port();
         let tunnel = Tunnel::on_ports(port(&http), port(&sockets));
         let world = Arc::new(Mutex::new(World::new()));
-        let (one, two) = (world.clone(), world.clone());
+        {
+            let mut world = world.lock();
+            world.voice.port = port(&calls);
+            world.voice.udp_port = packets.local_addr().unwrap().port();
+        }
+        let (one, two, three, four) = (world.clone(), world.clone(), world.clone(), world.clone());
+        thread::spawn_detached(move || voice::listen(calls, three));
+        thread::spawn_detached(move || voice::hear(packets, four));
         thread::spawn_detached(move || rest::listen(http, one));
         thread::spawn_detached(move || gateway::listen(sockets, two));
         Discord { world, tunnel }
@@ -432,6 +442,115 @@ impl Discord {
             }
         }
         found
+    }
+
+    // ---- Voice
+
+    /// Adds a voice channel to a server, and gives its id.
+    ///
+    /// The bot needs a `Voice::for_tests` of the library `discord_voice`. It gets a whole voice server, with end-to-end
+    /// encryption, and the users in the channel really decrypt what it plays.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
+    /// ```
+    pub fn add_voice_channel(&self, guild_id: u64, name: &str) -> u64 {
+        let id = self.add_channel(guild_id, name);
+        if let Some(channel) = self.world.lock().channels.get_mut(&id) {
+            world::set(channel, "type", Value::from_u64(2));
+        }
+        id
+    }
+
+    /// A user joins a voice channel, or goes there from another one.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
+    /// discord.enter_voice(channel_id, discord.add_user("ann"));
+    /// ```
+    pub fn enter_voice(&self, channel_id: u64, user_id: u64) {
+        let mut world = self.world.lock();
+        let _ = world.name_of(user_id);
+        if !voice::enter(&mut *world, channel_id, user_id) {
+            fail(format!("there is no voice channel {channel_id} on this Discord").as_str());
+        }
+    }
+
+    /// A user leaves the voice channels of a server. For the bot's own id, it is as if somebody disconnected the bot.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// discord.leave_voice(discord.add_guild("Home"), discord.bot_id());
+    /// ```
+    pub fn leave_voice(&self, guild_id: u64, user_id: u64) {
+        voice::exit(&mut *self.world.lock(), guild_id, user_id);
+    }
+
+    /// Whether the bot is in this voice channel, with a connection that can carry sound.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
+    /// assert!(!discord.is_in_voice(channel_id));
+    /// ```
+    pub fn is_in_voice(&self, channel_id: u64) -> bool {
+        self.world.lock().voice.rooms.get(&channel_id).is_some_and(|it| it.is_connected())
+    }
+
+    /// The packets of Opus that the users in the channel heard from the bot, in order. If somebody couldn't decrypt a packet, or
+    /// if one came without end-to-end encryption, the test fails. Only those who just joined may miss the first ones, since it
+    /// takes a moment until they have the key.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
+    /// assert!(discord.heard(channel_id).is_empty());
+    /// ```
+    pub fn heard(&self, channel_id: u64) -> Vec<Vec<u8>> {
+        match self.world.lock().voice.rooms.get(&channel_id) {
+            Some(room) => room.heard(),
+            None => Vec::new(),
+        }
+    }
+
+    /// The code that the users in the channel see for the call. The bot has the same with `VoiceCall::privacy_code`.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
+    /// assert!(discord.privacy_code(channel_id).is_none());
+    /// ```
+    pub fn privacy_code(&self, channel_id: u64) -> Option<String> {
+        self.world.lock().voice.rooms.get(&channel_id)?.code()
+    }
+
+    /// Discord runs the call without end-to-end encryption from now on, as when somebody with an old app joins.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
+    /// discord.stop_encryption(channel_id);
+    /// ```
+    pub fn stop_encryption(&self, channel_id: u64) {
+        if let Some(room) = self.world.lock().voice.rooms.get_mut(&channel_id) {
+            room.stop_encryption();
+        }
+    }
+
+    /// Ends the bot's connection to the voice server, with one of Discord's close codes, or without a word.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
+    /// // The voice server crashes.
+    /// discord.break_voice(channel_id, Some(4015));
+    /// ```
+    pub fn break_voice(&self, channel_id: u64, code: Option<u16>) {
+        if let Some(room) = self.world.lock().voice.rooms.get_mut(&channel_id) {
+            room.cut(code);
+        }
     }
 
     // ---- The rest

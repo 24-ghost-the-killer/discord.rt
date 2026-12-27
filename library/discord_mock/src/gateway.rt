@@ -21,7 +21,7 @@ pub fn listen(listener: TcpListener, world: Arc<Mutex<World>>) {
 }
 
 /// Reads one message of the bot. The end of the connection is `None`.
-fn read_frame(stream: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
+pub fn read_frame(stream: &mut TcpStream, most: usize) -> Option<(u8, Vec<u8>)> {
     let mut head = [0u8; 2];
     stream.read_exact(&mut head).ok()?;
     let mut length = (head[1] & 127) as usize;
@@ -34,8 +34,7 @@ fn read_frame(stream: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
         stream.read_exact(&mut long).ok()?;
         length = u64::from_be_bytes(long) as usize;
     }
-    // Discord takes no more than 4096 bytes.
-    if length > 4096 || head[1] & 0x80 == 0 {
+    if length > most || head[1] & 0x80 == 0 {
         return None;
     }
     let mut mask = [0u8; 4];
@@ -59,15 +58,20 @@ fn close(line: &Mutex<TcpStream>, code: u16) -> Option<()> {
     None
 }
 
-fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
-    let request = read_request(&mut stream, 0).ok()?;
+/// Answers the handshake of a WebSocket.
+pub fn shake_hands(stream: &mut TcpStream) -> Option<()> {
+    let request = read_request(stream, 0).ok()?;
     let mut key = request.header("Sec-WebSocket-Key")?.to_string();
     key.push_str("258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
     let accept = websocket::accept_key(key.as_str());
     let answer = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
     );
-    stream.write_all(answer.as_bytes()).ok()?;
+    stream.write_all(answer.as_bytes()).ok()
+}
+
+fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
+    shake_hands(&mut stream)?;
     let line = Arc::new(Mutex::new(stream.try_clone().ok()?));
     say(&*line, 10, Value::object().with("heartbeat_interval", Value::from_u64(41250)));
     let result = talk(&mut stream, &line, world);
@@ -82,7 +86,8 @@ fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
 
 fn talk(stream: &mut TcpStream, line: &Arc<Mutex<TcpStream>>, world: &Mutex<World>) -> Option<()> {
     loop {
-        let (kind, payload) = read_frame(stream)?;
+        // Discord takes no more than 4096 bytes.
+        let (kind, payload) = read_frame(stream, 4096)?;
         match kind {
             1 => {}
             9 => {
@@ -105,6 +110,7 @@ fn talk(stream: &mut TcpStream, line: &Arc<Mutex<TcpStream>>, world: &Mutex<Worl
                 identify(data, line, &mut *world.lock());
             }
             Some(3) => world.lock().presence = data.clone(),
+            Some(4) => crate::voice::ask(data, &mut *world.lock()),
             Some(6) => resume(data, line, &mut *world.lock()),
             Some(8) => members(data, &mut *world.lock()),
             _ => {}

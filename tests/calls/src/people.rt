@@ -1,0 +1,109 @@
+//! Users who come and go, and a bot that is told what to do.
+
+#![targets("x86_64-linux")]
+#![allow(dead_code)]
+
+mod support;
+
+use discord_rt::Error;
+use discord_voice::{Track, TrackEnd, VoiceEvent};
+use std::thread;
+use std::time::Duration;
+use support::*;
+
+#[test]
+fn others_come_and_go() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    let call = bot.join();
+    // The bot is alone, and plays to nobody.
+    let number = call.play(numbers(200)).unwrap();
+    wait_for("it plays", || call.playing().is_some_and(|it| it.1 > Duration::from_millis(100)));
+    bot.discord.enter_voice(bot.channel_id, ann);
+    wait_for("ann hears it", || !bot.heard().is_empty());
+    let first = call.privacy_code();
+    let mut others = Vec::new();
+    for name in ["bob", "cy", "dee", "eve"] {
+        let user = bot.user(name);
+        bot.discord.enter_voice(bot.channel_id, user);
+        others.push(user);
+        thread::sleep(Duration::from_millis(150));
+    }
+    assert!(call.privacy_code() != first && call.users().len() == 5);
+    for user in others.iter() {
+        bot.discord.leave_voice(bot.guild_id, *user);
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
+    let heard = read(bot.heard().as_slice());
+    assert!(heard.len() > 100 && heard.last() == Some(&200));
+    for pair in heard.windows(2) {
+        assert!(pair[1] > pair[0]);
+    }
+    assert_eq!(call.privacy_code(), bot.discord.privacy_code(bot.channel_id));
+    // Everybody leaves, and somebody comes back.
+    bot.discord.leave_voice(bot.guild_id, ann);
+    wait_for("the bot is alone", || call.users().is_empty());
+    let before = bot.heard().len();
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let number = call.play(numbers(10)).unwrap();
+    let _ = bot.wait_for_end(number);
+    check_all(&bot.heard()[before..], 10);
+}
+
+#[test]
+fn cannot_get_in() {
+    let bot = Bot::start();
+    let text_channel = bot.discord.add_channel(bot.guild_id, "general");
+    let error = bot.voice.join(&bot.context, bot.guild_id, text_channel).unwrap_err();
+    assert!(matches!(error, Error::Refused(_)));
+    assert!(bot.voice.call(bot.guild_id).is_none());
+    assert!(!bot.join().is_over());
+}
+
+#[test]
+fn can_be_told_what_to_do() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    let first = call.play(numbers(1000)).unwrap();
+    let second = call.play(Track::bytes(b"RIFF is no Ogg".to_vec())).unwrap();
+    let third = call.play(numbers(1000)).unwrap();
+    let last = call.play(numbers(3)).unwrap();
+    assert!(call.waiting() >= 3);
+    wait_for("it plays", || bot.heard().len() > 10);
+
+    call.pause();
+    assert!(call.is_paused());
+    // The five packets of silence still go out.
+    thread::sleep(Duration::from_millis(200));
+    let at = bot.heard();
+    assert!(at.ends_with(&[SILENCE.to_vec(), SILENCE.to_vec(), SILENCE.to_vec(), SILENCE.to_vec(), SILENCE.to_vec()]));
+    thread::sleep(Duration::from_millis(200));
+    assert!(bot.heard().len() == at.len() && call.playing().unwrap().0 == first);
+    call.resume();
+    wait_for("it goes on", || bot.heard().len() > at.len() + 5);
+    let heard = read(bot.heard().as_slice());
+    assert_eq!(heard, (1u32..=heard.len() as u32).collect::<Vec<u32>>());
+
+    call.skip();
+    assert!(matches!(bot.wait_for_end(first), TrackEnd::Stopped));
+    assert!(matches!(bot.wait_for_end(second), TrackEnd::Failed(Error::Invalid(_))));
+    wait_for("the third one plays", || call.playing().is_some_and(|it| it.0 == third));
+    call.skip();
+    assert!(matches!(bot.wait_for_end(last), TrackEnd::Finished));
+
+    let fifth = call.play(numbers(1000)).unwrap();
+    let sixth = call.play(numbers(1000)).unwrap();
+    wait_for("it plays", || call.playing().is_some_and(|it| it.0 == fifth));
+    call.stop();
+    assert!(matches!(bot.wait_for_end(fifth), TrackEnd::Stopped));
+    thread::sleep(Duration::from_millis(300));
+    assert!(call.playing().is_none() && call.waiting() == 0 && !bot.has(|it| matches!(it, VoiceEvent::Started { track } if *track == sixth)));
+    // Leaving ends what plays.
+    let seventh = call.play(numbers(1000)).unwrap();
+    wait_for("it plays", || call.playing().is_some());
+    call.leave();
+    assert!(matches!(bot.wait_for_end(seventh), TrackEnd::Stopped));
+}

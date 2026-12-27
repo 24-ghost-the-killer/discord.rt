@@ -1,0 +1,53 @@
+//! Track in Discord's voice channels, for bots made with `discord_rt`.
+//!
+//! ```rattle
+//! use discord_voice::{Track, Voice};
+//!
+//! fn run(token: Token) -> Result<(), Error> {
+//!     let voice = Voice::new();
+//!     let client = voice.attach(Client::new(token, intents::GUILDS | intents::GUILD_VOICE_STATES));
+//!     client.run(move |context, event| {
+//!         if let Event::Interaction(interaction) = event {
+//!             if let Err(error) = play(&voice, context, interaction) {
+//!                 println!("{error}");
+//!             }
+//!         }
+//!     })
+//! }
+//!
+//! fn play(voice: &Voice, context: &Context, interaction: &Interaction) -> Result<(), Error> {
+//!     context.rest.answer(interaction, &Reply::text("I'm coming."))?;
+//!     let guild_id = interaction.guild_id.ok_or(Error::Invalid("this is for servers"))?;
+//!     let state = context.cache.voice(guild_id, interaction.user.id);
+//!     let channel_id = state.and_then(|it| it.channel_id).ok_or(Error::Invalid("join a voice channel first"))?;
+//!     let call = voice.join(context, guild_id, channel_id)?;
+//!     let _ = call.play(Track::file("welcome.ogg")?)?;
+//!     Ok(())
+//! }
+//! ```
+//!
+//! It plays files with Opus in them, which is what Discord wants. `ffmpeg` makes one from nearly anything:
+//!
+//! ```text
+//! ffmpeg -i song.mp3 -c:a libopus -ar 48000 -ac 2 -b:a 96k -frame_duration 20 song.ogg
+//! ```
+//!
+//! # Encryption
+//!
+//! Track is encrypted from end to end with DAVE, as Discord wants it. All of that is written in Rattle, in this
+//! repository. No expert has checked it, and it makes no promise that nobody can learn a key by measuring how long the
+//! processor takes. If the encryption doesn't work out, the bot stays silent. It sends sound that Discord could hear only
+//! if Discord itself runs the call without this encryption, and `VoiceCall::is_encrypted` tells.
+
+#![targets("x86_64-linux")]
+
+mod call;
+mod connection;
+mod player;
+mod socket;
+mod state;
+mod track;
+
+pub use call::{Voice, VoiceCall};
+pub use state::{TrackEnd, VoiceEvent};
+pub use track::Track;

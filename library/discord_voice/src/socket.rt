@@ -1,0 +1,195 @@
+//! The WebSocket to a voice server.
+
+use discord_rt::{AGENT, Error, Value};
+use std::fs::File;
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::time::Duration;
+use tls::{Roots, Stream};
+use websocket::{Decoder, Message, accepts, binary_frame, close_frame, handshake, pong_frame, text_frame};
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+#[derive(Drop)]
+enum Link {
+    Encrypted(Stream<TcpStream>),
+    /// Only to this machine, for tests.
+    Plain(TcpStream),
+}
+
+impl Read for Link {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Link::Encrypted(stream) => stream.read(buffer),
+            Link::Plain(stream) => stream.read(buffer),
+        }
+    }
+}
+
+impl Write for Link {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match self {
+            Link::Encrypted(stream) => stream.write(bytes),
+            Link::Plain(stream) => stream.write(bytes),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Link::Encrypted(stream) => stream.flush(),
+            Link::Plain(stream) => stream.flush(),
+        }
+    }
+}
+
+#[derive(Drop)]
+pub(crate) enum Incoming {
+    Json(Value),
+    Binary(Vec<u8>),
+    /// Nothing, in the time given.
+    Nothing,
+    /// The connection is over, with Discord's code if it gave one.
+    Closed(Option<u16>),
+}
+
+#[derive(Drop)]
+pub(crate) struct VoiceSocket {
+    link: Link,
+    decoder: Decoder,
+}
+
+pub(crate) fn random<const N: usize>() -> Result<[u8; N], Error> {
+    let read = || -> io::Result<[u8; N]> {
+        let mut bytes = [0u8; N];
+        File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().map_err(|_| Error::Invalid("the system gives no random bytes"))
+}
+
+fn lost(host: &str, error: impl ToString + Drop) -> Error {
+    Error::Connection(format!("{host}: {}", error.to_string()))
+}
+
+/// Tries each address of the host in turn.
+fn dial(host: &str, port: u16) -> io::Result<TcpStream> {
+    let mut result = Err(ErrorKind::NotFound.into());
+    for address in (host, port).to_socket_addrs()? {
+        result = TcpStream::connect_timeout(&address, PATIENCE);
+        if result.is_ok() {
+            break;
+        }
+    }
+    let stream = result?;
+    stream.set_nodelay(true)?;
+    stream.set_read_timeout(Some(PATIENCE))?;
+    stream.set_write_timeout(Some(PATIENCE))?;
+    Ok(stream)
+}
+
+impl VoiceSocket {
+    /// Connects to the server that Discord named. A pretend one has to be on this machine, and gets no encryption.
+    pub(crate) fn open(endpoint: &str, is_pretend: bool) -> Result<VoiceSocket, Error> {
+        let (mut link, host) = if is_pretend {
+            let port = endpoint.strip_prefix("127.0.0.1:").and_then(|it| it.parse::<u16>().ok());
+            let Some(port) = port else { return Err(Error::BadAnswer("a pretend voice server has to be on this machine".to_string())) };
+            let address = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(127, 0, 0, 1)), port);
+            match dial(address.ip().to_string().as_str(), port) {
+                Ok(stream) => (Link::Plain(stream), endpoint.to_string()),
+                Err(error) => return Err(lost(endpoint, error)),
+            }
+        } else {
+            // The token goes there.
+            let Some((host, port)) = voice::server_of(endpoint) else {
+                return Err(Error::BadAnswer("the voice server isn't one of Discord's".to_string()));
+            };
+            let stream = dial(host.as_str(), port).map_err(|it| lost(host.as_str(), it))?;
+            let roots = Roots::from_system().map_err(|it| Error::Connection(it.to_string()))?;
+            let stream = Stream::connect(stream, host.as_str(), &roots).map_err(|it| lost(host.as_str(), it))?;
+            let host = if port == 443 { host } else { format!("{host}:{port}") };
+            (Link::Encrypted(stream), host)
+        };
+        let nonce = random::<16>()?;
+        let request = handshake(host.as_str(), "/?v=8", &nonce).header("User-Agent", AGENT).to_bytes()?;
+        link.write_all(request.as_slice()).map_err(|it| lost(host.as_str(), it))?;
+        let response = http::read_head(&mut link)?;
+        if !accepts(&response, &nonce) {
+            return Err(Error::BadAnswer(format!("the voice server answered the handshake with {}", response.status)));
+        }
+        Ok(VoiceSocket { link, decoder: Decoder::new() })
+    }
+
+    fn write(&mut self, frame: Vec<u8>) -> Result<(), Error> {
+        self.link.write_all(frame.as_slice()).map_err(|it| lost("the voice server", it))
+    }
+
+    pub(crate) fn send(&mut self, opcode: u64, data: Value) -> Result<(), Error> {
+        let payload = Value::object().with("op", Value::from_u64(opcode)).with("d", data);
+        self.write(text_frame(payload.to_json().as_str(), random::<4>()?))
+    }
+
+    pub(crate) fn send_binary(&mut self, opcode: u8, body: &[u8]) -> Result<(), Error> {
+        let mut message: Vec<u8> = vec![opcode];
+        message.extend_from_slice(body);
+        self.write(binary_frame(message.as_slice(), random::<4>()?))
+    }
+
+    pub(crate) fn close(&mut self, code: u16) {
+        // The connection is given up either way.
+        if let Ok(mask) = random::<4>() {
+            let _ = self.write(close_frame(code, mask));
+        }
+        if let Link::Encrypted(stream) = &mut self.link {
+            stream.close();
+        }
+    }
+
+    /// Waits this long for the next message.
+    pub(crate) fn receive(&mut self, wait: Duration) -> Incoming {
+        let mut buffer = [0u8; 16384];
+        loop {
+            match self.decoder.next() {
+                Err(_) => return Incoming::Closed(None),
+                Ok(Some(message)) => match message {
+                    Message::Text(text) => {
+                        // What isn't JSON gets ignored, as anything unknown.
+                        if let Ok(value) = json::parse(text.as_str()) {
+                            return Incoming::Json(value);
+                        }
+                    }
+                    Message::Binary(bytes) => return Incoming::Binary(bytes),
+                    Message::Close(code, _) => {
+                        self.close(1000);
+                        return Incoming::Closed(code);
+                    }
+                    Message::Ping(payload) => {
+                        let Ok(mask) = random::<4>() else { return Incoming::Closed(None) };
+                        if self.write(pong_frame(payload.as_slice(), mask)).is_err() {
+                            return Incoming::Closed(None);
+                        }
+                    }
+                    Message::Pong(_) => {}
+                },
+                Ok(None) => {
+                    // A timeout of zero would mean none.
+                    let wait = Some(wait.max(Duration::from_millis(1)));
+                    let is_set = match &self.link {
+                        Link::Encrypted(stream) => stream.inner().set_read_timeout(wait),
+                        Link::Plain(stream) => stream.set_read_timeout(wait),
+                    };
+                    if is_set.is_err() {
+                        return Incoming::Closed(None);
+                    }
+                    match self.link.read(&mut buffer) {
+                        Ok(0) => return Incoming::Closed(None),
+                        Ok(count) => self.decoder.push(buffer.get(..count).unwrap_or(&[])),
+                        Err(error) => match error.kind() {
+                            ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted => return Incoming::Nothing,
+                            _ => return Incoming::Closed(None),
+                        },
+                    }
+                }
+            }
+        }
+    }
+}

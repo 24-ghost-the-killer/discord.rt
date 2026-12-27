@@ -33,7 +33,7 @@ impl Log {
         self.write = Some(Arc::new(write));
     }
 
-    fn line(&self, level: LogLevel, text: &str) {
+    pub(crate) fn line(&self, level: LogLevel, text: &str) {
         if level < self.least {
             return;
         }

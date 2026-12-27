@@ -10,6 +10,7 @@ _DOCUMENTED = [
     "//:documents",
     "//library/discord_mock:discord_mock_sources",
     "//library/discord_rt:discord_rt_files",
+    "//library/discord_voice:discord_voice_files",
     "//library/json:json_files",
     "//library/permissions:permissions_files",
 ]
@@ -30,6 +31,7 @@ rattle_library(
     deps = [
         "//library/discord_mock",
         "//library/discord_rt",
+        "//library/discord_voice",
         "//library/json",
         "@rattle//library/std",
     ],
