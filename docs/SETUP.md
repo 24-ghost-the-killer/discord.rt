@@ -121,10 +121,24 @@ fn main() -> u8 {
 
 ```bash
 #!/bin/bash
+# Builds the bot if something changed, and starts it. Ctrl-C stops it.
 set -e
 cd "$(dirname "$0")"
-docker run --rm --init --platform linux/amd64 -v rattle-toolchain:/rattle:ro -v my_bot-cache:/root/.cache -v "$PWD:/work" \
-  discord-rt-toolchain bash -c 'bazel build --experimental_convenience_symlinks=ignore //:my_bot && mkdir -p build && cp -fL "$(bazel info bazel-bin)/my_bot" build/my_bot'
+mkdir -p build
+
+if [ ! -e build/built ] || [ -n "$(find MODULE.bazel BUILD.bazel .bazelversion src -newer build/built)" ]; then
+  touch build/started
+  # This container stays, so that the next build is quick. To stop it: docker stop my_bot-build
+  if [ -z "$(docker ps --quiet --filter 'name=^my_bot-build$')" ]; then
+    docker run --detach --rm --init --name my_bot-build --platform linux/amd64 \
+      -v rattle-toolchain:/rattle:ro -v my_bot-cache:/root/.cache -v "$PWD:/work" discord-rt-toolchain sleep infinity > /dev/null
+  fi
+  docker exec my_bot-build bash -c 'bazel build --experimental_convenience_symlinks=ignore //:my_bot &&
+    cp -fL "$(bazel info bazel-bin 2> /dev/null)/my_bot" build/my_bot'
+  mv build/started build/built
+fi
+
+echo "The bot is running. Ctrl-C stops it."
 docker run --rm --init -it --platform linux/amd64 --env-file .env -v "$PWD/build/my_bot:/bot:ro" discord-rt-toolchain /bot
 ```
 
@@ -136,7 +150,9 @@ docker run --rm --init -it --platform linux/amd64 --env-file .env -v "$PWD/build
 bash run.sh
 ```
 
-The first build takes some minutes, since it compiles the library and Rattle's own library too. Then type `/ping` in Discord, and the bot says "Pong!". Ctrl-C stops it.
+The first build takes some minutes, since it compiles the library and Rattle's own library too. When it says `The bot is running`, type `/ping` in Discord, and the bot says "Pong!". Ctrl-C stops it.
+
+After that, the bot starts at once if nothing changed, and a change takes some seconds to build. For that, the build tool stays on in the container `my_bot-build`, which takes some memory. `docker stop my_bot-build` stops it, and the next build is slow once. Do that too after you move the folder.
 
 ## 5. Add a command
 
@@ -163,7 +179,7 @@ It needs `CommandOption`, `OptionKind` and `User` in the line with `use discord_
 
 ## A newer version
 
-Change the `tag` in `MODULE.bazel`, and run `bash run.sh`. [The changelog](../CHANGELOG.md) says what is new. If it names a new compiler, do step 1 again with that tag.
+Change the `tag` in `MODULE.bazel`, and run `bash run.sh`. [The changelog](../CHANGELOG.md) says what is new. If it names a new compiler, run `docker stop my_bot-build`, and do step 1 again with that tag.
 
 ## What next
 
