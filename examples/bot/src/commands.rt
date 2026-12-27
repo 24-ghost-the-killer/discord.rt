@@ -50,7 +50,7 @@ pub(crate) fn all() -> Vec<Command> {
     let echo = CommandOption::new(OptionKind::Text, "text", "What to say. Try @everyone: it pings nobody").required();
     let purge = CommandOption::new(OptionKind::Integer, "count", "How many of the newest messages, from 2 to 100");
     vec![
-        Command::slash("help", "Lists what this bot can do"),
+        Command::slash("help", "Lists what this bot can do").translated("da", "hjælp", "Viser, hvad botten kan"),
         Command::slash("selftest", "Tries the library's functions one by one, and shows which work")
             .needs_permissions(ADMINISTRATOR),
         Command::slash("ping", "Measures how long Discord takes to answer"),
@@ -59,11 +59,12 @@ pub(crate) fn all() -> Vec<Command> {
             .option(echo)
             .option(CommandOption::new(OptionKind::Boolean, "hidden", "Only you see the answer")),
         Command::slash("roll", "Rolls a die")
-            .option(CommandOption::new(OptionKind::Integer, "sides", "How many sides it has, usually 6")),
+            .option(CommandOption::new(OptionKind::Integer, "sides", "How many sides it has, usually 6")
+                    .between(2, 1000000)),
         Command::slash("color", "Shows an embed in a color").option(color),
         Command::slash("fruit", "Suggests fruits while you type").option(
             CommandOption::new(OptionKind::Text, "name", "Start typing").required().autocomplete(),
-        ),
+        ).option(CommandOption::new(OptionKind::Integer, "count", "How many. It suggests numbers too").autocomplete()),
         options,
         info,
         Command::slash("buttons", "Shows every kind of button"),

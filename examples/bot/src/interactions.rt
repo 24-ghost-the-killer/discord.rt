@@ -102,7 +102,8 @@ fn command(context: &Context, state: &State, interaction: &Interaction) -> Resul
             rest.answer(interaction, &Reply::Message(NewMessage::new().embed(embed)))
         }
         "fruit" => {
-            let text = format!("You chose {}.", interaction.option("name").as_text().unwrap_or("nothing"));
+            let count = interaction.option("count").as_i64().unwrap_or(1);
+            let text = format!("You chose {}, {count} times.", interaction.option("name").as_text().unwrap_or("nothing"));
             rest.answer(interaction, &Reply::text(text.as_str()))
         }
         "options" => rest.answer(interaction, &Reply::Message(show_options(interaction))),
@@ -351,10 +352,10 @@ fn show_options(interaction: &Interaction) -> NewMessage {
             ("user", Some(id)) => format!("<@{id}>"),
             ("channel", Some(id)) => format!("<#{id}>"),
             ("role", Some(id)) => format!("<@&{id}>"),
-            ("attachment", Some(id)) => {
-                let file = interaction.data.get("resolved").get("attachments").get(id);
-                format!("{}, {} bytes", file.get("filename").as_text().unwrap_or("?"), file.get("size").as_u64().unwrap_or(0))
-            }
+            ("attachment", Some(_)) => match interaction.attachment(name) {
+                Some(file) => format!("{}, {} bytes", file.filename, file.size),
+                None => "?".to_string(),
+            },
             _ => value.to_json(),
         };
         text.push_str(format!("\n`{name}`: {shown}").as_str());
@@ -363,6 +364,12 @@ fn show_options(interaction: &Interaction) -> NewMessage {
 }
 
 fn suggest(rest: &Rest, interaction: &Interaction) -> Result<(), Error> {
+    if let Some((name, _)) = interaction.focused() {
+        if name.as_str() == "count" {
+            let numbers = vec![("One".to_string(), 1), ("A dozen".to_string(), 12)];
+            return rest.answer(interaction, &Reply::NumberSuggestions(numbers));
+        }
+    }
     let typed = match interaction.focused() {
         Some((_, text)) => text.to_lowercase(),
         None => String::new(),
@@ -426,7 +433,7 @@ fn component(rest: &Rest, interaction: &Interaction) -> Result<(), Error> {
                 "roles" => format!(" <@&{value}>"),
                 "channels" => format!(" <#{value}>"),
                 // Discord says next to the ids which of them are roles.
-                "anyone" if interaction.data.get("resolved").get("roles").get(value.as_str()).is_null() => {
+                "anyone" if interaction.resolved_role(value.parse::<u64>().unwrap_or(0)).is_none() => {
                     format!(" <@{value}>")
                 }
                 "anyone" => format!(" <@&{value}>"),

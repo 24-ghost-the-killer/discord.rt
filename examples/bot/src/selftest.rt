@@ -3,7 +3,7 @@
 use crate::blocks;
 use crate::picture::PICTURE;
 use crate::state::State;
-use discord_rt::{Block, Container, Embed, Emoji, Error, Interaction, NewMessage, Rest, Value};
+use discord_rt::{Block, Command, Container, Embed, Emoji, Error, Interaction, NewMessage, Rest, Value};
 use std::time::{Duration, Instant};
 
 #[derive(Drop)]
@@ -167,6 +167,21 @@ pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewM
         }
     }
     report.check("delete_messages", rest.delete_messages(channel_id, left.as_slice()));
+
+    // Commands and answers.
+    let app = interaction.application_id;
+    let extra = Command::slash("selftest-extra", "Only here for a moment");
+    if let Some(added) = report.check("add_command", rest.add_command(app, Some(guild_id), &extra)) {
+        if let Some(all) = report.check("commands", rest.commands(app, Some(guild_id))) {
+            report.expect("commands: the new one is there", all.iter().any(|it| it.id == added.id));
+        }
+        report.check("remove_command", rest.remove_command(app, Some(guild_id), added.id));
+    }
+    let after = NewMessage::text("Self-test: a message after the answer.");
+    if let Some(sent) = report.check("follow_up", rest.follow_up(interaction, &after)) {
+        report.check("edit_follow_up", rest.edit_follow_up(interaction, sent.id, &NewMessage::text("Changed.")));
+        report.check("delete_follow_up", rest.delete_follow_up(interaction, sent.id));
+    }
 
     // An error from Discord has to come back as one.
     let gone = rest.message(channel_id, 1);
