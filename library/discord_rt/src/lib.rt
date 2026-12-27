@@ -19,17 +19,21 @@
 
 #![targets("x86_64-linux")]
 
+mod action;
 mod api;
 mod build;
 mod cache;
+mod call;
 mod client;
 mod collect;
+mod compare;
 mod error;
 mod event;
 mod explain;
 mod extra;
 mod form;
 mod format;
+mod framework;
 mod generated;
 pub mod intents;
 mod interact;
@@ -56,14 +60,17 @@ mod tunnel;
 pub mod types;
 mod unpack;
 
+pub use action::{Action, Cooldown};
 pub use build::{Embed, NewMessage};
 pub use cache::Cache;
+pub use call::{Call, FromOption};
 pub use client::{Client, Context, Stopper};
 pub use collect::{Collect, Collecting, Collector, EndReason};
 pub use error::Error;
 pub use event::{AutoModHit, Event, PollVote, VoiceEffect, VoiceInfo};
 pub use extra::{Sender, data_uri};
 pub use format::{TimeStyle, bold, code_block, created_at, emoji_link, escape, spoiler, timestamp};
+pub use framework::Framework;
 pub use form::{Choice, Field, Modal, TextInput};
 pub use interact::{
     Button, ButtonStyle, Command, CommandOption, Component, InstalledOn, Interaction, InteractionKind, OptionKind, Place, Reply, Select,

@@ -1,0 +1,563 @@
+//! Commands with less code: it registers them, checks who may use them, and calls the right function.
+
+use crate::action::{Action, Counters, Handler, Usage};
+use crate::build::{Embed, NewMessage};
+use crate::call::{Call, only_in_servers};
+use crate::client::{Client, Context};
+use crate::event::Event;
+use crate::interact::{Command, Interaction, InteractionKind, Reply};
+use crate::model::RegisteredCommand;
+use crate::permissions;
+use crate::types::TeamMembership;
+use crate::{Error, Rest};
+use std::marker::Unconditional;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+type Before = Box<dyn Fn(&Call<'_>) -> Result<bool, Error> + Unconditional + Drop + Send + Sync>;
+type After = Box<dyn Fn(&Call<'_>, &Result<(), Error>) + Unconditional + Drop + Send + Sync>;
+type OnError = Box<dyn Fn(&Call<'_>, &Error) + Unconditional + Drop + Send + Sync>;
+
+/// All commands, buttons and forms of a bot. Give it to `Client::run_framework`, or call `handle` in a handler of your
+/// own.
+///
+/// ```rattle
+/// let framework = Framework::new()
+///     .add(Action::new(Command::slash("ping", "Says pong"), |call| call.say("Pong!")))
+///     .help("Shows what I can do");
+/// client.run_framework(framework)?;
+/// ```
+#[derive(Drop)]
+pub struct Framework {
+    actions: Vec<Action>,
+    /// Each with the start of its id.
+    components: Vec<(String, Handler)>,
+    forms: Vec<(String, Handler)>,
+    guild_id: Option<u64>,
+    owners: Vec<u64>,
+    help: Option<(String, String)>,
+    before: Option<Before>,
+    after: Option<After>,
+    on_error: Option<OnError>,
+    counters: Counters,
+    known: Mutex<Known>,
+}
+
+/// What it learned from Discord.
+#[derive(Drop)]
+struct Known {
+    is_registered: bool,
+    commands: Vec<RegisteredCommand>,
+    /// Whom Discord names as the owners. They are asked for when they matter.
+    owners: Option<Vec<u64>>,
+}
+
+impl Framework {
+    /// One with no commands yet.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new();
+    /// ```
+    pub fn new() -> Framework {
+        Framework {
+            actions: Vec::new(),
+            components: Vec::new(),
+            forms: Vec::new(),
+            guild_id: None,
+            owners: Vec::new(),
+            help: None,
+            before: None,
+            after: None,
+            on_error: None,
+            counters: Counters::new(),
+            known: Mutex::new(Known { is_registered: false, commands: Vec::new(), owners: None }),
+        }
+    }
+
+    /// Adds a command.
+    ///
+    /// ```rattle
+    /// let ping = Action::new(Command::slash("ping", "Says pong"), |call| call.say("Pong!"));
+    /// let framework = Framework::new().add(ping);
+    /// ```
+    pub fn add(mut self, action: Action) -> Framework {
+        self.actions.push(action);
+        self
+    }
+
+    /// Adds a function for buttons and menus. It gets those with this id, and those with this id, a colon and more, such
+    /// as `vote:7`. What comes after the colon is in `call.argument`.
+    ///
+    /// Anyone who sees a button can press it, also long after. So check who did if that matters.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().component("vote", |call| {
+    ///     call.whisper(format!("You voted for {}.", call.argument).as_str())
+    /// });
+    /// ```
+    pub fn component<F>(mut self, id: &str, run: F) -> Framework
+    where
+        F: Fn(&Call<'_>) -> Result<(), Error> + Send + Sync + Unconditional + Drop + 'static,
+    {
+        self.components.push((id.to_string(), Box::new(run)));
+        self
+    }
+
+    /// The same for forms that come back.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().form("feedback", |call| {
+    ///     println!("{:?}", call.interaction.input("text"));
+    ///     call.whisper("Thank you!")
+    /// });
+    /// ```
+    pub fn form<F>(mut self, id: &str, run: F) -> Framework
+    where
+        F: Fn(&Call<'_>) -> Result<(), Error> + Send + Sync + Unconditional + Drop + 'static,
+    {
+        self.forms.push((id.to_string(), Box::new(run)));
+        self
+    }
+
+    /// Registers the commands in one server only, which is good for testing. Without this, they are for all servers.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().in_guild(guild_id);
+    /// ```
+    pub fn in_guild(mut self, id: u64) -> Framework {
+        self.guild_id = Some(id);
+        self
+    }
+
+    /// Who may use the commands with `Action::owner_only`, in place of those whom Discord names.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().owners(&[user_id]);
+    /// ```
+    pub fn owners(mut self, ids: &[u64]) -> Framework {
+        self.owners = ids.to_vec();
+        self
+    }
+
+    /// Adds `/help`, with this description. It lists the commands that its user may use.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().help("Shows what I can do");
+    /// ```
+    pub fn help(mut self, description: &str) -> Framework {
+        self.help = Some(("help".to_string(), description.to_string()));
+        self
+    }
+
+    /// Calls this before each command, button, menu and form. If it gives `false`, nothing more happens, so it should
+    /// have answered. The checks of the command come first, and its cooldowns come after this.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().before(|call| {
+    ///     if call.interaction.user.is_bot {
+    ///         return Err(Error::Say("Only for people.".to_string()));
+    ///     }
+    ///     Ok(true)
+    /// });
+    /// ```
+    pub fn before<F>(mut self, run: F) -> Framework
+    where
+        F: Fn(&Call<'_>) -> Result<bool, Error> + Send + Sync + Unconditional + Drop + 'static,
+    {
+        self.before = Some(Box::new(run));
+        self
+    }
+
+    /// Calls this after each one, with how it went, also if a check refused it.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().after(|call, result| {
+    ///     println!("{}: {}", call.interaction.name, if result.is_ok() { "worked" } else { "failed" });
+    /// });
+    /// ```
+    pub fn after<F>(mut self, run: F) -> Framework
+    where
+        F: Fn(&Call<'_>, &Result<(), Error>) + Send + Sync + Unconditional + Drop + 'static,
+    {
+        self.after = Some(Box::new(run));
+        self
+    }
+
+    /// Takes every error of a function or a check. Without this, the user sees what `Error::Say` says. Of any other error,
+    /// they only see that it didn't work, and the log has the reason.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().on_error(|call, error| {
+    ///     eprintln!("{error}");
+    ///     let _ = call.whisper("Oh no!");
+    /// });
+    /// ```
+    pub fn on_error<F>(mut self, run: F) -> Framework
+    where
+        F: Fn(&Call<'_>, &Error) + Send + Sync + Unconditional + Drop + 'static,
+    {
+        self.on_error = Some(Box::new(run));
+        self
+    }
+
+    /// Does what an event asks for, and says whether that was anything. Call it for every event, since it registers the
+    /// commands at `Event::Ready`.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().help("Shows what I can do");
+    /// client.run(move |context, event| {
+    ///     if framework.handle(context, event) {
+    ///         return;
+    ///     }
+    ///     if let Event::MemberJoined { member, .. } = event {
+    ///         println!("{:?} is new", member.nick);
+    ///     }
+    /// })?;
+    /// ```
+    ///
+    /// Clicks and forms that a `Collector` took are left to it.
+    pub fn handle(&self, context: &Context, event: &Event) -> bool {
+        let interaction = match event {
+            Event::Ready(_) => {
+                self.register_once(context);
+                return false;
+            }
+            Event::Interaction(interaction) => interaction,
+            _ => return false,
+        };
+        match interaction.kind {
+            InteractionKind::Command => self.command(context, interaction),
+            InteractionKind::Autocomplete => self.suggest(context, interaction),
+            InteractionKind::Component => self.by_id(context, interaction, &self.components),
+            InteractionKind::Modal => self.by_id(context, interaction, &self.forms),
+        }
+    }
+
+    // ---- Registering
+
+    fn commands(&self) -> Vec<Command> {
+        let mut all = Vec::new();
+        if let Some((name, description)) = &self.help {
+            all.push(Command::slash(name.as_str(), description.as_str()));
+        }
+        for action in self.actions.iter() {
+            all.push(action.to_command());
+        }
+        all
+    }
+
+    fn register_once(&self, context: &Context) {
+        {
+            // Every shard has an `Event::Ready`, and each new session too.
+            let mut known = self.known.lock();
+            if known.is_registered {
+                return;
+            }
+            known.is_registered = true;
+        }
+        let log = context.log();
+        match self.register(&context.rest) {
+            Ok(true) => log.info("the commands were changed at Discord"),
+            Ok(false) => log.debug("Discord has the commands already"),
+            Err(error) => {
+                self.known.lock().is_registered = false;
+                log.error(format!("can't register the commands: {error}").as_str());
+            }
+        }
+    }
+
+    /// Registers the commands if Discord has others, and says whether it did. `handle` does it by itself. All other
+    /// commands of this bot in the same place go.
+    ///
+    /// ```rattle
+    /// let framework = Framework::new().in_guild(guild_id).help("Shows what I can do");
+    /// let has_changed = framework.register(rest)?;
+    /// ```
+    pub fn register(&self, rest: &Rest) -> Result<bool, Error> {
+        // The application's id isn't the bot's own for some old bots.
+        let application = rest.application()?;
+        let (commands, has_changed) =
+            rest.update_commands(application.id, self.guild_id, self.commands().as_slice())?;
+        let mut known = self.known.lock();
+        known.commands = commands;
+        known.owners = Some(owners_of(&application));
+        Ok(has_changed)
+    }
+
+    // ---- Calling
+
+    fn action(&self, interaction: &Interaction) -> Option<(usize, &Action)> {
+        let kind = interaction.data.get("type").as_u64().unwrap_or(1);
+        for (index, action) in self.actions.iter().enumerate() {
+            if action.name() == interaction.name.as_str() && action.kind() == kind {
+                return Some((index, action));
+            }
+        }
+        None
+    }
+
+    fn command(&self, context: &Context, interaction: &Interaction) -> bool {
+        let call = Call::new(context, interaction, "");
+        let Some((index, action)) = self.action(interaction) else {
+            let is_help = self.help.as_ref().is_some_and(|(name, _)| *name == interaction.name);
+            if is_help {
+                self.finish(&call, self.checked(&call, None, |call| self.show_help(call)));
+            }
+            return is_help;
+        };
+        let run = match interaction.subcommand() {
+            Some(path) => match action.subs.iter().find(|it| it.path == path) {
+                Some(sub) => Some(&sub.run),
+                None => action.run.as_ref(),
+            },
+            None => action.run.as_ref(),
+        };
+        let Some(run) = run else { return false };
+        self.finish(&call, self.checked(&call, Some((index, action)), |call| run(call)));
+        true
+    }
+
+    fn by_id(&self, context: &Context, interaction: &Interaction, all: &[(String, Handler)]) -> bool {
+        if context.is_collected() {
+            return false;
+        }
+        for (id, run) in all.iter() {
+            let Some(rest) = interaction.name.strip_prefix(id.as_str()) else { continue };
+            let argument = match rest.strip_prefix(':') {
+                Some(argument) => argument,
+                None if rest.is_empty() => "",
+                None => continue,
+            };
+            let call = Call::new(context, interaction, argument);
+            self.finish(&call, self.checked(&call, None, |call| run(call)));
+            return true;
+        }
+        false
+    }
+
+    fn suggest(&self, context: &Context, interaction: &Interaction) -> bool {
+        let (Some((_, action)), Some((option, typed))) = (self.action(interaction), interaction.focused()) else {
+            return false;
+        };
+        let Some((_, run)) = action.suggestions.iter().find(|(name, _)| *name == option) else { return false };
+        let call = Call::new(context, interaction, "");
+        let reply = match run(&call, typed.as_str()) {
+            Ok(reply) => reply,
+            Err(error) => {
+                context.log().warning(format!("no suggestions for {option}: {error}").as_str());
+                Reply::Suggestions(Vec::new())
+            }
+        };
+        // Discord drops the answer if the user went on typing, which is no reason for a warning.
+        if let Err(error) = call.answer(&reply) {
+            context.log().debug(format!("the suggestions for {option} came too late: {error}").as_str());
+        }
+        true
+    }
+
+    fn checked(
+        &self,
+        call: &Call<'_>,
+        action: Option<(usize, &Action)>,
+        run: impl Fn(&Call<'_>) -> Result<(), Error> + Drop,
+    ) -> Result<(), Error> {
+        if let Some((_, action)) = action {
+            self.check(call, action)?;
+        }
+        if let Some(before) = &self.before {
+            if !before(call)? {
+                return Ok(());
+            }
+        }
+        if let Some((index, action)) = action {
+            let it = call.interaction;
+            let by = Usage { user_id: it.user.id, guild_id: it.guild_id, channel_id: it.channel_id };
+            if let Err(wait) = self.counters.take(index, action.cooldowns.as_slice(), by, Instant::now()) {
+                return Err(Error::Say(format!("That is too often. Try again in {}.", in_words(wait))));
+            }
+        }
+        run(call)
+    }
+
+    fn check(&self, call: &Call<'_>, action: &Action) -> Result<(), Error> {
+        let it = call.interaction;
+        if action.is_for_servers && it.guild_id.is_none() {
+            return Err(only_in_servers());
+        }
+        let theirs = it.member.as_ref().and_then(|it| it.permissions).unwrap_or(0);
+        if !permissions::allows(theirs, action.needs) {
+            return Err(lacks("You need", action.needs, theirs));
+        }
+        let ours = it.bot_permissions.unwrap_or(0);
+        if !permissions::allows(ours, action.bot_needs) {
+            return Err(lacks("I need", action.bot_needs, ours));
+        }
+        if action.is_for_owner && !self.is_owner(call)? {
+            return Err(Error::Say("Only the bot's owner can do that.".to_string()));
+        }
+        Ok(())
+    }
+
+    fn is_owner(&self, call: &Call<'_>) -> Result<bool, Error> {
+        let id = call.interaction.user.id;
+        if !self.owners.is_empty() {
+            return Ok(self.owners.contains(&id));
+        }
+        if let Some(owners) = &self.known.lock().owners {
+            return Ok(owners.contains(&id));
+        }
+        let owners = owners_of(&call.context.rest.application()?);
+        let is_owner = owners.contains(&id);
+        self.known.lock().owners = Some(owners);
+        Ok(is_owner)
+    }
+
+    fn finish(&self, call: &Call<'_>, result: Result<(), Error>) {
+        match &result {
+            Err(error) => match &self.on_error {
+                Some(on_error) => on_error(call, error),
+                None => tell(call, error),
+            },
+            Ok(()) if call.has_answer() => {}
+            // Without an answer, Discord shows an error to the user.
+            Ok(()) if call.interaction.kind == InteractionKind::Component => {
+                if let Err(error) = call.answer(&Reply::Nothing) {
+                    warn(call, &error);
+                }
+            }
+            Ok(()) => {
+                let text = format!("{} was never answered. Use the functions of Call for that", call.interaction.name);
+                call.context.log().warning(text.as_str());
+            }
+        }
+        if let Some(after) = &self.after {
+            after(call, &result);
+        }
+    }
+
+    // ---- Help
+
+    fn show_help(&self, call: &Call<'_>) -> Result<(), Error> {
+        let (mut text, mut left_out) = (String::new(), 0u64);
+        let commands = self.known.lock().commands.clone();
+        let language = call.interaction.language.as_deref();
+        for action in self.actions.iter() {
+            // It isn't about the bot's own permissions here, since the user could change those.
+            let is_for_them = match self.check(call, action) {
+                Ok(()) => true,
+                Err(Error::Say(text)) => text.starts_with("I need"),
+                Err(error) => return Err(error),
+            };
+            if !is_for_them {
+                continue;
+            }
+            let id = commands.iter().find(|it| {
+                it.name.as_str() == action.name() && it.raw.get("type").as_u64().unwrap_or(1) == action.kind()
+            });
+            for line in lines(action, id.map(|it| it.id), language).iter() {
+                // An embed holds 4096 characters.
+                if text.chars().count() + line.chars().count() > 3900 {
+                    left_out += 1;
+                } else {
+                    text.push_str(line.as_str());
+                }
+            }
+        }
+        if left_out > 0 {
+            text.push_str(format!("And {left_out} more.").as_str());
+        }
+        if text.is_empty() {
+            text.push_str("There is nothing here that you may use.");
+        }
+        let title = self.help.as_ref().map(|it| it.1.as_str()).unwrap_or("Help");
+        call.send(&NewMessage::new().embed(Embed::new().title(title).description(text.as_str())).hidden())
+    }
+}
+
+/// The lines of `/help` for a command. With an id, its name becomes a link that starts the command.
+fn lines(action: &Action, id: Option<u64>, language: Option<&str>) -> Vec<String> {
+    let name = action.name();
+    match action.kind() {
+        2 => return vec![format!("**{name}**: right click a user, then Apps\n")],
+        3 => return vec![format!("**{name}**: right click a message, then Apps\n")],
+        _ => {}
+    }
+    let link = |path: &str| match id {
+        Some(id) => format!("</{path}:{id}>"),
+        None => format!("`/{path}`"),
+    };
+    if action.subs.is_empty() {
+        return vec![format!("{}: {}\n", link(name), action.description(language))];
+    }
+    let mut all = Vec::new();
+    for sub in action.subs.iter() {
+        let path = format!("{name} {}", sub.path);
+        all.push(format!("{}: {}\n", link(path.as_str()), sub.option.description(language)));
+    }
+    all
+}
+
+/// What happens to an error if the bot has no function for that.
+fn tell(call: &Call<'_>, error: &Error) {
+    let text = match error {
+        Error::Say(text) => text.as_str(),
+        error => {
+            warn(call, error);
+            "That didn't work."
+        }
+    };
+    if let Err(error) = call.whisper(text) {
+        warn(call, &error);
+    }
+}
+
+fn warn(call: &Call<'_>, error: &Error) {
+    call.context.log().warning(format!("{} went wrong: {error}", call.interaction.name).as_str());
+}
+
+fn lacks(who: &str, needed: u64, have: u64) -> Error {
+    let missing = permissions::names(needed & !have);
+    let word = if missing.len() == 1 { "permission" } else { "permissions" };
+    Error::Say(format!("{who} the {word} {}.", missing.join(", ")))
+}
+
+fn in_words(wait: Duration) -> String {
+    // It rounds up, so that the time is really over then.
+    let seconds = wait.as_secs().saturating_add(if wait.subsec_nanos() > 0 { 1 } else { 0 });
+    let (count, word) = match seconds {
+        0..=99 => (seconds, "second"),
+        100..=5999 => (seconds.div_ceil(60), "minute"),
+        _ => (seconds.div_ceil(3600), "hour"),
+    };
+    format!("{count} {word}{}", if count == 1 { "" } else { "s" })
+}
+
+/// The owner, or those of a team who may change the bot.
+fn owners_of(application: &crate::types::Application) -> Vec<u64> {
+    let Some(team) = &application.team else {
+        return application.owner.iter().map(|it| it.id).collect::<Vec<u64>>();
+    };
+    let mut all = vec![team.owner_user_id];
+    for member in team.members.iter() {
+        let may_change = matches!(member.role.as_str(), "admin" | "developer");
+        if may_change && member.membership_state == TeamMembership::Accepted && !all.contains(&member.user.id) {
+            all.push(member.user.id);
+        }
+    }
+    all
+}
+
+impl Client {
+    /// Like `run`, with a `Framework` in place of a function. For a bot that also wants other events, `Framework::handle`
+    /// says how.
+    ///
+    /// ```rattle
+    /// let ping = Action::new(Command::slash("ping", "Says pong"), |call| call.say("Pong!"));
+    /// client.run_framework(Framework::new().add(ping))?;
+    /// ```
+    pub fn run_framework(self, framework: Framework) -> Result<(), Error> {
+        self.run(move |context, event| {
+            let _ = framework.handle(context, event);
+        })
+    }
+}

@@ -1,0 +1,382 @@
+//! A command together with what it does and who may use it.
+
+use crate::Error;
+use crate::call::Call;
+use crate::interact::{Command, CommandOption, OptionKind, Place, Reply};
+use std::collections::{BTreeMap, VecDeque};
+use std::marker::Unconditional;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+pub(crate) type Handler = Box<dyn Fn(&Call<'_>) -> Result<(), Error> + Unconditional + Drop + Send + Sync>;
+pub(crate) type Suggest = Box<dyn Fn(&Call<'_>, &str) -> Result<Reply, Error> + Unconditional + Drop + Send + Sync>;
+
+/// How often something may be used. `Action::cooldown` takes it.
+#[derive(Clone, Copy, Debug)]
+pub struct Cooldown {
+    scope: Scope,
+    uses: usize,
+    time: Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scope {
+    User,
+    Server,
+    Channel,
+}
+
+impl Cooldown {
+    /// Each user can use it once in this time.
+    ///
+    /// ```rattle
+    /// let cooldown = Cooldown::user(Duration::from_secs(10));
+    /// ```
+    pub fn user(time: Duration) -> Cooldown {
+        Cooldown { scope: Scope::User, uses: 1, time }
+    }
+
+    /// Everyone in a server together can use it once in this time. In a direct message, it is each user.
+    ///
+    /// ```rattle
+    /// let cooldown = Cooldown::server(Duration::from_secs(60));
+    /// ```
+    pub fn server(time: Duration) -> Cooldown {
+        Cooldown { scope: Scope::Server, uses: 1, time }
+    }
+
+    /// Everyone in a channel together can use it once in this time.
+    ///
+    /// ```rattle
+    /// let cooldown = Cooldown::channel(Duration::from_secs(30));
+    /// ```
+    pub fn channel(time: Duration) -> Cooldown {
+        Cooldown { scope: Scope::Channel, uses: 1, time }
+    }
+
+    /// Allows more than one use in that time.
+    ///
+    /// ```rattle
+    /// let cooldown = Cooldown::user(Duration::from_secs(60)).uses(5);
+    /// ```
+    pub fn uses(mut self, count: usize) -> Cooldown {
+        self.uses = count.max(1);
+        self
+    }
+}
+
+/// Who uses something, and where.
+#[derive(Clone, Copy)]
+pub(crate) struct Usage {
+    pub user_id: u64,
+    pub guild_id: Option<u64>,
+    pub channel_id: Option<u64>,
+}
+
+impl Usage {
+    fn id(&self, scope: Scope) -> u64 {
+        match scope {
+            Scope::User => self.user_id,
+            Scope::Server => self.guild_id.unwrap_or(self.user_id),
+            Scope::Channel => self.channel_id.unwrap_or(self.user_id),
+        }
+    }
+}
+
+/// Counts what was used, for all actions.
+#[derive(Drop)]
+pub(crate) struct Counters(Mutex<Counts>);
+
+#[derive(Drop)]
+struct Counts {
+    /// When each use stops counting. The key has the action, the place of the cooldown in it, and an id.
+    uses: BTreeMap<(usize, usize, u64), VecDeque<Instant>>,
+    /// Old entries go once there are this many.
+    clean_at: usize,
+}
+
+const FEWEST: usize = 1000;
+
+impl Counters {
+    pub(crate) fn new() -> Counters {
+        Counters(Mutex::new(Counts { uses: BTreeMap::new(), clean_at: FEWEST }))
+    }
+
+    /// Counts a use, or gives how long to wait. It counts only if every cooldown allows it.
+    pub(crate) fn take(&self, action: usize, cooldowns: &[Cooldown], by: Usage, now: Instant) -> Result<(), Duration> {
+        if cooldowns.is_empty() {
+            return Ok(());
+        }
+        let mut counts = self.0.lock();
+        if counts.uses.len() >= counts.clean_at {
+            counts.uses.retain(|_, all| all.back().is_some_and(|last| *last > now));
+            counts.clean_at = counts.uses.len().saturating_mul(2).max(FEWEST);
+        }
+        let mut wait = Duration::ZERO;
+        for (place, cooldown) in cooldowns.iter().enumerate() {
+            let Some(all) = counts.uses.get_mut(&(action, place, by.id(cooldown.scope))) else { continue };
+            while all.front().is_some_and(|first| *first <= now) {
+                let _ = all.pop_front();
+            }
+            if all.len() >= cooldown.uses {
+                if let Some(first) = all.front() {
+                    wait = wait.max(first.saturating_duration_since(now));
+                }
+            }
+        }
+        if wait > Duration::ZERO {
+            return Err(wait);
+        }
+        for (place, cooldown) in cooldowns.iter().enumerate() {
+            let key = (action, place, by.id(cooldown.scope));
+            let until = now.checked_add(cooldown.time).unwrap_or(now);
+            match counts.uses.get_mut(&key) {
+                Some(all) => all.push_back(until),
+                None => {
+                    let mut all = VecDeque::new();
+                    all.push_back(until);
+                    let _ = counts.uses.insert(key, all);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.0.lock().uses.len()
+    }
+}
+
+/// A subcommand, maybe in a group.
+#[derive(Drop)]
+pub(crate) struct Sub {
+    /// As `Interaction::subcommand` gives it.
+    pub path: String,
+    group: Option<String>,
+    pub option: CommandOption,
+    pub run: Handler,
+}
+
+/// A command with what it does, for a `Framework`.
+///
+/// ```rattle
+/// let minutes = CommandOption::new(OptionKind::Integer, "minutes", "For how long").required();
+/// let remind = Action::new(Command::slash("remind", "Reminds you").option(minutes), |call| {
+///     let minutes: u64 = call.get("minutes")?;
+///     call.say(format!("In {minutes} minutes, then.").as_str())
+/// });
+/// let framework = Framework::new().add(remind.cooldown(Cooldown::user(Duration::from_secs(10))));
+/// ```
+#[derive(Drop)]
+pub struct Action {
+    command: Command,
+    /// The groups of subcommands, each with its description.
+    groups: Vec<(String, String)>,
+    pub(crate) run: Option<Handler>,
+    pub(crate) subs: Vec<Sub>,
+    pub(crate) suggestions: Vec<(String, Suggest)>,
+    pub(crate) needs: u64,
+    pub(crate) bot_needs: u64,
+    pub(crate) is_for_servers: bool,
+    pub(crate) is_for_owner: bool,
+    pub(crate) cooldowns: Vec<Cooldown>,
+}
+
+impl Action {
+    /// A command, and the function that it calls. This also works for entries in menus.
+    ///
+    /// ```rattle
+    /// let ping = Action::new(Command::slash("ping", "Says pong"), |call| call.say("Pong!"));
+    /// ```
+    pub fn new<F>(command: Command, run: F) -> Action
+    where
+        F: Fn(&Call<'_>) -> Result<(), Error> + Send + Sync + Unconditional + Drop + 'static,
+    {
+        Action { run: Some(Box::new(run)), ..Action::group(command) }
+    }
+
+    /// A command that only has subcommands. `sub` and `sub_in` add them.
+    ///
+    /// ```rattle
+    /// let user = CommandOption::new(OptionKind::User, "user", "Who").required();
+    /// let give = CommandOption::new(OptionKind::Subcommand, "give", "Gives a cookie").option(user);
+    /// let cookie = Action::group(Command::slash("cookie", "All about cookies"))
+    ///     .sub(give, |call| call.say(format!("A cookie for {}", call.get::<User>("user")?.name()).as_str()));
+    /// ```
+    pub fn group(command: Command) -> Action {
+        Action {
+            command,
+            groups: Vec::new(),
+            run: None,
+            subs: Vec::new(),
+            suggestions: Vec::new(),
+            needs: 0,
+            bot_needs: 0,
+            is_for_servers: false,
+            is_for_owner: false,
+            cooldowns: Vec::new(),
+        }
+    }
+
+    /// Adds a subcommand, and the function that it calls.
+    ///
+    /// ```rattle
+    /// let list = CommandOption::new(OptionKind::Subcommand, "list", "Lists them");
+    /// let notes = Action::group(Command::slash("notes", "Your notes")).sub(list, |call| call.whisper("None yet."));
+    /// ```
+    pub fn sub<F>(mut self, option: CommandOption, run: F) -> Action
+    where
+        F: Fn(&Call<'_>) -> Result<(), Error> + Send + Sync + Unconditional + Drop + 'static,
+    {
+        let path = option.name().to_string();
+        self.subs.push(Sub { path, group: None, option, run: Box::new(run) });
+        self
+    }
+
+    /// The same for a subcommand in a group, as in `/server list roles`. Give each one of a group the same description
+    /// for it, or an empty one after the first.
+    ///
+    /// ```rattle
+    /// let roles = CommandOption::new(OptionKind::Subcommand, "roles", "Its roles");
+    /// let server = Action::group(Command::slash("server", "About this server"))
+    ///     .sub_in("list", "Lists something", roles, |call| call.say("..."));
+    /// ```
+    pub fn sub_in<F>(mut self, group: &str, description: &str, option: CommandOption, run: F) -> Action
+    where
+        F: Fn(&Call<'_>) -> Result<(), Error> + Send + Sync + Unconditional + Drop + 'static,
+    {
+        if !self.groups.iter().any(|(name, _)| name.as_str() == group) {
+            self.groups.push((group.to_string(), description.to_string()));
+        }
+        let path = format!("{group} {}", option.name());
+        self.subs.push(Sub { path, group: Some(group.to_string()), option, run: Box::new(run) });
+        self
+    }
+
+    /// Suggests values for an option while the user types. The function gets the text so far, and gives
+    /// `Reply::Suggestions` or `Reply::NumberSuggestions`. The option needs `autocomplete`.
+    ///
+    /// ```rattle
+    /// let name = CommandOption::new(OptionKind::Text, "name", "Which fruit").autocomplete();
+    /// let fruit = Action::new(Command::slash("fruit", "Shows a fruit").option(name), |call| call.say("Here."))
+    ///     .suggest("name", |_, typed| {
+    ///         let all = ["apple", "pear"].iter().filter(|it| it.contains(typed));
+    ///         Ok(Reply::Suggestions(all.map(|it| (it.to_string(), it.to_string())).collect::<Vec<(String, String)>>()))
+    ///     });
+    /// ```
+    pub fn suggest<F>(mut self, option: &str, run: F) -> Action
+    where
+        F: Fn(&Call<'_>, &str) -> Result<Reply, Error> + Send + Sync + Unconditional + Drop + 'static,
+    {
+        self.suggestions.push((option.to_string(), Box::new(run)));
+        self
+    }
+
+    /// Only lets members use it who have all these permissions, and only in servers. Discord hides the command from the
+    /// others. A server can change that, so this is checked again at each use.
+    ///
+    /// ```rattle
+    /// let purge = Action::new(Command::slash("purge", "Deletes messages"), |call| call.say("Done."))
+    ///     .needs(permissions::MANAGE_MESSAGES);
+    /// ```
+    pub fn needs(mut self, permissions: u64) -> Action {
+        self.needs |= permissions;
+        self.server_only()
+    }
+
+    /// Says so if the bot lacks one of these permissions in the channel, instead of calling the function.
+    ///
+    /// ```rattle
+    /// let kick = Action::new(Command::slash("kick", "Kicks"), |call| call.say("Done."))
+    ///     .bot_needs(permissions::KICK_MEMBERS);
+    /// ```
+    pub fn bot_needs(mut self, permissions: u64) -> Action {
+        self.bot_needs |= permissions;
+        self
+    }
+
+    /// Only offers it in servers, and not in direct messages.
+    ///
+    /// ```rattle
+    /// let action = Action::new(Command::slash("server", "About this server"), |call| call.say("...")).server_only();
+    /// ```
+    pub fn server_only(mut self) -> Action {
+        self.is_for_servers = true;
+        self
+    }
+
+    /// Only lets the bot's owner use it. For a bot of a team, that is each member who may change the bot. Everyone else
+    /// still sees the command. `Framework::owners` names others.
+    ///
+    /// ```rattle
+    /// let stop = Action::new(Command::slash("stop", "Stops the bot"), |call| {
+    ///     call.context.stopper.stop();
+    ///     call.say("Goodbye!")
+    /// }).owner_only();
+    /// ```
+    pub fn owner_only(mut self) -> Action {
+        self.is_for_owner = true;
+        self
+    }
+
+    /// Limits how often it can be used. Several of them all count. What was used is forgotten when the bot restarts.
+    ///
+    /// ```rattle
+    /// let joke = Action::new(Command::slash("joke", "Tells a joke"), |call| call.say("Knock, knock."))
+    ///     .cooldown(Cooldown::user(Duration::from_secs(5)))
+    ///     .cooldown(Cooldown::channel(Duration::from_secs(60)).uses(10));
+    /// ```
+    pub fn cooldown(mut self, cooldown: Cooldown) -> Action {
+        self.cooldowns.push(cooldown);
+        self
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        self.command.name()
+    }
+
+    /// As Discord counts them: 1 for a slash command, 2 for a user's menu and 3 for a message's.
+    pub(crate) fn kind(&self) -> u64 {
+        self.command.kind()
+    }
+
+    /// The description in this language, if it has one.
+    pub(crate) fn description(&self, language: Option<&str>) -> String {
+        self.command.description(language)
+    }
+
+    /// The whole command, as Discord gets it.
+    pub(crate) fn to_command(&self) -> Command {
+        let mut command = self.command.clone();
+        let mut done: Vec<&str> = Vec::new();
+        for sub in self.subs.iter() {
+            let Some(group) = &sub.group else {
+                command = command.option(sub.option.clone());
+                continue;
+            };
+            let group = group.as_str();
+            if done.contains(&group) {
+                continue;
+            }
+            done.push(group);
+            let mut description = "";
+            for (name, text) in self.groups.iter() {
+                if name.as_str() == group {
+                    description = text.as_str();
+                }
+            }
+            let mut whole = CommandOption::new(OptionKind::SubcommandGroup, group, description);
+            for other in self.subs.iter() {
+                if other.group.as_deref() == Some(group) {
+                    whole = whole.option(other.option.clone());
+                }
+            }
+            command = command.option(whole);
+        }
+        if self.needs != 0 {
+            command = command.needs_permissions(self.needs);
+        }
+        if self.is_for_servers { command.only_in(&[Place::Server]) } else { command }
+    }
+}

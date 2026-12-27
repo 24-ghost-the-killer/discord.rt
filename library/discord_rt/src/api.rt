@@ -8,7 +8,7 @@ use crate::route::encode;
 use crate::{Error, Rest};
 use json::Value;
 
-fn commands_path(application_id: u64, guild_id: Option<u64>) -> String {
+pub(crate) fn commands_path(application_id: u64, guild_id: Option<u64>) -> String {
     match guild_id {
         Some(guild_id) => format!("/applications/{application_id}/guilds/{guild_id}/commands"),
         None => format!("/applications/{application_id}/commands"),

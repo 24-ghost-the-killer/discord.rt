@@ -44,6 +44,10 @@ pub struct Context {
 }
 
 impl Context {
+    pub(crate) fn log(&self) -> &Log {
+        &self.shards.log
+    }
+
     /// The message as it was before it was edited or deleted, for `Event::MessageEdited` and `Event::MessageDeleted`.
     /// It is `None` unless `Client::cached_messages` is on and the message was among the newest. Discord also sends an
     /// edit when it adds the preview of a link, and then the text is the same.

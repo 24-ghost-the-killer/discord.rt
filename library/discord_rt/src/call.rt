@@ -1,0 +1,248 @@
+//! What the handlers of a `Framework` get.
+
+use crate::build::NewMessage;
+use crate::client::Context;
+use crate::interact::{Interaction, Reply};
+use crate::model::{Attachment, Channel, Member, Role, User};
+use crate::{Error, Rest};
+use json::Value;
+use std::sync::Mutex;
+
+/// Where the answer to an interaction is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    None,
+    /// The bot shows as thinking.
+    Later,
+    Given,
+}
+
+/// One use of a command, a button, a menu or a form, for a handler of a `Framework`.
+///
+/// Answer with its functions, and not with `context.rest.answer`. Then it knows whether the next message is the answer
+/// or comes after it.
+///
+/// ```rattle
+/// fn roll(call: &Call) -> Result<(), Error> {
+///     let sides = call.get::<Option<u64>>("sides")?.unwrap_or(6);
+///     call.say(format!("A die with {sides} sides").as_str())
+/// }
+/// ```
+#[derive(Drop)]
+pub struct Call<'a> {
+    pub context: &'a Context,
+    pub interaction: &'a Interaction,
+    /// For a button, a menu or a form with an id such as `vote:7`, what comes after the colon. It is empty otherwise.
+    pub argument: &'a str,
+    answer: Mutex<Answer>,
+}
+
+impl<'a> Call<'a> {
+    pub(crate) fn new(context: &'a Context, interaction: &'a Interaction, argument: &'a str) -> Call<'a> {
+        Call { context, interaction, argument, answer: Mutex::new(Answer::None) }
+    }
+
+    /// The same as `call.context.rest`.
+    ///
+    /// ```rattle
+    /// fn hush(call: &Call) -> Result<(), Error> {
+    ///     call.rest().delete_message(call.get("channel")?, call.get("message")?)?;
+    ///     call.say("Gone.")
+    /// }
+    /// ```
+    pub fn rest(&self) -> &Rest {
+        &self.context.rest
+    }
+
+    /// An option of the command, as the type that you ask for. If the user left it out or it has another type, the user
+    /// gets told, since the error is an `Error::Say`. An `Option` is `None` if the user left it out.
+    ///
+    /// These types work: `String`, `u64`, `i64`, `f64`, `bool`, `User`, `Member`, `Role`, `Channel` and `Attachment`. For
+    /// a user, a role or a channel, `u64` gives the id.
+    ///
+    /// ```rattle
+    /// fn kick(call: &Call) -> Result<(), Error> {
+    ///     let user: User = call.get("member")?;
+    ///     let reason: Option<String> = call.get("reason")?;
+    ///     call.rest().because(reason.as_deref().unwrap_or("No reason given")).kick(call.guild_id()?, user.id)?;
+    ///     call.say("Done.")
+    /// }
+    /// ```
+    pub fn get<T: FromOption>(&self, name: &str) -> Result<T, Error> {
+        match T::from_option(self.interaction, name) {
+            Some(it) => Ok(it),
+            None => Err(Error::Say(format!("The option `{name}` is missing, or isn't right."))),
+        }
+    }
+
+    /// The server where it happened. In a direct message, it is an error that tells the user so.
+    ///
+    /// ```rattle
+    /// fn count(call: &Call) -> Result<(), Error> {
+    ///     let guild = call.rest().guild(call.guild_id()?)?;
+    ///     call.say(format!("{:?} members", guild.member_count).as_str())
+    /// }
+    /// ```
+    pub fn guild_id(&self) -> Result<u64, Error> {
+        match self.interaction.guild_id {
+            Some(id) => Ok(id),
+            None => Err(only_in_servers()),
+        }
+    }
+
+    /// Answers with a text that all can see. After an answer, it sends another message.
+    ///
+    /// ```rattle
+    /// fn ping(call: &Call) -> Result<(), Error> {
+    ///     call.say("Pong!")
+    /// }
+    /// ```
+    pub fn say(&self, text: &str) -> Result<(), Error> {
+        self.send(&NewMessage::text(text))
+    }
+
+    /// The same for a text that only the user sees. After `later`, what that said counts instead.
+    ///
+    /// ```rattle
+    /// fn secret(call: &Call) -> Result<(), Error> {
+    ///     call.whisper("Nobody else sees this.")
+    /// }
+    /// ```
+    pub fn whisper(&self, text: &str) -> Result<(), Error> {
+        self.send(&NewMessage::text(text).hidden())
+    }
+
+    /// The same for any message.
+    ///
+    /// ```rattle
+    /// fn show(call: &Call) -> Result<(), Error> {
+    ///     call.send(&NewMessage::new().embed(Embed::new().title("Hello")))
+    /// }
+    /// ```
+    pub fn send(&self, message: &NewMessage) -> Result<(), Error> {
+        let (rest, answer) = (&self.context.rest, *self.answer.lock());
+        match answer {
+            Answer::None => return self.answer(&Reply::Message(message.clone())),
+            Answer::Later => {
+                let _ = rest.edit_answer(self.interaction, message)?;
+            }
+            Answer::Given => {
+                let _ = rest.follow_up(self.interaction, message)?;
+            }
+        }
+        *self.answer.lock() = Answer::Given;
+        Ok(())
+    }
+
+    /// Shows that the bot is thinking, for what takes longer than 3 seconds. `say` and the others then have 15 minutes.
+    ///
+    /// ```rattle
+    /// fn count(call: &Call) -> Result<(), Error> {
+    ///     let is_hidden = true;
+    ///     call.later(is_hidden)?;
+    ///     let all = call.rest().all_members(call.guild_id()?, 100000)?;
+    ///     call.say(format!("{} members", all.len()).as_str())
+    /// }
+    /// ```
+    pub fn later(&self, is_hidden: bool) -> Result<(), Error> {
+        self.answer(&Reply::Later { is_hidden })
+    }
+
+    /// Answers in any other way, such as with a form, or by changing the message that has the button.
+    ///
+    /// ```rattle
+    /// fn vote(call: &Call) -> Result<(), Error> {
+    ///     call.answer(&Reply::Update(NewMessage::text("You voted.")))
+    /// }
+    /// ```
+    pub fn answer(&self, reply: &Reply) -> Result<(), Error> {
+        self.context.rest.answer(self.interaction, reply)?;
+        *self.answer.lock() = if let Reply::Later { .. } = reply { Answer::Later } else { Answer::Given };
+        Ok(())
+    }
+
+    pub(crate) fn has_answer(&self) -> bool {
+        *self.answer.lock() != Answer::None
+    }
+}
+
+pub(crate) fn only_in_servers() -> Error {
+    Error::Say("This only works in a server.".to_string())
+}
+
+/// What `Call::get` can give.
+pub trait FromOption {
+    /// It is `None` if the option is missing, or is something else.
+    fn from_option(interaction: &Interaction, name: &str) -> Option<Self>;
+}
+
+impl FromOption for String {
+    fn from_option(interaction: &Interaction, name: &str) -> Option<String> {
+        Some(interaction.option(name).as_text()?.to_string())
+    }
+}
+
+impl FromOption for u64 {
+    fn from_option(interaction: &Interaction, name: &str) -> Option<u64> {
+        // Numbers come as numbers, and ids as texts.
+        interaction.option(name).as_u64().or(interaction.option(name).as_id())
+    }
+}
+
+impl FromOption for i64 {
+    fn from_option(interaction: &Interaction, name: &str) -> Option<i64> {
+        interaction.option(name).as_i64()
+    }
+}
+
+impl FromOption for f64 {
+    fn from_option(interaction: &Interaction, name: &str) -> Option<f64> {
+        crate::generated::read::decimal(interaction.option(name))
+    }
+}
+
+impl FromOption for bool {
+    fn from_option(interaction: &Interaction, name: &str) -> Option<bool> {
+        interaction.option(name).as_bool()
+    }
+}
+
+impl FromOption for User {
+    fn from_option(interaction: &Interaction, name: &str) -> Option<User> {
+        interaction.resolved_user(interaction.option(name).as_id()?)
+    }
+}
+
+impl FromOption for Member {
+    fn from_option(interaction: &Interaction, name: &str) -> Option<Member> {
+        interaction.resolved_member(interaction.option(name).as_id()?)
+    }
+}
+
+impl FromOption for Role {
+    fn from_option(interaction: &Interaction, name: &str) -> Option<Role> {
+        interaction.resolved_role(interaction.option(name).as_id()?)
+    }
+}
+
+impl FromOption for Channel {
+    fn from_option(interaction: &Interaction, name: &str) -> Option<Channel> {
+        interaction.resolved_channel(interaction.option(name).as_id()?)
+    }
+}
+
+impl FromOption for Attachment {
+    fn from_option(interaction: &Interaction, name: &str) -> Option<Attachment> {
+        interaction.attachment(name)
+    }
+}
+
+impl<T: FromOption> FromOption for Option<T> {
+    fn from_option(interaction: &Interaction, name: &str) -> Option<Option<T>> {
+        if let Value::Null = interaction.option(name) {
+            return Some(None);
+        }
+        // One of the wrong type is still an error.
+        Some(Some(T::from_option(interaction, name)?))
+    }
+}

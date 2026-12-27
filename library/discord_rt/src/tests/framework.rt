@@ -1,0 +1,368 @@
+//! The command framework: comparing, counting, and a whole bot against the mock.
+
+use super::mock::{Mock, Peer, start};
+use crate::action::{Counters, Usage};
+use crate::compare::has_all;
+use crate::*;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+fn json(text: &str) -> Value {
+    json::parse(text).unwrap()
+}
+
+// ---- Comparing
+
+fn big() -> Command {
+    let count = CommandOption::new(OptionKind::Integer, "count", "How many").between(1, 5).autocomplete();
+    let where_to = CommandOption::new(OptionKind::Channel, "where", "Where").channel_kinds(&[types::ChannelKind::GuildText, types::ChannelKind::GuildVoice]);
+    let color = CommandOption::new(OptionKind::Text, "color", "Which").required().choice("Red", "r").choice("Blue", "b");
+    let command = Command::slash("big", "A big one").needs_permissions(8).only_in(&[Place::Server]).translated("da", "stor", "En stor");
+    command.option(color).option(count).option(where_to)
+}
+
+/// As Discord would give it back, with all that it adds.
+const BIG: &str = r#"{"id":"1","application_id":"2","version":"3","type":1,"name":"big","name_localizations":{"da":"stor"},"name_localized":"big",
+    "description":"A big one","description_localizations":{"da":"En stor"},"default_member_permissions":"8","dm_permission":true,"nsfw":false,
+    "contexts":[0],"integration_types":[0,1],"brand_new":[1],"options":[
+    {"type":3,"name":"color","description":"Which","required":true,"choices":[{"name":"Red","value":"r","name_localizations":null},{"name":"Blue","value":"b"}]},
+    {"type":4,"name":"count","description":"How many","min_value":1.0,"max_value":5,"autocomplete":true,"required":false},
+    {"type":7,"name":"where","description":"Where","channel_types":[2,0]}]}"#;
+
+#[test]
+fn sees_that_nothing_changed() {
+    let ours = [Command::on_user("Show").to_value(), big().to_value()];
+    let theirs = [json(BIG), json(r#"{"id":"4","type":2,"name":"Show","description":"","contexts":null,"nsfw":false,"options":[]}"#)];
+    assert!(has_all(&ours, &theirs, false) && has_all(&ours, &theirs, true) && has_all(&[], &[], false));
+    // Discord doesn't keep the places of a command that is for one server only.
+    let theirs = [json(BIG.replace("\"contexts\":[0]", "\"contexts\":null").as_str())];
+    assert!(has_all(&[big().to_value()], &theirs, true) && !has_all(&[big().to_value()], &theirs, false));
+}
+
+#[test]
+fn sees_every_change() {
+    let ours = [big().to_value()];
+    for (from, to) in [
+        ("A big one", "A small one"), ("\"big\",\"name_l", "\"bug\",\"name_l"), ("\"type\":1", "\"type\":2"), ("\"8\"", "\"16\""), ("\"8\"", "null"),
+        ("\"nsfw\":false", "\"nsfw\":true"), ("[0],\"integ", "[0,1],\"integ"), ("[0],\"integ", "null,\"integ"), ("\"da\":\"stor\"", "\"da\":\"stor\",\"de\":\"gross\""),
+        ("En stor", "En anden"), ("\"required\":true", "\"required\":false"), ("\"required\":false", "\"required\":true"),
+        ("\"value\":\"b\"", "\"value\":\"c\""), (",{\"name\":\"Blue\",\"value\":\"b\"}", ""), ("1.0", "2"), ("\"max_value\":5,", ""), ("\"autocomplete\":true", "\"autocomplete\":false"),
+        ("\"How many\"", "\"How many\",\"max_length\":3"), ("[2,0]", "[2]"), ("[2,0]", "[2,5]"), ("[2,0]", "null"),
+        ("\"name\":\"where\"", "\"name\":\"place\""),
+    ] {
+        assert!(BIG.contains(from));
+        assert!(!has_all(&ours, &[json(BIG.replacen(from, to, 1).as_str())], false));
+    }
+    // One too many, one missing, and another order of the options.
+    assert!(!has_all(&ours, &[json(BIG), json(BIG)], false) && !has_all(&ours, &[], false) && !has_all(&[], &[json(BIG)], false));
+    let option = |name: &str| CommandOption::new(OptionKind::Text, name, "x");
+    let (one, other) = (Command::slash("x", "x").option(option("a")).option(option("b")), Command::slash("x", "x").option(option("b")).option(option("a")));
+    assert!(!has_all(&[one.to_value()], &[other.to_value()], false));
+}
+
+// ---- Counting
+
+#[test]
+fn counts_cooldowns_for_each_scope() {
+    let (counters, now) = (Counters::new(), Instant::now());
+    let at = |ms: u64| now + Duration::from_millis(ms);
+    let by = |user_id: u64, guild_id: Option<u64>, channel_id: u64| Usage { user_id, guild_id, channel_id: Some(channel_id) };
+    let all = [Cooldown::user(Duration::from_secs(10)), Cooldown::server(Duration::from_secs(60)).uses(3), Cooldown::channel(Duration::from_secs(1))];
+    let take = |by: Usage, ms: u64| counters.take(0, &all, by, at(ms));
+    assert!(take(by(1, Some(9), 5), 0).is_ok());
+    // The longest wait counts. A use that was refused doesn't.
+    assert!(take(by(1, Some(9), 5), 500) == Err(Duration::from_millis(9500)));
+    assert!(take(by(2, Some(9), 5), 500) == Err(Duration::from_millis(500)) && take(by(2, Some(9), 6), 500).is_ok());
+    assert!(take(by(3, Some(9), 7), 2000).is_ok());
+    assert!(take(by(4, Some(9), 8), 3000) == Err(Duration::from_secs(57)) && take(by(4, Some(10), 8), 3000).is_ok());
+    // The oldest use goes at 60 s, and then there is room for one.
+    assert!(take(by(5, Some(9), 5), 60000).is_ok() && take(by(6, Some(9), 6), 60400) == Err(Duration::from_millis(100)));
+    // Another command counts for itself. Without a server, it is the user.
+    assert!(counters.take(1, &all, by(1, Some(9), 5), at(0)).is_ok() && take(by(7, None, 77), 0).is_ok() && take(by(8, None, 78), 0).is_ok());
+}
+
+#[test]
+fn forgets_old_uses() {
+    let (counters, now) = (Counters::new(), Instant::now());
+    let all = [Cooldown::user(Duration::from_secs(1))];
+    for user_id in 0..5000 {
+        let by = Usage { user_id, guild_id: None, channel_id: None };
+        assert!(counters.take(0, &all, by, now + Duration::from_millis(user_id * 10)).is_ok());
+        assert!(counters.len() <= 1000);
+    }
+}
+
+// ---- A whole bot
+
+const APPLICATION: &str = "{\"id\":\"2\",\"name\":\"a\",\"description\":\"\",\"verify_key\":\"\",\"explicit_content_filter\":0,\"owner\":{\"id\":\"1\",\"username\":\"team\"},\"team\":{\"id\":\"1\",\"name\":\"t\",\"owner_user_id\":\"50\",\"members\":[{\"user\":{\"id\":\"51\",\"username\":\"a\"},\"team_id\":\"1\",\"membership_state\":2,\"role\":\"developer\",\"permissions\":[]},{\"user\":{\"id\":\"52\",\"username\":\"b\"},\"team_id\":\"1\",\"membership_state\":2,\"role\":\"read_only\",\"permissions\":[]},{\"user\":{\"id\":\"53\",\"username\":\"c\"},\"team_id\":\"1\",\"membership_state\":1,\"role\":\"admin\",\"permissions\":[]}]}}";
+
+fn discord(_: usize, line: &str) -> (u16, &'static str, &'static str) {
+    if line.starts_with("GET /api/v10/gateway/bot ") {
+        (200, "", "{\"shards\":1}")
+    } else if line.starts_with("GET /api/v10/applications/@me ") {
+        (200, "", APPLICATION)
+    } else if line.starts_with("GET /api/v10/applications/2/commands") {
+        (200, "", "[]")
+    } else if line.starts_with("PUT /api/v10/applications/2/commands") {
+        (200, "", "[{\"id\":\"77\",\"name\":\"ping\",\"type\":1},{\"id\":\"78\",\"name\":\"role\",\"type\":1}]")
+    } else {
+        (200, "", "{\"id\":\"1\",\"channel_id\":\"80\"}")
+    }
+}
+
+/// Sends an interaction. Its number names it, and is its user too unless `more` says otherwise.
+fn use_it(peer: &mut Peer, id: u64, kind: u64, data: &str, permissions: u64) {
+    let place = if permissions == 0 {
+        format!("\"user\":{{\"id\":\"{id}\",\"username\":\"u\"}}")
+    } else {
+        format!("\"guild_id\":\"1\",\"member\":{{\"roles\":[],\"permissions\":\"{permissions}\",\"user\":{{\"id\":\"{id}\",\"username\":\"u\"}}}}")
+    };
+    peer.send(format!(
+        "{{\"op\":0,\"s\":{id},\"t\":\"INTERACTION_CREATE\",\"d\":{{\"id\":\"{id}\",\"application_id\":\"2\",\"token\":\"tok{id}\",\"type\":{kind},\"channel_id\":\"80\",\"app_permissions\":\"2048\",{place},\"data\":{data}}}}}"
+    ).as_str());
+}
+
+fn begin(peer: &mut Peer) {
+    peer.hello(40000);
+    let _ = peer.expect(2);
+    peer.ready();
+    // The commands get their ids first.
+    std::thread::sleep(Duration::from_millis(400));
+}
+
+/// What the bot answered to interaction `id`: the kind of the answer, and its text.
+fn answer(mock: &Mock, id: u64) -> (u64, String) {
+    let calls = mock.calls_to(format!("POST /api/v10/interactions/{id}/").as_str());
+    assert!(calls.len() == 1);
+    let data = calls[0].body.get("data");
+    let text = data.get("content").as_text().or(data.get("embeds").items().first().and_then(|it| it.get("description").as_text()));
+    (calls[0].body.get("type").as_u64().unwrap(), text.unwrap_or("").to_string())
+}
+
+fn is(mock: &Mock, id: u64, kind: u64, text: &str) -> bool {
+    let (its_kind, its_text) = answer(mock, id);
+    its_kind == kind && its_text.as_str() == text
+}
+
+/// A framework whose bot stops after this many interactions.
+fn ending(framework: Framework, count: usize, stopper: Stopper) -> Framework {
+    let left = Mutex::new(count);
+    framework.after(move |_, _| {
+        let mut left = left.lock();
+        *left -= 1;
+        if *left == 0 {
+            stopper.stop();
+        }
+    })
+}
+
+#[test]
+fn runs_commands_and_tells_who_may_not() {
+    let mock = start(discord, |_, peer| {
+        begin(peer);
+        use_it(peer, 10, 2, "{\"name\":\"ping\",\"type\":1}", 1);
+        use_it(peer, 11, 2, "{\"name\":\"ping\",\"type\":1}", 0);
+        // Moderators only.
+        use_it(peer, 12, 2, "{\"name\":\"purge\",\"type\":1}", 1);
+        use_it(peer, 13, 2, "{\"name\":\"purge\",\"type\":1}", 8192);
+        use_it(peer, 14, 2, "{\"name\":\"purge\",\"type\":1}", 0);
+        use_it(peer, 15, 2, "{\"name\":\"kick\",\"type\":1}", 8);
+        // The owners of the team, its developer, and two who don't count.
+        for id in 50..54 {
+            use_it(peer, id, 2, "{\"name\":\"stop\",\"type\":1}", 1);
+        }
+        // Typed options.
+        use_it(peer, 20, 2, "{\"name\":\"sum\",\"type\":1,\"options\":[{\"name\":\"a\",\"type\":4,\"value\":4},{\"name\":\"b\",\"type\":10,\"value\":0.5}]}", 1);
+        use_it(peer, 21, 2, "{\"name\":\"sum\",\"type\":1,\"options\":[{\"name\":\"b\",\"type\":10,\"value\":0.5}]}", 1);
+        use_it(peer, 22, 2, "{\"name\":\"sum\",\"type\":1,\"options\":[{\"name\":\"a\",\"type\":4,\"value\":4},{\"name\":\"b\",\"type\":3,\"value\":\"x\"}]}", 1);
+        // Subcommands, one of them in a group.
+        use_it(peer, 23, 2, "{\"name\":\"role\",\"type\":1,\"options\":[{\"name\":\"add\",\"type\":1,\"options\":[{\"name\":\"user\",\"type\":6,\"value\":\"5\"}]}],\"resolved\":{\"users\":{\"5\":{\"id\":\"5\",\"username\":\"ann\"}}}}", 1);
+        use_it(peer, 24, 2, "{\"name\":\"role\",\"type\":1,\"options\":[{\"name\":\"list\",\"type\":2,\"options\":[{\"name\":\"all\",\"type\":1}]}]}", 1);
+        // The same name for a user's menu, and an error that isn't for the user.
+        use_it(peer, 25, 2, "{\"name\":\"ping\",\"type\":2,\"target_id\":\"5\"}", 1);
+        use_it(peer, 26, 2, "{\"name\":\"broken\",\"type\":1}", 1);
+        peer.stay();
+    });
+    let say = |text: &'static str| move |call: &Call| call.say(text);
+    let number = CommandOption::new(OptionKind::Integer, "a", "A").required();
+    let decimal = CommandOption::new(OptionKind::Number, "b", "B");
+    let user = CommandOption::new(OptionKind::User, "user", "Who").required();
+    let client = mock.client();
+    let framework = Framework::new()
+        .add(Action::new(Command::slash("ping", "Says pong"), say("pong")))
+        .add(Action::new(Command::on_user("ping"), say("menu")))
+        .add(Action::new(Command::slash("purge", "P"), say("purged")).needs(permissions::MANAGE_MESSAGES))
+        .add(Action::new(Command::slash("kick", "K"), say("kicked")).bot_needs(permissions::KICK_MEMBERS))
+        .add(Action::new(Command::slash("stop", "S"), say("stopped")).owner_only())
+        .add(Action::new(Command::slash("broken", "B"), |_| Err(Error::Invalid("a reason for the log"))))
+        .add(Action::new(Command::slash("sum", "Adds").option(number).option(decimal), |call| {
+            let (a, b): (u64, Option<f64>) = (call.get("a")?, call.get("b")?);
+            assert!(call.get::<i64>("a")? == 4 && call.get::<String>("a").is_err() && call.get::<Option<bool>>("c")?.is_none());
+            call.say(format!("{}", a as f64 + b.unwrap_or(0.0)).as_str())
+        }))
+        .add(Action::group(Command::slash("role", "Roles"))
+            .sub(CommandOption::new(OptionKind::Subcommand, "add", "Adds").option(user), |call| {
+                assert!(call.get::<u64>("user")? == 5 && call.get::<Member>("user").is_err() && call.guild_id()? == 1);
+                call.say(call.get::<User>("user")?.name())
+            })
+            .sub_in("list", "Lists", CommandOption::new(OptionKind::Subcommand, "all", "All"), say("all roles")));
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let all = lines.clone();
+    let stopper = client.stopper();
+    let result = client.logger(move |_, text| all.lock().push(text.to_string())).run_framework(ending(framework, 17, stopper));
+    assert!(result.is_ok());
+
+    assert!(is(&mock, 10, 4, "pong") && is(&mock, 11, 4, "pong") && is(&mock, 25, 4, "menu"));
+    assert!(is(&mock, 12, 4, "You need the permission MANAGE_MESSAGES.") && is(&mock, 13, 4, "purged"));
+    assert!(is(&mock, 14, 4, "This only works in a server.") && is(&mock, 15, 4, "I need the permission KICK_MEMBERS."));
+    assert!(is(&mock, 50, 4, "stopped") && is(&mock, 51, 4, "stopped"));
+    assert!(is(&mock, 52, 4, "Only the bot's owner can do that.") && is(&mock, 53, 4, "Only the bot's owner can do that."));
+    assert!(is(&mock, 20, 4, "4.5") && is(&mock, 23, 4, "ann") && is(&mock, 24, 4, "all roles"));
+    assert!(is(&mock, 21, 4, "The option `a` is missing, or isn't right.") && is(&mock, 22, 4, "The option `b` is missing, or isn't right."));
+    // The user doesn't learn what went wrong inside, but the log has it. Refusals are only for the user.
+    assert!(is(&mock, 26, 4, "That didn't work.") && lines.lock().iter().any(|it| it.contains("a reason for the log")));
+    let refused = mock.calls_to("POST /api/v10/interactions/12/");
+    assert!(refused[0].body.get("data").get("flags").as_u64() == Some(64));
+
+    // The commands were registered once, with what the actions say.
+    let put = mock.calls_to("PUT /api/v10/applications/2/commands ");
+    assert!(put.len() == 1 && put[0].body.items().len() == 8);
+    let purge = &put[0].body.items()[2];
+    assert!(purge.get("default_member_permissions").as_text() == Some("8192") && purge.get("contexts").to_json().as_str() == "[0]");
+    let role = put[0].body.items()[7].get("options");
+    assert!(role.items().len() == 2 && role.items()[1].get("type").as_u64() == Some(2) && role.items()[1].get("options").items().len() == 1);
+}
+
+#[test]
+fn calls_buttons_forms_suggestions_and_hooks() {
+    let mock = start(discord, |_, peer| {
+        begin(peer);
+        use_it(peer, 10, 3, "{\"custom_id\":\"vote:7:x\",\"component_type\":2}", 1);
+        use_it(peer, 11, 3, "{\"custom_id\":\"vote\",\"component_type\":2}", 1);
+        use_it(peer, 12, 3, "{\"custom_id\":\"voter\",\"component_type\":2}", 1);
+        use_it(peer, 13, 3, "{\"custom_id\":\"quiet\",\"component_type\":2}", 1);
+        use_it(peer, 14, 5, "{\"custom_id\":\"form:1\",\"components\":[]}", 1);
+        use_it(peer, 15, 4, "{\"name\":\"fruit\",\"type\":1,\"options\":[{\"name\":\"name\",\"type\":3,\"value\":\"ap\",\"focused\":true}]}", 1);
+        use_it(peer, 16, 4, "{\"name\":\"fruit\",\"type\":1,\"options\":[{\"name\":\"bad\",\"type\":3,\"value\":\"\",\"focused\":true}]}", 1);
+        // Banned by the hook, and by the hook without an answer.
+        use_it(peer, 17, 2, "{\"name\":\"fruit\",\"type\":1}", 1);
+        use_it(peer, 18, 3, "{\"custom_id\":\"vote:no\",\"component_type\":2}", 1);
+        // An answer in several steps.
+        use_it(peer, 19, 2, "{\"name\":\"slow\",\"type\":1}", 1);
+        peer.stay();
+    });
+    let client = mock.client();
+    let slow = Action::new(Command::slash("slow", "S"), |call| {
+        call.later(true)?;
+        call.say("first")?;
+        call.say("second")
+    });
+    let fruit = Action::new(Command::slash("fruit", "F"), |call| call.say("no"))
+        .suggest("name", |_, typed| Ok(Reply::Suggestions(vec![(format!("{typed}ple"), "a".to_string())])))
+        .suggest("bad", |_, _| Err(Error::Invalid("x")));
+    let errors = Arc::new(Mutex::new(Vec::new()));
+    let seen = errors.clone();
+    let framework = Framework::new()
+        .add(fruit)
+        .add(slow)
+        .component("vote", |call| call.say(format!("for {}", call.argument).as_str()))
+        .component("quiet", |_| Ok(()))
+        .form("form", |call| call.answer(&Reply::Update(NewMessage::text(call.argument))))
+        .before(|call| match call.interaction.user.id {
+            17 => Err(Error::Say("banned".to_string())),
+            id => Ok(id != 18),
+        })
+        .on_error(move |call, error| {
+            seen.lock().push(error.to_string());
+            call.whisper("custom").unwrap();
+        });
+    let result = client.stopper();
+    let framework = ending(framework, 7, result);
+    let others = Arc::new(Mutex::new(Vec::new()));
+    let left = others.clone();
+    let result = client.run(move |context, event| {
+        if !framework.handle(context, event) {
+            if let Event::Interaction(it) = event {
+                left.lock().push(it.id);
+            }
+        }
+    });
+    assert!(result.is_ok() && others.lock().as_slice() == [12].as_slice() && errors.lock().len() == 1);
+    assert!(is(&mock, 10, 4, "for 7:x") && is(&mock, 11, 4, "for ") && is(&mock, 13, 6, "") && is(&mock, 14, 7, "1"));
+    assert!(is(&mock, 17, 4, "custom") && is(&mock, 18, 6, "") && is(&mock, 19, 5, ""));
+    let choices = |id: u64| mock.calls_to(format!("POST /api/v10/interactions/{id}/").as_str())[0].body.get("data").get("choices").to_json();
+    assert!(choices(15).contains("apple") && choices(16).as_str() == "[]");
+    assert!(mock.calls_to("PATCH /api/v10/webhooks/2/tok19/messages/@original")[0].body.get("content").as_text() == Some("first"));
+    assert!(mock.calls_to("POST /api/v10/webhooks/2/tok19")[0].body.get("content").as_text() == Some("second"));
+}
+
+#[test]
+fn helps_with_what_the_user_may_use() {
+    let mock = start(discord, |_, peer| {
+        begin(peer);
+        use_it(peer, 10, 2, "{\"name\":\"help\",\"type\":1}", 1);
+        use_it(peer, 50, 2, "{\"name\":\"help\",\"type\":1}", 8);
+        use_it(peer, 12, 2, "{\"name\":\"help\",\"type\":1}", 0);
+        peer.stay();
+    });
+    let run = |call: &Call| call.say("");
+    let client = mock.client();
+    let framework = Framework::new()
+        .help("What I can do")
+        .add(Action::new(Command::slash("ping", "Says pong"), run))
+        .add(Action::new(Command::on_message("Quote"), run))
+        .add(Action::new(Command::slash("kick", "Kicks"), run).needs(permissions::KICK_MEMBERS).bot_needs(permissions::KICK_MEMBERS))
+        .add(Action::new(Command::slash("stop", "Stops"), run).owner_only())
+        .add(Action::group(Command::slash("role", "Roles"))
+            .sub(CommandOption::new(OptionKind::Subcommand, "add", "Gives one"), run)
+            .sub_in("list", "Lists", CommandOption::new(OptionKind::Subcommand, "all", "Lists all"), run));
+    let stopper = client.stopper();
+    assert!(client.run_framework(ending(framework, 3, stopper)).is_ok());
+    let usual = "</ping:77>: Says pong\n**Quote**: right click a message, then Apps\n";
+    let roles = "</role add:78>: Gives one\n</role list all:78>: Lists all\n";
+    assert!(answer(&mock, 10).1 == format!("{usual}{roles}") && answer(&mock, 12).1 == format!("{usual}{roles}"));
+    assert!(answer(&mock, 50).1 == format!("{usual}`/kick`: Kicks\n`/stop`: Stops\n{roles}"));
+}
+
+#[test]
+fn keeps_to_cooldowns_and_the_length_of_a_message() {
+    let mock = start(discord, |_, peer| {
+        begin(peer);
+        use_it(peer, 10, 2, "{\"name\":\"ping\",\"type\":1}", 1);
+        std::thread::sleep(Duration::from_millis(300));
+        use_it(peer, 11, 2, "{\"name\":\"ping\",\"type\":1}", 1);
+        use_it(peer, 12, 2, "{\"name\":\"help\",\"type\":1}", 1);
+        peer.stay();
+    });
+    let client = mock.client();
+    let mut framework = Framework::new()
+        .help("Help")
+        .add(Action::new(Command::slash("ping", "P"), |call| call.say("pong")).cooldown(Cooldown::server(Duration::from_secs(300))));
+    for number in 0..90 {
+        let command = Command::slash(format!("command-{number}").as_str(), "x".repeat(100).as_str());
+        framework = framework.add(Action::new(command, |call| call.say("")));
+    }
+    let stopper = client.stopper();
+    assert!(client.run_framework(ending(framework, 3, stopper)).is_ok());
+    assert!(is(&mock, 10, 4, "pong") && is(&mock, 11, 4, "That is too often. Try again in 5 minutes."));
+    let help = answer(&mock, 12).1;
+    assert!(help.chars().count() <= 4096 && help.ends_with(" more."));
+}
+
+#[test]
+fn registers_again_only_after_a_change() {
+    let mock = start(
+        |number, line| {
+            if line.starts_with("GET /api/v10/applications/2/guilds/3/commands?with_localizations=true ") {
+                return if number < 3 { (200, "", "[]") } else { (200, "", "[{\"id\":\"7\",\"type\":1,\"name\":\"ping\",\"description\":\"P\",\"contexts\":null}]") };
+            }
+            if line.starts_with("PUT") { (200, "", "[{\"id\":\"7\",\"name\":\"ping\",\"type\":1}]") } else { discord(number, line) }
+        },
+        |_, _| {},
+    );
+    let rest = Rest::through(Token::new("mock-token").unwrap(), mock.tunnel).unwrap();
+    let framework = |text: &str| Framework::new().in_guild(3).add(Action::new(Command::slash("ping", text), |call| call.say("")).server_only());
+    // Calls 0 to 2, then 3 and 4, and then 5 to 7.
+    assert!(framework("P").register(&rest).unwrap() && !framework("P").register(&rest).unwrap() && framework("Q").register(&rest).unwrap());
+    assert!(mock.calls_to("PUT").len() == 2 && mock.calls_to("GET").len() == 6);
+}

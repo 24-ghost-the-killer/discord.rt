@@ -2,6 +2,7 @@ mod cache;
 mod collect;
 mod data;
 mod events;
+mod framework;
 mod live;
 mod mock;
 mod pure;
