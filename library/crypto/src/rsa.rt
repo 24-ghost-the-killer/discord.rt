@@ -79,7 +79,7 @@ impl RsaKey {
         let masked_length = encoded.len().checked_sub(size)?.checked_sub(1)?;
         let masked = encoded.get(..masked_length)?;
         let given = encoded.get(masked_length..masked_length.checked_add(size)?)?;
-        if *encoded.last()? != 0xbc || (*masked.first()? as u32) >> 8u32.wrapping_sub(unused) != 0 {
+        if *encoded.last()? != 0xbc || (*masked.first()? as u32) >> (8u32.wrapping_sub(unused) & 31) != 0 {
             return None;
         }
 
@@ -88,7 +88,7 @@ impl RsaKey {
             block.push(*byte ^ *mask);
         }
         if let Some(first) = block.first_mut() {
-            *first = *first & (0xffu32 >> unused) as u8;
+            *first = *first & (0xffu32 >> (unused & 31)) as u8;
         }
         // Zeros, then a 1, then the salt.
         let salt_at = masked_length.checked_sub(size)?;

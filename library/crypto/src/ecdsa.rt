@@ -35,7 +35,7 @@ fn hex(text: &str) -> Vec<u8> {
         for digit in pair.iter() {
             byte = byte << 4 | (*digit as char).to_digit(16).unwrap_or(0);
         }
-        out.push(byte as u8);
+        out.push((byte & 0xff) as u8);
     }
     out
 }
@@ -179,7 +179,7 @@ impl Group {
         for (x, y) in one.iter().rev().zip(two.iter().rev()) {
             for shift in (0..64u32).rev() {
                 out = self.add(&out, &out);
-                match ((*x >> shift) & 1, (*y >> shift) & 1) {
+                match ((*x >> (shift & 63)) & 1, (*y >> (shift & 63)) & 1) {
                     (0, 0) => {}
                     (1, 0) => out = self.add(&out, &self.base),
                     (0, _) => out = self.add(&out, point),

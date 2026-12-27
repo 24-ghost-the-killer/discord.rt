@@ -44,7 +44,7 @@ fn multiply(secret: &[u8; 32], point: &[u8; 32]) -> [u8; 32] {
             *byte
         };
         for shift in [7u32, 6, 5, 4, 3, 2, 1, 0] {
-            let bit = (byte as u64 >> shift) & 1;
+            let bit = (byte as u64 >> (shift & 63)) & 1;
             swap(bit ^ swapped, &mut x2, &mut x3);
             swap(bit ^ swapped, &mut z2, &mut z3);
             swapped = bit;

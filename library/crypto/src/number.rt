@@ -57,13 +57,18 @@ fn minus(a: &Number, b: &Number) -> (Number, bool) {
     (out, borrow == 1)
 }
 
+/// The lower 64 bits.
+fn low(sum: u128) -> u64 {
+    (sum & 0xffffffffffffffff) as u64
+}
+
 fn plus(a: &Number, b: &Number) -> (Number, bool) {
     let mut out: Number = Vec::new();
     let mut carry = 0u64;
     for (x, y) in a.iter().zip(b.iter()) {
         let sum = (*x as u128).wrapping_add(*y as u128).wrapping_add(carry as u128);
-        out.push(sum as u64);
-        carry = (sum >> 64) as u64;
+        out.push(low(sum));
+        carry = low(sum >> 64);
     }
     (out, carry == 1)
 }
@@ -153,7 +158,7 @@ impl Modulus {
         for word in exponent.iter().rev() {
             for shift in (0..64u32).rev() {
                 out = self.times(&out, &out);
-                if (*word >> shift) & 1 == 1 {
+                if (*word >> (shift & 63)) & 1 == 1 {
                     out = self.times(&out, base);
                 }
             }
@@ -169,8 +174,8 @@ fn add_product(total: &mut Number, x: u64, b: &Number) -> u64 {
     for y in b.iter() {
         let Some(place) = places.next() else { break };
         let sum = (x as u128).wrapping_mul(*y as u128).wrapping_add(*place as u128).wrapping_add(carry as u128);
-        *place = sum as u64;
-        carry = (sum >> 64) as u64;
+        *place = low(sum);
+        carry = low(sum >> 64);
     }
     if let Some(place) = places.next() {
         let (sum, is_over) = place.overflowing_add(carry);
