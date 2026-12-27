@@ -1,4 +1,4 @@
-# The x86-64 Linux environment that Rattle needs. See README.md in this folder.
+# The x86-64 Linux environment that Rattle needs. install.sh and run.sh use it.
 FROM debian:trixie-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
