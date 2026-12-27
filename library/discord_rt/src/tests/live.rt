@@ -166,7 +166,6 @@ fn reconnects_and_resumes_when_discord_asks() {
 
 #[test]
 fn keeps_the_session_through_an_outage() {
-    // It takes about 17 seconds until the fifth connection.
     let mock = start(usual, |number, peer| match number {
         0 => identify(peer),
         1..=3 => {}

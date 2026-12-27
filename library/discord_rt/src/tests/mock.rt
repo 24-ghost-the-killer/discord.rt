@@ -54,7 +54,7 @@ pub fn start(answer: fn(usize, &str) -> (u16, &'static str, &'static str), gatew
 impl Mock {
     pub fn client(&self) -> Client {
         let token = Token::new("mock-token").unwrap();
-        Client::new(token, intents::GUILD_MESSAGES | intents::MESSAGE_CONTENT).tunnel(self.tunnel)
+        Client::new(token, intents::GUILD_MESSAGES | intents::MESSAGE_CONTENT).tunnel(self.tunnel).impatient()
     }
 
     /// The calls whose first line starts like this.

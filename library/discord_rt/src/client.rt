@@ -42,12 +42,15 @@ pub struct Client {
     tunnel: Option<Tunnel>,
     intents: u64,
     stopper: Stopper,
+    /// How many milliseconds to wait at most before a new connection. Only tests change it.
+    longest_wait: u64,
 }
 
 impl Client {
     /// A bot that gets the events of these `intents`.
     pub fn new(token: Token, intents: u64) -> Client {
-        Client { token, tunnel: None, intents, stopper: Stopper(Arc::new(AtomicBool::new(false))) }
+        let stopper = Stopper(Arc::new(AtomicBool::new(false)));
+        Client { token, tunnel: None, intents, stopper, longest_wait: u64::MAX }
     }
 
     /// Leaves the encryption to a tunnel on this machine.
@@ -57,6 +60,12 @@ impl Client {
     /// ```
     pub fn tunnel(mut self, tunnel: Tunnel) -> Client {
         self.tunnel = Some(tunnel);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn impatient(mut self) -> Client {
+        self.longest_wait = 200;
         self
     }
 
@@ -86,7 +95,7 @@ impl Client {
             workers.push(thread::spawn(move || work(&context, &*handler, &*waiting)));
         }
 
-        let mut session = Session::new(self.token.clone(), way, rest, self.intents);
+        let mut session = Session::new(self.token.clone(), way, rest, self.intents, self.longest_wait);
         let mut result = Ok(());
         while !self.stopper.is_stopped() {
             match session.next() {
