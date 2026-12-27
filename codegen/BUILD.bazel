@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "codegen",
+    # A tool for whoever changes the library. No bot runs it.
+    proved = False,
+    deps = [
+        "//library/json",
+        "@rattle//library/std",
+    ],
+)

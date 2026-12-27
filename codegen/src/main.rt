@@ -1,0 +1,56 @@
+//! Writes `library/discord_rt/src/generated` from Discord's OpenAPI file and `names.json`.
+//!
+//! It stops at anything it doesn't know, such as an endpoint that `names.json` doesn't list.
+
+#![targets("x86_64-linux")]
+
+mod emit;
+mod spec;
+
+use emit::Writer;
+use spec::Spec;
+use std::fs;
+
+const FILES: [&str; 4] = ["enums.rt", "models.rt", "requests.rt", "endpoints.rt"];
+
+fn main() {
+    match run() {
+        Ok(text) => println!("{text}"),
+        Err(problem) => {
+            eprintln!("codegen: {problem}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn run() -> Result<String, String> {
+    let mut arguments = Vec::new();
+    for argument in std::env::args() {
+        arguments.push(argument);
+    }
+    if arguments.len() < 4 {
+        return Err("usage: codegen openapi.json names.json folder [--check]".to_string());
+    }
+    let is_check = arguments.get(4).map(|it| it.as_str() == "--check").unwrap_or(false);
+    let spec = Spec::new(load(arguments[1].as_str())?, load(arguments[2].as_str())?);
+    let mut writer = Writer::new(&spec);
+    writer.write_all()?;
+    let texts = [writer.enums(), writer.models(), writer.requests(), writer.endpoints()];
+    for (name, text) in FILES.iter().zip(texts.iter()) {
+        let path = format!("{}/{name}", arguments[3]);
+        if is_check {
+            let old = fs::read_to_string(path.as_str()).map_err(|error| format!("{path}: {error}"))?;
+            if old.as_str() != text.as_str() {
+                return Err(format!("{path} isn't what the generator writes"));
+            }
+        } else {
+            fs::write(path.as_str(), text.as_str()).map_err(|error| format!("{path}: {error}"))?;
+        }
+    }
+    Ok(writer.summary())
+}
+
+fn load(path: &str) -> Result<json::Value, String> {
+    let text = fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
+    json::parse(text.as_str()).map_err(|error| format!("{path}: {error:?}"))
+}

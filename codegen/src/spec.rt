@@ -1,0 +1,226 @@
+//! What the OpenAPI file says about types.
+
+use json::Value;
+use std::collections::BTreeMap;
+
+/// The type of a field, a parameter or an answer.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub enum Kind {
+    Id,
+    /// Permissions and flags that Discord writes as numbers in quotes.
+    Bits,
+    Text,
+    /// A text that `{:?}` must not show.
+    Secret,
+    Whole,
+    /// A whole number that can be less than zero.
+    Signed,
+    Decimal,
+    Flag,
+    Enum(String),
+    Model(String),
+    Many(Box<Kind>),
+    /// Anything that has no simple type.
+    Raw,
+}
+
+#[derive(Clone, Debug, Drop)]
+pub struct Field {
+    pub name: String,
+    pub kind: Kind,
+    /// Whether it is always there and never null.
+    pub is_required: bool,
+}
+
+/// Whether a type is for what Discord sends, or for what the bot sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Answer,
+    Request,
+}
+
+#[derive(Drop)]
+pub struct Spec {
+    pub all: Value,
+    pub names: Value,
+}
+
+impl Spec {
+    pub fn new(all: Value, names: Value) -> Spec {
+        Spec { all, names }
+    }
+
+    pub fn schema(&self, name: &str) -> &Value {
+        self.all.get("components").get("schemas").get(name)
+    }
+
+    /// The name in the library for one of Discord's types.
+    pub fn name(&self, side: Side, schema: &str) -> String {
+        let table = if side == Side::Answer { "models" } else { "parts" };
+        if let Some(name) = self.names.get(table).get(schema).as_text() {
+            return name.to_string();
+        }
+        match side {
+            Side::Answer => schema.strip_suffix("Response").unwrap_or(schema).to_string(),
+            Side::Request => format!("New{}", schema.strip_suffix("Request").unwrap_or(schema)),
+        }
+    }
+
+    /// Discord's types that make up the one with this name. `names.json` can give several the same name.
+    pub fn sources(&self, side: Side, name: &str, schema: &str) -> Vec<String> {
+        let table = if side == Side::Answer { "models" } else { "parts" };
+        let mut all = Vec::new();
+        for (source, target) in self.names.get(table).fields().iter() {
+            if target.as_text() == Some(name) {
+                all.push(source.clone());
+            }
+        }
+        if all.is_empty() {
+            all.push(schema.to_string());
+        }
+        all
+    }
+
+    pub fn is_by_hand(&self, name: &str) -> bool {
+        contains(self.names.get("by_hand"), name)
+    }
+
+    pub fn enum_name(&self, schema: &str) -> String {
+        self.names.get("enums").get(schema).as_text().unwrap_or(schema).to_string()
+    }
+
+    /// The type of a schema, and whether it can be null.
+    pub fn kind(&self, side: Side, field: &str, schema: &Value) -> Result<(Kind, bool), String> {
+        if let Some(name) = reference(schema) {
+            return Ok((self.kind_of_reference(side, field, name)?, false));
+        }
+        if let Some(name) = reference(schema.get("allOf").items().first().unwrap_or(&Value::Null)) {
+            return Ok((self.kind_of_reference(side, field, name)?, false));
+        }
+        let choices = if schema.get("oneOf").is_null() { schema.get("anyOf") } else { schema.get("oneOf") };
+        if !choices.items().is_empty() {
+            return self.kind_of_choices(side, field, choices.items());
+        }
+        let (name, is_null) = type_of(schema);
+        let kind = match name {
+            "boolean" => Kind::Flag,
+            "integer" if contains(self.names.get("bits"), field) => Kind::Bits,
+            "string" if contains(self.names.get("bits"), field) => Kind::Bits,
+            "integer" if schema.get("minimum").as_i64().unwrap_or(0) < 0 => Kind::Signed,
+            "integer" => Kind::Whole,
+            "number" => Kind::Decimal,
+            "string" => Kind::Text,
+            "array" => Kind::Many(Box::new(self.kind(side, field, schema.get("items"))?.0)),
+            _ => Kind::Raw,
+        };
+        Ok((kind, is_null))
+    }
+
+    fn kind_of_reference(&self, side: Side, field: &str, name: &str) -> Result<Kind, String> {
+        let schema = self.schema(name);
+        if schema.is_null() {
+            return Err(format!("no schema {name}"));
+        }
+        if name == "SnowflakeType" {
+            return Ok(Kind::Id);
+        }
+        if is_enum(schema) {
+            let is_number = type_of(schema).0 == "integer";
+            return Ok(if is_number { Kind::Enum(self.enum_name(name)) } else { Kind::Text });
+        }
+        if !schema.get("properties").is_null() {
+            return Ok(Kind::Model(self.name(side, name)));
+        }
+        Ok(self.kind(side, field, schema)?.0)
+    }
+
+    fn kind_of_choices(&self, side: Side, field: &str, choices: &[Value]) -> Result<(Kind, bool), String> {
+        let mut found: Option<Kind> = None;
+        let mut is_null = false;
+        for choice in choices.iter() {
+            if choice.get("type").as_text() == Some("null") {
+                is_null = true;
+                continue;
+            }
+            let (kind, can_be_null) = self.kind(side, field, choice)?;
+            is_null = is_null || can_be_null;
+            found = Some(match found {
+                None => kind,
+                Some(old) => join(old, kind),
+            });
+        }
+        Ok((found.unwrap_or(Kind::Raw), is_null))
+    }
+
+    /// The fields of one or more object types together. Only what all of them always have is required.
+    pub fn fields(&self, side: Side, schemas: &[&Value]) -> Result<Vec<Field>, String> {
+        let mut order: Vec<String> = Vec::new();
+        let mut found: BTreeMap<String, (Kind, usize)> = BTreeMap::new();
+        for schema in schemas.iter() {
+            for (name, property) in schema.get("properties").fields().iter() {
+                if type_of(property).0 == "null" {
+                    continue;
+                }
+                let (kind, is_null) = self.kind(side, name.as_str(), property)?;
+                let is_required = !is_null && contains(schema.get("required"), name.as_str());
+                let count = if is_required { 1usize } else { 0usize };
+                let entry = match found.remove(name) {
+                    Some((old, times)) => (join(old, kind), times.saturating_add(count)),
+                    None => {
+                        order.push(name.clone());
+                        (kind, count)
+                    }
+                };
+                found.insert(name.clone(), entry);
+            }
+        }
+        let mut all = Vec::new();
+        for name in order.into_iter() {
+            if let Some((kind, times)) = found.remove(&name) {
+                all.push(Field { name, kind, is_required: times == schemas.len() });
+            }
+        }
+        Ok(all)
+    }
+}
+
+/// The type for a field that can have either type.
+fn join(one: Kind, other: Kind) -> Kind {
+    match (one, other) {
+        (one, other) if one == other => one,
+        // A list can also be written as one text, with commas.
+        (Kind::Many(items), Kind::Text) => Kind::Many(items),
+        (Kind::Text, Kind::Many(items)) => Kind::Many(items),
+        _ => Kind::Raw,
+    }
+}
+
+pub fn reference(schema: &Value) -> Option<&str> {
+    schema.get("$ref").as_text()?.strip_prefix("#/components/schemas/")
+}
+
+pub fn contains(list: &Value, text: &str) -> bool {
+    list.items().iter().any(|it| it.as_text() == Some(text))
+}
+
+fn is_enum(schema: &Value) -> bool {
+    let choices = schema.get("oneOf").items();
+    !choices.is_empty() && choices.iter().all(|it| !it.get("const").is_null())
+}
+
+/// The type's name in the file, and whether null is allowed too.
+fn type_of(schema: &Value) -> (&str, bool) {
+    if let Some(name) = schema.get("type").as_text() {
+        return (name, false);
+    }
+    let mut name = "";
+    let mut is_null = false;
+    for item in schema.get("type").items().iter() {
+        match item.as_text() {
+            Some("null") => is_null = true,
+            Some(other) => name = other,
+            None => {}
+        }
+    }
+    (name, is_null)
+}

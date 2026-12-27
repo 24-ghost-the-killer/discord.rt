@@ -1,0 +1,748 @@
+//! Writes the Rattle code.
+
+use crate::spec::{Field, Kind, Side, Spec, contains, reference};
+use json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+
+const HEAD: &str = "//! Written by `codegen`. Don't change it by hand.\n\n";
+const WIDTH: usize = 118;
+
+#[derive(Drop)]
+pub struct Writer<'a> {
+    spec: &'a Spec,
+    enums: BTreeMap<String, String>,
+    models: BTreeMap<String, String>,
+    requests: BTreeMap<String, String>,
+    endpoints: Vec<String>,
+    /// Types that other types name, to be written too.
+    todo: Vec<(Side, String, String)>,
+    skipped: u32,
+    /// Fields that stay as plain JSON.
+    raw: Vec<String>,
+}
+
+/// One input of an endpoint's function.
+#[derive(Clone, Debug, Drop)]
+struct Input {
+    name: String,
+    kind: Kind,
+}
+
+impl<'a> Writer<'a> {
+    pub fn new(spec: &'a Spec) -> Writer<'a> {
+        Writer {
+            spec,
+            enums: BTreeMap::new(),
+            models: BTreeMap::new(),
+            requests: BTreeMap::new(),
+            endpoints: Vec::new(),
+            todo: Vec::new(),
+            skipped: 0,
+            raw: Vec::new(),
+        }
+    }
+
+    pub fn write_all(&mut self) -> Result<(), String> {
+        let mut known = BTreeSet::new();
+        let mut unknown = Vec::new();
+        for (path, methods) in self.spec.all.get("paths").fields().iter() {
+            for (method, operation) in methods.fields().iter() {
+                if operation.get("operationId").is_null() {
+                    continue;
+                }
+                let id = operation.get("operationId").as_text().unwrap_or("").to_string();
+                known.insert(id.clone());
+                if self.is_skipped(path.as_str(), id.as_str()) {
+                    self.skipped = self.skipped.saturating_add(1);
+                    continue;
+                }
+                if self.spec.names.get("operations").get(id.as_str()).is_null() {
+                    unknown.push(format!("{id} ({method} {path})"));
+                    continue;
+                }
+                let upper = method.to_uppercase();
+                self.endpoint(upper.as_str(), path.as_str(), methods.get("parameters"), operation, id.as_str())
+                    .map_err(|problem| format!("{id}: {problem}"))?;
+            }
+        }
+        if !unknown.is_empty() {
+            return Err(format!("names.json doesn't have these: {}", unknown.join(", ")));
+        }
+        for (id, _) in self.spec.names.get("operations").fields().iter() {
+            if !known.contains(id) {
+                return Err(format!("names.json has {id}, which Discord doesn't"));
+            }
+        }
+        while let Some((side, name, schema)) = self.todo.pop() {
+            self.object(side, name.as_str(), schema.as_str()).map_err(|problem| format!("{schema}: {problem}"))?;
+        }
+        Ok(())
+    }
+
+    fn is_skipped(&self, path: &str, id: &str) -> bool {
+        let skipped = self.spec.names.get("skipped");
+        if !skipped.get(id).is_null() {
+            return true;
+        }
+        skipped.fields().iter().any(|it| it.0.starts_with("/") && path.starts_with(it.0.as_str()))
+    }
+
+    // ---- Types
+
+    /// Makes sure that a type is written, if another one needs it.
+    fn need(&mut self, side: Side, kind: &Kind, schema: &Value) -> Result<(), String> {
+        match kind {
+            Kind::Many(inner) => return self.need_items(side, inner.as_ref(), schema),
+            Kind::Enum(_) | Kind::Model(_) => {}
+            _ => return Ok(()),
+        }
+        let mut names = Vec::new();
+        references(schema, &mut names);
+        for source in names.into_iter() {
+            match kind {
+                Kind::Enum(name) if self.spec.enum_name(source.as_str()) == *name => {
+                    self.enumeration(name.as_str(), source.as_str());
+                }
+                Kind::Model(name) if self.spec.name(side, source.as_str()) == *name => {
+                    self.want(side, name.as_str(), source.as_str());
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn need_items(&mut self, side: Side, kind: &Kind, schema: &Value) -> Result<(), String> {
+        if !schema.get("items").is_null() {
+            return self.need(side, kind, schema.get("items"));
+        }
+        for list in ["oneOf", "anyOf"] {
+            for choice in schema.get(list).items().iter() {
+                self.need_items(side, kind, choice)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn want(&mut self, side: Side, name: &str, schema: &str) {
+        let done = if side == Side::Answer { &self.models } else { &self.requests };
+        if self.spec.is_by_hand(name) || done.contains_key(&name.to_string()) {
+            return;
+        }
+        if !self.todo.iter().any(|it| it.0 == side && it.1.as_str() == name) {
+            self.todo.push((side, name.to_string(), schema.to_string()));
+        }
+    }
+
+    fn object(&mut self, side: Side, name: &str, schema: &str) -> Result<(), String> {
+        let spec = self.spec;
+        let sources = spec.sources(side, name, schema);
+        let mut schemas = Vec::new();
+        for source in sources.iter() {
+            schemas.push(spec.schema(source.as_str()));
+        }
+        let doc = format!("/// Discord's {}.", listed(&sources));
+        if side == Side::Answer {
+            self.model(name, doc.as_str(), schemas.as_slice())
+        } else {
+            self.request(name, doc.as_str(), schemas.as_slice())
+        }
+    }
+
+    fn fields(&mut self, side: Side, owner: &str, schemas: &[&Value]) -> Result<Vec<Field>, String> {
+        let mut fields = self.spec.fields(side, schemas)?;
+        for field in fields.iter_mut() {
+            let name = format!("{owner}.{}", field.name);
+            // Where Discord's documentation and its file don't agree, the documentation is right.
+            if contains(self.spec.names.get("optional"), name.as_str()) {
+                field.is_required = false;
+            }
+            if contains(self.spec.names.get("required"), name.as_str()) {
+                field.is_required = true;
+            }
+        }
+        for field in fields.iter() {
+            for schema in schemas.iter() {
+                let property = schema.get("properties").get(field.name.as_str());
+                if !property.is_null() {
+                    self.need(side, &field.kind, property)?;
+                }
+            }
+            if is_raw(&field.kind) {
+                self.raw.push(format!("{owner}.{}", field.name));
+            }
+        }
+        Ok(fields)
+    }
+
+    fn model(&mut self, name: &str, doc: &str, schemas: &[&Value]) -> Result<(), String> {
+        if self.models.contains_key(&name.to_string()) {
+            return Ok(());
+        }
+        let mut fields = self.fields(Side::Answer, name, schemas)?;
+        for field in fields.iter_mut() {
+            if contains(self.spec.names.get("secrets"), format!("{name}.{}", field.name).as_str()) {
+                field.kind = Kind::Secret;
+            }
+        }
+        let mut head = format!("{doc}\n#[derive(Clone, Debug, Drop)]\npub struct {name} {{\n");
+        let mut body = String::new();
+        let mut can_fail = false;
+        for field in fields.iter() {
+            let is_optional = !field.is_required && is_wrapped(&field.kind);
+            let kind = answer_type(&field.kind);
+            let kind = if is_optional { format!("Option<{kind}>") } else { kind };
+            let member = safe(field.name.as_str());
+            head.push_str(format!("    pub {member}: {kind},\n").as_str());
+            let (reader, fails) = reading(field, is_optional);
+            can_fail = can_fail || fails;
+            body.push_str(format!("            {member}: {reader},\n").as_str());
+        }
+        head.push_str("}\n\n");
+        head.push_str(format!("impl {name} {{\n    pub fn from_json(value: &Value) -> Option<{name}> {{\n").as_str());
+        if !can_fail {
+            head.push_str("        if value.is_null() {\n            return None;\n        }\n");
+        }
+        head.push_str(format!("        Some({name} {{\n{body}        }})\n    }}\n}}\n").as_str());
+        self.models.insert(name.to_string(), head);
+        Ok(())
+    }
+
+    /// A type for what the bot sends. `new` takes what is required, and the rest are functions.
+    fn request(&mut self, name: &str, doc: &str, schemas: &[&Value]) -> Result<(), String> {
+        if self.requests.contains_key(&name.to_string()) {
+            return Ok(());
+        }
+        let fields = self.fields(Side::Request, name, schemas)?;
+        let text = builder(name, doc, fields.as_slice());
+        self.requests.insert(name.to_string(), text);
+        Ok(())
+    }
+
+    fn enumeration(&mut self, name: &str, schema: &str) {
+        if self.enums.contains_key(&name.to_string()) {
+            return;
+        }
+        let mut names = String::new();
+        let mut reads = String::new();
+        let mut writes = String::new();
+        for choice in self.spec.schema(schema).get("oneOf").items().iter() {
+            let title = camel(choice.get("title").as_text().unwrap_or(""));
+            let number = choice.get("const").to_json();
+            if let Some(doc) = choice.get("description").as_text() {
+                names.push_str(format!("    /// {}\n", sentence(doc)).as_str());
+            }
+            names.push_str(format!("    {title},\n").as_str());
+            reads.push_str(format!("            {number} => {name}::{title},\n").as_str());
+            writes.push_str(format!("            {name}::{title} => {number},\n").as_str());
+        }
+        let text = format!(
+            "/// Discord's `{schema}`.\n#[derive(Clone, Copy, Debug, PartialEq, Eq)]\npub enum {name} {{\n{names}    \
+            /// One that this library doesn't know.\n    Other(u64),\n}}\n\nimpl {name} {{\n    \
+            pub fn from_number(number: u64) -> {name} {{\n        match number {{\n{reads}            \
+            other => {name}::Other(other),\n        }}\n    }}\n\n    \
+            pub fn number(self) -> u64 {{\n        match self {{\n{writes}            \
+            {name}::Other(number) => number,\n        }}\n    }}\n\n    \
+            pub(crate) fn from_json(value: &Value) -> Option<{name}> {{\n        \
+            Some({name}::from_number(value.as_u64()?))\n    }}\n}}\n\n\
+            impl ToValue for {name} {{\n    fn to_value(&self) -> Value {{\n        \
+            Value::from_u64(self.number())\n    }}\n}}\n"
+        );
+        self.enums.insert(name.to_string(), text);
+    }
+
+    // ---- Endpoints
+
+    fn endpoint(
+        &mut self,
+        method: &str,
+        path: &str,
+        shared: &Value,
+        operation: &Value,
+        id: &str,
+    ) -> Result<(), String> {
+        let spec = self.spec;
+        let entry = spec.names.get("operations").get(id).items();
+        let (function, doc) = match (entry.first(), entry.get(1)) {
+            (Some(function), Some(doc)) => (function.as_text().unwrap_or(""), doc.as_text().unwrap_or("")),
+            _ => return Err(format!("names.json has no name for {method} {path}")),
+        };
+        let mut inputs: Vec<Input> = Vec::new();
+        let mut setup = String::new();
+        let mut url = path.to_string();
+        let mut query: Vec<Value> = Vec::new();
+        for parameter in shared.items().iter().chain(operation.get("parameters").items().iter()) {
+            let name = parameter.get("name").as_text().unwrap_or("");
+            match parameter.get("in").as_text() {
+                Some("path") => {
+                    let kind = spec.kind(Side::Request, name, parameter.get("schema"))?.0;
+                    let input = spec.names.get("inputs").get(name).as_text().unwrap_or(name);
+                    if input != name {
+                        url = url.replace(format!("{{{name}}}").as_str(), format!("{{{input}}}").as_str());
+                    }
+                    if kind == Kind::Text {
+                        setup.push_str(format!("        let {input} = encode({input});\n").as_str());
+                    }
+                    inputs.push(Input { name: input.to_string(), kind });
+                }
+                Some("query") => query.push(parameter.clone()),
+                _ => {}
+            }
+        }
+        // What is always asked for, such as the number of members.
+        let mut fixed = Vec::new();
+        let mut schema = Value::object();
+        let mut required = Vec::new();
+        for parameter in query.iter() {
+            let name = parameter.get("name").as_text().unwrap_or("");
+            if contains(spec.names.get("left_out"), name) {
+                continue;
+            }
+            if contains(spec.names.get("always"), name) {
+                fixed.push(format!("{name}=true"));
+                continue;
+            }
+            schema = schema.with(name, parameter.get("schema").clone());
+            if parameter.get("required").as_bool() == Some(true) {
+                required.push(Value::from_text(name));
+            }
+        }
+        if !fixed.is_empty() {
+            url.push('?');
+            url.push_str(fixed.join("&").as_str());
+        }
+        let mut examples: Vec<String> = Vec::new();
+        for input in inputs.iter() {
+            examples.push(if input.kind == Kind::Text { format!("\"{}\"", input.name) } else { input.name.clone() });
+        }
+        let mut address = "path.as_str()".to_string();
+        if !schema.fields().is_empty() {
+            let name = format!("{}Query", camel(function));
+            let schema = Value::object().with("properties", schema).with("required", Value::Array(required));
+            self.request(name.as_str(), format!("/// What `Rest::{function}` looks for.").as_str(), &[&schema])?;
+            examples.push(format!("&{}", self.example(name.as_str(), &schema)?));
+            inputs.push(Input { name: "query".to_string(), kind: Kind::Model(name) });
+            address = "with_query(path, &query.to_value()).as_str()".to_string();
+        }
+        let body = self.body(function, operation, id, &mut inputs, &mut examples)?;
+        let (result, reader) = self.answer(operation, id)?;
+        let mut parameters = vec!["&self".to_string()];
+        for input in inputs.iter() {
+            parameters.push(format!("{}: {}", input.name, request_type(&input.kind)));
+        }
+        let mut signature =
+            format!("    pub fn {function}({}) -> Result<{result}, Error> {{", parameters.join(", "));
+        if signature.len() > WIDTH {
+            signature = format!(
+                "    pub fn {function}(\n        {},\n    ) -> Result<{result}, Error> {{",
+                parameters.join(",\n        ")
+            );
+        }
+        let call = format!("self.call(\"{method}\", {address}, {body})");
+        let before = if result.as_str() == "()" { "" } else { "let answer = " };
+        let text = format!(
+            "    /// {doc}\n    ///\n    /// `{method} {path}`\n    ///\n    /// ```rattle\n    \
+            /// {before}rest.{function}({})?;\n    /// ```\n{signature}\n{setup}        \
+            let path = format!(\"{url}\");\n        {}\n    }}\n",
+            examples.join(", "),
+            reader.replace("CALL", call.as_str())
+        );
+        self.endpoints.push(text);
+        Ok(())
+    }
+
+    /// The code for a request's body. It adds what the function takes for it.
+    fn body(
+        &mut self,
+        function: &str,
+        operation: &Value,
+        id: &str,
+        inputs: &mut Vec<Input>,
+        examples: &mut Vec<String>,
+    ) -> Result<String, String> {
+        let spec = self.spec;
+        let content = operation.get("requestBody").get("content");
+        if content.is_null() {
+            return Ok("None".to_string());
+        }
+        let schema = content.get("application/json").get("schema");
+        if schema.is_null() {
+            return Err("it takes no JSON".to_string());
+        }
+        if !schema.get("items").is_null() {
+            let items = schema.get("items");
+            let kind = match reference(items) {
+                Some(_) => {
+                    let kind = spec.kind(Side::Request, id, items)?.0;
+                    self.need(Side::Request, &kind, items)?;
+                    kind
+                }
+                None => {
+                    let name = spec.names.get("parts").get(id).as_text().ok_or("its items need a name")?;
+                    self.request(name, format!("/// A part of `Rest::{function}`.").as_str(), &[items])?;
+                    Kind::Model(name.to_string())
+                }
+            };
+            let name = answer_type(&kind);
+            examples.push(format!("&[{name}::new(..)]"));
+            inputs.push(Input { name: "all".to_string(), kind: Kind::Many(Box::new(kind)) });
+            return Ok("Some(values(all))".to_string());
+        }
+        // Some take one of several types. `names.json` may choose which of them.
+        let mut names = Vec::new();
+        for name in spec.names.get("bodies").get(id).items().iter() {
+            names.push(name.as_text().unwrap_or("").to_string());
+        }
+        if names.is_empty() {
+            references(schema, &mut names);
+        }
+        let mut schemas = Vec::new();
+        if schema.get("properties").is_null() {
+            for name in names.iter() {
+                schemas.push(spec.schema(name.as_str()));
+            }
+        } else {
+            schemas.push(schema);
+        }
+        let fields = self.fields(Side::Request, function, schemas.as_slice())?;
+        if fields.is_empty() {
+            return Err("its body has no fields".to_string());
+        }
+        // A few fields that are all required are simpler as inputs.
+        if fields.len() <= 3 && fields.iter().all(|it| it.is_required) {
+            let mut code = "Some(Value::object()".to_string();
+            for field in fields.iter() {
+                let name = safe(field.name.as_str());
+                code.push_str(format!(".with(\"{}\", {})", field.name, writing(&field.kind, name.as_str())).as_str());
+                examples.push(example_of(&field.kind, name.as_str()));
+                inputs.push(Input { name, kind: field.kind.clone() });
+            }
+            code.push(')');
+            return Ok(code);
+        }
+        let name = camel(function);
+        let doc = format!("/// What `Rest::{function}` sends.");
+        let text = builder(name.as_str(), doc.as_str(), fields.as_slice());
+        if self.requests.insert(name.clone(), text).is_some() {
+            return Err(format!("two types are called {name}"));
+        }
+        examples.push(format!("&{}", example_new(name.as_str(), fields.as_slice())));
+        inputs.push(Input { name: "settings".to_string(), kind: Kind::Model(name) });
+        Ok("Some(settings.to_value())".to_string())
+    }
+
+    /// The type of an endpoint's answer, and the code that reads it.
+    fn answer(&mut self, operation: &Value, id: &str) -> Result<(String, String), String> {
+        let spec = self.spec;
+        let mut found: Option<&Value> = None;
+        let mut can_be_empty = false;
+        for (status, response) in operation.get("responses").fields().iter() {
+            match status.as_str() {
+                "200" | "201" if found.is_none() => {
+                    found = response.get("content").fields().first().map(|it| it.1.get("schema"));
+                }
+                "204" => can_be_empty = !contains(spec.names.get("never_empty"), id),
+                _ => {}
+            }
+        }
+        let schema = match found {
+            Some(schema) => schema,
+            None => return Ok(("()".to_string(), "done(CALL)".to_string())),
+        };
+        if contains(spec.names.get("no_answer"), id) {
+            return Ok(("()".to_string(), "done(CALL)".to_string()));
+        }
+        let kind = spec.kind(Side::Answer, id, schema)?.0;
+        // An answer with only a list is that list.
+        if let Some(field) = spec.names.get("lists").get(id).as_text() {
+            let list = spec.schema(reference(schema).unwrap_or("")).get("properties").get(field);
+            let items = match spec.kind(Side::Answer, field, list)?.0 {
+                Kind::Many(items) => items,
+                _ => return Err(format!("{field} is no list")),
+            };
+            self.need_items(Side::Answer, items.as_ref(), list)?;
+            let result = format!("Vec<{}>", answer_type(items.as_ref()));
+            return Ok((result, format!("read_list(CALL?.get(\"{field}\").clone(), {})", item_reader(items.as_ref()))));
+        }
+        self.need(Side::Answer, &kind, schema)?;
+        match &kind {
+            Kind::Many(items) => {
+                let result = format!("Vec<{}>", answer_type(items.as_ref()));
+                Ok((result, format!("read_list(CALL?, {})", item_reader(items.as_ref()))))
+            }
+            Kind::Model(name) if can_be_empty => {
+                Ok((format!("Option<{name}>"), format!("read_maybe(CALL?, {name}::from_json)")))
+            }
+            Kind::Model(name) => Ok((name.clone(), format!("read(CALL?, {name}::from_json)"))),
+            Kind::Raw => Ok(("Value".to_string(), "CALL".to_string())),
+            _ => Err("no such answer is known".to_string()),
+        }
+    }
+
+    fn example(&self, name: &str, schema: &Value) -> Result<String, String> {
+        Ok(example_new(name, self.spec.fields(Side::Request, &[schema])?.as_slice()))
+    }
+
+    // ---- Files
+
+    pub fn enums(&self) -> String {
+        format!("{HEAD}use crate::generated::write::ToValue;\nuse json::Value;\n\n{}", joined(&self.enums))
+    }
+
+    pub fn models(&self) -> String {
+        format!(
+            "{HEAD}use crate::generated::read::*;\nuse crate::generated::enums::*;\nuse crate::model::*;\n\
+            use crate::token::Secret;\nuse json::Value;\n\n{}",
+            joined(&self.models)
+        )
+    }
+
+    pub fn requests(&self) -> String {
+        format!(
+            "{HEAD}use crate::generated::write::*;\nuse crate::generated::enums::*;\n\
+            use json::Value;\n\n{}",
+            joined(&self.requests)
+        )
+    }
+
+    pub fn endpoints(&self) -> String {
+        format!(
+            "{HEAD}use crate::generated::read::*;\nuse crate::generated::write::*;\n\
+            use crate::generated::enums::*;\nuse crate::generated::models::*;\nuse crate::generated::requests::*;\n\
+            use crate::model::*;\nuse crate::route::encode;\nuse crate::{{Error, Rest}};\nuse json::Value;\n\n\
+            impl Rest {{\n{}}}\n",
+            self.endpoints.join("\n")
+        )
+    }
+
+    pub fn summary(&self) -> String {
+        format!(
+            "{} endpoints, {} models, {} request types and {} enums. {} endpoints are skipped. Plain JSON: {}",
+            self.endpoints.len(),
+            self.models.len(),
+            self.requests.len(),
+            self.enums.len(),
+            self.skipped,
+            self.raw.join(", ")
+        )
+    }
+}
+
+fn joined(all: &BTreeMap<String, String>) -> String {
+    let mut texts = Vec::new();
+    for (_, text) in all.iter() {
+        texts.push(text.clone());
+    }
+    texts.join("\n")
+}
+
+/// All types that a schema names, but not what those name.
+fn references(schema: &Value, out: &mut Vec<String>) {
+    if let Some(name) = reference(schema) {
+        out.push(name.to_string());
+        return;
+    }
+    for list in ["oneOf", "anyOf", "allOf"] {
+        for choice in schema.get(list).items().iter() {
+            references(choice, out);
+        }
+    }
+}
+
+fn is_raw(kind: &Kind) -> bool {
+    match kind {
+        Kind::Raw => true,
+        Kind::Many(inner) => is_raw(inner.as_ref()),
+        _ => false,
+    }
+}
+
+/// Whether a field that may be missing is an `Option`. An empty list, `false` or `Null` say it too.
+fn is_wrapped(kind: &Kind) -> bool {
+    !matches!(kind, Kind::Flag | Kind::Many(_) | Kind::Raw)
+}
+
+fn answer_type(kind: &Kind) -> String {
+    match kind {
+        Kind::Id | Kind::Bits | Kind::Whole => "u64".to_string(),
+        Kind::Signed => "i64".to_string(),
+        Kind::Decimal => "f64".to_string(),
+        Kind::Text => "String".to_string(),
+        Kind::Secret => "Secret".to_string(),
+        Kind::Flag => "bool".to_string(),
+        Kind::Enum(name) | Kind::Model(name) => name.clone(),
+        Kind::Many(inner) => format!("Vec<{}>", answer_type(inner.as_ref())),
+        Kind::Raw => "Value".to_string(),
+    }
+}
+
+fn request_type(kind: &Kind) -> String {
+    match kind {
+        Kind::Text => "&str".to_string(),
+        Kind::Model(name) => format!("&{name}"),
+        Kind::Many(inner) => match inner.as_ref() {
+            Kind::Text => "&[&str]".to_string(),
+            other => format!("&[{}]", answer_type(other)),
+        },
+        other => answer_type(other),
+    }
+}
+
+/// The function that reads one item of a list.
+fn item_reader(kind: &Kind) -> String {
+    match kind {
+        Kind::Id | Kind::Bits => "Value::as_id".to_string(),
+        Kind::Whole => "Value::as_u64".to_string(),
+        Kind::Signed => "Value::as_i64".to_string(),
+        Kind::Text => "owned".to_string(),
+        Kind::Secret => "Secret::from_json".to_string(),
+        Kind::Flag => "Value::as_bool".to_string(),
+        Kind::Enum(name) | Kind::Model(name) => format!("{name}::from_json"),
+        Kind::Many(inner) => format!("|it| Some(items(it, {}))", item_reader(inner.as_ref())),
+        Kind::Decimal => "decimal".to_string(),
+        Kind::Raw => "whole".to_string(),
+    }
+}
+
+/// The code that reads a field, and whether the whole model fails without it.
+fn reading(field: &Field, is_optional: bool) -> (String, bool) {
+    let get = format!("value.get(\"{}\")", field.name);
+    match &field.kind {
+        Kind::Flag => (format!("{get}.as_bool() == Some(true)"), false),
+        Kind::Many(inner) => (format!("items({get}, {})", item_reader(inner.as_ref())), false),
+        Kind::Raw => (format!("{get}.clone()"), false),
+        Kind::Text if !is_optional => (format!("text(value, \"{}\")", field.name), false),
+        Kind::Whole if !is_optional => (format!("{get}.as_u64().unwrap_or(0)"), false),
+        Kind::Bits if !is_optional => (format!("{get}.as_id().unwrap_or(0)"), false),
+        kind => {
+            let read = match kind {
+                Kind::Id | Kind::Bits => format!("{get}.as_id()"),
+                Kind::Whole => format!("{get}.as_u64()"),
+                Kind::Signed => format!("{get}.as_i64()"),
+                other => format!("{}({get})", item_reader(other)),
+            };
+            if is_optional { (read, false) } else { (format!("{read}?"), true) }
+        }
+    }
+}
+
+/// The code that makes JSON of an input.
+fn writing(kind: &Kind, name: &str) -> String {
+    match kind {
+        Kind::Id | Kind::Bits => format!("Value::from_id({name})"),
+        Kind::Whole => format!("Value::from_u64({name})"),
+        Kind::Signed => format!("Value::from_i64({name})"),
+        Kind::Decimal => format!("from_decimal({name})"),
+        Kind::Text => format!("Value::from_text({name})"),
+        // Only answers have one.
+        Kind::Secret => format!("Value::from_text({name}.as_str())"),
+        Kind::Flag => format!("Value::Bool({name})"),
+        Kind::Enum(_) => format!("Value::from_u64({name}.number())"),
+        Kind::Model(_) => format!("{name}.to_value()"),
+        Kind::Many(inner) => match inner.as_ref() {
+            Kind::Id => format!("ids({name})"),
+            Kind::Text => format!("texts({name})"),
+            Kind::Raw => format!("Value::Array({name}.to_vec())"),
+            Kind::Whole => format!("numbers({name})"),
+            _ => format!("values({name})"),
+        },
+        Kind::Raw => name.to_string(),
+    }
+}
+
+fn builder(name: &str, doc: &str, fields: &[Field]) -> String {
+    let mut inputs = Vec::new();
+    let mut start = "Value::object()".to_string();
+    let mut setters = String::new();
+    for field in fields.iter() {
+        let member = safe(field.name.as_str());
+        let kind = request_type(&field.kind);
+        let write = writing(&field.kind, member.as_str());
+        if field.is_required {
+            inputs.push(format!("{member}: {kind}"));
+            start.push_str(format!("\n            .with(\"{}\", {write})", field.name).as_str());
+        } else {
+            setters.push_str(
+                format!(
+                    "    pub fn {member}(self, {member}: {kind}) -> {name} {{\n        \
+                    self.set(\"{}\", {write})\n    }}\n\n",
+                    field.name
+                )
+                .as_str(),
+            );
+        }
+    }
+    let mut signature = format!("    pub fn new({}) -> {name} {{", inputs.join(", "));
+    if signature.len() > WIDTH {
+        signature = format!("    pub fn new(\n        {},\n    ) -> {name} {{", inputs.join(",\n        "));
+    }
+    format!(
+        "{doc}\n#[derive(Clone, Debug, Drop)]\npub struct {name} {{\n    value: Value,\n}}\n\nimpl {name} {{\n\
+        {signature}\n        let value = {start};\n        {name} {{ value }}\n    }}\n\n{setters}    \
+        /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.\n    \
+        pub fn set(self, field: &str, value: Value) -> {name} {{\n        \
+        {name} {{ value: self.value.with(field, value) }}\n    }}\n}}\n\nimpl ToValue for {name} {{\n    \
+        fn to_value(&self) -> Value {{\n        self.value.clone()\n    }}\n}}\n"
+    )
+}
+
+fn example_new(name: &str, fields: &[Field]) -> String {
+    let mut inputs = Vec::new();
+    for field in fields.iter() {
+        if field.is_required {
+            inputs.push(example_of(&field.kind, safe(field.name.as_str()).as_str()));
+        }
+    }
+    format!("{name}::new({})", inputs.join(", "))
+}
+
+fn example_of(kind: &Kind, name: &str) -> String {
+    match kind {
+        Kind::Text => format!("\"{name}\""),
+        Kind::Flag => "true".to_string(),
+        Kind::Model(_) | Kind::Many(_) => format!("&{name}"),
+        _ => name.to_string(),
+    }
+}
+
+/// A name that Rattle allows for a field.
+fn safe(name: &str) -> String {
+    match name {
+        "type" => "kind".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// `GUILD_UPDATE` and `guild_update` as `GuildUpdate`.
+fn camel(name: &str) -> String {
+    let mut out = String::new();
+    for word in name.split('_') {
+        let mut is_first = true;
+        for letter in word.chars() {
+            if is_first {
+                out.push(letter.to_ascii_uppercase());
+            } else {
+                out.push(letter.to_ascii_lowercase());
+            }
+            is_first = false;
+        }
+    }
+    out
+}
+
+fn sentence(text: &str) -> String {
+    let line = text.replace("\n", " ");
+    if line.ends_with(".") { line } else { format!("{line}.") }
+}
+
+fn listed(names: &Vec<String>) -> String {
+    let mut quoted = Vec::new();
+    for name in names.iter() {
+        quoted.push(format!("`{name}`"));
+    }
+    match quoted.pop() {
+        Some(last) if quoted.is_empty() => last,
+        Some(last) => format!("{} and {last}", quoted.join(", ")),
+        None => String::new(),
+    }
+}
