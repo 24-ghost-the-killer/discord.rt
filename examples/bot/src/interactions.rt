@@ -4,6 +4,7 @@ use crate::blocks;
 use crate::commands::{ADMINISTRATOR, MANAGE_MESSAGES, help};
 use crate::picture::PICTURE;
 use crate::selftest;
+use crate::servertest;
 use crate::state::State;
 use discord_rt::{
     Button, ButtonStyle, Component, Context, Embed, Emoji, Error, Interaction, InteractionKind, Modal, NewMessage, Reply,
@@ -53,7 +54,7 @@ fn command(context: &Context, state: &State, interaction: &Interaction) -> Resul
     let rest = &context.rest;
     let name = interaction.name.as_str();
     let needed = match name {
-        "selftest" | "role" | "kick" | "ban" | "unban" | "stop" => ADMINISTRATOR,
+        "selftest" | "servertest" | "role" | "kick" | "ban" | "unban" | "stop" => ADMINISTRATOR,
         "purge" => MANAGE_MESSAGES,
         _ => 0,
     };
@@ -143,6 +144,10 @@ fn command(context: &Context, state: &State, interaction: &Interaction) -> Resul
         "selftest" => {
             rest.answer(interaction, &Reply::Later { is_hidden: false })?;
             done(rest.edit_answer(interaction, &selftest::run(rest, state, interaction)))
+        }
+        "servertest" => {
+            rest.answer(interaction, &Reply::Later { is_hidden: false })?;
+            done(rest.edit_answer(interaction, &servertest::run(rest, state, interaction)))
         }
         "purge" => later(rest, interaction, purge),
         "dm" => later(rest, interaction, direct_message),

@@ -38,6 +38,7 @@ Start with `/selftest`, in a channel that the bot can see. It sends, edits, reac
 | Command | What it tries |
 |---|---|
 | `/selftest` | 62 checks of messages, blocks, reactions, files, channels, members, errors and events |
+| `/servertest` | 78 checks of channels, threads, roles, polls, pins, invites, webhooks, planned events, AutoMod, emojis, stickers and the audit log. It deletes all it makes |
 | `/help` `/ping` `/events` | An embed, editing an answer, and which events came |
 | `/echo` | Text, hidden answers. `@everyone` in it pings nobody |
 | `/roll` `/color` `/options` | Every kind of option, choices, and an embed with all its parts |
@@ -60,6 +61,8 @@ Start with `/selftest`, in a channel that the bot can see. It sends, edits, reac
 
 The terminal shows each event as it comes: edit or delete a message, add a reaction, change a channel, or let somebody join. To see the bot reconnect, turn your network off for a minute.
 
+`/servertest` needs more permissions than earlier versions of this bot had. If the bot is in your server already, open the link in the terminal once more and accept.
+
 ## If something doesn't work
 
 | What you see | What to do |
@@ -67,6 +70,7 @@ The terminal shows each event as it comes: edit or delete a message, add a react
 | `Discord doesn't accept the token` | Reset the token in the portal, and put the new one in `.env` |
 | `Discord ended the connection for good` | Turn both intents on, as in step 1 |
 | `Missing Permissions (50013)` for a role, a kick or a ban | In the server's settings, move the bot's role above the role or the member. Nobody can kick the server's owner |
+| `Missing Permissions (50013)` in `/servertest` | Open the link in the terminal again, and accept the new permissions |
 | `Missing Access (50001)` | The bot can't see that channel |
 | No commands | Read what the terminal says about your server. `GUILD_ID` has to be its id |
 

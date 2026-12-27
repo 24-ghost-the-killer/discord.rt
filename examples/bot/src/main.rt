@@ -7,18 +7,27 @@ mod commands;
 mod interactions;
 mod picture;
 mod selftest;
+mod servertest;
 mod state;
 
 use discord_rt::{Client, Context, Emoji, Error, Event, Guild, Message, NewMessage, Token, intents};
 use state::State;
 
 /// What the bot may do in a server: see channels, send messages, files and embeds, read the history, react, manage
-/// messages and roles, kick and ban.
-const PERMISSIONS: u64 = 268561478;
+/// messages, pins and roles, change its nickname, kick and ban. `/servertest` also manages channels, the server, webhooks, emojis, events and
+/// threads, makes invites and polls, and reads the audit log.
+const PERMISSIONS: u64 = 2841475134123255;
 
 fn run() -> Result<(), Error> {
     let wanted = intents::GUILDS
         | intents::GUILD_MEMBERS
+        | intents::GUILD_MODERATION
+        | intents::GUILD_EXPRESSIONS
+        | intents::GUILD_INVITES
+        | intents::GUILD_SCHEDULED_EVENTS
+        | intents::AUTO_MODERATION_CONFIGURATION
+        | intents::AUTO_MODERATION_EXECUTION
+        | intents::GUILD_MESSAGE_POLLS
         | intents::GUILD_MESSAGES
         | intents::GUILD_MESSAGE_REACTIONS
         | intents::DIRECT_MESSAGES
@@ -91,6 +100,7 @@ fn handle(context: &Context, state: &State, event: &Event) -> Result<(), Error> 
         }
         Event::MemberLeft { guild_id, user } => println!("{} left the server {guild_id}.", user.username),
         Event::Other { name, .. } => println!("Discord sent {name}, which has no type of its own."),
+        other => println!("{} came.", state::name_of(other)),
     }
     Ok(())
 }

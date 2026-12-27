@@ -6,8 +6,8 @@ pub(crate) const ADMINISTRATOR: u64 = 8;
 pub(crate) const MANAGE_MESSAGES: u64 = 8192;
 
 /// The names of all commands below.
-pub(crate) const NAMES: [&str; 28] = [
-    "info", "options", "help", "selftest", "ping", "events", "echo", "roll", "color", "fruit", "buttons", "menus",
+pub(crate) const NAMES: [&str; 29] = [
+    "info", "options", "help", "selftest", "servertest", "ping", "events", "echo", "roll", "color", "fruit", "buttons", "menus",
     "layout", "survey", "form", "slow", "file", "mention", "dm", "raw", "purge", "role", "kick", "ban", "unban", "stop", "Show user",
     "Quote message",
 ];
@@ -52,6 +52,8 @@ pub(crate) fn all() -> Vec<Command> {
     vec![
         Command::slash("help", "Lists what this bot can do").translated("da", "hjælp", "Viser, hvad botten kan"),
         Command::slash("selftest", "Tries the library's functions one by one, and shows which work")
+            .needs_permissions(ADMINISTRATOR),
+        Command::slash("servertest", "Tries what manages a server. It deletes all it makes")
             .needs_permissions(ADMINISTRATOR),
         Command::slash("ping", "Measures how long Discord takes to answer"),
         Command::slash("events", "Shows how often each kind of event came"),
@@ -103,7 +105,7 @@ pub(crate) fn help() -> NewMessage {
     let embed = Embed::new()
         .title("What this bot can do")
         .color(0x5865f2)
-        .field("Start here", "`/selftest` tries most of the library by itself", false)
+        .field("Start here", "`/selftest` and `/servertest` try most of the library by themselves", false)
         .field("Answers", "`/ping` `/echo` `/roll` `/color` `/file` `/mention` `/dm` `/slow` `/raw` `/events`", false)
         .field("Input", "`/options` `/fruit` `/buttons` `/menus` `/form`", false)
         .field("Components V2", "`/layout` `/survey`", false)

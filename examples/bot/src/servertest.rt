@@ -1,0 +1,179 @@
+//! Tries the functions that manage a server. It makes everything it needs, and deletes it again.
+
+use crate::picture::PICTURE;
+use crate::selftest::Report;
+use crate::state::State;
+use discord_rt::types::*;
+use discord_rt::{Error, Interaction, NewMessage, NewPoll, Rest, Sender, data_uri, time_after};
+use std::time::{Duration, Instant};
+
+const EVENTS: [&str; 9] = [
+    "ChannelCreated", "ChannelDeleted", "RoleCreated", "RoleChanged", "RoleDeleted", "ThreadCreated", "InviteCreated",
+    "ScheduledEventCreated", "PinsChanged",
+];
+
+const VIEW_CHANNEL: u64 = 1 << 10;
+const ADD_REACTIONS: u64 = 1 << 6;
+
+pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewMessage {
+    let Some(guild_id) = interaction.guild_id else {
+        return NewMessage::text("This only works in a server.");
+    };
+    let start = Instant::now();
+    let before = EVENTS.map(|name| state.times(name));
+    let mut report = Report::new();
+    let rest = &rest.because("Self-test: \u{1f980}");
+
+    let mut role_id = None;
+    let settings = CreateRole::new().name("selftest").colors(&NewRoleColors::new().primary_color(0x57f287));
+    if let Some(role) = report.check("create_role", rest.create_role(guild_id, &settings)) {
+        role_id = Some(role.id);
+        let changed = rest.update_role(guild_id, role.id, &UpdateRole::new().name("selftest 2"));
+        if let Some(changed) = report.check("update_role", changed) {
+            report.expect("update_role: the new name is there", changed.name.as_str() == "selftest 2");
+        }
+        if let Some(read) = report.check("role", rest.role(guild_id, role.id)) {
+            report.expect("role: it is the same one", read.id == role.id);
+        }
+        let member = rest.update_me_in(guild_id, &UpdateMeIn::new().nick("Self-test"));
+        report.check("update_me_in", member);
+        report.check("update_me_in: back", rest.update_me_in(guild_id, &UpdateMeIn::new().set("nick", discord_rt::Value::Null)));
+    }
+    channels(rest, &mut report, interaction, guild_id, role_id);
+    server(rest, &mut report, guild_id);
+    if let Some(id) = role_id {
+        report.check("delete_role", rest.delete_role(guild_id, id));
+        if let Some(log) = report.check("audit_log", rest.audit_log(guild_id, &AuditLogQuery::new().limit(20))) {
+            let is_there = log.audit_log_entries.iter().any(|it| {
+                it.action_type == AuditLogAction::RoleDelete
+                    && it.target_id == Some(id)
+                    && it.reason.as_deref() == Some("Self-test: \u{1f980}")
+            });
+            report.expect("audit_log: it has the reason", is_there);
+        }
+    }
+    report.wait_for(state, &EVENTS, &before);
+    report.into_message("The server test", start)
+}
+
+/// A channel with a thread, a poll, a pin, an invite and a webhook, and a forum with a post.
+fn channels(rest: &Rest, report: &mut Report, interaction: &Interaction, guild_id: u64, role_id: Option<u64>) {
+    let everyone = NewPermissionOverwrite::new(guild_id, OverwriteKind::Role).deny(ADD_REACTIONS);
+    let settings = CreateChannel::new("selftest").topic("Gone in a moment").permission_overwrites(&[everyone]);
+    let Some(channel) = report.check("create_channel", rest.create_channel(guild_id, &settings)) else { return };
+    let id = channel.id;
+    let changed = rest.update_channel(id, &UpdateChannel::new().topic("Changed"));
+    if let Some(changed) = report.check("update_channel", changed) {
+        report.expect("update_channel: the new topic is there", changed.topic.as_deref() == Some("Changed"));
+    }
+    if let Some(role_id) = role_id {
+        let settings = SetPermissions::new(OverwriteKind::Role).allow(VIEW_CHANNEL);
+        report.check("set_permissions", rest.set_permissions(id, role_id, &settings));
+        report.check("delete_permissions", rest.delete_permissions(id, role_id));
+    }
+    let poll = NewPoll::new("Does this work?").answer("Yes").answer("No").hours(1);
+    if let Some(sent) = report.check("a poll", rest.send_message(id, &NewMessage::new().poll(poll))) {
+        report.check("poll_voters", rest.poll_voters(id, sent.id, 1, &PollVotersQuery::new()));
+        report.check("end_poll", rest.end_poll(id, sent.id));
+        report.check("pin", rest.pin(id, sent.id));
+        if let Some(pins) = report.check("pins", rest.pins(id, &PinsQuery::new())) {
+            report.expect("pins: it is there", pins.items.iter().any(|it| it.message.id == sent.id));
+        }
+        report.check("unpin", rest.unpin(id, sent.id));
+        let settings = CreateThreadFromMessage::new("selftest").auto_archive_duration(ArchiveAfter::OneHour);
+        if let Some(thread) = report.check("create_thread_from_message", rest.create_thread_from_message(id, sent.id, &settings)) {
+            report.check("a message in a thread", rest.send_message(thread.id, &NewMessage::text("Self-test")));
+            report.check("thread_members", rest.thread_members(thread.id, &ThreadMembersQuery::new()));
+            if let Some(active) = report.check("active_threads", rest.active_threads(guild_id)) {
+                report.expect("active_threads: it is there", active.threads.iter().any(|it| it.id == thread.id));
+            }
+            report.check("archive a thread", rest.update_channel(thread.id, &UpdateChannel::new().archived(true)));
+        }
+    }
+    if let Some(invite) = report.check("create_invite", rest.create_invite(id, &CreateInvite::new().max_age(60).unique(true))) {
+        report.check("invite", rest.invite(invite.code.as_str(), &InviteQuery::new()));
+        report.check("delete_invite", rest.delete_invite(invite.code.as_str()));
+    }
+    if let Some(webhook) = report.check("create_webhook", rest.create_webhook(id, &CreateWebhook::new("Self-test"))) {
+        report.expect("create_webhook: its token stays hidden", format!("{webhook:?}").contains("Secret(hidden)"));
+        if let Some(token) = &webhook.token {
+            let token = token.as_str();
+            let sender = Sender::new().name("Somebody else");
+            if let Some(sent) = report.check("run_webhook", rest.run_webhook(webhook.id, token, &NewMessage::text("Hi"), &sender)) {
+                report.expect("run_webhook: it isn't the bot", sent.webhook_id == Some(webhook.id));
+                let edit = NewMessage::text("Changed");
+                report.check("edit_webhook_message", rest.edit_webhook_message(webhook.id, token, sent.id, None, &edit));
+                report.check("webhook_message", rest.webhook_message(webhook.id, token, sent.id, None));
+                report.check("delete_webhook_message", rest.delete_webhook_message(webhook.id, token, sent.id, None));
+            }
+        }
+        report.check("channel_webhooks", rest.channel_webhooks(id));
+        report.check("delete_webhook", rest.delete_webhook(webhook.id));
+    }
+    report.check("member_permissions_in", rest.member_permissions_in(id, interaction.user.id));
+    report.check("delete_channel", rest.delete_channel(id));
+
+    // Servers that aren't communities have no forums.
+    let forum = CreateChannel::new("selftest-forum").kind(ChannelKind::GuildForum);
+    match rest.create_channel(guild_id, &forum) {
+        Err(Error::Discord { status: 400, .. }) => println!("Server test: no forum, since this server isn't a community."),
+        result => {
+            if let Some(forum) = report.check("create_channel: a forum", result) {
+                let first = NewMessage::text("The first message");
+                report.check("create_post", rest.create_post(forum.id, "A post", &first, &[]));
+                report.check("delete_channel: the forum", rest.delete_channel(forum.id));
+            }
+        }
+    }
+}
+
+/// An event, an AutoMod rule, an emoji and a sticker, and what can only be read.
+fn server(rest: &Rest, report: &mut Report, guild_id: u64) {
+    let (begin, end) = (time_after(Duration::from_secs(3600)), time_after(Duration::from_secs(7200)));
+    let settings = CreateScheduledEvent::new(
+        "Self-test",
+        begin.as_str(),
+        ScheduledEventPrivacy::GuildOnly,
+        ScheduledEventKind::External,
+    )
+    .scheduled_end_time(end.as_str())
+    .entity_metadata(&NewScheduledEventPlace::new().location("Nowhere"));
+    if let Some(event) = report.check("create_scheduled_event", rest.create_scheduled_event(guild_id, &settings)) {
+        report.expect("create_scheduled_event: it is planned", event.status == ScheduledEventStatus::Scheduled);
+        let settings = UpdateScheduledEvent::new().name("Self-test 2");
+        report.check("update_scheduled_event", rest.update_scheduled_event(guild_id, event.id, &settings));
+        report.check("event_users", rest.event_users(guild_id, event.id, &EventUsersQuery::new()));
+        report.check("delete_scheduled_event", rest.delete_scheduled_event(guild_id, event.id));
+    }
+    let settings = CreateAutoModRule::new("Self-test", AutoModEvent::MessageSend, AutoModTriggerKind::Keyword)
+        .trigger_metadata(&NewAutoModTrigger::new().keyword_filter(&["selftest-word"]))
+        .actions(&[NewAutoModAction::new(AutoModActionKind::BlockMessage)])
+        .enabled(false);
+    if let Some(rule) = report.check("create_auto_mod_rule", rest.create_auto_mod_rule(guild_id, &settings)) {
+        let is_right = rule.trigger_metadata.keyword_filter.iter().any(|it| it.as_str() == "selftest-word");
+        report.expect("create_auto_mod_rule: it has the word", is_right);
+        let settings = UpdateAutoModRule::new().name("Self-test 2");
+        report.check("update_auto_mod_rule", rest.update_auto_mod_rule(guild_id, rule.id, &settings));
+        report.check("auto_mod_rules", rest.auto_mod_rules(guild_id));
+        report.check("delete_auto_mod_rule", rest.delete_auto_mod_rule(guild_id, rule.id));
+    }
+    let picture = data_uri("image/png", &PICTURE);
+    let settings = CreateGuildEmoji::new("selftest", picture.as_str());
+    if let Some(emoji) = report.check("create_guild_emoji", rest.create_guild_emoji(guild_id, &settings)) {
+        report.check("guild_emojis", rest.guild_emojis(guild_id));
+        report.check("delete_guild_emoji", rest.delete_guild_emoji(guild_id, emoji.id));
+    }
+    let sticker = rest.create_sticker(guild_id, "selftest", "A test", "crab", "picture.png", &PICTURE);
+    if let Some(sticker) = report.check("create_sticker", sticker) {
+        report.check("delete_sticker", rest.delete_sticker(guild_id, sticker.id));
+    }
+    report.check("members", rest.members(guild_id, &MembersQuery::new().limit(10)));
+    report.check("bans", rest.bans(guild_id, &BansQuery::new().limit(10)));
+    report.check("guild_invites", rest.guild_invites(guild_id));
+    report.check("integrations", rest.integrations(guild_id));
+    report.check("guild_stickers", rest.guild_stickers(guild_id));
+    report.check("guild_sounds", rest.guild_sounds(guild_id));
+    report.check("application", rest.application());
+    report.check("my_guilds", rest.my_guilds(&MyGuildsQuery::new()));
+    report.check("voice_regions", rest.voice_regions());
+}

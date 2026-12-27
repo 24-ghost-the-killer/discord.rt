@@ -7,13 +7,17 @@ use discord_rt::{Block, Command, Container, Embed, Emoji, Error, Interaction, Ne
 use std::time::{Duration, Instant};
 
 #[derive(Drop)]
-struct Report {
+pub(crate) struct Report {
     text: String,
     count: u32,
     failed: u32,
 }
 
 impl Report {
+    pub(crate) fn new() -> Report {
+        Report { text: String::new(), count: 0, failed: 0 }
+    }
+
     fn note(&mut self, name: &str, problem: Option<String>) {
         self.count = self.count.saturating_add(1);
         match problem {
@@ -28,7 +32,7 @@ impl Report {
     }
 
     /// Notes whether it worked, and gives what came.
-    fn check<T: Drop>(&mut self, name: &str, result: Result<T, Error>) -> Option<T> {
+    pub(crate) fn check<T: Drop>(&mut self, name: &str, result: Result<T, Error>) -> Option<T> {
         match result {
             Ok(it) => {
                 self.note(name, None);
@@ -41,8 +45,45 @@ impl Report {
         }
     }
 
-    fn expect(&mut self, name: &str, is_right: bool) {
+    pub(crate) fn expect(&mut self, name: &str, is_right: bool) {
         self.note(name, if is_right { None } else { Some("it isn't as expected".to_string()) });
+    }
+
+    /// Waits for these events, up to 5 seconds, and notes which of them came since the counts in `before`.
+    pub(crate) fn wait_for(&mut self, state: &State, events: &[&str], before: &[u64]) {
+        let mut wait = 0u32;
+        while wait < 25 && events.iter().zip(before.iter()).any(|(name, old)| state.times(*name) <= *old) {
+            std::thread::sleep(Duration::from_millis(200));
+            wait = wait.saturating_add(1);
+        }
+        for (name, old) in events.iter().zip(before.iter()) {
+            self.expect(format!("event {name}").as_str(), state.times(*name) > *old);
+        }
+    }
+
+    pub(crate) fn into_message(self, name: &str, start: Instant) -> NewMessage {
+        let passed = self.count.saturating_sub(self.failed);
+        println!("{name}: {passed} of {} passed.", self.count);
+        // An embed holds 4096 characters. What failed matters most.
+        let text = if self.text.chars().count() <= 4000 {
+            self.text.clone()
+        } else {
+            let mut failed = String::new();
+            for line in self.text.lines() {
+                if line.starts_with("\u{274c}") {
+                    failed.push_str(line);
+                    failed.push('\n');
+                }
+            }
+            format!("{}The list is too long to show what worked.", failed.chars().take(3900).collect::<String>())
+        };
+        let embed = Embed::new()
+            .author(name)
+            .title(format!("{passed} of {} passed", self.count).as_str())
+            .description(text.as_str())
+            .color(if self.failed == 0 { 0x57f287 } else { 0xed4245 })
+            .footer(format!("It took {} s. The other commands need you: see /help.", start.elapsed().as_secs()).as_str());
+        NewMessage::new().embed(embed)
     }
 }
 
@@ -56,7 +97,7 @@ pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewM
     };
     let start = Instant::now();
     let before = EVENTS.map(|name| state.times(name));
-    let mut report = Report { text: String::new(), count: 0, failed: 0 };
+    let mut report = Report::new();
 
     // Reading.
     let me = report.check("me", rest.me());
@@ -195,26 +236,6 @@ pub(crate) fn run(rest: &Rest, state: &State, interaction: &Interaction) -> NewM
     report.expect("a wrong field is named", names_field);
 
     // Everything above also has to come in over the gateway.
-    let mut wait = 0u32;
-    while wait < 25 && EVENTS.iter().zip(before.iter()).any(|(name, old)| state.times(*name) <= *old) {
-        std::thread::sleep(Duration::from_millis(200));
-        wait = wait.saturating_add(1);
-    }
-    for (name, old) in EVENTS.iter().zip(before.iter()) {
-        report.expect(format!("event {name}").as_str(), state.times(*name) > *old);
-    }
-
-    let passed = report.count.saturating_sub(report.failed);
-    println!("Self-test: {passed} of {} passed.", report.count);
-    let who = match &me {
-        Some(me) => me.username.as_str(),
-        None => "The bot",
-    };
-    let embed = Embed::new()
-        .author(who)
-        .title(format!("{passed} of {} passed", report.count).as_str())
-        .description(report.text.as_str())
-        .color(if report.failed == 0 { 0x57f287 } else { 0xed4245 })
-        .footer(format!("It took {} s. The other commands need you: see /help.", start.elapsed().as_secs()).as_str());
-    NewMessage::new().embed(embed)
+    report.wait_for(state, &EVENTS, &before);
+    report.into_message("The self-test", start)
 }

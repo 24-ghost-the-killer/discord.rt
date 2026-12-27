@@ -10,7 +10,7 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 | `http`, `websocket` | No undefined behavior, whatever bytes come in. A panic isn't ruled out |
 | `crypto`, `tls` | The same. This doesn't mean that the encryption is secure |
 
-**`discord_rt`, the library that bots use, isn't proved.** Its `BUILD.bazel` says `proved = False`. The programs that run the tests aren't either.
+**`discord_rt`, the library that bots use, isn't proved.** Its `BUILD.bazel` says `proved = False`. The programs that run the tests and `codegen` aren't either.
 
 ## What the proofs don't say
 
