@@ -1,6 +1,6 @@
 //! What the handlers of a `Framework` get.
 
-use crate::build::NewMessage;
+use crate::message::NewMessage;
 use crate::client::Context;
 use crate::interact::{Interaction, Reply};
 use crate::model::{Attachment, Channel, Member, Role, User};

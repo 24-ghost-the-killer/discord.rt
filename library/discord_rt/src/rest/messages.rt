@@ -1,6 +1,6 @@
 //! Messages of channels.
 
-use crate::build::{Goal, NewMessage};
+use crate::message::{Goal, NewMessage};
 use crate::generated::read::{done, read, read_list};
 use crate::model::Message;
 use crate::{Error, Rest};

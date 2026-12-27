@@ -1,0 +1,11 @@
+//! Messages to send.
+
+mod embed;
+mod new_message;
+mod poll;
+
+pub use embed::Embed;
+pub use new_message::NewMessage;
+pub use poll::NewPoll;
+
+pub(crate) use new_message::Goal;

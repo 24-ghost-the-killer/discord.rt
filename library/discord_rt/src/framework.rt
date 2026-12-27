@@ -1,7 +1,7 @@
 //! Commands with less code: it registers them, checks who may use them, and calls the right function.
 
 use crate::action::{Action, Counters, Handler, Usage};
-use crate::build::{Embed, NewMessage};
+use crate::message::{Embed, NewMessage};
 use crate::call::{Call, only_in_servers};
 use crate::client::{Client, Context};
 use crate::event::Event;

@@ -20,7 +20,6 @@
 #![targets("x86_64-linux")]
 
 mod action;
-mod build;
 mod cache;
 mod call;
 mod client;
@@ -39,11 +38,11 @@ mod layout;
 mod limits;
 mod log;
 mod login;
+mod message;
 mod model;
 mod network;
 mod outside;
 pub mod permissions;
-mod poll;
 mod presence;
 mod queue;
 mod random;
@@ -55,7 +54,6 @@ pub mod types;
 mod web;
 
 pub use action::{Action, Cooldown};
-pub use build::{Embed, NewMessage};
 pub use cache::Cache;
 pub use call::{Call, FromOption};
 pub use client::{Client, Context, Stopper};
@@ -75,6 +73,7 @@ pub use layout::{
 };
 pub use log::LogLevel;
 pub use login::{LinkedAccount, Login, UserToken};
+pub use message::{Embed, NewMessage, NewPoll};
 pub use model::{
     Attachment, Channel, CommandKind, CommandPermissions, CommandRule, CommandRuleKind, EmbedField, Emoji, Forwarded,
     Guild, Member, Message, MessageEmbed, MessageKind, MessageReference, Reaction, ReactionCount, RegisteredCommand,
@@ -82,7 +81,6 @@ pub use model::{
 };
 pub use network::Tunnel;
 pub use outside::Store;
-pub use poll::NewPoll;
 pub use presence::{Activity, ActivityKind, OnlineStatus, Presence, UserPresence};
 pub use rest::{AGENT, Rest, Sender};
 pub use shared::{LimitServer, SharedLimits};

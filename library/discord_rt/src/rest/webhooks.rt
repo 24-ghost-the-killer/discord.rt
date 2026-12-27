@@ -1,6 +1,6 @@
 //! Webhooks. They take messages in a way of their own, so that `codegen` can't write them.
 
-use crate::build::{Goal, NewMessage};
+use crate::message::{Goal, NewMessage};
 use crate::generated::read::{done, read};
 use crate::generated::write::ids;
 use crate::model::Message;

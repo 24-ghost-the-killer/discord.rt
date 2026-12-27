@@ -1,6 +1,6 @@
 //! Channels and the posts of forums.
 
-use crate::build::{Goal, NewMessage};
+use crate::message::{Goal, NewMessage};
 use crate::generated::read::read;
 use crate::generated::write::ids;
 use crate::model::Channel;

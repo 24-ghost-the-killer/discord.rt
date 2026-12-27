@@ -1,6 +1,6 @@
 //! Discord's limits, and which part an error names.
 
-use crate::build::Goal;
+use crate::message::Goal;
 use crate::limits;
 use crate::*;
 

@@ -1,0 +1,167 @@
+//! Embeds to send.
+
+use json::Value;
+
+/// A box with a title, text and pictures.
+///
+/// ```rattle
+/// let embed = Embed::new().title("Score").color(0x57f287).field("Red", "3", true).field("Blue", "2", true);
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct Embed {
+    value: Value,
+    fields: Vec<Value>,
+}
+
+impl Embed {
+    /// An empty embed. It needs at least one part.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").description("Sunny").color(0xffcc00);
+    /// ```
+    pub fn new() -> Embed {
+        Embed { value: Value::object(), fields: Vec::new() }
+    }
+
+    fn set(self, name: &str, value: Value) -> Embed {
+        let Embed { value: old, fields } = self;
+        Embed { value: old.with(name, value), fields }
+    }
+
+    /// Sets one field of a part that has several, and leaves the others.
+    fn set_in(self, part: &str, name: &str, text: &str) -> Embed {
+        let old = self.value.get(part).clone();
+        let old = if old.is_null() { Value::object() } else { old };
+        self.set(part, old.with(name, Value::from_text(text)))
+    }
+
+    /// The large text at the top, with up to 256 characters.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather");
+    /// ```
+    pub fn title(self, title: &str) -> Embed {
+        self.set("title", Value::from_text(title))
+    }
+
+    /// The main text, with up to 4096 characters.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().description("It will be **sunny**.");
+    /// ```
+    pub fn description(self, text: &str) -> Embed {
+        self.set("description", Value::from_text(text))
+    }
+
+    /// Where the title leads.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").url("https://example.com/weather");
+    /// ```
+    pub fn url(self, url: &str) -> Embed {
+        self.set("url", Value::from_text(url))
+    }
+
+    /// The color of its edge, such as `0x5865f2`.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").color(0x57f287);
+    /// ```
+    pub fn color(self, color: u32) -> Embed {
+        self.set("color", Value::from_u64(color as u64))
+    }
+
+    /// A large picture, from a link or from a file of the message.
+    ///
+    /// ```rattle
+    /// let message = NewMessage::new()
+    ///     .embed(Embed::new().image("attachment://cat.png"))
+    ///     .file("cat.png", std::fs::read("cat.png").unwrap());
+    /// ```
+    pub fn image(self, url: &str) -> Embed {
+        self.set("image", Value::object().with("url", Value::from_text(url)))
+    }
+
+    /// A small picture at the side.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").thumbnail("https://example.com/sun.png");
+    /// ```
+    pub fn thumbnail(self, url: &str) -> Embed {
+        self.set("thumbnail", Value::object().with("url", Value::from_text(url)))
+    }
+
+    /// The small text above the title.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().author("The weather service").title("Weather");
+    /// ```
+    pub fn author(self, name: &str) -> Embed {
+        self.set_in("author", "name", name)
+    }
+
+    /// Where the text above the title leads. It needs that text.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().author("The weather service").author_url("https://example.com").title("Weather");
+    /// ```
+    pub fn author_url(self, url: &str) -> Embed {
+        self.set_in("author", "url", url)
+    }
+
+    /// A tiny picture beside the text above the title. It needs that text.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().author("Ann").author_icon("https://example.com/ann.png").description("Hi");
+    /// ```
+    pub fn author_icon(self, url: &str) -> Embed {
+        self.set_in("author", "icon_url", url)
+    }
+
+    /// The small text at the bottom.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").footer("Updated each hour");
+    /// ```
+    pub fn footer(self, text: &str) -> Embed {
+        self.set_in("footer", "text", text)
+    }
+
+    /// A tiny picture beside the text at the bottom. It needs that text.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").footer("Each hour").footer_icon("https://example.com/clock.png");
+    /// ```
+    pub fn footer_icon(self, url: &str) -> Embed {
+        self.set_in("footer", "icon_url", url)
+    }
+
+    /// A time beside the text at the bottom. Each user sees it in their own time zone. `time_after` and Discord's data
+    /// have it in the right form.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").timestamp(time_after(Duration::ZERO).as_str());
+    /// ```
+    pub fn timestamp(self, time: &str) -> Embed {
+        self.set("timestamp", Value::from_text(time))
+    }
+
+    /// Adds a field. Up to three that are inline stand side by side.
+    ///
+    /// ```rattle
+    /// let embed = Embed::new().title("Weather").field("Wind", "5 km/h", true).field("Rain", "None", true);
+    /// ```
+    pub fn field(mut self, name: &str, text: &str, is_inline: bool) -> Embed {
+        let field = Value::object()
+            .with("name", Value::from_text(name))
+            .with("value", Value::from_text(text))
+            .with("inline", Value::Bool(is_inline));
+        self.fields.push(field);
+        self
+    }
+
+    pub(crate) fn into_value(self) -> Value {
+        let Embed { value, fields } = self;
+        if fields.is_empty() { value } else { value.with("fields", Value::Array(fields)) }
+    }
+}

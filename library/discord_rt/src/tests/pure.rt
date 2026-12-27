@@ -1,6 +1,6 @@
 //! What needs no connection.
 
-use crate::build::Goal;
+use crate::message::Goal;
 use crate::interact::{Interaction, InteractionKind};
 use crate::types::ChannelKind;
 use crate::rest::millis;

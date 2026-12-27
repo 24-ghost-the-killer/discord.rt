@@ -1,6 +1,6 @@
 //! Answers to interactions.
 
-use crate::build::{Goal, NewMessage};
+use crate::message::{Goal, NewMessage};
 use crate::generated::read::{done, read};
 use crate::interact::{Interaction, Reply};
 use crate::model::Message;

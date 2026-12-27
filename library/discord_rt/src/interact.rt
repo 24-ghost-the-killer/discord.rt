@@ -1,7 +1,7 @@
 //! Commands, buttons and menus, and what comes back from them and from forms.
 
 use crate::{Error, Token, limits};
-use crate::build::{Goal, NewMessage};
+use crate::message::{Goal, NewMessage};
 use crate::form::{Choice, Modal};
 use crate::generated::enums::ChannelKind;
 use crate::generated::models::Entitlement;
