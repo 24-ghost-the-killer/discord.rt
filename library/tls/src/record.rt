@@ -1,0 +1,186 @@
+//! Records, and the keys that protect them.
+
+use crate::Error;
+use crypto::{Hash, Key, expand, open, seal};
+use std::io::{ErrorKind, Read, Write};
+
+pub(crate) const CHANGE: u8 = 20;
+pub(crate) const ALERT: u8 = 21;
+pub(crate) const HANDSHAKE: u8 = 22;
+pub(crate) const DATA: u8 = 23;
+
+/// How much a record holds.
+pub(crate) const MAX_PLAIN: usize = 16384;
+
+/// Derives bytes from a secret, as TLS 1.3 does everywhere.
+pub(crate) fn derive(secret: &[u8], label: &str, context: &[u8], length: usize) -> Vec<u8> {
+    let mut info: Vec<u8> = Vec::new();
+    info.extend_from_slice(&(length as u16).to_be_bytes());
+    info.push(label.len().saturating_add(6) as u8);
+    info.extend_from_slice(b"tls13 ");
+    info.extend_from_slice(label.as_bytes());
+    info.push(context.len() as u8);
+    info.extend_from_slice(context);
+    expand(Hash::Sha256, secret, info.as_slice(), length)
+}
+
+/// One direction's key, and how many records it has protected.
+#[derive(Drop)]
+pub(crate) struct Protection {
+    secret: Vec<u8>,
+    key: Key,
+    start: [u8; 12],
+    count: u64,
+}
+
+impl Protection {
+    pub(crate) fn new(secret: Vec<u8>) -> Option<Protection> {
+        let key = Key::new(derive(secret.as_slice(), "key", &[], 32).as_slice())?;
+        let mut start = [0u8; 12];
+        for (byte, value) in start.iter_mut().zip(derive(secret.as_slice(), "iv", &[], 12).iter()) {
+            *byte = *value;
+        }
+        Some(Protection { secret, key, start, count: 0 })
+    }
+
+    /// The key after this one.
+    pub(crate) fn next(&self) -> Option<Protection> {
+        Protection::new(derive(self.secret.as_slice(), "traffic upd", &[], 32))
+    }
+
+    /// The nonce for the next record. None is ever used twice, since the count can't start again.
+    fn nonce(&mut self) -> Option<[u8; 12]> {
+        let mut nonce = self.start;
+        for (byte, value) in nonce.iter_mut().rev().zip(self.count.to_le_bytes().iter()) {
+            *byte = *byte ^ *value;
+        }
+        self.count = self.count.checked_add(1)?;
+        Some(nonce)
+    }
+}
+
+/// The two directions of a connection, over any stream.
+#[derive(Drop)]
+pub(crate) struct Records<S: Drop> {
+    pub(crate) inner: S,
+    /// What came in and isn't taken yet, from this place on.
+    input: Vec<u8>,
+    at: usize,
+    pub(crate) reading: Option<Protection>,
+    pub(crate) writing: Option<Protection>,
+    /// The handshake may still have a message that means nothing, for old devices on the way.
+    pub(crate) is_open: bool,
+}
+
+impl<S: Read + Write + Drop> Records<S> {
+    pub(crate) fn new(inner: S) -> Records<S> {
+        Records { inner, input: Vec::new(), at: 0, reading: None, writing: None, is_open: false }
+    }
+
+    /// The next record's kind and content. If the stream has nothing yet, this can be called again later.
+    pub(crate) fn read(&mut self) -> Result<(u8, Vec<u8>), Error> {
+        loop {
+            let (kind, body) = self.read_raw()?;
+            if kind == CHANGE {
+                if self.is_open || body.as_slice() != &[1u8] {
+                    return Err(Error::Protocol("it has a stray message"));
+                }
+                continue;
+            }
+            let Some(reading) = &mut self.reading else {
+                if body.len() > MAX_PLAIN || (kind != ALERT && kind != HANDSHAKE) || body.is_empty() {
+                    return Err(Error::Protocol("a record is of the wrong kind or size"));
+                }
+                return Ok((kind, body));
+            };
+            if kind != DATA {
+                return Err(Error::Protocol("a record isn't encrypted"));
+            }
+            let head = head(DATA, body.len());
+            let Some(nonce) = reading.nonce() else { return Err(Error::Protocol("a key is used up")) };
+            let Some(mut plain) = open(&reading.key, &nonce, &head, body.as_slice()) else {
+                return Err(Error::Protocol("a record was changed on its way"));
+            };
+            // After the content come its kind and any number of zeros.
+            while plain.last() == Some(&0) {
+                plain.pop();
+            }
+            let Some(kind) = plain.pop() else { return Err(Error::Protocol("a record has no kind")) };
+            if plain.len() > MAX_PLAIN || (kind != DATA && plain.is_empty()) {
+                return Err(Error::Protocol("a record has the wrong size"));
+            }
+            if kind != DATA && kind != ALERT && kind != HANDSHAKE {
+                return Err(Error::Protocol("a record is of an unknown kind"));
+            }
+            return Ok((kind, plain));
+        }
+    }
+
+    fn read_raw(&mut self) -> Result<(u8, Vec<u8>), Error> {
+        loop {
+            let waiting = match self.input.get(self.at..) {
+                Some(waiting) => waiting,
+                None => &[],
+            };
+            if let Some([kind, major, minor, high, low]) = waiting.get(..5) {
+                let length = (*high as usize) << 8 | *low as usize;
+                // Before the encryption starts, the second part of the version means nothing.
+                let is_right = *major == 3 && (*minor == 3 || self.reading.is_none());
+                if !is_right || length > MAX_PLAIN.saturating_add(256) {
+                    return Err(Error::Protocol("it isn't TLS"));
+                }
+                let end = length.saturating_add(5);
+                if let Some(body) = waiting.get(5..end) {
+                    let record = (*kind, body.to_vec());
+                    self.at = self.at.saturating_add(end);
+                    return Ok(record);
+                }
+            }
+            let rest = waiting.to_vec();
+            self.input = rest;
+            self.at = 0;
+            let mut buffer = [0u8; 16384];
+            let count = self.inner.read(&mut buffer)?;
+            if count == 0 {
+                return Err(Error::Io(ErrorKind::UnexpectedEof.into()));
+            }
+            if let Some(part) = buffer.get(..count) {
+                self.input.extend_from_slice(part);
+            }
+        }
+    }
+
+    /// Sends content of any length.
+    pub(crate) fn write(&mut self, kind: u8, content: &[u8]) -> Result<(), Error> {
+        let mut out: Vec<u8> = Vec::new();
+        for part in content.chunks(MAX_PLAIN) {
+            match &mut self.writing {
+                Some(writing) => {
+                    let mut plain = part.to_vec();
+                    plain.push(kind);
+                    let head = head(DATA, plain.len().saturating_add(16));
+                    let Some(nonce) = writing.nonce() else { return Err(Error::Protocol("a key is used up")) };
+                    out.extend_from_slice(&head);
+                    out.extend_from_slice(seal(&writing.key, &nonce, &head, plain.as_slice()).as_slice());
+                }
+                None => {
+                    out.extend_from_slice(&head(kind, part.len()));
+                    out.extend_from_slice(part);
+                }
+            }
+        }
+        self.inner.write_all(out.as_slice())?;
+        Ok(())
+    }
+
+    /// Sends the message that means nothing, which is never encrypted.
+    pub(crate) fn write_change(&mut self) -> Result<(), Error> {
+        self.inner.write_all(&[CHANGE, 3, 3, 0, 1, 1])?;
+        Ok(())
+    }
+}
+
+fn head(kind: u8, length: usize) -> [u8; 5] {
+    let [high, low] = (length as u16).to_be_bytes();
+    [kind, 3, 3, high, low]
+}

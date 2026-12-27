@@ -1,0 +1,89 @@
+//! From a server's certificate up to a trusted root.
+
+use crate::certificate::{Certificate, PublicKey};
+use crate::{Error, Roots};
+
+/// How many authorities may stand between the server's certificate and a root.
+const MAX_BETWEEN: usize = 6;
+/// How many signatures are checked at most, so that a server can't keep the client busy.
+const MAX_CHECKS: u32 = 40;
+
+/// Checks a server's certificates, its own first, and gives its key. The time is in seconds since 1970.
+///
+/// The certificate has to be for this host, valid now, and signed by a trusted root, maybe through others that the
+/// server sent. Nothing asks whether it was revoked.
+pub fn verify(roots: &Roots, sent: &[Vec<u8>], host: &str, now: u64) -> Result<PublicKey, Error> {
+    let Some((first, others)) = sent.split_first() else {
+        return Err(Error::Certificate("the server sent none"));
+    };
+    let Some(own) = Certificate::parse(first.as_slice()) else {
+        return Err(Error::Certificate("it can't be read"));
+    };
+    if own.has_unknown_rule {
+        return Err(Error::Certificate("it has a rule that this library doesn't know"));
+    }
+    if !own.is_for(host) {
+        return Err(Error::Certificate("it is for another server"));
+    }
+    if !own.is_valid_at(now) {
+        return Err(Error::Certificate("it has expired, or isn't valid yet. Is this machine's clock right?"));
+    }
+    if !own.may_serve() {
+        return Err(Error::Certificate("it isn't meant for servers"));
+    }
+    let mut between: Vec<Certificate> = Vec::new();
+    for bytes in others.iter() {
+        // One that can't be read may be of no use anyway.
+        if let Some(certificate) = Certificate::parse(bytes.as_slice()) {
+            between.push(certificate);
+        }
+    }
+    let mut checks = 0u32;
+    if climb(roots, &between, &own, 0, now, &mut checks) {
+        Ok(own.key.clone())
+    } else {
+        Err(Error::Certificate("no authority that this machine trusts has signed it"))
+    }
+}
+
+/// Whether trust reaches this certificate, which has `below` authorities under it.
+fn climb(
+    roots: &Roots,
+    between: &Vec<Certificate>,
+    current: &Certificate,
+    below: usize,
+    now: u64,
+    checks: &mut u32,
+) -> bool {
+    for root in roots.all.iter() {
+        if signs(root, current, below, now, checks) {
+            return true;
+        }
+    }
+    if below >= MAX_BETWEEN {
+        return false;
+    }
+    for next in between.iter() {
+        if signs(next, current, below, now, checks) && climb(roots, between, next, below.saturating_add(1), now, checks) {
+            return true;
+        }
+    }
+    false
+}
+
+fn signs(authority: &Certificate, current: &Certificate, below: usize, now: u64, checks: &mut u32) -> bool {
+    let allows_length = match authority.path_length {
+        Some(most) => below <= most,
+        None => true,
+    };
+    let is_candidate = authority.subject == current.issuer
+        && authority.may_sign()
+        && allows_length
+        && !authority.has_unknown_rule
+        && authority.is_valid_at(now);
+    if !is_candidate || *checks >= MAX_CHECKS {
+        return false;
+    }
+    *checks = checks.saturating_add(1);
+    current.is_signed_by(&authority.key)
+}

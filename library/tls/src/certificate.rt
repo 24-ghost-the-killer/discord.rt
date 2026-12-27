@@ -1,0 +1,364 @@
+//! X.509 certificates (RFC 5280).
+
+use crate::der::{BITS, BOOLEAN, BYTES, INTEGER, OID, Reader, SEQUENCE};
+use crypto::{Curve, Hash, RsaKey};
+
+const RSA: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 1];
+const EC: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 2, 1];
+const P256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7];
+const P384: &[u8] = &[0x2b, 0x81, 4, 0, 0x22];
+const RSA_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 11];
+const RSA_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 12];
+const RSA_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 1, 1, 13];
+const EC_SHA256: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 2];
+const EC_SHA384: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 3];
+const EC_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 4];
+
+const KEY_USAGE: &[u8] = &[0x55, 0x1d, 15];
+const NAMES: &[u8] = &[0x55, 0x1d, 17];
+const CONSTRAINTS: &[u8] = &[0x55, 0x1d, 19];
+const POLICIES: &[u8] = &[0x55, 0x1d, 32];
+const PURPOSES: &[u8] = &[0x55, 0x1d, 37];
+const ANY_PURPOSE: &[u8] = &[0x55, 0x1d, 37, 0];
+const SERVERS: &[u8] = &[0x2b, 6, 1, 5, 5, 7, 3, 1];
+
+#[derive(Clone, Drop)]
+pub enum PublicKey {
+    Rsa(RsaKey),
+    Ec(Curve, Vec<u8>, Vec<u8>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Rsa,
+    Ec,
+}
+
+#[derive(Clone, Drop)]
+pub(crate) struct Certificate {
+    /// The part that is signed.
+    signed: Vec<u8>,
+    signature_kind: Option<(Kind, Hash)>,
+    signature: Vec<u8>,
+    pub(crate) issuer: Vec<u8>,
+    pub(crate) subject: Vec<u8>,
+    /// In seconds since 1970.
+    not_before: u64,
+    not_after: u64,
+    pub(crate) key: PublicKey,
+    /// The DNS names that it is for.
+    names: Vec<String>,
+    pub(crate) is_authority: bool,
+    /// How many authorities may stand between this one and the server's certificate.
+    pub(crate) path_length: Option<usize>,
+    /// The first byte of its key usage, if it limits that.
+    usage: Option<u8>,
+    is_for_servers: bool,
+    is_for_any: bool,
+    has_purposes: bool,
+    /// It has a rule that has to be followed, and that this code doesn't know.
+    pub(crate) has_unknown_rule: bool,
+}
+
+impl Certificate {
+    pub(crate) fn parse(bytes: &[u8]) -> Option<Certificate> {
+        let mut outer = Reader::new(bytes);
+        let mut whole = outer.enter(SEQUENCE)?;
+        outer.finish()?;
+        let (tag, content, signed) = whole.next()?;
+        if tag != SEQUENCE {
+            return None;
+        }
+        let (kind_tag, kind, kind_whole) = whole.next()?;
+        let signature = whole.whole_bits()?.to_vec();
+        whole.finish()?;
+        if kind_tag != SEQUENCE {
+            return None;
+        }
+
+        let mut body = Reader::new(content);
+        // Only version 3 has extensions, and so says whether it is an authority.
+        let mut version = body.enter(0xa0)?;
+        if version.number()? != &[2u8] {
+            return None;
+        }
+        version.finish()?;
+        // The serial number. Old ones may be negative, and nothing here reads it.
+        body.expect(INTEGER)?;
+        // The kind of the signature stands in the signed part too, and has to be the same.
+        if body.next()?.2 != kind_whole {
+            return None;
+        }
+        let (issuer_tag, _, issuer) = body.next()?;
+        let mut validity = body.enter(SEQUENCE)?;
+        let not_before = read_time(&mut validity)?;
+        let not_after = read_time(&mut validity)?;
+        validity.finish()?;
+        let (subject_tag, _, subject) = body.next()?;
+        if issuer_tag != SEQUENCE || subject_tag != SEQUENCE {
+            return None;
+        }
+        let key = read_key(body.enter(SEQUENCE)?)?;
+
+        let mut certificate = Certificate {
+            signed: signed.to_vec(),
+            signature_kind: signature_kind(kind),
+            signature,
+            issuer: issuer.to_vec(),
+            subject: subject.to_vec(),
+            not_before,
+            not_after,
+            key,
+            names: Vec::new(),
+            is_authority: false,
+            path_length: None,
+            usage: None,
+            is_for_servers: false,
+            is_for_any: false,
+            has_purposes: false,
+            has_unknown_rule: false,
+        };
+        // Two ids that nobody uses may stand before the extensions.
+        while let Some(0x81 | 0x82) = body.peek() {
+            body.next()?;
+        }
+        if !body.is_empty() {
+            let mut wrapper = body.enter(0xa3)?;
+            body.finish()?;
+            let mut extensions = wrapper.enter(SEQUENCE)?;
+            wrapper.finish()?;
+            let mut seen: Vec<Vec<u8>> = Vec::new();
+            while !extensions.is_empty() {
+                let mut extension = extensions.enter(SEQUENCE)?;
+                let id = extension.expect(OID)?;
+                if seen.iter().any(|it| it.as_slice() == id) {
+                    return None;
+                }
+                seen.push(id.to_vec());
+                let mut is_critical = false;
+                if extension.peek() == Some(BOOLEAN) {
+                    is_critical = extension.expect(BOOLEAN)? == &[0xffu8];
+                }
+                let content = extension.expect(BYTES)?;
+                extension.finish()?;
+                certificate.take_extension(id, is_critical, Reader::new(content))?;
+            }
+        }
+        Some(certificate)
+    }
+
+    fn take_extension(&mut self, id: &[u8], is_critical: bool, mut content: Reader<'_>) -> Option<()> {
+        if id == CONSTRAINTS {
+            let mut fields = content.enter(SEQUENCE)?;
+            if fields.peek() == Some(BOOLEAN) {
+                self.is_authority = fields.expect(BOOLEAN)? == &[0xffu8];
+            }
+            if !fields.is_empty() {
+                let digits = fields.number()?;
+                let [length] = digits else { return None };
+                self.path_length = Some(*length as usize);
+            }
+            fields.finish()?;
+        } else if id == KEY_USAGE {
+            let bits = content.expect(BITS)?;
+            self.usage = Some(match bits.get(1) {
+                Some(byte) => *byte,
+                None => 0,
+            });
+        } else if id == PURPOSES {
+            self.has_purposes = true;
+            let mut all = content.enter(SEQUENCE)?;
+            while !all.is_empty() {
+                let purpose = all.expect(OID)?;
+                self.is_for_servers = self.is_for_servers || purpose == SERVERS;
+                self.is_for_any = self.is_for_any || purpose == ANY_PURPOSE;
+            }
+        } else if id == NAMES {
+            let mut all = content.enter(SEQUENCE)?;
+            while !all.is_empty() {
+                let (tag, name, _) = all.next()?;
+                // Other kinds of names, such as addresses, are never asked for.
+                if tag == 0x82 {
+                    self.names.push(std::str::from_utf8(name).ok()?.to_string());
+                }
+            }
+        } else if id != POLICIES && is_critical {
+            self.has_unknown_rule = true;
+            return Some(());
+        } else {
+            return Some(());
+        }
+        content.finish()
+    }
+
+    pub(crate) fn is_valid_at(&self, now: u64) -> bool {
+        self.not_before <= now && now <= self.not_after
+    }
+
+    /// Whether it may sign other certificates.
+    pub(crate) fn may_sign(&self) -> bool {
+        let usage = match self.usage {
+            Some(usage) => usage & 0x04 != 0,
+            None => true,
+        };
+        self.is_authority && usage && (!self.has_purposes || self.is_for_servers || self.is_for_any)
+    }
+
+    /// Whether a server may prove with it who it is.
+    pub(crate) fn may_serve(&self) -> bool {
+        let usage = match self.usage {
+            Some(usage) => usage & 0x80 != 0,
+            None => true,
+        };
+        usage && (!self.has_purposes || self.is_for_servers)
+    }
+
+    pub(crate) fn is_for(&self, host: &str) -> bool {
+        self.names.iter().any(|name| matches(name.as_str(), host))
+    }
+
+    /// Whether the owner of this key signed it.
+    pub(crate) fn is_signed_by(&self, key: &PublicKey) -> bool {
+        let Some((kind, hash)) = self.signature_kind else { return false };
+        match (kind, key) {
+            (Kind::Rsa, PublicKey::Rsa(key)) => {
+                key.verify_pkcs1(hash, self.signed.as_slice(), self.signature.as_slice())
+            }
+            (Kind::Ec, PublicKey::Ec(..)) => {
+                verify_ecdsa(key, hash, self.signed.as_slice(), self.signature.as_slice())
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Checks an ECDSA signature as TLS and certificates write it.
+pub(crate) fn verify_ecdsa(key: &PublicKey, hash: Hash, message: &[u8], signature: &[u8]) -> bool {
+    let PublicKey::Ec(curve, x, y) = key else { return false };
+    let read = || {
+        let mut outer = Reader::new(signature);
+        let mut pair = outer.enter(SEQUENCE)?;
+        outer.finish()?;
+        let numbers = (pair.number()?, pair.number()?);
+        pair.finish()?;
+        Some(numbers)
+    };
+    match read() {
+        Some((r, s)) => curve.verify(x.as_slice(), y.as_slice(), hash.digest(message).as_slice(), r, s),
+        None => false,
+    }
+}
+
+/// Whether a certificate's name covers this host. A star stands for one whole part at the start.
+pub(crate) fn matches(name: &str, host: &str) -> bool {
+    if host.is_empty() || name.is_empty() {
+        return false;
+    }
+    if name.eq_ignore_ascii_case(host) {
+        return !name.contains('*');
+    }
+    let (Some(("*", domain)), Some((first, rest))) = (name.split_once('.'), host.split_once('.')) else { return false };
+    // It can't cover all of a top level domain.
+    !first.is_empty() && domain.contains('.') && !domain.contains('*') && domain.eq_ignore_ascii_case(rest)
+}
+
+fn signature_kind(content: &[u8]) -> Option<(Kind, Hash)> {
+    let mut reader = Reader::new(content);
+    let id = reader.expect(OID)?;
+    let (kind, hash) = if id == RSA_SHA256 {
+        (Kind::Rsa, Hash::Sha256)
+    } else if id == RSA_SHA384 {
+        (Kind::Rsa, Hash::Sha384)
+    } else if id == RSA_SHA512 {
+        (Kind::Rsa, Hash::Sha512)
+    } else if id == EC_SHA256 {
+        (Kind::Ec, Hash::Sha256)
+    } else if id == EC_SHA384 {
+        (Kind::Ec, Hash::Sha384)
+    } else if id == EC_SHA512 {
+        (Kind::Ec, Hash::Sha512)
+    } else {
+        // SHA-1 and MD5 are among these.
+        return None;
+    };
+    if kind == Kind::Rsa && !reader.is_empty() && !reader.expect(5)?.is_empty() {
+        return None;
+    }
+    reader.finish()?;
+    Some((kind, hash))
+}
+
+fn read_key(mut reader: Reader<'_>) -> Option<PublicKey> {
+    let mut algorithm = reader.enter(SEQUENCE)?;
+    let bits = reader.whole_bits()?;
+    reader.finish()?;
+    let id = algorithm.expect(OID)?;
+    if id == RSA {
+        if !algorithm.expect(5)?.is_empty() {
+            return None;
+        }
+        algorithm.finish()?;
+        let mut outer = Reader::new(bits);
+        let mut numbers = outer.enter(SEQUENCE)?;
+        outer.finish()?;
+        let key = RsaKey::new(numbers.number()?, numbers.number()?)?;
+        numbers.finish()?;
+        return Some(PublicKey::Rsa(key));
+    }
+    if id != EC {
+        return None;
+    }
+    let curve = algorithm.expect(OID)?;
+    algorithm.finish()?;
+    let curve = if curve == P256 {
+        Curve::P256
+    } else if curve == P384 {
+        Curve::P384
+    } else {
+        return None;
+    };
+    // The point isn't compressed, so it is a 4 and both coordinates.
+    let (form, point) = bits.split_first()?;
+    let size = curve.size();
+    if *form != 4 || point.len() != size.checked_mul(2)? {
+        return None;
+    }
+    Some(PublicKey::Ec(curve, point.get(..size)?.to_vec(), point.get(size..)?.to_vec()))
+}
+
+/// Reads a time as seconds since 1970.
+fn read_time(reader: &mut Reader<'_>) -> Option<u64> {
+    let (tag, text, _) = reader.next()?;
+    let (year, rest) = match tag {
+        0x17 => {
+            let year = two_digits(text, 0)?;
+            (year.checked_add(if year < 50 { 2000 } else { 1900 })?, text.get(2..)?)
+        }
+        0x18 => (two_digits(text, 0)?.checked_mul(100)?.checked_add(two_digits(text, 2)?)?, text.get(4..)?),
+        _ => return None,
+    };
+    if rest.len() != 11 || rest.last() != Some(&b'Z') {
+        return None;
+    }
+    let (month, day) = (two_digits(rest, 0)?, two_digits(rest, 2)?);
+    let (hour, minute, second) = (two_digits(rest, 4)?, two_digits(rest, 6)?, two_digits(rest, 8)?);
+    if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    if year < 1970 {
+        return Some(0);
+    }
+    // Years start in March here, so that a leap day is the last one.
+    let (shifted, months) = if month > 2 { (year, month.checked_sub(3)?) } else { (year.checked_sub(1)?, month.checked_add(9)?) };
+    let in_year = months.checked_mul(153)?.checked_add(2)?.checked_div(5)?.checked_add(day)?.checked_sub(1)?;
+    let leaps = (shifted / 4).checked_sub(shifted / 100)?.checked_add(shifted / 400)?;
+    let days = shifted.checked_mul(365)?.checked_add(leaps)?.checked_add(in_year)?.checked_sub(719468)?;
+    let seconds = hour.checked_mul(3600)?.checked_add(minute.checked_mul(60)?)?.checked_add(second)?;
+    days.checked_mul(86400)?.checked_add(seconds)
+}
+
+fn two_digits(text: &[u8], at: usize) -> Option<u64> {
+    let tens = (*text.get(at)? as char).to_digit(10)?;
+    let ones = (*text.get(at.checked_add(1)?)? as char).to_digit(10)?;
+    (tens as u64).checked_mul(10)?.checked_add(ones as u64)
+}

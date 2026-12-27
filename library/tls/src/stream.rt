@@ -1,0 +1,342 @@
+use crate::chain::verify;
+use crate::handshake::{
+    CERTIFICATE, EXTENSIONS, FINISHED, Fields, KEY_UPDATE, REQUEST, SERVER_HELLO, TICKET, VERIFY, are_extensions_right,
+    client_hello, is_signed, message, read_certificates, read_server_hello,
+};
+use crate::record::{ALERT, DATA, HANDSHAKE, Protection, Records, derive};
+use crate::{Error, Roots};
+use crypto::{Hash, extract, hmac, public_key, same, shared_secret};
+use std::io::{self, ErrorKind, Read, Write};
+
+/// How long a message of the handshake may be.
+const MAX_MESSAGE: usize = 131072;
+
+/// An encrypted connection. The server has proved who it is.
+#[derive(Drop)]
+pub struct Stream<S: Drop> {
+    records: Records<S>,
+    /// Parts of handshake messages that aren't whole yet.
+    messages: Vec<u8>,
+    /// Data that came in and wasn't read yet, from this place on.
+    data: Vec<u8>,
+    at: usize,
+    /// The server said that no more comes.
+    has_ended: bool,
+    /// Something went wrong, so neither side can go on.
+    is_broken: bool,
+}
+
+/// The random bytes of a connection. They are new for each one.
+#[derive(Drop)]
+pub(crate) struct Secrets {
+    pub(crate) key: [u8; 32],
+    pub(crate) random: [u8; 32],
+    pub(crate) session: [u8; 32],
+}
+
+fn random() -> Result<[u8; 32], Error> {
+    let mut bytes = [0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn protect(secret: Vec<u8>) -> Result<Option<Protection>, Error> {
+    match Protection::new(secret) {
+        Some(it) => Ok(Some(it)),
+        None => Err(Error::Protocol("a key has the wrong size")),
+    }
+}
+
+impl<S: Read + Write + Drop> Stream<S> {
+    /// Greets the server, and checks that it is this host.
+    pub fn connect(inner: S, host: &str, roots: &Roots) -> Result<Stream<S>, Error> {
+        match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+            Ok(time) => Stream::connect_at(inner, host, roots, time.as_secs()),
+            Err(_) => Err(Error::Certificate("this machine's clock is before 1970")),
+        }
+    }
+
+    fn connect_at(inner: S, host: &str, roots: &Roots, now: u64) -> Result<Stream<S>, Error> {
+        Stream::connect_with(inner, host, roots, now, Secrets { key: random()?, random: random()?, session: random()? })
+    }
+
+    /// Tests choose the time, in seconds since 1970, and the secrets, to play a recorded connection again.
+    pub(crate) fn connect_with(
+        inner: S,
+        host: &str,
+        roots: &Roots,
+        now: u64,
+        secrets: Secrets,
+    ) -> Result<Stream<S>, Error> {
+        let mut stream = Stream {
+            records: Records::new(inner),
+            messages: Vec::new(),
+            data: Vec::new(),
+            at: 0,
+            has_ended: false,
+            is_broken: false,
+        };
+        match stream.greet(host, roots, now, &secrets) {
+            Ok(()) => Ok(stream),
+            Err(error) => {
+                // It tells the server why, as far as that still works.
+                let code = match &error {
+                    Error::Certificate(_) => 42,
+                    Error::Protocol(_) => 40,
+                    _ => return Err(error),
+                };
+                let _ = stream.records.write(ALERT, &[2, code]);
+                Err(error)
+            }
+        }
+    }
+
+    fn greet(&mut self, host: &str, roots: &Roots, now: u64, secrets: &Secrets) -> Result<(), Error> {
+        let hello = client_hello(host, &secrets.random, &secrets.session, &public_key(&secrets.key));
+        // All messages so far, one after the other.
+        let mut said = hello.clone();
+        self.records.write(HANDSHAKE, hello.as_slice())?;
+
+        let body = self.expect(SERVER_HELLO, &mut said)?;
+        let Some(share) = read_server_hello(body.as_slice(), &secrets.session) else {
+            return Err(Error::Protocol("the server doesn't take TLS 1.3 with ChaCha20-Poly1305 and X25519"));
+        };
+        let Some(shared) = shared_secret(&secrets.key, &share) else {
+            return Err(Error::Protocol("the server's key is a bad one"));
+        };
+        self.expect_boundary()?;
+        let digest = |text: &Vec<u8>| Hash::Sha256.digest(text.as_slice());
+        let nothing = Hash::Sha256.digest(&[]);
+        let early = extract(Hash::Sha256, &[], &[0; 32]);
+        let next = derive(early.as_slice(), "derived", nothing.as_slice(), 32);
+        let middle = extract(Hash::Sha256, next.as_slice(), &shared);
+        let client = derive(middle.as_slice(), "c hs traffic", digest(&said).as_slice(), 32);
+        let server = derive(middle.as_slice(), "s hs traffic", digest(&said).as_slice(), 32);
+        self.records.reading = protect(server.clone())?;
+
+        // Now all is encrypted, but the server could still be anyone.
+        let body = self.expect(EXTENSIONS, &mut said)?;
+        if are_extensions_right(body.as_slice()).is_none() {
+            return Err(Error::Protocol("the server uses an extension that nobody asked for"));
+        }
+        let body = self.expect(CERTIFICATE, &mut said)?;
+        let Some(sent) = read_certificates(body.as_slice()) else {
+            return Err(Error::Certificate("the server's list of them can't be read"));
+        };
+        let key = verify(roots, sent.as_slice(), host, now)?;
+        let before = digest(&said);
+        let body = self.expect(VERIFY, &mut said)?;
+        if is_signed(body.as_slice(), &key, before.as_slice()) != Some(true) {
+            return Err(Error::Certificate("the server doesn't have its key"));
+        }
+        let before = digest(&said);
+        let body = self.expect(FINISHED, &mut said)?;
+        if !same(finish(server.as_slice(), before.as_slice()).as_slice(), body.as_slice()) {
+            return Err(Error::Protocol("the handshake was changed on its way"));
+        }
+        self.expect_boundary()?;
+
+        let next = derive(middle.as_slice(), "derived", nothing.as_slice(), 32);
+        let master = extract(Hash::Sha256, next.as_slice(), &[0; 32]);
+        let whole = digest(&said);
+        self.records.write_change()?;
+        self.records.writing = protect(client.clone())?;
+        let answer = finish(client.as_slice(), whole.as_slice());
+        self.records.write(HANDSHAKE, message(FINISHED, answer.as_slice()).as_slice())?;
+        self.records.writing = protect(derive(master.as_slice(), "c ap traffic", whole.as_slice(), 32))?;
+        self.records.reading = protect(derive(master.as_slice(), "s ap traffic", whole.as_slice(), 32))?;
+        self.records.is_open = true;
+        Ok(())
+    }
+
+    /// The stream below, to set its timeouts. Reading from it or writing to it breaks the connection.
+    pub fn inner(&self) -> &S {
+        &self.records.inner
+    }
+
+    /// Tells the server that no more comes.
+    pub fn close(&mut self) {
+        if !self.is_broken {
+            let _ = self.records.write(ALERT, &[1, 0]);
+            self.is_broken = true;
+        }
+    }
+
+    /// The next whole message of the handshake, if it is here already.
+    fn take_message(&mut self) -> Result<Option<(u8, Vec<u8>, Vec<u8>)>, Error> {
+        let mut fields = Fields::new(self.messages.as_slice());
+        let (Some(kind), Some(length)) = (fields.number(1), fields.number(3)) else { return Ok(None) };
+        if length > MAX_MESSAGE {
+            return Err(Error::Protocol("a message is too long"));
+        }
+        let Some(body) = fields.take(length) else { return Ok(None) };
+        let body = body.to_vec();
+        let end = length.saturating_add(4);
+        let whole = match self.messages.get(..end) {
+            Some(whole) => whole.to_vec(),
+            None => return Ok(None),
+        };
+        let rest = match self.messages.get(end..) {
+            Some(rest) => rest.to_vec(),
+            None => Vec::new(),
+        };
+        self.messages = rest;
+        Ok(Some((kind as u8, body, whole)))
+    }
+
+    /// Waits for a message of this kind, and adds it to what was said.
+    fn expect(&mut self, kind: u8, said: &mut Vec<u8>) -> Result<Vec<u8>, Error> {
+        loop {
+            if let Some((found, body, whole)) = self.take_message()? {
+                if found == REQUEST {
+                    return Err(Error::Protocol("the server wants a certificate from the client"));
+                }
+                if found != kind {
+                    return Err(Error::Protocol("a message comes out of turn"));
+                }
+                said.extend_from_slice(whole.as_slice());
+                return Ok(body);
+            }
+            let (kind, content) = self.records.read()?;
+            if kind == ALERT {
+                return Err(alert(content.as_slice()));
+            }
+            if kind != HANDSHAKE {
+                return Err(Error::Protocol("data comes before the handshake is over"));
+            }
+            self.messages.extend_from_slice(content.as_slice());
+        }
+    }
+
+    /// Keys may only change between records, so nothing of the old one may be left.
+    fn expect_boundary(&self) -> Result<(), Error> {
+        if self.messages.is_empty() { Ok(()) } else { Err(Error::Protocol("a key changes within a record")) }
+    }
+
+    /// Takes the next record in. New data goes to `data`.
+    fn advance(&mut self) -> Result<(), Error> {
+        let (kind, content) = self.records.read()?;
+        if kind == DATA {
+            if !self.messages.is_empty() {
+                return Err(Error::Protocol("data comes within a message"));
+            }
+            self.data = content;
+            self.at = 0;
+            return Ok(());
+        }
+        if kind == ALERT {
+            if content.as_slice() == &[1u8, 0] || content.as_slice() == &[2u8, 0] {
+                self.has_ended = true;
+                return Ok(());
+            }
+            return Err(alert(content.as_slice()));
+        }
+        self.messages.extend_from_slice(content.as_slice());
+        while let Some((kind, body, _)) = self.take_message()? {
+            if kind == TICKET {
+                // It would make the next handshake shorter, which this client doesn't do.
+                continue;
+            }
+            if kind != KEY_UPDATE {
+                return Err(Error::Protocol("a message comes out of turn"));
+            }
+            self.expect_boundary()?;
+            let asks_back = match body.as_slice() {
+                [0] => false,
+                [1] => true,
+                _ => return Err(Error::Protocol("a change of keys can't be read")),
+            };
+            self.records.reading = next(&self.records.reading)?;
+            if asks_back {
+                self.records.write(HANDSHAKE, message(KEY_UPDATE, &[0]).as_slice())?;
+                self.records.writing = next(&self.records.writing)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn next(old: &Option<Protection>) -> Result<Option<Protection>, Error> {
+    let new = match old {
+        Some(old) => old.next(),
+        None => None,
+    };
+    if new.is_some() { Ok(new) } else { Err(Error::Protocol("a key is missing")) }
+}
+
+fn finish(secret: &[u8], digest: &[u8]) -> Vec<u8> {
+    hmac(Hash::Sha256, derive(secret, "finished", &[], 32).as_slice(), digest)
+}
+
+fn alert(content: &[u8]) -> Error {
+    match content {
+        [_, code] => Error::Alert(*code),
+        _ => Error::Protocol("an alert can't be read"),
+    }
+}
+
+fn to_io(error: Error) -> io::Error {
+    match error {
+        Error::Io(error) => error,
+        _ => ErrorKind::InvalidData.into(),
+    }
+}
+
+impl<S: Read + Write + Drop> Read for Stream<S> {
+    /// If the stream below has a timeout, this fails as that does, and can be called again. An end without the
+    /// server's word is an error, since somebody else could have cut the connection.
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if buffer.is_empty() {
+            return Ok(0);
+        }
+        loop {
+            let waiting = match self.data.get(self.at..) {
+                Some(waiting) => waiting,
+                None => &[],
+            };
+            if !waiting.is_empty() {
+                let mut count = 0usize;
+                for (place, byte) in buffer.iter_mut().zip(waiting.iter()) {
+                    *place = *byte;
+                    count = count.saturating_add(1);
+                }
+                self.at = self.at.saturating_add(count);
+                return Ok(count);
+            }
+            if self.is_broken {
+                return Err(ErrorKind::BrokenPipe.into());
+            }
+            if self.has_ended {
+                return Ok(0);
+            }
+            if let Err(error) = self.advance() {
+                let error = to_io(error);
+                match error.kind() {
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted => {}
+                    _ => self.is_broken = true,
+                }
+                return Err(error);
+            }
+        }
+    }
+}
+
+impl<S: Read + Write + Drop> Write for Stream<S> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.is_broken {
+            return Err(ErrorKind::BrokenPipe.into());
+        }
+        match self.records.write(DATA, bytes) {
+            Ok(()) => Ok(bytes.len()),
+            Err(error) => {
+                // A part of a record may be out, so what follows would make no sense.
+                self.is_broken = true;
+                Err(to_io(error))
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.records.inner.flush()
+    }
+}

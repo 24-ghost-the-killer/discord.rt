@@ -1,0 +1,208 @@
+//! The messages of the handshake.
+
+use crate::certificate::{PublicKey, verify_ecdsa};
+use crypto::Hash;
+
+pub(crate) const SERVER_HELLO: u8 = 2;
+pub(crate) const TICKET: u8 = 4;
+pub(crate) const EXTENSIONS: u8 = 8;
+pub(crate) const CERTIFICATE: u8 = 11;
+pub(crate) const REQUEST: u8 = 13;
+pub(crate) const VERIFY: u8 = 15;
+pub(crate) const FINISHED: u8 = 20;
+pub(crate) const KEY_UPDATE: u8 = 24;
+
+/// Reads fields with a length in front.
+#[derive(Clone, Copy)]
+pub(crate) struct Fields<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Fields<'a> {
+    pub(crate) fn new(bytes: &'a [u8]) -> Fields<'a> {
+        Fields { rest: bytes }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rest.is_empty()
+    }
+
+    pub(crate) fn take(&mut self, count: usize) -> Option<&'a [u8]> {
+        let rest = self.rest;
+        let part = rest.get(..count)?;
+        self.rest = rest.get(count..)?;
+        Some(part)
+    }
+
+    pub(crate) fn number(&mut self, bytes: usize) -> Option<usize> {
+        let mut number = 0usize;
+        for byte in self.take(bytes)?.iter() {
+            number = number << 8 | *byte as usize;
+        }
+        Some(number)
+    }
+
+    /// A field whose length takes this many bytes.
+    pub(crate) fn field(&mut self, bytes: usize) -> Option<Fields<'a>> {
+        let length = self.number(bytes)?;
+        Some(Fields::new(self.take(length)?))
+    }
+
+    pub(crate) fn finish(&self) -> Option<()> {
+        if self.rest.is_empty() { Some(()) } else { None }
+    }
+}
+
+/// A message of this kind.
+pub(crate) fn message(kind: u8, body: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![kind];
+    push_field(&mut out, 3, body);
+    out
+}
+
+/// Appends a field whose length takes this many bytes.
+fn push_field(out: &mut Vec<u8>, bytes: usize, content: &[u8]) {
+    let length = (content.len() as u32).to_be_bytes();
+    if let Some(part) = length.get(4usize.saturating_sub(bytes)..) {
+        out.extend_from_slice(part);
+    }
+    out.extend_from_slice(content);
+}
+
+/// The client's first message. The random bytes and the session's id have to be random, and new each time.
+pub(crate) fn client_hello(host: &str, random: &[u8; 32], session: &[u8; 32], share: &[u8; 32]) -> Vec<u8> {
+    let mut extensions: Vec<u8> = Vec::new();
+    let mut extend = |kind: u16, content: &[u8]| {
+        extensions.extend_from_slice(&kind.to_be_bytes());
+        push_field(&mut extensions, 2, content);
+    };
+    let mut name: Vec<u8> = vec![0];
+    push_field(&mut name, 2, host.as_bytes());
+    let mut names: Vec<u8> = Vec::new();
+    push_field(&mut names, 2, name.as_slice());
+    extend(0, names.as_slice());
+    // The group X25519.
+    extend(10, &[0, 2, 0, 0x1d]);
+    // Signatures: ECDSA with SHA-256 and SHA-384, RSA-PSS with all three, and the older RSA only in certificates.
+    extend(13, &[0, 18, 4, 3, 5, 3, 6, 3, 8, 4, 8, 5, 8, 6, 4, 1, 5, 1, 6, 1]);
+    // Only HTTP/1.1.
+    extend(16, b"\x00\x09\x08http/1.1");
+    // Only TLS 1.3.
+    extend(43, &[2, 3, 4]);
+    let mut key: Vec<u8> = vec![0, 0x1d];
+    push_field(&mut key, 2, share);
+    let mut keys: Vec<u8> = Vec::new();
+    push_field(&mut keys, 2, key.as_slice());
+    extend(51, keys.as_slice());
+
+    let mut body: Vec<u8> = vec![3, 3];
+    body.extend_from_slice(random);
+    push_field(&mut body, 1, session);
+    // ChaCha20-Poly1305 with SHA-256, and no compression.
+    body.extend_from_slice(&[0, 2, 0x13, 3, 1, 0]);
+    push_field(&mut body, 2, extensions.as_slice());
+    message(1, body.as_slice())
+}
+
+/// The first half of the SHA-256 of "HelloRetryRequest", which a server sends as its random bytes to ask again.
+const RETRY: [u8; 16] =
+    [0xcf, 0x21, 0xad, 0x74, 0xe5, 0x9a, 0x61, 0x11, 0xbe, 0x1d, 0x8c, 0x02, 0x1e, 0x65, 0xb8, 0x91];
+
+/// The server's half of the key exchange, if its first message takes what the client offered.
+pub(crate) fn read_server_hello(body: &[u8], session: &[u8; 32]) -> Option<[u8; 32]> {
+    let mut fields = Fields::new(body);
+    if fields.number(2)? != 0x0303 || fields.take(32)?.starts_with(&RETRY) {
+        return None;
+    }
+    if fields.field(1)?.rest != session || fields.number(2)? != 0x1303 || fields.number(1)? != 0 {
+        return None;
+    }
+    let mut extensions = fields.field(2)?;
+    fields.finish()?;
+    let mut share: Option<[u8; 32]> = None;
+    let mut has_version = false;
+    while !extensions.is_empty() {
+        let kind = extensions.number(2)?;
+        let mut content = extensions.field(2)?;
+        if kind == 43 && !has_version {
+            has_version = content.number(2)? == 0x0304;
+            if !has_version {
+                return None;
+            }
+        } else if kind == 51 && share.is_none() {
+            if content.number(2)? != 0x1d {
+                return None;
+            }
+            let mut key = [0u8; 32];
+            let given = content.field(2)?.rest;
+            if given.len() != 32 {
+                return None;
+            }
+            for (byte, value) in key.iter_mut().zip(given.iter()) {
+                *byte = *value;
+            }
+            share = Some(key);
+        } else {
+            return None;
+        }
+        content.finish()?;
+    }
+    if has_version { share } else { None }
+}
+
+/// Whether the server's further extensions are ones that the client knows.
+pub(crate) fn are_extensions_right(body: &[u8]) -> Option<()> {
+    let mut fields = Fields::new(body);
+    let mut extensions = fields.field(2)?;
+    fields.finish()?;
+    while !extensions.is_empty() {
+        let kind = extensions.number(2)?;
+        let content = extensions.field(2)?;
+        match kind {
+            16 if content.rest != b"\x00\x09\x08http/1.1" => return None,
+            0 | 10 | 16 => {}
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+/// The server's certificates, its own first.
+pub(crate) fn read_certificates(body: &[u8]) -> Option<Vec<Vec<u8>>> {
+    let mut fields = Fields::new(body);
+    if !fields.field(1)?.is_empty() {
+        return None;
+    }
+    let mut list = fields.field(3)?;
+    fields.finish()?;
+    let mut all: Vec<Vec<u8>> = Vec::new();
+    while !list.is_empty() {
+        all.push(list.field(3)?.rest.to_vec());
+        // What it says of each, such as whether it was revoked, wasn't asked for.
+        list.field(2)?;
+        if all.len() > 16 {
+            return None;
+        }
+    }
+    Some(all)
+}
+
+/// Whether the server signed the handshake so far, whose digest this is, with this key.
+pub(crate) fn is_signed(body: &[u8], key: &PublicKey, digest: &[u8]) -> Option<bool> {
+    let mut fields = Fields::new(body);
+    let scheme = fields.number(2)?;
+    let signature = fields.field(2)?.rest;
+    fields.finish()?;
+    let mut signed: Vec<u8> = vec![0x20; 64];
+    signed.extend_from_slice(b"TLS 1.3, server CertificateVerify\x00");
+    signed.extend_from_slice(digest);
+    let signed = signed.as_slice();
+    Some(match (scheme, key) {
+        (0x0403, PublicKey::Ec(crypto::Curve::P256, _, _)) => verify_ecdsa(key, Hash::Sha256, signed, signature),
+        (0x0503, PublicKey::Ec(crypto::Curve::P384, _, _)) => verify_ecdsa(key, Hash::Sha384, signed, signature),
+        (0x0804, PublicKey::Rsa(key)) => key.verify_pss(Hash::Sha256, signed, signature),
+        (0x0805, PublicKey::Rsa(key)) => key.verify_pss(Hash::Sha384, signed, signature),
+        (0x0806, PublicKey::Rsa(key)) => key.verify_pss(Hash::Sha512, signed, signature),
+        _ => false,
+    })
+}

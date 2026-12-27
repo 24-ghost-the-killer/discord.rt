@@ -1,0 +1,101 @@
+//! DER, the encoding of certificates. It takes only the one right encoding of each length and number.
+
+pub(crate) const BOOLEAN: u8 = 1;
+pub(crate) const INTEGER: u8 = 2;
+pub(crate) const BITS: u8 = 3;
+pub(crate) const BYTES: u8 = 4;
+pub(crate) const OID: u8 = 6;
+pub(crate) const SEQUENCE: u8 = 0x30;
+
+/// Reads one item after another.
+#[derive(Clone, Copy)]
+pub(crate) struct Reader<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> Reader<'a> {
+    pub(crate) fn new(bytes: &'a [u8]) -> Reader<'a> {
+        Reader { rest: bytes }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.rest.is_empty()
+    }
+
+    pub(crate) fn peek(&self) -> Option<u8> {
+        self.rest.first().copied()
+    }
+
+    /// The next item: its tag, its content, and the bytes of all of it.
+    pub(crate) fn next(&mut self) -> Option<(u8, &'a [u8], &'a [u8])> {
+        let rest = self.rest;
+        let tag = *rest.get(0)?;
+        // Tags of more than one byte don't occur in certificates.
+        if tag & 31 == 31 {
+            return None;
+        }
+        let first = *rest.get(1)?;
+        let (length, start) = if first < 0x80 {
+            (first as usize, 2usize)
+        } else {
+            let count = (first & 0x7f) as usize;
+            if count == 0 || count > 3 {
+                return None;
+            }
+            let start = count.checked_add(2)?;
+            let digits = rest.get(2..start)?;
+            let mut length = 0usize;
+            for byte in digits.iter() {
+                length = length << 8 | *byte as usize;
+            }
+            // A shorter way to write it has to be used.
+            if *digits.first()? == 0 || length < 0x80 {
+                return None;
+            }
+            (length, start)
+        };
+        let end = start.checked_add(length)?;
+        let item = (tag, rest.get(start..end)?, rest.get(..end)?);
+        self.rest = rest.get(end..)?;
+        Some(item)
+    }
+
+    /// The content of the next item, which has to have this tag.
+    pub(crate) fn expect(&mut self, tag: u8) -> Option<&'a [u8]> {
+        let (found, content, _) = self.next()?;
+        if found == tag { Some(content) } else { None }
+    }
+
+    /// The same, as something to read from.
+    pub(crate) fn enter(&mut self, tag: u8) -> Option<Reader<'a>> {
+        Some(Reader::new(self.expect(tag)?))
+    }
+
+    /// The next item, which has to be a number of 0 or more, without the zero that may stand in front.
+    pub(crate) fn number(&mut self) -> Option<&'a [u8]> {
+        let content = self.expect(INTEGER)?;
+        let first = *content.first()?;
+        if first >= 0x80 {
+            return None;
+        }
+        if first == 0 && content.len() > 1 {
+            // The zero is only right if the number would look negative without it.
+            if *content.get(1)? < 0x80 {
+                return None;
+            }
+            return content.get(1..);
+        }
+        Some(content)
+    }
+
+    /// The next item, which has to be a string of bits that fills whole bytes.
+    pub(crate) fn whole_bits(&mut self) -> Option<&'a [u8]> {
+        let (unused, bytes) = self.expect(BITS)?.split_first()?;
+        if *unused == 0 { Some(bytes) } else { None }
+    }
+
+    /// `Some` if nothing is left.
+    pub(crate) fn finish(&self) -> Option<()> {
+        if self.rest.is_empty() { Some(()) } else { None }
+    }
+}

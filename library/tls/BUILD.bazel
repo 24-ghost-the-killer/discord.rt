@@ -1,0 +1,18 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "tls",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//library/crypto",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "tls_test",
+    size = "medium",
+    crate = ":tls",
+    # This only skips the proof of the program that runs the tests.
+    proved = False,
+)
