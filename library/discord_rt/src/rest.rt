@@ -1,8 +1,8 @@
 use crate::link::{Link, REST as HOST, Way};
 use crate::explain::explain;
-use crate::multipart::form;
+use crate::multipart::{form, text_form};
 use crate::random::{random, random_thousandths};
-use crate::route::{has_own_token, route_of};
+use crate::route::{encode, has_own_token, route_of};
 use crate::{Error, Token, Tunnel};
 use http::{Request, Response, read_response};
 use json::Value;
@@ -12,13 +12,15 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub(crate) const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 0.2.0)";
+pub(crate) const AGENT: &str = "DiscordBot (https://github.com/24-ghost-the-killer/discord.rt, 0.4.0)";
 /// How often one request is tried.
 const TRIES: u32 = 4;
 /// A server may close a connection that rests for longer, just as a request goes out on it.
 const MAX_REST: Duration = Duration::from_secs(5);
 /// The longest wait for a rate limit, in milliseconds. After that, the caller gets an error.
 const PATIENCE: u64 = 60000;
+/// Discord's code for a search that isn't ready.
+const NOT_READY: u64 = 110000;
 /// How many connections stay open for the next requests.
 const SPARE: usize = 4;
 
@@ -40,6 +42,8 @@ struct Plan {
 #[derive(Clone, Drop)]
 pub struct Rest {
     shared: Arc<Shared>,
+    /// Why it does what it does, for the audit log.
+    reason: Option<String>,
 }
 
 #[derive(Drop)]
@@ -80,7 +84,16 @@ impl Rest {
     pub(crate) fn over(token: Token, way: Way) -> Rest {
         let state = State { limiter: Limiter::new(), spare: Vec::new(), is_unauthorized: false };
         let shared = Shared { token, way, started: Instant::now(), state: Mutex::new(state) };
-        Rest { shared: Arc::new(shared) }
+        Rest { shared: Arc::new(shared), reason: None }
+    }
+
+    /// The same API, but servers show this reason in their audit log for what it changes. Up to 512 characters.
+    ///
+    /// ```rattle
+    /// rest.because("Spam").kick(guild_id, user_id)?;
+    /// ```
+    pub fn because(&self, reason: &str) -> Rest {
+        Rest { shared: self.shared.clone(), reason: Some(encode(reason)) }
     }
 
     /// Calls any endpoint, for those that have no function here. The path starts after `/api/v10`.
@@ -140,6 +153,37 @@ impl Rest {
         files: &[(String, Vec<u8>)],
         plan: Plan,
     ) -> Result<Value, Error> {
+        let content = match &body {
+            Some(body) if files.is_empty() => Some(("application/json".to_string(), body.to_json().into_bytes())),
+            Some(body) => {
+                let boundary = boundary()?;
+                Some((form_kind(boundary.as_str()), form(boundary.as_str(), body, files)))
+            }
+            None => None,
+        };
+        self.deliver(method, path, content, plan)
+    }
+
+    /// Sends a file with some texts, for the endpoint that takes no JSON.
+    pub(crate) fn call_with_form(
+        &self,
+        path: &str,
+        fields: &[(&str, &str)],
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<Value, Error> {
+        let boundary = boundary()?;
+        let content = (form_kind(boundary.as_str()), text_form(boundary.as_str(), fields, file_name, bytes));
+        self.deliver("POST", path, Some(content), usual("POST", path))
+    }
+
+    fn deliver(
+        &self,
+        method: &str,
+        path: &str,
+        content: Option<(String, Vec<u8>)>,
+        plan: Plan,
+    ) -> Result<Value, Error> {
         let mut full = "/api/v10".to_string();
         full.push_str(path);
         let mut authorization = "Bot ".to_string();
@@ -147,14 +191,11 @@ impl Rest {
         let mut request = Request::new(method, full.as_str(), HOST)
             .header("User-Agent", AGENT)
             .header("Authorization", authorization.as_str());
-        if let Some(body) = &body {
-            if files.is_empty() {
-                request = request.body("application/json", body.to_json().into_bytes());
-            } else {
-                let boundary = boundary()?;
-                let kind = format!("multipart/form-data; boundary={boundary}");
-                request = request.body(kind.as_str(), form(boundary.as_str(), body, files));
-            }
+        if let Some(reason) = &self.reason {
+            request = request.header("X-Audit-Log-Reason", reason.as_str());
+        }
+        if let Some((kind, bytes)) = content {
+            request = request.body(kind.as_str(), bytes);
         }
         let bytes = request.to_bytes()?;
         self.send(route_of(method, path).as_str(), bytes.as_slice(), plan)
@@ -180,6 +221,18 @@ impl Rest {
             let body = read_body(&response);
             self.learn(route, &response, &body);
             match response.status {
+                // A search that Discord has to prepare first.
+                202 if body.get("code").as_u64() == Some(NOT_READY) => {
+                    if is_last {
+                        let message = "the search isn't ready yet, so try again later".to_string();
+                        return Err(Error::Discord { status: 202, code: NOT_READY, message });
+                    }
+                    let wait = match body.get("retry_after") {
+                        Value::Number(text) => millis(text.as_str()).unwrap_or(0),
+                        _ => 0,
+                    };
+                    thread::sleep(Duration::from_millis(wait.clamp(1000, 15000)));
+                }
                 200..=299 => return Ok(body),
                 401 if !plan.has_own_token => {
                     self.shared.state.lock().is_unauthorized = true;
@@ -330,6 +383,10 @@ fn pause(tries: u32) {
         _ => 2000,
     };
     thread::sleep(Duration::from_millis(random_thousandths().saturating_add(base)));
+}
+
+fn form_kind(boundary: &str) -> String {
+    format!("multipart/form-data; boundary={boundary}")
 }
 
 fn boundary() -> Result<String, Error> {

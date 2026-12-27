@@ -1,0 +1,1980 @@
+//! Written by `codegen`. Don't change it by hand.
+
+use crate::generated::read::*;
+use crate::generated::write::*;
+use crate::generated::enums::*;
+use crate::generated::models::*;
+use crate::generated::requests::*;
+use crate::model::*;
+use crate::route::encode;
+use crate::{Error, Rest};
+use json::Value;
+
+impl Rest {
+    /// The bot's own application.
+    ///
+    /// `GET /applications/@me`
+    ///
+    /// ```rattle
+    /// let answer = rest.application()?;
+    /// ```
+    pub fn application(&self) -> Result<Application, Error> {
+        let path = format!("/applications/@me");
+        read(self.call("GET", path.as_str(), None)?, Application::from_json)
+    }
+
+    /// Changes the bot's own application, such as its description.
+    ///
+    /// `PATCH /applications/@me`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_application(&UpdateApplication::new())?;
+    /// ```
+    pub fn update_application(&self, settings: &UpdateApplication) -> Result<Application, Error> {
+        let path = format!("/applications/@me");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Application::from_json)
+    }
+
+    /// The emojis that belong to the bot. It can use them in every server.
+    ///
+    /// `GET /applications/{application_id}/emojis`
+    ///
+    /// ```rattle
+    /// let answer = rest.application_emojis(application_id)?;
+    /// ```
+    pub fn application_emojis(&self, application_id: u64) -> Result<Vec<GuildEmoji>, Error> {
+        let path = format!("/applications/{application_id}/emojis");
+        read_list(self.call("GET", path.as_str(), None)?.get("items").clone(), GuildEmoji::from_json)
+    }
+
+    /// Adds an emoji to the bot. `data_uri` makes the image.
+    ///
+    /// `POST /applications/{application_id}/emojis`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_application_emoji(application_id, "name", "image")?;
+    /// ```
+    pub fn create_application_emoji(
+        &self,
+        application_id: u64,
+        name: &str,
+        image: &str,
+    ) -> Result<GuildEmoji, Error> {
+        let path = format!("/applications/{application_id}/emojis");
+        read(self.call("POST", path.as_str(), Some(Value::object().with("name", Value::from_text(name)).with("image", Value::from_text(image))))?, GuildEmoji::from_json)
+    }
+
+    /// One of the bot's own emojis.
+    ///
+    /// `GET /applications/{application_id}/emojis/{emoji_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.application_emoji(application_id, emoji_id)?;
+    /// ```
+    pub fn application_emoji(&self, application_id: u64, emoji_id: u64) -> Result<GuildEmoji, Error> {
+        let path = format!("/applications/{application_id}/emojis/{emoji_id}");
+        read(self.call("GET", path.as_str(), None)?, GuildEmoji::from_json)
+    }
+
+    /// Deletes one of the bot's own emojis.
+    ///
+    /// `DELETE /applications/{application_id}/emojis/{emoji_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_application_emoji(application_id, emoji_id)?;
+    /// ```
+    pub fn delete_application_emoji(&self, application_id: u64, emoji_id: u64) -> Result<(), Error> {
+        let path = format!("/applications/{application_id}/emojis/{emoji_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Gives one of the bot's own emojis another name.
+    ///
+    /// `PATCH /applications/{application_id}/emojis/{emoji_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_application_emoji(application_id, emoji_id, &UpdateApplicationEmoji::new())?;
+    /// ```
+    pub fn update_application_emoji(
+        &self,
+        application_id: u64,
+        emoji_id: u64,
+        settings: &UpdateApplicationEmoji,
+    ) -> Result<GuildEmoji, Error> {
+        let path = format!("/applications/{application_id}/emojis/{emoji_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, GuildEmoji::from_json)
+    }
+
+    /// What users and servers have bought from the bot, or got for a test.
+    ///
+    /// `GET /applications/{application_id}/entitlements`
+    ///
+    /// ```rattle
+    /// let answer = rest.entitlements(application_id, &EntitlementsQuery::new())?;
+    /// ```
+    pub fn entitlements(&self, application_id: u64, query: &EntitlementsQuery) -> Result<Vec<Entitlement>, Error> {
+        let path = format!("/applications/{application_id}/entitlements");
+        read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Entitlement::from_json)
+    }
+
+    /// Gives a user or a server a product, to test with.
+    ///
+    /// `POST /applications/{application_id}/entitlements`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_entitlement(application_id, sku_id, owner_id, owner_type)?;
+    /// ```
+    pub fn create_entitlement(
+        &self,
+        application_id: u64,
+        sku_id: u64,
+        owner_id: u64,
+        owner_type: EntitlementOwner,
+    ) -> Result<Entitlement, Error> {
+        let path = format!("/applications/{application_id}/entitlements");
+        read(self.call("POST", path.as_str(), Some(Value::object().with("sku_id", Value::from_id(sku_id)).with("owner_id", Value::from_id(owner_id)).with("owner_type", Value::from_u64(owner_type.number()))))?, Entitlement::from_json)
+    }
+
+    /// One thing that was bought from the bot.
+    ///
+    /// `GET /applications/{application_id}/entitlements/{entitlement_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.entitlement(application_id, entitlement_id)?;
+    /// ```
+    pub fn entitlement(&self, application_id: u64, entitlement_id: u64) -> Result<Entitlement, Error> {
+        let path = format!("/applications/{application_id}/entitlements/{entitlement_id}");
+        read(self.call("GET", path.as_str(), None)?, Entitlement::from_json)
+    }
+
+    /// Takes back what `create_entitlement` gave.
+    ///
+    /// `DELETE /applications/{application_id}/entitlements/{entitlement_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_entitlement(application_id, entitlement_id)?;
+    /// ```
+    pub fn delete_entitlement(&self, application_id: u64, entitlement_id: u64) -> Result<(), Error> {
+        let path = format!("/applications/{application_id}/entitlements/{entitlement_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Marks something that can be used once as used.
+    ///
+    /// `POST /applications/{application_id}/entitlements/{entitlement_id}/consume`
+    ///
+    /// ```rattle
+    /// rest.consume_entitlement(application_id, entitlement_id)?;
+    /// ```
+    pub fn consume_entitlement(&self, application_id: u64, entitlement_id: u64) -> Result<(), Error> {
+        let path = format!("/applications/{application_id}/entitlements/{entitlement_id}/consume");
+        done(self.call("POST", path.as_str(), None))
+    }
+
+    /// What servers can ask for in roles that are linked to this bot.
+    ///
+    /// `GET /applications/{application_id}/role-connections/metadata`
+    ///
+    /// ```rattle
+    /// let answer = rest.role_connections(application_id)?;
+    /// ```
+    pub fn role_connections(&self, application_id: u64) -> Result<Vec<RoleConnection>, Error> {
+        let path = format!("/applications/{application_id}/role-connections/metadata");
+        read_list(self.call("GET", path.as_str(), None)?, RoleConnection::from_json)
+    }
+
+    /// Replaces what servers can ask for in linked roles. Up to 5.
+    ///
+    /// `PUT /applications/{application_id}/role-connections/metadata`
+    ///
+    /// ```rattle
+    /// let answer = rest.set_role_connections(application_id, &[NewRoleConnection::new(..)])?;
+    /// ```
+    pub fn set_role_connections(
+        &self,
+        application_id: u64,
+        all: &[NewRoleConnection],
+    ) -> Result<Vec<RoleConnection>, Error> {
+        let path = format!("/applications/{application_id}/role-connections/metadata");
+        read_list(self.call("PUT", path.as_str(), Some(values(all)))?, RoleConnection::from_json)
+    }
+
+    /// Deletes a channel or a thread for good, or closes a direct message.
+    ///
+    /// `DELETE /channels/{channel_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_channel(channel_id)?;
+    /// ```
+    pub fn delete_channel(&self, channel_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Changes a channel or a thread, for example to archive or lock it.
+    ///
+    /// `PATCH /channels/{channel_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_channel(channel_id, &UpdateChannel::new())?;
+    /// ```
+    pub fn update_channel(&self, channel_id: u64, settings: &UpdateChannel) -> Result<Channel, Error> {
+        let path = format!("/channels/{channel_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Channel::from_json)
+    }
+
+    /// Has the messages of an announcement channel come to another channel.
+    ///
+    /// `POST /channels/{channel_id}/followers`
+    ///
+    /// ```rattle
+    /// let answer = rest.follow_channel(channel_id, webhook_channel_id)?;
+    /// ```
+    pub fn follow_channel(&self, channel_id: u64, webhook_channel_id: u64) -> Result<ChannelFollower, Error> {
+        let path = format!("/channels/{channel_id}/followers");
+        read(self.call("POST", path.as_str(), Some(Value::object().with("webhook_channel_id", Value::from_id(webhook_channel_id))))?, ChannelFollower::from_json)
+    }
+
+    /// The invites to a channel.
+    ///
+    /// `GET /channels/{channel_id}/invites`
+    ///
+    /// ```rattle
+    /// let answer = rest.channel_invites(channel_id)?;
+    /// ```
+    pub fn channel_invites(&self, channel_id: u64) -> Result<Vec<Invite>, Error> {
+        let path = format!("/channels/{channel_id}/invites");
+        read_list(self.call("GET", path.as_str(), None)?, Invite::from_json)
+    }
+
+    /// Makes an invite. Without settings it lasts a day.
+    ///
+    /// `POST /channels/{channel_id}/invites`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_invite(channel_id, &CreateInvite::new())?;
+    /// ```
+    pub fn create_invite(&self, channel_id: u64, settings: &CreateInvite) -> Result<Invite, Error> {
+        let path = format!("/channels/{channel_id}/invites");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Invite::from_json)
+    }
+
+    /// The pinned messages of a channel, the newest pin first.
+    ///
+    /// `GET /channels/{channel_id}/messages/pins`
+    ///
+    /// ```rattle
+    /// let answer = rest.pins(channel_id, &PinsQuery::new())?;
+    /// ```
+    pub fn pins(&self, channel_id: u64, query: &PinsQuery) -> Result<Pins, Error> {
+        let path = format!("/channels/{channel_id}/messages/pins");
+        read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Pins::from_json)
+    }
+
+    /// Pins a message.
+    ///
+    /// `PUT /channels/{channel_id}/messages/pins/{message_id}`
+    ///
+    /// ```rattle
+    /// rest.pin(channel_id, message_id)?;
+    /// ```
+    pub fn pin(&self, channel_id: u64, message_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/messages/pins/{message_id}");
+        done(self.call("PUT", path.as_str(), None))
+    }
+
+    /// Unpins a message.
+    ///
+    /// `DELETE /channels/{channel_id}/messages/pins/{message_id}`
+    ///
+    /// ```rattle
+    /// rest.unpin(channel_id, message_id)?;
+    /// ```
+    pub fn unpin(&self, channel_id: u64, message_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/messages/pins/{message_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Sends a message in an announcement channel to all channels that follow it.
+    ///
+    /// `POST /channels/{channel_id}/messages/{message_id}/crosspost`
+    ///
+    /// ```rattle
+    /// let answer = rest.publish_message(channel_id, message_id)?;
+    /// ```
+    pub fn publish_message(&self, channel_id: u64, message_id: u64) -> Result<Message, Error> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}/crosspost");
+        read(self.call("POST", path.as_str(), None)?, Message::from_json)
+    }
+
+    /// Starts a thread at a message.
+    ///
+    /// `POST /channels/{channel_id}/messages/{message_id}/threads`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_thread_from_message(channel_id, message_id, &CreateThreadFromMessage::new("name"))?;
+    /// ```
+    pub fn create_thread_from_message(
+        &self,
+        channel_id: u64,
+        message_id: u64,
+        settings: &CreateThreadFromMessage,
+    ) -> Result<Channel, Error> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}/threads");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Channel::from_json)
+    }
+
+    /// What a member may do in a channel, as Discord sees it.
+    ///
+    /// `GET /channels/{channel_id}/permissions/member/{user_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.member_permissions_in(channel_id, user_id)?;
+    /// ```
+    pub fn member_permissions_in(&self, channel_id: u64, user_id: u64) -> Result<Permissions, Error> {
+        let path = format!("/channels/{channel_id}/permissions/member/{user_id}");
+        read(self.call("GET", path.as_str(), None)?, Permissions::from_json)
+    }
+
+    /// What a role may do in a channel, as Discord sees it.
+    ///
+    /// `GET /channels/{channel_id}/permissions/role/{role_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.role_permissions_in(channel_id, role_id)?;
+    /// ```
+    pub fn role_permissions_in(&self, channel_id: u64, role_id: u64) -> Result<Permissions, Error> {
+        let path = format!("/channels/{channel_id}/permissions/role/{role_id}");
+        read(self.call("GET", path.as_str(), None)?, Permissions::from_json)
+    }
+
+    /// Sets what a role or a member may do in a channel.
+    ///
+    /// `PUT /channels/{channel_id}/permissions/{overwrite_id}`
+    ///
+    /// ```rattle
+    /// rest.set_permissions(channel_id, overwrite_id, &SetPermissions::new(kind))?;
+    /// ```
+    pub fn set_permissions(
+        &self,
+        channel_id: u64,
+        overwrite_id: u64,
+        settings: &SetPermissions,
+    ) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/permissions/{overwrite_id}");
+        done(self.call("PUT", path.as_str(), Some(settings.to_value())))
+    }
+
+    /// Removes the special permissions of a role or a member in a channel.
+    ///
+    /// `DELETE /channels/{channel_id}/permissions/{overwrite_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_permissions(channel_id, overwrite_id)?;
+    /// ```
+    pub fn delete_permissions(&self, channel_id: u64, overwrite_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/permissions/{overwrite_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Who voted for one of the answers in a poll.
+    ///
+    /// `GET /channels/{channel_id}/polls/{message_id}/answers/{answer_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.poll_voters(channel_id, message_id, answer_id, &PollVotersQuery::new())?;
+    /// ```
+    pub fn poll_voters(
+        &self,
+        channel_id: u64,
+        message_id: u64,
+        answer_id: u64,
+        query: &PollVotersQuery,
+    ) -> Result<Vec<User>, Error> {
+        let path = format!("/channels/{channel_id}/polls/{message_id}/answers/{answer_id}");
+        read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?.get("users").clone(), User::from_json)
+    }
+
+    /// Ends a poll of the bot right away.
+    ///
+    /// `POST /channels/{channel_id}/polls/{message_id}/expire`
+    ///
+    /// ```rattle
+    /// let answer = rest.end_poll(channel_id, message_id)?;
+    /// ```
+    pub fn end_poll(&self, channel_id: u64, message_id: u64) -> Result<Message, Error> {
+        let path = format!("/channels/{channel_id}/polls/{message_id}/expire");
+        read(self.call("POST", path.as_str(), None)?, Message::from_json)
+    }
+
+    /// Plays a sound in the voice channel that the bot is in.
+    ///
+    /// `POST /channels/{channel_id}/send-soundboard-sound`
+    ///
+    /// ```rattle
+    /// rest.play_sound(channel_id, &PlaySound::new(sound_id))?;
+    /// ```
+    pub fn play_sound(&self, channel_id: u64, settings: &PlaySound) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/send-soundboard-sound");
+        done(self.call("POST", path.as_str(), Some(settings.to_value())))
+    }
+
+    /// Who is in a thread.
+    ///
+    /// `GET /channels/{channel_id}/thread-members`
+    ///
+    /// ```rattle
+    /// let answer = rest.thread_members(channel_id, &ThreadMembersQuery::new())?;
+    /// ```
+    pub fn thread_members(&self, channel_id: u64, query: &ThreadMembersQuery) -> Result<Vec<ThreadMember>, Error> {
+        let path = format!("/channels/{channel_id}/thread-members?with_member=true");
+        read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, ThreadMember::from_json)
+    }
+
+    /// Has the bot join a thread.
+    ///
+    /// `PUT /channels/{channel_id}/thread-members/@me`
+    ///
+    /// ```rattle
+    /// rest.join_thread(channel_id)?;
+    /// ```
+    pub fn join_thread(&self, channel_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/thread-members/@me");
+        done(self.call("PUT", path.as_str(), None))
+    }
+
+    /// Has the bot leave a thread.
+    ///
+    /// `DELETE /channels/{channel_id}/thread-members/@me`
+    ///
+    /// ```rattle
+    /// rest.leave_thread(channel_id)?;
+    /// ```
+    pub fn leave_thread(&self, channel_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/thread-members/@me");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// One member of a thread.
+    ///
+    /// `GET /channels/{channel_id}/thread-members/{user_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.thread_member(channel_id, user_id)?;
+    /// ```
+    pub fn thread_member(&self, channel_id: u64, user_id: u64) -> Result<ThreadMember, Error> {
+        let path = format!("/channels/{channel_id}/thread-members/{user_id}?with_member=true");
+        read(self.call("GET", path.as_str(), None)?, ThreadMember::from_json)
+    }
+
+    /// Adds a member to a thread.
+    ///
+    /// `PUT /channels/{channel_id}/thread-members/{user_id}`
+    ///
+    /// ```rattle
+    /// rest.add_thread_member(channel_id, user_id)?;
+    /// ```
+    pub fn add_thread_member(&self, channel_id: u64, user_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/thread-members/{user_id}");
+        done(self.call("PUT", path.as_str(), None))
+    }
+
+    /// Removes a member from a thread.
+    ///
+    /// `DELETE /channels/{channel_id}/thread-members/{user_id}`
+    ///
+    /// ```rattle
+    /// rest.remove_thread_member(channel_id, user_id)?;
+    /// ```
+    pub fn remove_thread_member(&self, channel_id: u64, user_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/thread-members/{user_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Starts a thread without a message. `create_post` is the one for forums.
+    ///
+    /// `POST /channels/{channel_id}/threads`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_thread(channel_id, &CreateThread::new("name"))?;
+    /// ```
+    pub fn create_thread(&self, channel_id: u64, settings: &CreateThread) -> Result<Channel, Error> {
+        let path = format!("/channels/{channel_id}/threads");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Channel::from_json)
+    }
+
+    /// The private threads of a channel that are archived.
+    ///
+    /// `GET /channels/{channel_id}/threads/archived/private`
+    ///
+    /// ```rattle
+    /// let answer = rest.private_archived_threads(channel_id, &PrivateArchivedThreadsQuery::new())?;
+    /// ```
+    pub fn private_archived_threads(
+        &self,
+        channel_id: u64,
+        query: &PrivateArchivedThreadsQuery,
+    ) -> Result<Threads, Error> {
+        let path = format!("/channels/{channel_id}/threads/archived/private");
+        read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Threads::from_json)
+    }
+
+    /// The public threads of a channel that are archived.
+    ///
+    /// `GET /channels/{channel_id}/threads/archived/public`
+    ///
+    /// ```rattle
+    /// let answer = rest.public_archived_threads(channel_id, &PublicArchivedThreadsQuery::new())?;
+    /// ```
+    pub fn public_archived_threads(
+        &self,
+        channel_id: u64,
+        query: &PublicArchivedThreadsQuery,
+    ) -> Result<Threads, Error> {
+        let path = format!("/channels/{channel_id}/threads/archived/public");
+        read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Threads::from_json)
+    }
+
+    /// Looks for threads in a channel.
+    ///
+    /// `GET /channels/{channel_id}/threads/search`
+    ///
+    /// ```rattle
+    /// let answer = rest.search_threads(channel_id, &SearchThreadsQuery::new())?;
+    /// ```
+    pub fn search_threads(&self, channel_id: u64, query: &SearchThreadsQuery) -> Result<ThreadSearch, Error> {
+        let path = format!("/channels/{channel_id}/threads/search");
+        read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, ThreadSearch::from_json)
+    }
+
+    /// The private threads that are archived and that the bot is in.
+    ///
+    /// `GET /channels/{channel_id}/users/@me/threads/archived/private`
+    ///
+    /// ```rattle
+    /// let answer = rest.my_private_archived_threads(channel_id, &MyPrivateArchivedThreadsQuery::new())?;
+    /// ```
+    pub fn my_private_archived_threads(
+        &self,
+        channel_id: u64,
+        query: &MyPrivateArchivedThreadsQuery,
+    ) -> Result<Threads, Error> {
+        let path = format!("/channels/{channel_id}/users/@me/threads/archived/private");
+        read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Threads::from_json)
+    }
+
+    /// Sets the status text of a voice channel.
+    ///
+    /// `PUT /channels/{channel_id}/voice-status`
+    ///
+    /// ```rattle
+    /// rest.set_voice_status(channel_id, &SetVoiceStatus::new())?;
+    /// ```
+    pub fn set_voice_status(&self, channel_id: u64, settings: &SetVoiceStatus) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/voice-status");
+        done(self.call("PUT", path.as_str(), Some(settings.to_value())))
+    }
+
+    /// The webhooks of a channel.
+    ///
+    /// `GET /channels/{channel_id}/webhooks`
+    ///
+    /// ```rattle
+    /// let answer = rest.channel_webhooks(channel_id)?;
+    /// ```
+    pub fn channel_webhooks(&self, channel_id: u64) -> Result<Vec<Webhook>, Error> {
+        let path = format!("/channels/{channel_id}/webhooks");
+        read_list(self.call("GET", path.as_str(), None)?, Webhook::from_json)
+    }
+
+    /// Makes a webhook. `run_webhook` then sends messages with it.
+    ///
+    /// `POST /channels/{channel_id}/webhooks`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_webhook(channel_id, &CreateWebhook::new("name"))?;
+    /// ```
+    pub fn create_webhook(&self, channel_id: u64, settings: &CreateWebhook) -> Result<Webhook, Error> {
+        let path = format!("/channels/{channel_id}/webhooks");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Webhook::from_json)
+    }
+
+    /// A template for servers, by its code.
+    ///
+    /// `GET /guilds/templates/{code}`
+    ///
+    /// ```rattle
+    /// let answer = rest.template("code")?;
+    /// ```
+    pub fn template(&self, code: &str) -> Result<Template, Error> {
+        let code = encode(code);
+        let path = format!("/guilds/templates/{code}");
+        read(self.call("GET", path.as_str(), None)?, Template::from_json)
+    }
+
+    /// Changes a server's settings.
+    ///
+    /// `PATCH /guilds/{guild_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_guild(guild_id, &UpdateGuild::new())?;
+    /// ```
+    pub fn update_guild(&self, guild_id: u64, settings: &UpdateGuild) -> Result<Guild, Error> {
+        let path = format!("/guilds/{guild_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Guild::from_json)
+    }
+
+    /// What moderators and bots changed in a server, the newest first.
+    ///
+    /// `GET /guilds/{guild_id}/audit-logs`
+    ///
+    /// ```rattle
+    /// let answer = rest.audit_log(guild_id, &AuditLogQuery::new())?;
+    /// ```
+    pub fn audit_log(&self, guild_id: u64, query: &AuditLogQuery) -> Result<AuditLog, Error> {
+        let path = format!("/guilds/{guild_id}/audit-logs");
+        read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, AuditLog::from_json)
+    }
+
+    /// The AutoMod rules of a server.
+    ///
+    /// `GET /guilds/{guild_id}/auto-moderation/rules`
+    ///
+    /// ```rattle
+    /// let answer = rest.auto_mod_rules(guild_id)?;
+    /// ```
+    pub fn auto_mod_rules(&self, guild_id: u64) -> Result<Vec<AutoModRule>, Error> {
+        let path = format!("/guilds/{guild_id}/auto-moderation/rules");
+        read_list(self.call("GET", path.as_str(), None)?, AutoModRule::from_json)
+    }
+
+    /// Adds an AutoMod rule.
+    ///
+    /// `POST /guilds/{guild_id}/auto-moderation/rules`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_auto_mod_rule(guild_id, &CreateAutoModRule::new("name", event_type, trigger_type))?;
+    /// ```
+    pub fn create_auto_mod_rule(&self, guild_id: u64, settings: &CreateAutoModRule) -> Result<AutoModRule, Error> {
+        let path = format!("/guilds/{guild_id}/auto-moderation/rules");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, AutoModRule::from_json)
+    }
+
+    /// One AutoMod rule.
+    ///
+    /// `GET /guilds/{guild_id}/auto-moderation/rules/{rule_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.auto_mod_rule(guild_id, rule_id)?;
+    /// ```
+    pub fn auto_mod_rule(&self, guild_id: u64, rule_id: u64) -> Result<AutoModRule, Error> {
+        let path = format!("/guilds/{guild_id}/auto-moderation/rules/{rule_id}");
+        read(self.call("GET", path.as_str(), None)?, AutoModRule::from_json)
+    }
+
+    /// Deletes an AutoMod rule.
+    ///
+    /// `DELETE /guilds/{guild_id}/auto-moderation/rules/{rule_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_auto_mod_rule(guild_id, rule_id)?;
+    /// ```
+    pub fn delete_auto_mod_rule(&self, guild_id: u64, rule_id: u64) -> Result<(), Error> {
+        let path = format!("/guilds/{guild_id}/auto-moderation/rules/{rule_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Changes an AutoMod rule.
+    ///
+    /// `PATCH /guilds/{guild_id}/auto-moderation/rules/{rule_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_auto_mod_rule(guild_id, rule_id, &UpdateAutoModRule::new())?;
+    /// ```
+    pub fn update_auto_mod_rule(
+        &self,
+        guild_id: u64,
+        rule_id: u64,
+        settings: &UpdateAutoModRule,
+    ) -> Result<AutoModRule, Error> {
+        let path = format!("/guilds/{guild_id}/auto-moderation/rules/{rule_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, AutoModRule::from_json)
+    }
+
+    /// The users that are banned from a server. Discord gives up to 1000 at once.
+    ///
+    /// `GET /guilds/{guild_id}/bans`
+    ///
+    /// ```rattle
+    /// let answer = rest.bans(guild_id, &BansQuery::new())?;
+    /// ```
+    pub fn bans(&self, guild_id: u64, query: &BansQuery) -> Result<Vec<Ban>, Error> {
+        let path = format!("/guilds/{guild_id}/bans");
+        read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Ban::from_json)
+    }
+
+    /// The ban of one user. It is an error if there is none.
+    ///
+    /// `GET /guilds/{guild_id}/bans/{user_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.ban_of(guild_id, user_id)?;
+    /// ```
+    pub fn ban_of(&self, guild_id: u64, user_id: u64) -> Result<Ban, Error> {
+        let path = format!("/guilds/{guild_id}/bans/{user_id}");
+        read(self.call("GET", path.as_str(), None)?, Ban::from_json)
+    }
+
+    /// Bans up to 200 users at once.
+    ///
+    /// `POST /guilds/{guild_id}/bulk-ban`
+    ///
+    /// ```rattle
+    /// let answer = rest.ban_all(guild_id, &BanAll::new(&user_ids))?;
+    /// ```
+    pub fn ban_all(&self, guild_id: u64, settings: &BanAll) -> Result<BanAllResult, Error> {
+        let path = format!("/guilds/{guild_id}/bulk-ban");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, BanAllResult::from_json)
+    }
+
+    /// Adds a channel to a server.
+    ///
+    /// `POST /guilds/{guild_id}/channels`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_channel(guild_id, &CreateChannel::new("name"))?;
+    /// ```
+    pub fn create_channel(&self, guild_id: u64, settings: &CreateChannel) -> Result<Channel, Error> {
+        let path = format!("/guilds/{guild_id}/channels");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Channel::from_json)
+    }
+
+    /// Puts channels in another order or category.
+    ///
+    /// `PATCH /guilds/{guild_id}/channels`
+    ///
+    /// ```rattle
+    /// rest.move_channels(guild_id, &[ChannelPlace::new(..)])?;
+    /// ```
+    pub fn move_channels(&self, guild_id: u64, all: &[ChannelPlace]) -> Result<(), Error> {
+        let path = format!("/guilds/{guild_id}/channels");
+        done(self.call("PATCH", path.as_str(), Some(values(all))))
+    }
+
+    /// The emojis of a server.
+    ///
+    /// `GET /guilds/{guild_id}/emojis`
+    ///
+    /// ```rattle
+    /// let answer = rest.guild_emojis(guild_id)?;
+    /// ```
+    pub fn guild_emojis(&self, guild_id: u64) -> Result<Vec<GuildEmoji>, Error> {
+        let path = format!("/guilds/{guild_id}/emojis");
+        read_list(self.call("GET", path.as_str(), None)?, GuildEmoji::from_json)
+    }
+
+    /// Adds an emoji to a server. `data_uri` makes the image.
+    ///
+    /// `POST /guilds/{guild_id}/emojis`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_guild_emoji(guild_id, &CreateGuildEmoji::new("name", "image"))?;
+    /// ```
+    pub fn create_guild_emoji(&self, guild_id: u64, settings: &CreateGuildEmoji) -> Result<GuildEmoji, Error> {
+        let path = format!("/guilds/{guild_id}/emojis");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, GuildEmoji::from_json)
+    }
+
+    /// One emoji of a server.
+    ///
+    /// `GET /guilds/{guild_id}/emojis/{emoji_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.guild_emoji(guild_id, emoji_id)?;
+    /// ```
+    pub fn guild_emoji(&self, guild_id: u64, emoji_id: u64) -> Result<GuildEmoji, Error> {
+        let path = format!("/guilds/{guild_id}/emojis/{emoji_id}");
+        read(self.call("GET", path.as_str(), None)?, GuildEmoji::from_json)
+    }
+
+    /// Deletes an emoji of a server.
+    ///
+    /// `DELETE /guilds/{guild_id}/emojis/{emoji_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_guild_emoji(guild_id, emoji_id)?;
+    /// ```
+    pub fn delete_guild_emoji(&self, guild_id: u64, emoji_id: u64) -> Result<(), Error> {
+        let path = format!("/guilds/{guild_id}/emojis/{emoji_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Changes an emoji's name, or which roles may use it.
+    ///
+    /// `PATCH /guilds/{guild_id}/emojis/{emoji_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_guild_emoji(guild_id, emoji_id, &UpdateGuildEmoji::new())?;
+    /// ```
+    pub fn update_guild_emoji(
+        &self,
+        guild_id: u64,
+        emoji_id: u64,
+        settings: &UpdateGuildEmoji,
+    ) -> Result<GuildEmoji, Error> {
+        let path = format!("/guilds/{guild_id}/emojis/{emoji_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, GuildEmoji::from_json)
+    }
+
+    /// Stops invites or direct messages in a server for up to 24 hours.
+    ///
+    /// `PUT /guilds/{guild_id}/incident-actions`
+    ///
+    /// ```rattle
+    /// let answer = rest.set_incident_actions(guild_id, &SetIncidentActions::new())?;
+    /// ```
+    pub fn set_incident_actions(&self, guild_id: u64, settings: &SetIncidentActions) -> Result<Incidents, Error> {
+        let path = format!("/guilds/{guild_id}/incident-actions");
+        read(self.call("PUT", path.as_str(), Some(settings.to_value()))?, Incidents::from_json)
+    }
+
+    /// The apps and accounts that are connected to a server.
+    ///
+    /// `GET /guilds/{guild_id}/integrations`
+    ///
+    /// ```rattle
+    /// let answer = rest.integrations(guild_id)?;
+    /// ```
+    pub fn integrations(&self, guild_id: u64) -> Result<Vec<Integration>, Error> {
+        let path = format!("/guilds/{guild_id}/integrations");
+        read_list(self.call("GET", path.as_str(), None)?, Integration::from_json)
+    }
+
+    /// Removes an app or an account from a server.
+    ///
+    /// `DELETE /guilds/{guild_id}/integrations/{integration_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_integration(guild_id, integration_id)?;
+    /// ```
+    pub fn delete_integration(&self, guild_id: u64, integration_id: u64) -> Result<(), Error> {
+        let path = format!("/guilds/{guild_id}/integrations/{integration_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// The invites to a server.
+    ///
+    /// `GET /guilds/{guild_id}/invites`
+    ///
+    /// ```rattle
+    /// let answer = rest.guild_invites(guild_id)?;
+    /// ```
+    pub fn guild_invites(&self, guild_id: u64) -> Result<Vec<Invite>, Error> {
+        let path = format!("/guilds/{guild_id}/invites");
+        read_list(self.call("GET", path.as_str(), None)?, Invite::from_json)
+    }
+
+    /// The members of a server, by their ids. Needs the intent `GUILD_MEMBERS`.
+    ///
+    /// `GET /guilds/{guild_id}/members`
+    ///
+    /// ```rattle
+    /// let answer = rest.members(guild_id, &MembersQuery::new())?;
+    /// ```
+    pub fn members(&self, guild_id: u64, query: &MembersQuery) -> Result<Vec<Member>, Error> {
+        let path = format!("/guilds/{guild_id}/members");
+        read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Member::from_json)
+    }
+
+    /// Changes the bot's own name and pictures in one server.
+    ///
+    /// `PATCH /guilds/{guild_id}/members/@me`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_me_in(guild_id, &UpdateMeIn::new())?;
+    /// ```
+    pub fn update_me_in(&self, guild_id: u64, settings: &UpdateMeIn) -> Result<Member, Error> {
+        let path = format!("/guilds/{guild_id}/members/@me");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Member::from_json)
+    }
+
+    /// The members whose name starts with a text.
+    ///
+    /// `GET /guilds/{guild_id}/members/search`
+    ///
+    /// ```rattle
+    /// let answer = rest.search_members(guild_id, &SearchMembersQuery::new("query"))?;
+    /// ```
+    pub fn search_members(&self, guild_id: u64, query: &SearchMembersQuery) -> Result<Vec<Member>, Error> {
+        let path = format!("/guilds/{guild_id}/members/search");
+        read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Member::from_json)
+    }
+
+    /// Adds a user who gave the bot the right to. `None` if they are a member already.
+    ///
+    /// `PUT /guilds/{guild_id}/members/{user_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.add_member(guild_id, user_id, &AddMember::new("access_token"))?;
+    /// ```
+    pub fn add_member(&self, guild_id: u64, user_id: u64, settings: &AddMember) -> Result<Option<Member>, Error> {
+        let path = format!("/guilds/{guild_id}/members/{user_id}");
+        read_maybe(self.call("PUT", path.as_str(), Some(settings.to_value()))?, Member::from_json)
+    }
+
+    /// Changes a member, such as the nickname, the roles or a timeout.
+    ///
+    /// `PATCH /guilds/{guild_id}/members/{user_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_member(guild_id, user_id, &UpdateMember::new())?;
+    /// ```
+    pub fn update_member(&self, guild_id: u64, user_id: u64, settings: &UpdateMember) -> Result<Member, Error> {
+        let path = format!("/guilds/{guild_id}/members/{user_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Member::from_json)
+    }
+
+    /// Looks for messages in a server.
+    ///
+    /// `GET /guilds/{guild_id}/messages/search`
+    ///
+    /// ```rattle
+    /// let answer = rest.search_messages(guild_id, &SearchMessagesQuery::new())?;
+    /// ```
+    pub fn search_messages(&self, guild_id: u64, query: &SearchMessagesQuery) -> Result<MessageSearch, Error> {
+        let path = format!("/guilds/{guild_id}/messages/search");
+        read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, MessageSearch::from_json)
+    }
+
+    /// The guide for new members, if the server has one.
+    ///
+    /// `GET /guilds/{guild_id}/new-member-welcome`
+    ///
+    /// ```rattle
+    /// let answer = rest.server_guide(guild_id)?;
+    /// ```
+    pub fn server_guide(&self, guild_id: u64) -> Result<Option<ServerGuide>, Error> {
+        let path = format!("/guilds/{guild_id}/new-member-welcome");
+        read_maybe(self.call("GET", path.as_str(), None)?, ServerGuide::from_json)
+    }
+
+    /// What new members are asked in a server.
+    ///
+    /// `GET /guilds/{guild_id}/onboarding`
+    ///
+    /// ```rattle
+    /// let answer = rest.onboarding(guild_id)?;
+    /// ```
+    pub fn onboarding(&self, guild_id: u64) -> Result<Onboarding, Error> {
+        let path = format!("/guilds/{guild_id}/onboarding");
+        read(self.call("GET", path.as_str(), None)?, Onboarding::from_json)
+    }
+
+    /// Changes what new members are asked.
+    ///
+    /// `PUT /guilds/{guild_id}/onboarding`
+    ///
+    /// ```rattle
+    /// let answer = rest.set_onboarding(guild_id, &SetOnboarding::new())?;
+    /// ```
+    pub fn set_onboarding(&self, guild_id: u64, settings: &SetOnboarding) -> Result<Onboarding, Error> {
+        let path = format!("/guilds/{guild_id}/onboarding");
+        read(self.call("PUT", path.as_str(), Some(settings.to_value()))?, Onboarding::from_json)
+    }
+
+    /// What a member may do in a server, as Discord sees it.
+    ///
+    /// `GET /guilds/{guild_id}/permissions/member/{user_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.member_permissions(guild_id, user_id)?;
+    /// ```
+    pub fn member_permissions(&self, guild_id: u64, user_id: u64) -> Result<Permissions, Error> {
+        let path = format!("/guilds/{guild_id}/permissions/member/{user_id}");
+        read(self.call("GET", path.as_str(), None)?, Permissions::from_json)
+    }
+
+    /// What a role may do in a server, as Discord sees it.
+    ///
+    /// `GET /guilds/{guild_id}/permissions/role/{role_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.role_permissions(guild_id, role_id)?;
+    /// ```
+    pub fn role_permissions(&self, guild_id: u64, role_id: u64) -> Result<Permissions, Error> {
+        let path = format!("/guilds/{guild_id}/permissions/role/{role_id}");
+        read(self.call("GET", path.as_str(), None)?, Permissions::from_json)
+    }
+
+    /// What anyone can see of a public server.
+    ///
+    /// `GET /guilds/{guild_id}/preview`
+    ///
+    /// ```rattle
+    /// let answer = rest.guild_preview(guild_id)?;
+    /// ```
+    pub fn guild_preview(&self, guild_id: u64) -> Result<GuildPreview, Error> {
+        let path = format!("/guilds/{guild_id}/preview");
+        read(self.call("GET", path.as_str(), None)?, GuildPreview::from_json)
+    }
+
+    /// How many members `prune` would kick.
+    ///
+    /// `GET /guilds/{guild_id}/prune`
+    ///
+    /// ```rattle
+    /// let answer = rest.count_prune(guild_id, &CountPruneQuery::new())?;
+    /// ```
+    pub fn count_prune(&self, guild_id: u64, query: &CountPruneQuery) -> Result<PruneCount, Error> {
+        let path = format!("/guilds/{guild_id}/prune");
+        read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, PruneCount::from_json)
+    }
+
+    /// Kicks members who weren't there for some days and have no role.
+    ///
+    /// `POST /guilds/{guild_id}/prune`
+    ///
+    /// ```rattle
+    /// let answer = rest.prune(guild_id, &Prune::new())?;
+    /// ```
+    pub fn prune(&self, guild_id: u64, settings: &Prune) -> Result<PruneCount, Error> {
+        let path = format!("/guilds/{guild_id}/prune");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, PruneCount::from_json)
+    }
+
+    /// The voice regions that a server can choose.
+    ///
+    /// `GET /guilds/{guild_id}/regions`
+    ///
+    /// ```rattle
+    /// let answer = rest.guild_voice_regions(guild_id)?;
+    /// ```
+    pub fn guild_voice_regions(&self, guild_id: u64) -> Result<Vec<VoiceRegion>, Error> {
+        let path = format!("/guilds/{guild_id}/regions");
+        read_list(self.call("GET", path.as_str(), None)?, VoiceRegion::from_json)
+    }
+
+    /// Who asked to join a server.
+    ///
+    /// `GET /guilds/{guild_id}/requests`
+    ///
+    /// ```rattle
+    /// let answer = rest.join_requests(guild_id, &JoinRequestsQuery::new())?;
+    /// ```
+    pub fn join_requests(&self, guild_id: u64, query: &JoinRequestsQuery) -> Result<JoinRequests, Error> {
+        let path = format!("/guilds/{guild_id}/requests");
+        read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, JoinRequests::from_json)
+    }
+
+    /// Lets somebody in who asked to join, or not.
+    ///
+    /// `PATCH /guilds/{guild_id}/requests/{request_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.decide_join_request(guild_id, request_id, &DecideJoinRequest::new())?;
+    /// ```
+    pub fn decide_join_request(
+        &self,
+        guild_id: u64,
+        request_id: u64,
+        settings: &DecideJoinRequest,
+    ) -> Result<JoinRequest, Error> {
+        let path = format!("/guilds/{guild_id}/requests/{request_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, JoinRequest::from_json)
+    }
+
+    /// Adds a role to a server.
+    ///
+    /// `POST /guilds/{guild_id}/roles`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_role(guild_id, &CreateRole::new())?;
+    /// ```
+    pub fn create_role(&self, guild_id: u64, settings: &CreateRole) -> Result<Role, Error> {
+        let path = format!("/guilds/{guild_id}/roles");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Role::from_json)
+    }
+
+    /// Puts roles in another order.
+    ///
+    /// `PATCH /guilds/{guild_id}/roles`
+    ///
+    /// ```rattle
+    /// let answer = rest.move_roles(guild_id, &[RolePlace::new(..)])?;
+    /// ```
+    pub fn move_roles(&self, guild_id: u64, all: &[RolePlace]) -> Result<Vec<Role>, Error> {
+        let path = format!("/guilds/{guild_id}/roles");
+        read_list(self.call("PATCH", path.as_str(), Some(values(all)))?, Role::from_json)
+    }
+
+    /// How many members have each role, by the roles' ids.
+    ///
+    /// `GET /guilds/{guild_id}/roles/member-counts`
+    ///
+    /// ```rattle
+    /// let answer = rest.role_member_counts(guild_id)?;
+    /// ```
+    pub fn role_member_counts(&self, guild_id: u64) -> Result<Value, Error> {
+        let path = format!("/guilds/{guild_id}/roles/member-counts");
+        self.call("GET", path.as_str(), None)
+    }
+
+    /// One role of a server.
+    ///
+    /// `GET /guilds/{guild_id}/roles/{role_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.role(guild_id, role_id)?;
+    /// ```
+    pub fn role(&self, guild_id: u64, role_id: u64) -> Result<Role, Error> {
+        let path = format!("/guilds/{guild_id}/roles/{role_id}");
+        read(self.call("GET", path.as_str(), None)?, Role::from_json)
+    }
+
+    /// Deletes a role.
+    ///
+    /// `DELETE /guilds/{guild_id}/roles/{role_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_role(guild_id, role_id)?;
+    /// ```
+    pub fn delete_role(&self, guild_id: u64, role_id: u64) -> Result<(), Error> {
+        let path = format!("/guilds/{guild_id}/roles/{role_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Changes a role.
+    ///
+    /// `PATCH /guilds/{guild_id}/roles/{role_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_role(guild_id, role_id, &UpdateRole::new())?;
+    /// ```
+    pub fn update_role(&self, guild_id: u64, role_id: u64, settings: &UpdateRole) -> Result<Role, Error> {
+        let path = format!("/guilds/{guild_id}/roles/{role_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Role::from_json)
+    }
+
+    /// The planned events of a server.
+    ///
+    /// `GET /guilds/{guild_id}/scheduled-events`
+    ///
+    /// ```rattle
+    /// let answer = rest.scheduled_events(guild_id)?;
+    /// ```
+    pub fn scheduled_events(&self, guild_id: u64) -> Result<Vec<ScheduledEvent>, Error> {
+        let path = format!("/guilds/{guild_id}/scheduled-events?with_user_count=true");
+        read_list(self.call("GET", path.as_str(), None)?, ScheduledEvent::from_json)
+    }
+
+    /// Plans an event.
+    ///
+    /// `POST /guilds/{guild_id}/scheduled-events`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_scheduled_event(guild_id, &CreateScheduledEvent::new("name", "scheduled_start_time", privacy_level, entity_type))?;
+    /// ```
+    pub fn create_scheduled_event(
+        &self,
+        guild_id: u64,
+        settings: &CreateScheduledEvent,
+    ) -> Result<ScheduledEvent, Error> {
+        let path = format!("/guilds/{guild_id}/scheduled-events");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, ScheduledEvent::from_json)
+    }
+
+    /// One planned event.
+    ///
+    /// `GET /guilds/{guild_id}/scheduled-events/{guild_scheduled_event_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.scheduled_event(guild_id, event_id)?;
+    /// ```
+    pub fn scheduled_event(&self, guild_id: u64, event_id: u64) -> Result<ScheduledEvent, Error> {
+        let path = format!("/guilds/{guild_id}/scheduled-events/{event_id}?with_user_count=true");
+        read(self.call("GET", path.as_str(), None)?, ScheduledEvent::from_json)
+    }
+
+    /// Deletes a planned event.
+    ///
+    /// `DELETE /guilds/{guild_id}/scheduled-events/{guild_scheduled_event_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_scheduled_event(guild_id, event_id)?;
+    /// ```
+    pub fn delete_scheduled_event(&self, guild_id: u64, event_id: u64) -> Result<(), Error> {
+        let path = format!("/guilds/{guild_id}/scheduled-events/{event_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Changes a planned event. Its status also starts and ends it.
+    ///
+    /// `PATCH /guilds/{guild_id}/scheduled-events/{guild_scheduled_event_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_scheduled_event(guild_id, event_id, &UpdateScheduledEvent::new())?;
+    /// ```
+    pub fn update_scheduled_event(
+        &self,
+        guild_id: u64,
+        event_id: u64,
+        settings: &UpdateScheduledEvent,
+    ) -> Result<ScheduledEvent, Error> {
+        let path = format!("/guilds/{guild_id}/scheduled-events/{event_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, ScheduledEvent::from_json)
+    }
+
+    /// Changes one date of an event that repeats.
+    ///
+    /// `POST /guilds/{guild_id}/scheduled-events/{guild_scheduled_event_id}/exceptions`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_event_exception(guild_id, event_id, &CreateEventException::new("original_scheduled_start_time"))?;
+    /// ```
+    pub fn create_event_exception(
+        &self,
+        guild_id: u64,
+        event_id: u64,
+        settings: &CreateEventException,
+    ) -> Result<ScheduledEventException, Error> {
+        let path = format!("/guilds/{guild_id}/scheduled-events/{event_id}/exceptions");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, ScheduledEventException::from_json)
+    }
+
+    /// Puts one date of an event that repeats back.
+    ///
+    /// `DELETE /guilds/{guild_id}/scheduled-events/{guild_scheduled_event_id}/exceptions/{exception_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_event_exception(guild_id, event_id, exception_id)?;
+    /// ```
+    pub fn delete_event_exception(&self, guild_id: u64, event_id: u64, exception_id: u64) -> Result<(), Error> {
+        let path = format!("/guilds/{guild_id}/scheduled-events/{event_id}/exceptions/{exception_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Changes a date that was changed already.
+    ///
+    /// `PATCH /guilds/{guild_id}/scheduled-events/{guild_scheduled_event_id}/exceptions/{exception_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_event_exception(guild_id, event_id, exception_id, &UpdateEventException::new())?;
+    /// ```
+    pub fn update_event_exception(
+        &self,
+        guild_id: u64,
+        event_id: u64,
+        exception_id: u64,
+        settings: &UpdateEventException,
+    ) -> Result<ScheduledEventException, Error> {
+        let path = format!("/guilds/{guild_id}/scheduled-events/{event_id}/exceptions/{exception_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, ScheduledEventException::from_json)
+    }
+
+    /// Who is interested in an event.
+    ///
+    /// `GET /guilds/{guild_id}/scheduled-events/{guild_scheduled_event_id}/users`
+    ///
+    /// ```rattle
+    /// let answer = rest.event_users(guild_id, event_id, &EventUsersQuery::new())?;
+    /// ```
+    pub fn event_users(
+        &self,
+        guild_id: u64,
+        event_id: u64,
+        query: &EventUsersQuery,
+    ) -> Result<Vec<ScheduledEventUser>, Error> {
+        let path = format!("/guilds/{guild_id}/scheduled-events/{event_id}/users?with_member=true");
+        read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, ScheduledEventUser::from_json)
+    }
+
+    /// How many are interested in an event.
+    ///
+    /// `GET /guilds/{guild_id}/scheduled-events/{guild_scheduled_event_id}/users/counts`
+    ///
+    /// ```rattle
+    /// let answer = rest.count_event_users(guild_id, event_id, &CountEventUsersQuery::new())?;
+    /// ```
+    pub fn count_event_users(
+        &self,
+        guild_id: u64,
+        event_id: u64,
+        query: &CountEventUsersQuery,
+    ) -> Result<ScheduledEventUserCount, Error> {
+        let path = format!("/guilds/{guild_id}/scheduled-events/{event_id}/users/counts");
+        read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, ScheduledEventUserCount::from_json)
+    }
+
+    /// Who is interested in one date of an event.
+    ///
+    /// `GET /guilds/{guild_id}/scheduled-events/{guild_scheduled_event_id}/{guild_scheduled_event_exception_id}/users`
+    ///
+    /// ```rattle
+    /// let answer = rest.event_exception_users(guild_id, event_id, exception_id, &EventExceptionUsersQuery::new())?;
+    /// ```
+    pub fn event_exception_users(
+        &self,
+        guild_id: u64,
+        event_id: u64,
+        exception_id: u64,
+        query: &EventExceptionUsersQuery,
+    ) -> Result<Vec<ScheduledEventUser>, Error> {
+        let path = format!("/guilds/{guild_id}/scheduled-events/{event_id}/{exception_id}/users?with_member=true");
+        read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, ScheduledEventUser::from_json)
+    }
+
+    /// The sounds of a server's soundboard.
+    ///
+    /// `GET /guilds/{guild_id}/soundboard-sounds`
+    ///
+    /// ```rattle
+    /// let answer = rest.guild_sounds(guild_id)?;
+    /// ```
+    pub fn guild_sounds(&self, guild_id: u64) -> Result<Vec<Sound>, Error> {
+        let path = format!("/guilds/{guild_id}/soundboard-sounds");
+        read_list(self.call("GET", path.as_str(), None)?.get("items").clone(), Sound::from_json)
+    }
+
+    /// Adds a sound. `data_uri` makes it from an MP3 or Ogg file.
+    ///
+    /// `POST /guilds/{guild_id}/soundboard-sounds`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_sound(guild_id, &CreateSound::new("name", "sound"))?;
+    /// ```
+    pub fn create_sound(&self, guild_id: u64, settings: &CreateSound) -> Result<Sound, Error> {
+        let path = format!("/guilds/{guild_id}/soundboard-sounds");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Sound::from_json)
+    }
+
+    /// One sound of a server.
+    ///
+    /// `GET /guilds/{guild_id}/soundboard-sounds/{sound_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.guild_sound(guild_id, sound_id)?;
+    /// ```
+    pub fn guild_sound(&self, guild_id: u64, sound_id: u64) -> Result<Sound, Error> {
+        let path = format!("/guilds/{guild_id}/soundboard-sounds/{sound_id}");
+        read(self.call("GET", path.as_str(), None)?, Sound::from_json)
+    }
+
+    /// Deletes a sound.
+    ///
+    /// `DELETE /guilds/{guild_id}/soundboard-sounds/{sound_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_sound(guild_id, sound_id)?;
+    /// ```
+    pub fn delete_sound(&self, guild_id: u64, sound_id: u64) -> Result<(), Error> {
+        let path = format!("/guilds/{guild_id}/soundboard-sounds/{sound_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Changes a sound's name, volume or emoji.
+    ///
+    /// `PATCH /guilds/{guild_id}/soundboard-sounds/{sound_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_sound(guild_id, sound_id, &UpdateSound::new())?;
+    /// ```
+    pub fn update_sound(&self, guild_id: u64, sound_id: u64, settings: &UpdateSound) -> Result<Sound, Error> {
+        let path = format!("/guilds/{guild_id}/soundboard-sounds/{sound_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Sound::from_json)
+    }
+
+    /// The stickers of a server.
+    ///
+    /// `GET /guilds/{guild_id}/stickers`
+    ///
+    /// ```rattle
+    /// let answer = rest.guild_stickers(guild_id)?;
+    /// ```
+    pub fn guild_stickers(&self, guild_id: u64) -> Result<Vec<Sticker>, Error> {
+        let path = format!("/guilds/{guild_id}/stickers");
+        read_list(self.call("GET", path.as_str(), None)?, Sticker::from_json)
+    }
+
+    /// One sticker of a server.
+    ///
+    /// `GET /guilds/{guild_id}/stickers/{sticker_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.guild_sticker(guild_id, sticker_id)?;
+    /// ```
+    pub fn guild_sticker(&self, guild_id: u64, sticker_id: u64) -> Result<Sticker, Error> {
+        let path = format!("/guilds/{guild_id}/stickers/{sticker_id}");
+        read(self.call("GET", path.as_str(), None)?, Sticker::from_json)
+    }
+
+    /// Deletes a sticker.
+    ///
+    /// `DELETE /guilds/{guild_id}/stickers/{sticker_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_sticker(guild_id, sticker_id)?;
+    /// ```
+    pub fn delete_sticker(&self, guild_id: u64, sticker_id: u64) -> Result<(), Error> {
+        let path = format!("/guilds/{guild_id}/stickers/{sticker_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Changes a sticker's name, description or tags.
+    ///
+    /// `PATCH /guilds/{guild_id}/stickers/{sticker_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_sticker(guild_id, sticker_id, &UpdateSticker::new())?;
+    /// ```
+    pub fn update_sticker(&self, guild_id: u64, sticker_id: u64, settings: &UpdateSticker) -> Result<Sticker, Error> {
+        let path = format!("/guilds/{guild_id}/stickers/{sticker_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Sticker::from_json)
+    }
+
+    /// The templates of a server.
+    ///
+    /// `GET /guilds/{guild_id}/templates`
+    ///
+    /// ```rattle
+    /// let answer = rest.templates(guild_id)?;
+    /// ```
+    pub fn templates(&self, guild_id: u64) -> Result<Vec<Template>, Error> {
+        let path = format!("/guilds/{guild_id}/templates");
+        read_list(self.call("GET", path.as_str(), None)?, Template::from_json)
+    }
+
+    /// Makes a template of a server.
+    ///
+    /// `POST /guilds/{guild_id}/templates`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_template(guild_id, &CreateTemplate::new("name"))?;
+    /// ```
+    pub fn create_template(&self, guild_id: u64, settings: &CreateTemplate) -> Result<Template, Error> {
+        let path = format!("/guilds/{guild_id}/templates");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Template::from_json)
+    }
+
+    /// Brings a template up to date with its server.
+    ///
+    /// `PUT /guilds/{guild_id}/templates/{code}`
+    ///
+    /// ```rattle
+    /// let answer = rest.sync_template(guild_id, "code")?;
+    /// ```
+    pub fn sync_template(&self, guild_id: u64, code: &str) -> Result<Template, Error> {
+        let code = encode(code);
+        let path = format!("/guilds/{guild_id}/templates/{code}");
+        read(self.call("PUT", path.as_str(), None)?, Template::from_json)
+    }
+
+    /// Deletes a template.
+    ///
+    /// `DELETE /guilds/{guild_id}/templates/{code}`
+    ///
+    /// ```rattle
+    /// let answer = rest.delete_template(guild_id, "code")?;
+    /// ```
+    pub fn delete_template(&self, guild_id: u64, code: &str) -> Result<Template, Error> {
+        let code = encode(code);
+        let path = format!("/guilds/{guild_id}/templates/{code}");
+        read(self.call("DELETE", path.as_str(), None)?, Template::from_json)
+    }
+
+    /// Changes a template's name or description.
+    ///
+    /// `PATCH /guilds/{guild_id}/templates/{code}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_template(guild_id, "code", &UpdateTemplate::new())?;
+    /// ```
+    pub fn update_template(&self, guild_id: u64, code: &str, settings: &UpdateTemplate) -> Result<Template, Error> {
+        let code = encode(code);
+        let path = format!("/guilds/{guild_id}/templates/{code}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Template::from_json)
+    }
+
+    /// All threads of a server that are not archived.
+    ///
+    /// `GET /guilds/{guild_id}/threads/active`
+    ///
+    /// ```rattle
+    /// let answer = rest.active_threads(guild_id)?;
+    /// ```
+    pub fn active_threads(&self, guild_id: u64) -> Result<Threads, Error> {
+        let path = format!("/guilds/{guild_id}/threads/active");
+        read(self.call("GET", path.as_str(), None)?, Threads::from_json)
+    }
+
+    /// The server's own invite, and how often it was used.
+    ///
+    /// `GET /guilds/{guild_id}/vanity-url`
+    ///
+    /// ```rattle
+    /// let answer = rest.vanity_invite(guild_id)?;
+    /// ```
+    pub fn vanity_invite(&self, guild_id: u64) -> Result<VanityInvite, Error> {
+        let path = format!("/guilds/{guild_id}/vanity-url");
+        read(self.call("GET", path.as_str(), None)?, VanityInvite::from_json)
+    }
+
+    /// Where the bot is in voice.
+    ///
+    /// `GET /guilds/{guild_id}/voice-states/@me`
+    ///
+    /// ```rattle
+    /// let answer = rest.my_voice_state(guild_id)?;
+    /// ```
+    pub fn my_voice_state(&self, guild_id: u64) -> Result<VoiceState, Error> {
+        let path = format!("/guilds/{guild_id}/voice-states/@me");
+        read(self.call("GET", path.as_str(), None)?, VoiceState::from_json)
+    }
+
+    /// Asks to speak on a stage, or stops speaking.
+    ///
+    /// `PATCH /guilds/{guild_id}/voice-states/@me`
+    ///
+    /// ```rattle
+    /// rest.update_my_voice_state(guild_id, &UpdateMyVoiceState::new())?;
+    /// ```
+    pub fn update_my_voice_state(&self, guild_id: u64, settings: &UpdateMyVoiceState) -> Result<(), Error> {
+        let path = format!("/guilds/{guild_id}/voice-states/@me");
+        done(self.call("PATCH", path.as_str(), Some(settings.to_value())))
+    }
+
+    /// Where a member is in voice. It is an error if they aren't.
+    ///
+    /// `GET /guilds/{guild_id}/voice-states/{user_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.voice_state(guild_id, user_id)?;
+    /// ```
+    pub fn voice_state(&self, guild_id: u64, user_id: u64) -> Result<VoiceState, Error> {
+        let path = format!("/guilds/{guild_id}/voice-states/{user_id}");
+        read(self.call("GET", path.as_str(), None)?, VoiceState::from_json)
+    }
+
+    /// Lets a member speak on a stage, or not.
+    ///
+    /// `PATCH /guilds/{guild_id}/voice-states/{user_id}`
+    ///
+    /// ```rattle
+    /// rest.update_voice_state(guild_id, user_id, &UpdateVoiceState::new())?;
+    /// ```
+    pub fn update_voice_state(&self, guild_id: u64, user_id: u64, settings: &UpdateVoiceState) -> Result<(), Error> {
+        let path = format!("/guilds/{guild_id}/voice-states/{user_id}");
+        done(self.call("PATCH", path.as_str(), Some(settings.to_value())))
+    }
+
+    /// The webhooks of a server.
+    ///
+    /// `GET /guilds/{guild_id}/webhooks`
+    ///
+    /// ```rattle
+    /// let answer = rest.guild_webhooks(guild_id)?;
+    /// ```
+    pub fn guild_webhooks(&self, guild_id: u64) -> Result<Vec<Webhook>, Error> {
+        let path = format!("/guilds/{guild_id}/webhooks");
+        read_list(self.call("GET", path.as_str(), None)?, Webhook::from_json)
+    }
+
+    /// What new members see first.
+    ///
+    /// `GET /guilds/{guild_id}/welcome-screen`
+    ///
+    /// ```rattle
+    /// let answer = rest.welcome_screen(guild_id)?;
+    /// ```
+    pub fn welcome_screen(&self, guild_id: u64) -> Result<WelcomeScreen, Error> {
+        let path = format!("/guilds/{guild_id}/welcome-screen");
+        read(self.call("GET", path.as_str(), None)?, WelcomeScreen::from_json)
+    }
+
+    /// Changes what new members see first.
+    ///
+    /// `PATCH /guilds/{guild_id}/welcome-screen`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_welcome_screen(guild_id, &UpdateWelcomeScreen::new())?;
+    /// ```
+    pub fn update_welcome_screen(
+        &self,
+        guild_id: u64,
+        settings: &UpdateWelcomeScreen,
+    ) -> Result<WelcomeScreen, Error> {
+        let path = format!("/guilds/{guild_id}/welcome-screen");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, WelcomeScreen::from_json)
+    }
+
+    /// Whether websites can show the server.
+    ///
+    /// `GET /guilds/{guild_id}/widget`
+    ///
+    /// ```rattle
+    /// let answer = rest.widget_settings(guild_id)?;
+    /// ```
+    pub fn widget_settings(&self, guild_id: u64) -> Result<WidgetSettings, Error> {
+        let path = format!("/guilds/{guild_id}/widget");
+        read(self.call("GET", path.as_str(), None)?, WidgetSettings::from_json)
+    }
+
+    /// Lets websites show the server, or not.
+    ///
+    /// `PATCH /guilds/{guild_id}/widget`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_widget_settings(guild_id, &UpdateWidgetSettings::new())?;
+    /// ```
+    pub fn update_widget_settings(
+        &self,
+        guild_id: u64,
+        settings: &UpdateWidgetSettings,
+    ) -> Result<WidgetSettings, Error> {
+        let path = format!("/guilds/{guild_id}/widget");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, WidgetSettings::from_json)
+    }
+
+    /// What an invite leads to.
+    ///
+    /// `GET /invites/{code}`
+    ///
+    /// ```rattle
+    /// let answer = rest.invite("code", &InviteQuery::new())?;
+    /// ```
+    pub fn invite(&self, code: &str, query: &InviteQuery) -> Result<Invite, Error> {
+        let code = encode(code);
+        let path = format!("/invites/{code}?with_counts=true");
+        read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Invite::from_json)
+    }
+
+    /// Deletes an invite.
+    ///
+    /// `DELETE /invites/{code}`
+    ///
+    /// ```rattle
+    /// let answer = rest.delete_invite("code")?;
+    /// ```
+    pub fn delete_invite(&self, code: &str) -> Result<Invite, Error> {
+        let code = encode(code);
+        let path = format!("/invites/{code}");
+        read(self.call("DELETE", path.as_str(), None)?, Invite::from_json)
+    }
+
+    /// Lets more users use an invite that is only for some.
+    ///
+    /// `POST /invites/{code}/target-users/bulk-add`
+    ///
+    /// ```rattle
+    /// rest.add_invite_targets("code", &user_ids)?;
+    /// ```
+    pub fn add_invite_targets(&self, code: &str, user_ids: &[u64]) -> Result<(), Error> {
+        let code = encode(code);
+        let path = format!("/invites/{code}/target-users/bulk-add");
+        done(self.call("POST", path.as_str(), Some(Value::object().with("user_ids", ids(user_ids)))))
+    }
+
+    /// The opposite of `add_invite_targets`.
+    ///
+    /// `POST /invites/{code}/target-users/bulk-delete`
+    ///
+    /// ```rattle
+    /// rest.remove_invite_targets("code", &user_ids)?;
+    /// ```
+    pub fn remove_invite_targets(&self, code: &str, user_ids: &[u64]) -> Result<(), Error> {
+        let code = encode(code);
+        let path = format!("/invites/{code}/target-users/bulk-delete");
+        done(self.call("POST", path.as_str(), Some(Value::object().with("user_ids", ids(user_ids)))))
+    }
+
+    /// How far Discord is with a long list of users for an invite.
+    ///
+    /// `GET /invites/{code}/target-users/job-status`
+    ///
+    /// ```rattle
+    /// let answer = rest.invite_targets_status("code")?;
+    /// ```
+    pub fn invite_targets_status(&self, code: &str) -> Result<InviteTargetsStatus, Error> {
+        let code = encode(code);
+        let path = format!("/invites/{code}/target-users/job-status");
+        read(self.call("GET", path.as_str(), None)?, InviteTargetsStatus::from_json)
+    }
+
+    /// Lets one more user use an invite that is only for some.
+    ///
+    /// `PUT /invites/{code}/target-users/{user_id}`
+    ///
+    /// ```rattle
+    /// rest.add_invite_target("code", user_id)?;
+    /// ```
+    pub fn add_invite_target(&self, code: &str, user_id: u64) -> Result<(), Error> {
+        let code = encode(code);
+        let path = format!("/invites/{code}/target-users/{user_id}");
+        done(self.call("PUT", path.as_str(), None))
+    }
+
+    /// The opposite of `add_invite_target`.
+    ///
+    /// `DELETE /invites/{code}/target-users/{user_id}`
+    ///
+    /// ```rattle
+    /// rest.remove_invite_target("code", user_id)?;
+    /// ```
+    pub fn remove_invite_target(&self, code: &str, user_id: u64) -> Result<(), Error> {
+        let code = encode(code);
+        let path = format!("/invites/{code}/target-users/{user_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// The subscriptions to one of the bot's products. A user is required.
+    ///
+    /// `GET /skus/{sku_id}/subscriptions`
+    ///
+    /// ```rattle
+    /// let answer = rest.subscriptions(sku_id, &SubscriptionsQuery::new())?;
+    /// ```
+    pub fn subscriptions(&self, sku_id: u64, query: &SubscriptionsQuery) -> Result<Vec<Subscription>, Error> {
+        let path = format!("/skus/{sku_id}/subscriptions");
+        read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Subscription::from_json)
+    }
+
+    /// One subscription.
+    ///
+    /// `GET /skus/{sku_id}/subscriptions/{subscription_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.subscription(sku_id, subscription_id, &SubscriptionQuery::new())?;
+    /// ```
+    pub fn subscription(
+        &self,
+        sku_id: u64,
+        subscription_id: u64,
+        query: &SubscriptionQuery,
+    ) -> Result<Subscription, Error> {
+        let path = format!("/skus/{sku_id}/subscriptions/{subscription_id}");
+        read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Subscription::from_json)
+    }
+
+    /// The sounds that every server has.
+    ///
+    /// `GET /soundboard-default-sounds`
+    ///
+    /// ```rattle
+    /// let answer = rest.default_sounds()?;
+    /// ```
+    pub fn default_sounds(&self) -> Result<Vec<Sound>, Error> {
+        let path = format!("/soundboard-default-sounds");
+        read_list(self.call("GET", path.as_str(), None)?, Sound::from_json)
+    }
+
+    /// Starts a stage in a stage channel.
+    ///
+    /// `POST /stage-instances`
+    ///
+    /// ```rattle
+    /// let answer = rest.start_stage(&StartStage::new("topic", channel_id))?;
+    /// ```
+    pub fn start_stage(&self, settings: &StartStage) -> Result<Stage, Error> {
+        let path = format!("/stage-instances");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Stage::from_json)
+    }
+
+    /// The stage that is live in a channel.
+    ///
+    /// `GET /stage-instances/{channel_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.stage(channel_id)?;
+    /// ```
+    pub fn stage(&self, channel_id: u64) -> Result<Stage, Error> {
+        let path = format!("/stage-instances/{channel_id}");
+        read(self.call("GET", path.as_str(), None)?, Stage::from_json)
+    }
+
+    /// Ends a stage.
+    ///
+    /// `DELETE /stage-instances/{channel_id}`
+    ///
+    /// ```rattle
+    /// rest.end_stage(channel_id)?;
+    /// ```
+    pub fn end_stage(&self, channel_id: u64) -> Result<(), Error> {
+        let path = format!("/stage-instances/{channel_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Changes the topic of a stage.
+    ///
+    /// `PATCH /stage-instances/{channel_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_stage(channel_id, &UpdateStage::new())?;
+    /// ```
+    pub fn update_stage(&self, channel_id: u64, settings: &UpdateStage) -> Result<Stage, Error> {
+        let path = format!("/stage-instances/{channel_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Stage::from_json)
+    }
+
+    /// Discord's own packs of stickers.
+    ///
+    /// `GET /sticker-packs`
+    ///
+    /// ```rattle
+    /// let answer = rest.sticker_packs()?;
+    /// ```
+    pub fn sticker_packs(&self) -> Result<Vec<StickerPack>, Error> {
+        let path = format!("/sticker-packs");
+        read_list(self.call("GET", path.as_str(), None)?.get("sticker_packs").clone(), StickerPack::from_json)
+    }
+
+    /// One of Discord's packs of stickers.
+    ///
+    /// `GET /sticker-packs/{pack_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.sticker_pack(pack_id)?;
+    /// ```
+    pub fn sticker_pack(&self, pack_id: u64) -> Result<StickerPack, Error> {
+        let path = format!("/sticker-packs/{pack_id}");
+        read(self.call("GET", path.as_str(), None)?, StickerPack::from_json)
+    }
+
+    /// Any sticker, by its id.
+    ///
+    /// `GET /stickers/{sticker_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.sticker(sticker_id)?;
+    /// ```
+    pub fn sticker(&self, sticker_id: u64) -> Result<Sticker, Error> {
+        let path = format!("/stickers/{sticker_id}");
+        read(self.call("GET", path.as_str(), None)?, Sticker::from_json)
+    }
+
+    /// Changes the bot's name or pictures everywhere.
+    ///
+    /// `PATCH /users/@me`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_me(&UpdateMe::new("username"))?;
+    /// ```
+    pub fn update_me(&self, settings: &UpdateMe) -> Result<User, Error> {
+        let path = format!("/users/@me");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, User::from_json)
+    }
+
+    /// The servers that the bot is in. Discord gives up to 200 at once.
+    ///
+    /// `GET /users/@me/guilds`
+    ///
+    /// ```rattle
+    /// let answer = rest.my_guilds(&MyGuildsQuery::new())?;
+    /// ```
+    pub fn my_guilds(&self, query: &MyGuildsQuery) -> Result<Vec<MyGuild>, Error> {
+        let path = format!("/users/@me/guilds?with_counts=true");
+        read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, MyGuild::from_json)
+    }
+
+    /// Has the bot leave a server.
+    ///
+    /// `DELETE /users/@me/guilds/{guild_id}`
+    ///
+    /// ```rattle
+    /// rest.leave_guild(guild_id)?;
+    /// ```
+    pub fn leave_guild(&self, guild_id: u64) -> Result<(), Error> {
+        let path = format!("/users/@me/guilds/{guild_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// The voice regions of Discord.
+    ///
+    /// `GET /voice/regions`
+    ///
+    /// ```rattle
+    /// let answer = rest.voice_regions()?;
+    /// ```
+    pub fn voice_regions(&self) -> Result<Vec<VoiceRegion>, Error> {
+        let path = format!("/voice/regions");
+        read_list(self.call("GET", path.as_str(), None)?, VoiceRegion::from_json)
+    }
+
+    /// One webhook.
+    ///
+    /// `GET /webhooks/{webhook_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.webhook(webhook_id)?;
+    /// ```
+    pub fn webhook(&self, webhook_id: u64) -> Result<Webhook, Error> {
+        let path = format!("/webhooks/{webhook_id}");
+        read(self.call("GET", path.as_str(), None)?, Webhook::from_json)
+    }
+
+    /// Deletes a webhook.
+    ///
+    /// `DELETE /webhooks/{webhook_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_webhook(webhook_id)?;
+    /// ```
+    pub fn delete_webhook(&self, webhook_id: u64) -> Result<(), Error> {
+        let path = format!("/webhooks/{webhook_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Changes a webhook's name, picture or channel.
+    ///
+    /// `PATCH /webhooks/{webhook_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_webhook(webhook_id, &UpdateWebhook::new())?;
+    /// ```
+    pub fn update_webhook(&self, webhook_id: u64, settings: &UpdateWebhook) -> Result<Webhook, Error> {
+        let path = format!("/webhooks/{webhook_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Webhook::from_json)
+    }
+
+    /// One webhook, for those who only have its token.
+    ///
+    /// `GET /webhooks/{webhook_id}/{webhook_token}`
+    ///
+    /// ```rattle
+    /// let answer = rest.webhook_by_token(webhook_id, "token")?;
+    /// ```
+    pub fn webhook_by_token(&self, webhook_id: u64, token: &str) -> Result<Webhook, Error> {
+        let token = encode(token);
+        let path = format!("/webhooks/{webhook_id}/{token}");
+        read(self.call("GET", path.as_str(), None)?, Webhook::from_json)
+    }
+
+    /// Deletes a webhook with its token.
+    ///
+    /// `DELETE /webhooks/{webhook_id}/{webhook_token}`
+    ///
+    /// ```rattle
+    /// rest.delete_webhook_by_token(webhook_id, "token")?;
+    /// ```
+    pub fn delete_webhook_by_token(&self, webhook_id: u64, token: &str) -> Result<(), Error> {
+        let token = encode(token);
+        let path = format!("/webhooks/{webhook_id}/{token}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Changes a webhook with its token.
+    ///
+    /// `PATCH /webhooks/{webhook_id}/{webhook_token}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_webhook_by_token(webhook_id, "token", &UpdateWebhookByToken::new())?;
+    /// ```
+    pub fn update_webhook_by_token(
+        &self,
+        webhook_id: u64,
+        token: &str,
+        settings: &UpdateWebhookByToken,
+    ) -> Result<Webhook, Error> {
+        let token = encode(token);
+        let path = format!("/webhooks/{webhook_id}/{token}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Webhook::from_json)
+    }
+}

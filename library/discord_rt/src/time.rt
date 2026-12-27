@@ -1,0 +1,36 @@
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// The time in a while from now, as Discord's functions take it. A `Duration` of zero gives the time now.
+///
+/// ```rattle
+/// // A timeout of ten minutes.
+/// let until = time_after(Duration::from_secs(600));
+/// rest.update_member(guild_id, user_id, &UpdateMember::new().communication_disabled_until(until.as_str()))?;
+/// ```
+pub fn time_after(duration: Duration) -> String {
+    let now = match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(since) => since.as_secs(),
+        Err(_) => 0,
+    };
+    written(now.saturating_add(duration.as_secs()))
+}
+
+/// Seconds since 1970 as a date and a time, such as `2027-01-31T12:00:00+00:00`.
+pub(crate) fn written(seconds: u64) -> String {
+    // This counts years from March, so that a leap day is the last day of its year. 400 years have 146097 days.
+    let days = (seconds / 86400).saturating_add(719468);
+    let of_era = days % 146097;
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36524 - of_era / 146096) / 365;
+    let day_of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month + 2) / 5 + 1;
+    let (month, is_next_year) = if month < 10 { (month + 3, 0) } else { (month - 9, 1) };
+    let year = (days / 146097).saturating_mul(400).saturating_add(year_of_era).saturating_add(is_next_year);
+    let second = seconds % 86400;
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}+00:00",
+        second / 3600,
+        second / 60 % 60,
+        second % 60
+    )
+}

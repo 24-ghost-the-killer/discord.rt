@@ -1,0 +1,2141 @@
+//! Written by `codegen`. Don't change it by hand.
+
+use crate::generated::read::*;
+use crate::generated::enums::*;
+use crate::model::*;
+use crate::token::Secret;
+use json::Value;
+
+/// Discord's `AccountResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Account {
+    pub id: String,
+    pub name: Option<String>,
+}
+
+impl Account {
+    pub fn from_json(value: &Value) -> Option<Account> {
+        if value.is_null() {
+            return None;
+        }
+        Some(Account {
+            id: text(value, "id"),
+            name: owned(value.get("name")),
+        })
+    }
+}
+
+/// Discord's `PrivateApplicationResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Application {
+    pub id: u64,
+    pub name: String,
+    pub icon: Option<String>,
+    pub description: String,
+    pub kind: Option<ApplicationKind>,
+    pub cover_image: Option<String>,
+    pub primary_sku_id: Option<u64>,
+    pub flags: u64,
+    pub flags_new: u64,
+    pub conjure_project_id: Option<u64>,
+    pub bot: Option<User>,
+    pub slug: Option<String>,
+    pub guild_id: Option<u64>,
+    pub rpc_origins: Vec<String>,
+    pub bot_public: bool,
+    pub bot_require_code_grant: bool,
+    pub terms_of_service_url: Option<String>,
+    pub privacy_policy_url: Option<String>,
+    pub custom_install_url: Option<String>,
+    pub install_params: Option<InstallSettings>,
+    pub integration_types_config: Value,
+    pub verify_key: String,
+    pub max_participants: Option<u64>,
+    pub tags: Vec<String>,
+    pub redirect_uris: Vec<String>,
+    pub interactions_endpoint_url: Option<String>,
+    pub role_connections_verification_url: Option<String>,
+    pub owner: Option<User>,
+    pub approximate_guild_count: u64,
+    pub approximate_user_install_count: u64,
+    pub approximate_user_authorization_count: u64,
+    pub event_webhooks_url: Option<String>,
+    pub event_webhooks_status: Option<EventWebhooksStatus>,
+    pub event_webhooks_types: Vec<String>,
+    pub explicit_content_filter: ApplicationContentFilter,
+    pub team: Option<Team>,
+    pub eligible_oauth2_scopes: Vec<String>,
+}
+
+impl Application {
+    pub fn from_json(value: &Value) -> Option<Application> {
+        Some(Application {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            icon: owned(value.get("icon")),
+            description: text(value, "description"),
+            kind: ApplicationKind::from_json(value.get("type")),
+            cover_image: owned(value.get("cover_image")),
+            primary_sku_id: value.get("primary_sku_id").as_id(),
+            flags: value.get("flags").as_u64().unwrap_or(0),
+            flags_new: value.get("flags_new").as_id().unwrap_or(0),
+            conjure_project_id: value.get("conjure_project_id").as_id(),
+            bot: User::from_json(value.get("bot")),
+            slug: owned(value.get("slug")),
+            guild_id: value.get("guild_id").as_id(),
+            rpc_origins: items(value.get("rpc_origins"), owned),
+            bot_public: value.get("bot_public").as_bool() == Some(true),
+            bot_require_code_grant: value.get("bot_require_code_grant").as_bool() == Some(true),
+            terms_of_service_url: owned(value.get("terms_of_service_url")),
+            privacy_policy_url: owned(value.get("privacy_policy_url")),
+            custom_install_url: owned(value.get("custom_install_url")),
+            install_params: InstallSettings::from_json(value.get("install_params")),
+            integration_types_config: value.get("integration_types_config").clone(),
+            verify_key: text(value, "verify_key"),
+            max_participants: value.get("max_participants").as_u64(),
+            tags: items(value.get("tags"), owned),
+            redirect_uris: items(value.get("redirect_uris"), owned),
+            interactions_endpoint_url: owned(value.get("interactions_endpoint_url")),
+            role_connections_verification_url: owned(value.get("role_connections_verification_url")),
+            owner: User::from_json(value.get("owner")),
+            approximate_guild_count: value.get("approximate_guild_count").as_u64().unwrap_or(0),
+            approximate_user_install_count: value.get("approximate_user_install_count").as_u64().unwrap_or(0),
+            approximate_user_authorization_count: value.get("approximate_user_authorization_count").as_u64().unwrap_or(0),
+            event_webhooks_url: owned(value.get("event_webhooks_url")),
+            event_webhooks_status: EventWebhooksStatus::from_json(value.get("event_webhooks_status")),
+            event_webhooks_types: items(value.get("event_webhooks_types"), owned),
+            explicit_content_filter: ApplicationContentFilter::from_json(value.get("explicit_content_filter"))?,
+            team: Team::from_json(value.get("team")),
+            eligible_oauth2_scopes: items(value.get("eligible_oauth2_scopes"), owned),
+        })
+    }
+}
+
+/// Discord's `GuildAuditLogResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct AuditLog {
+    pub audit_log_entries: Vec<AuditLogEntry>,
+    pub users: Vec<User>,
+    pub integrations: Vec<Integration>,
+    pub webhooks: Vec<Webhook>,
+    pub guild_scheduled_events: Vec<ScheduledEvent>,
+    pub threads: Vec<Channel>,
+    pub application_commands: Vec<RegisteredCommand>,
+    pub auto_moderation_rules: Vec<AutoModRule>,
+}
+
+impl AuditLog {
+    pub fn from_json(value: &Value) -> Option<AuditLog> {
+        if value.is_null() {
+            return None;
+        }
+        Some(AuditLog {
+            audit_log_entries: items(value.get("audit_log_entries"), AuditLogEntry::from_json),
+            users: items(value.get("users"), User::from_json),
+            integrations: items(value.get("integrations"), Integration::from_json),
+            webhooks: items(value.get("webhooks"), Webhook::from_json),
+            guild_scheduled_events: items(value.get("guild_scheduled_events"), ScheduledEvent::from_json),
+            threads: items(value.get("threads"), Channel::from_json),
+            application_commands: items(value.get("application_commands"), RegisteredCommand::from_json),
+            auto_moderation_rules: items(value.get("auto_moderation_rules"), AutoModRule::from_json),
+        })
+    }
+}
+
+/// Discord's `AuditLogObjectChangeResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct AuditLogChange {
+    pub key: Option<String>,
+    pub new_value: Value,
+    pub old_value: Value,
+}
+
+impl AuditLogChange {
+    pub fn from_json(value: &Value) -> Option<AuditLogChange> {
+        if value.is_null() {
+            return None;
+        }
+        Some(AuditLogChange {
+            key: owned(value.get("key")),
+            new_value: value.get("new_value").clone(),
+            old_value: value.get("old_value").clone(),
+        })
+    }
+}
+
+/// Discord's `AuditLogEntryResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct AuditLogEntry {
+    pub id: u64,
+    pub action_type: AuditLogAction,
+    pub user_id: Option<u64>,
+    pub target_id: Option<u64>,
+    pub changes: Vec<AuditLogChange>,
+    pub options: Value,
+    pub reason: Option<String>,
+}
+
+impl AuditLogEntry {
+    pub fn from_json(value: &Value) -> Option<AuditLogEntry> {
+        Some(AuditLogEntry {
+            id: value.get("id").as_id()?,
+            action_type: AuditLogAction::from_json(value.get("action_type"))?,
+            user_id: value.get("user_id").as_id(),
+            target_id: value.get("target_id").as_id(),
+            changes: items(value.get("changes"), AuditLogChange::from_json),
+            options: value.get("options").clone(),
+            reason: owned(value.get("reason")),
+        })
+    }
+}
+
+/// Discord's `BlockMessageActionResponse`, `FlagToChannelActionResponse`, `QuarantineUserActionResponse` and `UserCommunicationDisabledActionResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct AutoModAction {
+    pub kind: AutoModActionKind,
+    pub metadata: Option<AutoModActionDetails>,
+}
+
+impl AutoModAction {
+    pub fn from_json(value: &Value) -> Option<AutoModAction> {
+        Some(AutoModAction {
+            kind: AutoModActionKind::from_json(value.get("type"))?,
+            metadata: AutoModActionDetails::from_json(value.get("metadata")),
+        })
+    }
+}
+
+/// Discord's `BlockMessageActionMetadataResponse`, `FlagToChannelActionMetadataResponse`, `QuarantineUserActionMetadataResponse` and `UserCommunicationDisabledActionMetadataResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct AutoModActionDetails {
+    pub custom_message: Option<String>,
+    pub channel_id: Option<u64>,
+    pub duration_seconds: Option<u64>,
+}
+
+impl AutoModActionDetails {
+    pub fn from_json(value: &Value) -> Option<AutoModActionDetails> {
+        if value.is_null() {
+            return None;
+        }
+        Some(AutoModActionDetails {
+            custom_message: owned(value.get("custom_message")),
+            channel_id: value.get("channel_id").as_id(),
+            duration_seconds: value.get("duration_seconds").as_u64(),
+        })
+    }
+}
+
+/// Discord's `DefaultKeywordRuleResponse`, `KeywordRuleResponse`, `MLSpamRuleResponse`, `MentionSpamRuleResponse` and `UserProfileRuleResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct AutoModRule {
+    pub id: u64,
+    pub guild_id: u64,
+    pub creator_id: u64,
+    pub name: String,
+    pub event_type: AutoModEvent,
+    pub actions: Vec<AutoModAction>,
+    pub trigger_type: AutoModTriggerKind,
+    pub enabled: bool,
+    pub exempt_roles: Vec<u64>,
+    pub exempt_channels: Vec<u64>,
+    pub trigger_metadata: AutoModTrigger,
+}
+
+impl AutoModRule {
+    pub fn from_json(value: &Value) -> Option<AutoModRule> {
+        Some(AutoModRule {
+            id: value.get("id").as_id()?,
+            guild_id: value.get("guild_id").as_id()?,
+            creator_id: value.get("creator_id").as_id()?,
+            name: text(value, "name"),
+            event_type: AutoModEvent::from_json(value.get("event_type"))?,
+            actions: items(value.get("actions"), AutoModAction::from_json),
+            trigger_type: AutoModTriggerKind::from_json(value.get("trigger_type"))?,
+            enabled: value.get("enabled").as_bool() == Some(true),
+            exempt_roles: items(value.get("exempt_roles"), Value::as_id),
+            exempt_channels: items(value.get("exempt_channels"), Value::as_id),
+            trigger_metadata: AutoModTrigger::from_json(value.get("trigger_metadata"))?,
+        })
+    }
+}
+
+/// Discord's `DefaultKeywordListTriggerMetadataResponse`, `KeywordTriggerMetadataResponse`, `MLSpamTriggerMetadataResponse`, `MentionSpamTriggerMetadataResponse` and `UserProfileMetadataResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct AutoModTrigger {
+    pub allow_list: Vec<String>,
+    pub presets: Vec<AutoModPreset>,
+    pub keyword_filter: Vec<String>,
+    pub regex_patterns: Vec<String>,
+    pub mention_total_limit: Option<u64>,
+    pub mention_raid_protection_enabled: bool,
+}
+
+impl AutoModTrigger {
+    pub fn from_json(value: &Value) -> Option<AutoModTrigger> {
+        if value.is_null() {
+            return None;
+        }
+        Some(AutoModTrigger {
+            allow_list: items(value.get("allow_list"), owned),
+            presets: items(value.get("presets"), AutoModPreset::from_json),
+            keyword_filter: items(value.get("keyword_filter"), owned),
+            regex_patterns: items(value.get("regex_patterns"), owned),
+            mention_total_limit: value.get("mention_total_limit").as_u64(),
+            mention_raid_protection_enabled: value.get("mention_raid_protection_enabled").as_bool() == Some(true),
+        })
+    }
+}
+
+/// Discord's `GuildBanResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Ban {
+    pub user: User,
+    pub reason: Option<String>,
+}
+
+impl Ban {
+    pub fn from_json(value: &Value) -> Option<Ban> {
+        Some(Ban {
+            user: User::from_json(value.get("user"))?,
+            reason: owned(value.get("reason")),
+        })
+    }
+}
+
+/// Discord's `BulkBanUsersResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct BanAllResult {
+    pub banned_users: Vec<u64>,
+    pub failed_users: Vec<u64>,
+}
+
+impl BanAllResult {
+    pub fn from_json(value: &Value) -> Option<BanAllResult> {
+        if value.is_null() {
+            return None;
+        }
+        Some(BanAllResult {
+            banned_users: items(value.get("banned_users"), Value::as_id),
+            failed_users: items(value.get("failed_users"), Value::as_id),
+        })
+    }
+}
+
+/// Discord's `ChannelFollowerResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct ChannelFollower {
+    pub channel_id: u64,
+    pub webhook_id: u64,
+}
+
+impl ChannelFollower {
+    pub fn from_json(value: &Value) -> Option<ChannelFollower> {
+        Some(ChannelFollower {
+            channel_id: value.get("channel_id").as_id()?,
+            webhook_id: value.get("webhook_id").as_id()?,
+        })
+    }
+}
+
+/// Discord's `DefaultReactionEmojiResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct DefaultReaction {
+    pub emoji_id: Option<u64>,
+    pub emoji_name: Option<String>,
+}
+
+impl DefaultReaction {
+    pub fn from_json(value: &Value) -> Option<DefaultReaction> {
+        if value.is_null() {
+            return None;
+        }
+        Some(DefaultReaction {
+            emoji_id: value.get("emoji_id").as_id(),
+            emoji_name: owned(value.get("emoji_name")),
+        })
+    }
+}
+
+/// Discord's `EntitlementResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Entitlement {
+    pub id: u64,
+    pub sku_id: u64,
+    pub application_id: u64,
+    pub user_id: Option<u64>,
+    pub guild_id: Option<u64>,
+    pub deleted: bool,
+    pub starts_at: Option<String>,
+    pub ends_at: Option<String>,
+    pub kind: EntitlementKind,
+    pub fulfilled_at: Option<String>,
+    pub fulfillment_status: Option<FulfillmentStatus>,
+    pub consumed: bool,
+    pub gifter_user_id: Option<u64>,
+    pub parent_id: Option<u64>,
+}
+
+impl Entitlement {
+    pub fn from_json(value: &Value) -> Option<Entitlement> {
+        Some(Entitlement {
+            id: value.get("id").as_id()?,
+            sku_id: value.get("sku_id").as_id()?,
+            application_id: value.get("application_id").as_id()?,
+            user_id: value.get("user_id").as_id(),
+            guild_id: value.get("guild_id").as_id(),
+            deleted: value.get("deleted").as_bool() == Some(true),
+            starts_at: owned(value.get("starts_at")),
+            ends_at: owned(value.get("ends_at")),
+            kind: EntitlementKind::from_json(value.get("type"))?,
+            fulfilled_at: owned(value.get("fulfilled_at")),
+            fulfillment_status: FulfillmentStatus::from_json(value.get("fulfillment_status")),
+            consumed: value.get("consumed").as_bool() == Some(true),
+            gifter_user_id: value.get("gifter_user_id").as_id(),
+            parent_id: value.get("parent_id").as_id(),
+        })
+    }
+}
+
+/// Discord's `EmojiResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct GuildEmoji {
+    pub id: u64,
+    pub name: String,
+    pub user: Option<User>,
+    pub roles: Vec<u64>,
+    pub require_colons: bool,
+    pub managed: bool,
+    pub animated: bool,
+    pub available: bool,
+}
+
+impl GuildEmoji {
+    pub fn from_json(value: &Value) -> Option<GuildEmoji> {
+        Some(GuildEmoji {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            user: User::from_json(value.get("user")),
+            roles: items(value.get("roles"), Value::as_id),
+            require_colons: value.get("require_colons").as_bool() == Some(true),
+            managed: value.get("managed").as_bool() == Some(true),
+            animated: value.get("animated").as_bool() == Some(true),
+            available: value.get("available").as_bool() == Some(true),
+        })
+    }
+}
+
+/// Discord's `GuildPreviewResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct GuildPreview {
+    pub id: u64,
+    pub name: String,
+    pub icon: Option<String>,
+    pub description: Option<String>,
+    pub home_header: Option<String>,
+    pub splash: Option<String>,
+    pub discovery_splash: Option<String>,
+    pub features: Vec<String>,
+    pub approximate_member_count: u64,
+    pub approximate_presence_count: u64,
+    pub emojis: Vec<GuildEmoji>,
+    pub stickers: Vec<Sticker>,
+}
+
+impl GuildPreview {
+    pub fn from_json(value: &Value) -> Option<GuildPreview> {
+        Some(GuildPreview {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            icon: owned(value.get("icon")),
+            description: owned(value.get("description")),
+            home_header: owned(value.get("home_header")),
+            splash: owned(value.get("splash")),
+            discovery_splash: owned(value.get("discovery_splash")),
+            features: items(value.get("features"), owned),
+            approximate_member_count: value.get("approximate_member_count").as_u64().unwrap_or(0),
+            approximate_presence_count: value.get("approximate_presence_count").as_u64().unwrap_or(0),
+            emojis: items(value.get("emojis"), GuildEmoji::from_json),
+            stickers: items(value.get("stickers"), Sticker::from_json),
+        })
+    }
+}
+
+/// Discord's `GuildIncidentsDataResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Incidents {
+    pub invites_disabled_until: Option<String>,
+    pub dms_disabled_until: Option<String>,
+}
+
+impl Incidents {
+    pub fn from_json(value: &Value) -> Option<Incidents> {
+        if value.is_null() {
+            return None;
+        }
+        Some(Incidents {
+            invites_disabled_until: owned(value.get("invites_disabled_until")),
+            dms_disabled_until: owned(value.get("dms_disabled_until")),
+        })
+    }
+}
+
+/// Discord's `ApplicationOAuth2InstallParamsResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct InstallSettings {
+    pub scopes: Vec<String>,
+    pub permissions: u64,
+}
+
+impl InstallSettings {
+    pub fn from_json(value: &Value) -> Option<InstallSettings> {
+        if value.is_null() {
+            return None;
+        }
+        Some(InstallSettings {
+            scopes: items(value.get("scopes"), owned),
+            permissions: value.get("permissions").as_id().unwrap_or(0),
+        })
+    }
+}
+
+/// Discord's `DiscordIntegrationResponse`, `ExternalConnectionIntegrationResponse`, `GuildSubscriptionIntegrationResponse`, `PartialDiscordIntegrationResponse`, `PartialExternalConnectionIntegrationResponse` and `PartialGuildSubscriptionIntegrationResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Integration {
+    pub kind: String,
+    pub name: Option<String>,
+    pub account: Account,
+    pub enabled: bool,
+    pub id: Value,
+    pub application: Option<IntegrationApplication>,
+    pub scopes: Vec<String>,
+    pub user: Option<User>,
+    pub revoked: bool,
+    pub expire_behavior: Option<ExpireBehavior>,
+    pub expire_grace_period: Option<ExpireGracePeriod>,
+    pub subscriber_count: Option<u64>,
+    pub synced_at: Option<String>,
+    pub role_id: Option<u64>,
+    pub syncing: bool,
+    pub enable_emoticons: bool,
+    pub application_id: Option<u64>,
+}
+
+impl Integration {
+    pub fn from_json(value: &Value) -> Option<Integration> {
+        Some(Integration {
+            kind: text(value, "type"),
+            name: owned(value.get("name")),
+            account: Account::from_json(value.get("account"))?,
+            enabled: value.get("enabled").as_bool() == Some(true),
+            id: value.get("id").clone(),
+            application: IntegrationApplication::from_json(value.get("application")),
+            scopes: items(value.get("scopes"), owned),
+            user: User::from_json(value.get("user")),
+            revoked: value.get("revoked").as_bool() == Some(true),
+            expire_behavior: ExpireBehavior::from_json(value.get("expire_behavior")),
+            expire_grace_period: ExpireGracePeriod::from_json(value.get("expire_grace_period")),
+            subscriber_count: value.get("subscriber_count").as_u64(),
+            synced_at: owned(value.get("synced_at")),
+            role_id: value.get("role_id").as_id(),
+            syncing: value.get("syncing").as_bool() == Some(true),
+            enable_emoticons: value.get("enable_emoticons").as_bool() == Some(true),
+            application_id: value.get("application_id").as_id(),
+        })
+    }
+}
+
+/// Discord's `IntegrationApplicationResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct IntegrationApplication {
+    pub id: u64,
+    pub name: String,
+    pub icon: Option<String>,
+    pub description: String,
+    pub kind: Option<ApplicationKind>,
+    pub cover_image: Option<String>,
+    pub primary_sku_id: Option<u64>,
+    pub flags: u64,
+    pub flags_new: u64,
+    pub conjure_project_id: Option<u64>,
+    pub bot: Option<User>,
+}
+
+impl IntegrationApplication {
+    pub fn from_json(value: &Value) -> Option<IntegrationApplication> {
+        Some(IntegrationApplication {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            icon: owned(value.get("icon")),
+            description: text(value, "description"),
+            kind: ApplicationKind::from_json(value.get("type")),
+            cover_image: owned(value.get("cover_image")),
+            primary_sku_id: value.get("primary_sku_id").as_id(),
+            flags: value.get("flags").as_u64().unwrap_or(0),
+            flags_new: value.get("flags_new").as_id().unwrap_or(0),
+            conjure_project_id: value.get("conjure_project_id").as_id(),
+            bot: User::from_json(value.get("bot")),
+        })
+    }
+}
+
+/// Discord's `FriendInviteResponse`, `GroupDMInviteResponse` and `GuildInviteResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Invite {
+    pub kind: InviteKind,
+    pub code: String,
+    pub inviter: Option<User>,
+    pub max_age: Option<u64>,
+    pub created_at: Option<String>,
+    pub expires_at: Option<String>,
+    pub friends_count: Option<u64>,
+    pub channel: Option<InviteChannel>,
+    pub is_contact: bool,
+    pub uses: Option<u64>,
+    pub max_uses: Option<u64>,
+    pub flags: Option<u64>,
+    pub approximate_member_count: Option<u64>,
+    pub guild: Option<InviteGuild>,
+    pub guild_id: Option<u64>,
+    pub target_type: Option<InviteTarget>,
+    pub target_user: Option<User>,
+    pub target_application: Option<InviteApplication>,
+    pub guild_scheduled_event: Option<ScheduledEvent>,
+    pub target_channel_id: Option<u64>,
+    pub target_message_id: Option<u64>,
+    pub temporary: bool,
+    pub approximate_presence_count: Option<u64>,
+    pub is_nickname_changeable: bool,
+    pub roles: Vec<InviteGuildRole>,
+}
+
+impl Invite {
+    pub fn from_json(value: &Value) -> Option<Invite> {
+        Some(Invite {
+            kind: InviteKind::from_json(value.get("type"))?,
+            code: text(value, "code"),
+            inviter: User::from_json(value.get("inviter")),
+            max_age: value.get("max_age").as_u64(),
+            created_at: owned(value.get("created_at")),
+            expires_at: owned(value.get("expires_at")),
+            friends_count: value.get("friends_count").as_u64(),
+            channel: InviteChannel::from_json(value.get("channel")),
+            is_contact: value.get("is_contact").as_bool() == Some(true),
+            uses: value.get("uses").as_u64(),
+            max_uses: value.get("max_uses").as_u64(),
+            flags: value.get("flags").as_u64(),
+            approximate_member_count: value.get("approximate_member_count").as_u64(),
+            guild: InviteGuild::from_json(value.get("guild")),
+            guild_id: value.get("guild_id").as_id(),
+            target_type: InviteTarget::from_json(value.get("target_type")),
+            target_user: User::from_json(value.get("target_user")),
+            target_application: InviteApplication::from_json(value.get("target_application")),
+            guild_scheduled_event: ScheduledEvent::from_json(value.get("guild_scheduled_event")),
+            target_channel_id: value.get("target_channel_id").as_id(),
+            target_message_id: value.get("target_message_id").as_id(),
+            temporary: value.get("temporary").as_bool() == Some(true),
+            approximate_presence_count: value.get("approximate_presence_count").as_u64(),
+            is_nickname_changeable: value.get("is_nickname_changeable").as_bool() == Some(true),
+            roles: items(value.get("roles"), InviteGuildRole::from_json),
+        })
+    }
+}
+
+/// Discord's `InviteApplicationResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct InviteApplication {
+    pub id: u64,
+    pub name: String,
+    pub icon: Option<String>,
+    pub description: String,
+    pub kind: Option<ApplicationKind>,
+    pub cover_image: Option<String>,
+    pub primary_sku_id: Option<u64>,
+    pub flags: u64,
+    pub flags_new: u64,
+    pub conjure_project_id: Option<u64>,
+    pub bot: Option<User>,
+    pub slug: Option<String>,
+    pub guild_id: Option<u64>,
+    pub rpc_origins: Vec<String>,
+    pub bot_public: bool,
+    pub bot_require_code_grant: bool,
+    pub terms_of_service_url: Option<String>,
+    pub privacy_policy_url: Option<String>,
+    pub custom_install_url: Option<String>,
+    pub install_params: Option<InstallSettings>,
+    pub integration_types_config: Value,
+    pub verify_key: String,
+    pub max_participants: Option<u64>,
+    pub tags: Vec<String>,
+}
+
+impl InviteApplication {
+    pub fn from_json(value: &Value) -> Option<InviteApplication> {
+        Some(InviteApplication {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            icon: owned(value.get("icon")),
+            description: text(value, "description"),
+            kind: ApplicationKind::from_json(value.get("type")),
+            cover_image: owned(value.get("cover_image")),
+            primary_sku_id: value.get("primary_sku_id").as_id(),
+            flags: value.get("flags").as_u64().unwrap_or(0),
+            flags_new: value.get("flags_new").as_id().unwrap_or(0),
+            conjure_project_id: value.get("conjure_project_id").as_id(),
+            bot: User::from_json(value.get("bot")),
+            slug: owned(value.get("slug")),
+            guild_id: value.get("guild_id").as_id(),
+            rpc_origins: items(value.get("rpc_origins"), owned),
+            bot_public: value.get("bot_public").as_bool() == Some(true),
+            bot_require_code_grant: value.get("bot_require_code_grant").as_bool() == Some(true),
+            terms_of_service_url: owned(value.get("terms_of_service_url")),
+            privacy_policy_url: owned(value.get("privacy_policy_url")),
+            custom_install_url: owned(value.get("custom_install_url")),
+            install_params: InstallSettings::from_json(value.get("install_params")),
+            integration_types_config: value.get("integration_types_config").clone(),
+            verify_key: text(value, "verify_key"),
+            max_participants: value.get("max_participants").as_u64(),
+            tags: items(value.get("tags"), owned),
+        })
+    }
+}
+
+/// Discord's `InviteChannelResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct InviteChannel {
+    pub id: u64,
+    pub kind: ChannelKind,
+    pub name: Option<String>,
+    pub icon: Option<String>,
+    pub nsfw: bool,
+    pub recipients: Vec<InviteChannelRecipient>,
+}
+
+impl InviteChannel {
+    pub fn from_json(value: &Value) -> Option<InviteChannel> {
+        Some(InviteChannel {
+            id: value.get("id").as_id()?,
+            kind: ChannelKind::from_json(value.get("type"))?,
+            name: owned(value.get("name")),
+            icon: owned(value.get("icon")),
+            nsfw: value.get("nsfw").as_bool() == Some(true),
+            recipients: items(value.get("recipients"), InviteChannelRecipient::from_json),
+        })
+    }
+}
+
+/// Discord's `InviteChannelRecipientResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct InviteChannelRecipient {
+    pub id: u64,
+    pub username: String,
+    pub avatar: Option<String>,
+}
+
+impl InviteChannelRecipient {
+    pub fn from_json(value: &Value) -> Option<InviteChannelRecipient> {
+        Some(InviteChannelRecipient {
+            id: value.get("id").as_id()?,
+            username: text(value, "username"),
+            avatar: owned(value.get("avatar")),
+        })
+    }
+}
+
+/// Discord's `InviteGuildResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct InviteGuild {
+    pub id: u64,
+    pub name: String,
+    pub splash: Option<String>,
+    pub banner: Option<String>,
+    pub description: Option<String>,
+    pub icon: Option<String>,
+    pub features: Vec<String>,
+    pub verification_level: Option<VerificationLevel>,
+    pub vanity_url_code: Option<String>,
+    pub nsfw_level: Option<NsfwLevel>,
+    pub nsfw: bool,
+    pub premium_subscription_count: u64,
+}
+
+impl InviteGuild {
+    pub fn from_json(value: &Value) -> Option<InviteGuild> {
+        Some(InviteGuild {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            splash: owned(value.get("splash")),
+            banner: owned(value.get("banner")),
+            description: owned(value.get("description")),
+            icon: owned(value.get("icon")),
+            features: items(value.get("features"), owned),
+            verification_level: VerificationLevel::from_json(value.get("verification_level")),
+            vanity_url_code: owned(value.get("vanity_url_code")),
+            nsfw_level: NsfwLevel::from_json(value.get("nsfw_level")),
+            nsfw: value.get("nsfw").as_bool() == Some(true),
+            premium_subscription_count: value.get("premium_subscription_count").as_u64().unwrap_or(0),
+        })
+    }
+}
+
+/// Discord's `InviteGuildRoleResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct InviteGuildRole {
+    pub id: u64,
+    pub name: String,
+    pub position: u64,
+    pub color: u64,
+    pub colors: RoleColors,
+    pub icon: Option<String>,
+    pub unicode_emoji: Option<String>,
+    pub permissions: Option<u64>,
+}
+
+impl InviteGuildRole {
+    pub fn from_json(value: &Value) -> Option<InviteGuildRole> {
+        Some(InviteGuildRole {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            position: value.get("position").as_u64().unwrap_or(0),
+            color: value.get("color").as_u64().unwrap_or(0),
+            colors: RoleColors::from_json(value.get("colors"))?,
+            icon: owned(value.get("icon")),
+            unicode_emoji: owned(value.get("unicode_emoji")),
+            permissions: value.get("permissions").as_id(),
+        })
+    }
+}
+
+/// Discord's `TargetUsersJobStatusResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct InviteTargetsStatus {
+    pub status: TargetUsersStatus,
+    pub total_users: u64,
+    pub processed_users: u64,
+    pub created_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub error_message: Option<String>,
+}
+
+impl InviteTargetsStatus {
+    pub fn from_json(value: &Value) -> Option<InviteTargetsStatus> {
+        Some(InviteTargetsStatus {
+            status: TargetUsersStatus::from_json(value.get("status"))?,
+            total_users: value.get("total_users").as_u64().unwrap_or(0),
+            processed_users: value.get("processed_users").as_u64().unwrap_or(0),
+            created_at: owned(value.get("created_at")),
+            completed_at: owned(value.get("completed_at")),
+            error_message: owned(value.get("error_message")),
+        })
+    }
+}
+
+/// Discord's `TextInputFormFieldResponse`, `MultipleChoiceFormFieldResponse`, `ParagraphFormFieldResponse` and `TermsFormFieldResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct JoinFormField {
+    pub field_type: String,
+    pub label: Option<String>,
+    pub description: Option<String>,
+    pub required: bool,
+    pub placeholder: Option<String>,
+    pub response: Value,
+    pub choices: Vec<String>,
+    pub values: Vec<String>,
+}
+
+impl JoinFormField {
+    pub fn from_json(value: &Value) -> Option<JoinFormField> {
+        if value.is_null() {
+            return None;
+        }
+        Some(JoinFormField {
+            field_type: text(value, "field_type"),
+            label: owned(value.get("label")),
+            description: owned(value.get("description")),
+            required: value.get("required").as_bool() == Some(true),
+            placeholder: owned(value.get("placeholder")),
+            response: value.get("response").clone(),
+            choices: items(value.get("choices"), owned),
+            values: items(value.get("values"), owned),
+        })
+    }
+}
+
+/// Discord's `GuildJoinRequestResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct JoinRequest {
+    pub id: u64,
+    pub created_at: String,
+    pub reviewed_at: Option<String>,
+    pub application_status: Option<String>,
+    pub rejection_reason: Option<String>,
+    pub guild_id: u64,
+    pub user_id: u64,
+    pub user: Option<User>,
+    pub form_responses: Vec<JoinFormField>,
+    pub actioned_by_user: Option<User>,
+}
+
+impl JoinRequest {
+    pub fn from_json(value: &Value) -> Option<JoinRequest> {
+        Some(JoinRequest {
+            id: value.get("id").as_id()?,
+            created_at: text(value, "created_at"),
+            reviewed_at: owned(value.get("reviewed_at")),
+            application_status: owned(value.get("application_status")),
+            rejection_reason: owned(value.get("rejection_reason")),
+            guild_id: value.get("guild_id").as_id()?,
+            user_id: value.get("user_id").as_id()?,
+            user: User::from_json(value.get("user")),
+            form_responses: items(value.get("form_responses"), JoinFormField::from_json),
+            actioned_by_user: User::from_json(value.get("actioned_by_user")),
+        })
+    }
+}
+
+/// Discord's `GuildJoinRequestsListResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct JoinRequests {
+    pub total: Option<u64>,
+    pub guild_join_requests: Vec<JoinRequest>,
+}
+
+impl JoinRequests {
+    pub fn from_json(value: &Value) -> Option<JoinRequests> {
+        if value.is_null() {
+            return None;
+        }
+        Some(JoinRequests {
+            total: value.get("total").as_u64(),
+            guild_join_requests: items(value.get("guild_join_requests"), JoinRequest::from_json),
+        })
+    }
+}
+
+/// Discord's `GuildSearchResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct MessageSearch {
+    pub messages: Vec<Vec<Message>>,
+    pub doing_deep_historical_index: bool,
+    pub total_results: u64,
+    pub threads: Vec<Channel>,
+    pub members: Vec<ThreadMember>,
+    pub documents_indexed: Option<u64>,
+}
+
+impl MessageSearch {
+    pub fn from_json(value: &Value) -> Option<MessageSearch> {
+        if value.is_null() {
+            return None;
+        }
+        Some(MessageSearch {
+            messages: items(value.get("messages"), |it| Some(items(it, Message::from_json))),
+            doing_deep_historical_index: value.get("doing_deep_historical_index").as_bool() == Some(true),
+            total_results: value.get("total_results").as_u64().unwrap_or(0),
+            threads: items(value.get("threads"), Channel::from_json),
+            members: items(value.get("members"), ThreadMember::from_json),
+            documents_indexed: value.get("documents_indexed").as_u64(),
+        })
+    }
+}
+
+/// Discord's `MyGuildResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct MyGuild {
+    pub id: u64,
+    pub name: String,
+    pub icon: Option<String>,
+    pub banner: Option<String>,
+    pub owner: bool,
+    pub permissions: u64,
+    pub features: Vec<String>,
+    pub approximate_member_count: Option<u64>,
+    pub approximate_presence_count: Option<u64>,
+}
+
+impl MyGuild {
+    pub fn from_json(value: &Value) -> Option<MyGuild> {
+        Some(MyGuild {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            icon: owned(value.get("icon")),
+            banner: owned(value.get("banner")),
+            owner: value.get("owner").as_bool() == Some(true),
+            permissions: value.get("permissions").as_id().unwrap_or(0),
+            features: items(value.get("features"), owned),
+            approximate_member_count: value.get("approximate_member_count").as_u64(),
+            approximate_presence_count: value.get("approximate_presence_count").as_u64(),
+        })
+    }
+}
+
+/// Discord's `NewMemberActionResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewMemberAction {
+    pub channel_id: u64,
+    pub action_type: NewMemberActionKind,
+    pub title: String,
+    pub description: String,
+    pub emoji: Option<SettingsEmoji>,
+    pub icon: Option<String>,
+}
+
+impl NewMemberAction {
+    pub fn from_json(value: &Value) -> Option<NewMemberAction> {
+        Some(NewMemberAction {
+            channel_id: value.get("channel_id").as_id()?,
+            action_type: NewMemberActionKind::from_json(value.get("action_type"))?,
+            title: text(value, "title"),
+            description: text(value, "description"),
+            emoji: SettingsEmoji::from_json(value.get("emoji")),
+            icon: owned(value.get("icon")),
+        })
+    }
+}
+
+/// Discord's `ByNWeekdayResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct NthWeekday {
+    pub n: u64,
+    pub day: Weekday,
+}
+
+impl NthWeekday {
+    pub fn from_json(value: &Value) -> Option<NthWeekday> {
+        Some(NthWeekday {
+            n: value.get("n").as_u64().unwrap_or(0),
+            day: Weekday::from_json(value.get("day"))?,
+        })
+    }
+}
+
+/// Discord's `GuildOnboardingResponse` and `UserGuildOnboardingResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Onboarding {
+    pub guild_id: u64,
+    pub prompts: Vec<OnboardingPrompt>,
+    pub default_channel_ids: Vec<u64>,
+    pub enabled: bool,
+    pub mode: OnboardingMode,
+}
+
+impl Onboarding {
+    pub fn from_json(value: &Value) -> Option<Onboarding> {
+        Some(Onboarding {
+            guild_id: value.get("guild_id").as_id()?,
+            prompts: items(value.get("prompts"), OnboardingPrompt::from_json),
+            default_channel_ids: items(value.get("default_channel_ids"), Value::as_id),
+            enabled: value.get("enabled").as_bool() == Some(true),
+            mode: OnboardingMode::from_json(value.get("mode"))?,
+        })
+    }
+}
+
+/// Discord's `OnboardingPromptOptionResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct OnboardingOption {
+    pub id: u64,
+    pub title: String,
+    pub description: String,
+    pub emoji: Option<SettingsEmoji>,
+    pub role_ids: Vec<u64>,
+    pub channel_ids: Vec<u64>,
+}
+
+impl OnboardingOption {
+    pub fn from_json(value: &Value) -> Option<OnboardingOption> {
+        Some(OnboardingOption {
+            id: value.get("id").as_id()?,
+            title: text(value, "title"),
+            description: text(value, "description"),
+            emoji: SettingsEmoji::from_json(value.get("emoji")),
+            role_ids: items(value.get("role_ids"), Value::as_id),
+            channel_ids: items(value.get("channel_ids"), Value::as_id),
+        })
+    }
+}
+
+/// Discord's `OnboardingPromptResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct OnboardingPrompt {
+    pub id: u64,
+    pub title: String,
+    pub options: Vec<OnboardingOption>,
+    pub single_select: bool,
+    pub required: bool,
+    pub in_onboarding: bool,
+    pub kind: OnboardingPromptKind,
+}
+
+impl OnboardingPrompt {
+    pub fn from_json(value: &Value) -> Option<OnboardingPrompt> {
+        Some(OnboardingPrompt {
+            id: value.get("id").as_id()?,
+            title: text(value, "title"),
+            options: items(value.get("options"), OnboardingOption::from_json),
+            single_select: value.get("single_select").as_bool() == Some(true),
+            required: value.get("required").as_bool() == Some(true),
+            in_onboarding: value.get("in_onboarding").as_bool() == Some(true),
+            kind: OnboardingPromptKind::from_json(value.get("type"))?,
+        })
+    }
+}
+
+/// Discord's `ChannelPermissionOverwriteResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct PermissionOverwrite {
+    pub id: u64,
+    pub kind: OverwriteKind,
+    pub allow: u64,
+    pub deny: u64,
+}
+
+impl PermissionOverwrite {
+    pub fn from_json(value: &Value) -> Option<PermissionOverwrite> {
+        Some(PermissionOverwrite {
+            id: value.get("id").as_id()?,
+            kind: OverwriteKind::from_json(value.get("type"))?,
+            allow: value.get("allow").as_id().unwrap_or(0),
+            deny: value.get("deny").as_id().unwrap_or(0),
+        })
+    }
+}
+
+/// Discord's `PermissionsResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Permissions {
+    pub permissions: u64,
+}
+
+impl Permissions {
+    pub fn from_json(value: &Value) -> Option<Permissions> {
+        if value.is_null() {
+            return None;
+        }
+        Some(Permissions {
+            permissions: value.get("permissions").as_id().unwrap_or(0),
+        })
+    }
+}
+
+/// Discord's `PinnedMessageResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Pin {
+    pub pinned_at: String,
+    pub message: Message,
+}
+
+impl Pin {
+    pub fn from_json(value: &Value) -> Option<Pin> {
+        Some(Pin {
+            pinned_at: text(value, "pinned_at"),
+            message: Message::from_json(value.get("message"))?,
+        })
+    }
+}
+
+/// Discord's `PinnedMessagesResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Pins {
+    pub items: Vec<Pin>,
+    pub has_more: bool,
+}
+
+impl Pins {
+    pub fn from_json(value: &Value) -> Option<Pins> {
+        if value.is_null() {
+            return None;
+        }
+        Some(Pins {
+            items: items(value.get("items"), Pin::from_json),
+            has_more: value.get("has_more").as_bool() == Some(true),
+        })
+    }
+}
+
+/// Discord's `GuildPruneResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct PruneCount {
+    pub pruned: Option<u64>,
+}
+
+impl PruneCount {
+    pub fn from_json(value: &Value) -> Option<PruneCount> {
+        if value.is_null() {
+            return None;
+        }
+        Some(PruneCount {
+            pruned: value.get("pruned").as_u64(),
+        })
+    }
+}
+
+/// Discord's `RecurrenceRuleResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct RecurrenceRule {
+    pub start: String,
+    pub end: Option<String>,
+    pub frequency: Frequency,
+    pub interval: u64,
+    pub by_weekday: Vec<Weekday>,
+    pub by_n_weekday: Vec<NthWeekday>,
+    pub by_month: Vec<Month>,
+    pub by_month_day: Vec<u64>,
+    pub by_year_day: Vec<u64>,
+    pub count: Option<u64>,
+}
+
+impl RecurrenceRule {
+    pub fn from_json(value: &Value) -> Option<RecurrenceRule> {
+        Some(RecurrenceRule {
+            start: text(value, "start"),
+            end: owned(value.get("end")),
+            frequency: Frequency::from_json(value.get("frequency"))?,
+            interval: value.get("interval").as_u64().unwrap_or(0),
+            by_weekday: items(value.get("by_weekday"), Weekday::from_json),
+            by_n_weekday: items(value.get("by_n_weekday"), NthWeekday::from_json),
+            by_month: items(value.get("by_month"), Month::from_json),
+            by_month_day: items(value.get("by_month_day"), Value::as_u64),
+            by_year_day: items(value.get("by_year_day"), Value::as_u64),
+            count: value.get("count").as_u64(),
+        })
+    }
+}
+
+/// Discord's `ResourceChannelResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct ResourceChannel {
+    pub channel_id: u64,
+    pub title: String,
+    pub emoji: Option<SettingsEmoji>,
+    pub icon: Option<String>,
+    pub description: String,
+}
+
+impl ResourceChannel {
+    pub fn from_json(value: &Value) -> Option<ResourceChannel> {
+        Some(ResourceChannel {
+            channel_id: value.get("channel_id").as_id()?,
+            title: text(value, "title"),
+            emoji: SettingsEmoji::from_json(value.get("emoji")),
+            icon: owned(value.get("icon")),
+            description: text(value, "description"),
+        })
+    }
+}
+
+/// Discord's `GuildRoleColorsResponse` and `GuildTemplateRoleColorsResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct RoleColors {
+    pub primary_color: u64,
+    pub secondary_color: Option<u64>,
+    pub tertiary_color: Option<u64>,
+}
+
+impl RoleColors {
+    pub fn from_json(value: &Value) -> Option<RoleColors> {
+        if value.is_null() {
+            return None;
+        }
+        Some(RoleColors {
+            primary_color: value.get("primary_color").as_u64().unwrap_or(0),
+            secondary_color: value.get("secondary_color").as_u64(),
+            tertiary_color: value.get("tertiary_color").as_u64(),
+        })
+    }
+}
+
+/// Discord's `ApplicationRoleConnectionsMetadataItemResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct RoleConnection {
+    pub kind: RoleConnectionKind,
+    pub key: String,
+    pub name: String,
+    pub name_localizations: Value,
+    pub description: String,
+    pub description_localizations: Value,
+}
+
+impl RoleConnection {
+    pub fn from_json(value: &Value) -> Option<RoleConnection> {
+        Some(RoleConnection {
+            kind: RoleConnectionKind::from_json(value.get("type"))?,
+            key: text(value, "key"),
+            name: text(value, "name"),
+            name_localizations: value.get("name_localizations").clone(),
+            description: text(value, "description"),
+            description_localizations: value.get("description_localizations").clone(),
+        })
+    }
+}
+
+/// Discord's `ExternalScheduledEventResponse`, `StageScheduledEventResponse`, `VoiceScheduledEventResponse` and `ScheduledEventResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct ScheduledEvent {
+    pub id: u64,
+    pub guild_id: u64,
+    pub name: String,
+    pub description: Option<String>,
+    pub channel_id: Option<u64>,
+    pub creator_id: Option<u64>,
+    pub creator: Option<User>,
+    pub image: Option<String>,
+    pub scheduled_start_time: String,
+    pub scheduled_end_time: Option<String>,
+    pub status: ScheduledEventStatus,
+    pub entity_type: ScheduledEventKind,
+    pub entity_id: Option<u64>,
+    pub recurrence_rule: Option<RecurrenceRule>,
+    pub user_count: Option<u64>,
+    pub privacy_level: ScheduledEventPrivacy,
+    pub user_rsvp: Option<ScheduledEventUser>,
+    pub guild_scheduled_event_exceptions: Vec<ScheduledEventException>,
+    pub entity_metadata: Option<ScheduledEventPlace>,
+}
+
+impl ScheduledEvent {
+    pub fn from_json(value: &Value) -> Option<ScheduledEvent> {
+        Some(ScheduledEvent {
+            id: value.get("id").as_id()?,
+            guild_id: value.get("guild_id").as_id()?,
+            name: text(value, "name"),
+            description: owned(value.get("description")),
+            channel_id: value.get("channel_id").as_id(),
+            creator_id: value.get("creator_id").as_id(),
+            creator: User::from_json(value.get("creator")),
+            image: owned(value.get("image")),
+            scheduled_start_time: text(value, "scheduled_start_time"),
+            scheduled_end_time: owned(value.get("scheduled_end_time")),
+            status: ScheduledEventStatus::from_json(value.get("status"))?,
+            entity_type: ScheduledEventKind::from_json(value.get("entity_type"))?,
+            entity_id: value.get("entity_id").as_id(),
+            recurrence_rule: RecurrenceRule::from_json(value.get("recurrence_rule")),
+            user_count: value.get("user_count").as_u64(),
+            privacy_level: ScheduledEventPrivacy::from_json(value.get("privacy_level"))?,
+            user_rsvp: ScheduledEventUser::from_json(value.get("user_rsvp")),
+            guild_scheduled_event_exceptions: items(value.get("guild_scheduled_event_exceptions"), ScheduledEventException::from_json),
+            entity_metadata: ScheduledEventPlace::from_json(value.get("entity_metadata")),
+        })
+    }
+}
+
+/// Discord's `GuildScheduledEventExceptionResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct ScheduledEventException {
+    pub event_id: u64,
+    pub event_exception_id: u64,
+    pub scheduled_start_time: Option<String>,
+    pub scheduled_end_time: Option<String>,
+    pub is_canceled: bool,
+}
+
+impl ScheduledEventException {
+    pub fn from_json(value: &Value) -> Option<ScheduledEventException> {
+        Some(ScheduledEventException {
+            event_id: value.get("event_id").as_id()?,
+            event_exception_id: value.get("event_exception_id").as_id()?,
+            scheduled_start_time: owned(value.get("scheduled_start_time")),
+            scheduled_end_time: owned(value.get("scheduled_end_time")),
+            is_canceled: value.get("is_canceled").as_bool() == Some(true),
+        })
+    }
+}
+
+/// Discord's `EntityMetadataExternalResponse`, `EntityMetadataStageInstanceResponse` and `EntityMetadataVoiceResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct ScheduledEventPlace {
+    pub location: Option<String>,
+}
+
+impl ScheduledEventPlace {
+    pub fn from_json(value: &Value) -> Option<ScheduledEventPlace> {
+        if value.is_null() {
+            return None;
+        }
+        Some(ScheduledEventPlace {
+            location: owned(value.get("location")),
+        })
+    }
+}
+
+/// Discord's `ScheduledEventUserResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct ScheduledEventUser {
+    pub guild_scheduled_event_id: u64,
+    pub guild_scheduled_event_exception_id: Option<u64>,
+    pub user_id: u64,
+    pub user: Option<User>,
+    pub member: Option<Member>,
+    pub response: Option<ScheduledEventAnswer>,
+}
+
+impl ScheduledEventUser {
+    pub fn from_json(value: &Value) -> Option<ScheduledEventUser> {
+        Some(ScheduledEventUser {
+            guild_scheduled_event_id: value.get("guild_scheduled_event_id").as_id()?,
+            guild_scheduled_event_exception_id: value.get("guild_scheduled_event_exception_id").as_id(),
+            user_id: value.get("user_id").as_id()?,
+            user: User::from_json(value.get("user")),
+            member: Member::from_json(value.get("member")),
+            response: ScheduledEventAnswer::from_json(value.get("response")),
+        })
+    }
+}
+
+/// Discord's `ScheduledEventUserCountResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct ScheduledEventUserCount {
+    pub guild_scheduled_event_count: u64,
+    pub guild_scheduled_event_exception_counts: Value,
+}
+
+impl ScheduledEventUserCount {
+    pub fn from_json(value: &Value) -> Option<ScheduledEventUserCount> {
+        if value.is_null() {
+            return None;
+        }
+        Some(ScheduledEventUserCount {
+            guild_scheduled_event_count: value.get("guild_scheduled_event_count").as_u64().unwrap_or(0),
+            guild_scheduled_event_exception_counts: value.get("guild_scheduled_event_exception_counts").clone(),
+        })
+    }
+}
+
+/// Discord's `GuildHomeSettingsResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct ServerGuide {
+    pub guild_id: u64,
+    pub enabled: bool,
+    pub welcome_message: Option<WelcomeMessage>,
+    pub new_member_actions: Vec<NewMemberAction>,
+    pub resource_channels: Vec<ResourceChannel>,
+}
+
+impl ServerGuide {
+    pub fn from_json(value: &Value) -> Option<ServerGuide> {
+        Some(ServerGuide {
+            guild_id: value.get("guild_id").as_id()?,
+            enabled: value.get("enabled").as_bool() == Some(true),
+            welcome_message: WelcomeMessage::from_json(value.get("welcome_message")),
+            new_member_actions: items(value.get("new_member_actions"), NewMemberAction::from_json),
+            resource_channels: items(value.get("resource_channels"), ResourceChannel::from_json),
+        })
+    }
+}
+
+/// Discord's `SettingsEmojiResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct SettingsEmoji {
+    pub id: Option<u64>,
+    pub name: Option<String>,
+    pub animated: bool,
+}
+
+impl SettingsEmoji {
+    pub fn from_json(value: &Value) -> Option<SettingsEmoji> {
+        if value.is_null() {
+            return None;
+        }
+        Some(SettingsEmoji {
+            id: value.get("id").as_id(),
+            name: owned(value.get("name")),
+            animated: value.get("animated").as_bool() == Some(true),
+        })
+    }
+}
+
+/// Discord's `SoundboardSoundResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Sound {
+    pub name: String,
+    pub sound_id: u64,
+    pub volume: f64,
+    pub emoji_id: Option<u64>,
+    pub emoji_name: Option<String>,
+    pub guild_id: Option<u64>,
+    pub available: bool,
+    pub user: Option<User>,
+}
+
+impl Sound {
+    pub fn from_json(value: &Value) -> Option<Sound> {
+        Some(Sound {
+            name: text(value, "name"),
+            sound_id: value.get("sound_id").as_id()?,
+            volume: decimal(value.get("volume"))?,
+            emoji_id: value.get("emoji_id").as_id(),
+            emoji_name: owned(value.get("emoji_name")),
+            guild_id: value.get("guild_id").as_id(),
+            available: value.get("available").as_bool() == Some(true),
+            user: User::from_json(value.get("user")),
+        })
+    }
+}
+
+/// Discord's `StageInstanceResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Stage {
+    pub guild_id: u64,
+    pub channel_id: u64,
+    pub topic: String,
+    pub privacy_level: StagePrivacy,
+    pub id: u64,
+    pub discoverable_disabled: bool,
+    pub guild_scheduled_event_id: Option<u64>,
+}
+
+impl Stage {
+    pub fn from_json(value: &Value) -> Option<Stage> {
+        Some(Stage {
+            guild_id: value.get("guild_id").as_id()?,
+            channel_id: value.get("channel_id").as_id()?,
+            topic: text(value, "topic"),
+            privacy_level: StagePrivacy::from_json(value.get("privacy_level"))?,
+            id: value.get("id").as_id()?,
+            discoverable_disabled: value.get("discoverable_disabled").as_bool() == Some(true),
+            guild_scheduled_event_id: value.get("guild_scheduled_event_id").as_id(),
+        })
+    }
+}
+
+/// Discord's `GuildStickerResponse` and `StandardStickerResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Sticker {
+    pub id: u64,
+    pub name: String,
+    pub tags: String,
+    pub kind: StickerKind,
+    pub format_type: Option<StickerFormat>,
+    pub description: Option<String>,
+    pub available: bool,
+    pub guild_id: Option<u64>,
+    pub user: Option<User>,
+    pub pack_id: Option<u64>,
+    pub sort_value: Option<u64>,
+}
+
+impl Sticker {
+    pub fn from_json(value: &Value) -> Option<Sticker> {
+        Some(Sticker {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            tags: text(value, "tags"),
+            kind: StickerKind::from_json(value.get("type"))?,
+            format_type: StickerFormat::from_json(value.get("format_type")),
+            description: owned(value.get("description")),
+            available: value.get("available").as_bool() == Some(true),
+            guild_id: value.get("guild_id").as_id(),
+            user: User::from_json(value.get("user")),
+            pack_id: value.get("pack_id").as_id(),
+            sort_value: value.get("sort_value").as_u64(),
+        })
+    }
+}
+
+/// Discord's `StickerPackResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct StickerPack {
+    pub id: u64,
+    pub sku_id: u64,
+    pub name: String,
+    pub description: Option<String>,
+    pub stickers: Vec<Sticker>,
+    pub cover_sticker_id: Option<u64>,
+    pub banner_asset_id: Option<u64>,
+}
+
+impl StickerPack {
+    pub fn from_json(value: &Value) -> Option<StickerPack> {
+        Some(StickerPack {
+            id: value.get("id").as_id()?,
+            sku_id: value.get("sku_id").as_id()?,
+            name: text(value, "name"),
+            description: owned(value.get("description")),
+            stickers: items(value.get("stickers"), Sticker::from_json),
+            cover_sticker_id: value.get("cover_sticker_id").as_id(),
+            banner_asset_id: value.get("banner_asset_id").as_id(),
+        })
+    }
+}
+
+/// Discord's `SubscriptionResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Subscription {
+    pub id: u64,
+    pub user_id: u64,
+    pub sku_ids: Vec<u64>,
+    pub renewal_sku_ids: Vec<u64>,
+    pub entitlement_ids: Vec<u64>,
+    pub current_period_start: String,
+    pub current_period_end: String,
+    pub status: SubscriptionStatus,
+    pub canceled_at: Option<String>,
+    pub country: Option<String>,
+}
+
+impl Subscription {
+    pub fn from_json(value: &Value) -> Option<Subscription> {
+        Some(Subscription {
+            id: value.get("id").as_id()?,
+            user_id: value.get("user_id").as_id()?,
+            sku_ids: items(value.get("sku_ids"), Value::as_id),
+            renewal_sku_ids: items(value.get("renewal_sku_ids"), Value::as_id),
+            entitlement_ids: items(value.get("entitlement_ids"), Value::as_id),
+            current_period_start: text(value, "current_period_start"),
+            current_period_end: text(value, "current_period_end"),
+            status: SubscriptionStatus::from_json(value.get("status"))?,
+            canceled_at: owned(value.get("canceled_at")),
+            country: owned(value.get("country")),
+        })
+    }
+}
+
+/// Discord's `TeamResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Team {
+    pub id: u64,
+    pub icon: Option<String>,
+    pub name: String,
+    pub owner_user_id: u64,
+    pub members: Vec<TeamMember>,
+}
+
+impl Team {
+    pub fn from_json(value: &Value) -> Option<Team> {
+        Some(Team {
+            id: value.get("id").as_id()?,
+            icon: owned(value.get("icon")),
+            name: text(value, "name"),
+            owner_user_id: value.get("owner_user_id").as_id()?,
+            members: items(value.get("members"), TeamMember::from_json),
+        })
+    }
+}
+
+/// Discord's `TeamMemberResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct TeamMember {
+    pub user: User,
+    pub team_id: u64,
+    pub membership_state: TeamMembership,
+    pub role: String,
+    pub permissions: Vec<u64>,
+}
+
+impl TeamMember {
+    pub fn from_json(value: &Value) -> Option<TeamMember> {
+        Some(TeamMember {
+            user: User::from_json(value.get("user"))?,
+            team_id: value.get("team_id").as_id()?,
+            membership_state: TeamMembership::from_json(value.get("membership_state"))?,
+            role: text(value, "role"),
+            permissions: items(value.get("permissions"), Value::as_id),
+        })
+    }
+}
+
+/// Discord's `GuildTemplateResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Template {
+    pub code: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub usage_count: u64,
+    pub creator_id: u64,
+    pub creator: Option<User>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub source_guild_id: u64,
+    pub serialized_source_guild: TemplateServer,
+    pub is_dirty: bool,
+}
+
+impl Template {
+    pub fn from_json(value: &Value) -> Option<Template> {
+        Some(Template {
+            code: text(value, "code"),
+            name: text(value, "name"),
+            description: owned(value.get("description")),
+            usage_count: value.get("usage_count").as_u64().unwrap_or(0),
+            creator_id: value.get("creator_id").as_id()?,
+            creator: User::from_json(value.get("creator")),
+            created_at: text(value, "created_at"),
+            updated_at: text(value, "updated_at"),
+            source_guild_id: value.get("source_guild_id").as_id()?,
+            serialized_source_guild: TemplateServer::from_json(value.get("serialized_source_guild"))?,
+            is_dirty: value.get("is_dirty").as_bool() == Some(true),
+        })
+    }
+}
+
+/// Discord's `GuildTemplateChannelResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct TemplateChannel {
+    pub id: Option<u64>,
+    pub kind: ChannelKind,
+    pub name: Option<String>,
+    pub position: Option<u64>,
+    pub topic: Option<String>,
+    pub bitrate: u64,
+    pub user_limit: u64,
+    pub nsfw: bool,
+    pub rate_limit_per_user: u64,
+    pub parent_id: Option<u64>,
+    pub default_auto_archive_duration: Option<ArchiveAfter>,
+    pub permission_overwrites: Vec<PermissionOverwrite>,
+    pub available_tags: Vec<TemplateTag>,
+    pub template: String,
+    pub default_reaction_emoji: Option<DefaultReaction>,
+    pub default_thread_rate_limit_per_user: Option<u64>,
+    pub default_sort_order: Option<SortOrder>,
+    pub default_forum_layout: Option<ForumLayout>,
+    pub default_tag_setting: Option<String>,
+    pub theme_color: Option<u64>,
+}
+
+impl TemplateChannel {
+    pub fn from_json(value: &Value) -> Option<TemplateChannel> {
+        Some(TemplateChannel {
+            id: value.get("id").as_u64(),
+            kind: ChannelKind::from_json(value.get("type"))?,
+            name: owned(value.get("name")),
+            position: value.get("position").as_u64(),
+            topic: owned(value.get("topic")),
+            bitrate: value.get("bitrate").as_u64().unwrap_or(0),
+            user_limit: value.get("user_limit").as_u64().unwrap_or(0),
+            nsfw: value.get("nsfw").as_bool() == Some(true),
+            rate_limit_per_user: value.get("rate_limit_per_user").as_u64().unwrap_or(0),
+            parent_id: value.get("parent_id").as_id(),
+            default_auto_archive_duration: ArchiveAfter::from_json(value.get("default_auto_archive_duration")),
+            permission_overwrites: items(value.get("permission_overwrites"), PermissionOverwrite::from_json),
+            available_tags: items(value.get("available_tags"), TemplateTag::from_json),
+            template: text(value, "template"),
+            default_reaction_emoji: DefaultReaction::from_json(value.get("default_reaction_emoji")),
+            default_thread_rate_limit_per_user: value.get("default_thread_rate_limit_per_user").as_u64(),
+            default_sort_order: SortOrder::from_json(value.get("default_sort_order")),
+            default_forum_layout: ForumLayout::from_json(value.get("default_forum_layout")),
+            default_tag_setting: owned(value.get("default_tag_setting")),
+            theme_color: value.get("theme_color").as_u64(),
+        })
+    }
+}
+
+/// Discord's `GuildTemplateRoleResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct TemplateRole {
+    pub id: u64,
+    pub name: String,
+    pub permissions: u64,
+    pub color: u64,
+    pub colors: Option<RoleColors>,
+    pub hoist: bool,
+    pub mentionable: bool,
+    pub icon: Option<String>,
+    pub unicode_emoji: Option<String>,
+}
+
+impl TemplateRole {
+    pub fn from_json(value: &Value) -> Option<TemplateRole> {
+        if value.is_null() {
+            return None;
+        }
+        Some(TemplateRole {
+            id: value.get("id").as_u64().unwrap_or(0),
+            name: text(value, "name"),
+            permissions: value.get("permissions").as_id().unwrap_or(0),
+            color: value.get("color").as_u64().unwrap_or(0),
+            colors: RoleColors::from_json(value.get("colors")),
+            hoist: value.get("hoist").as_bool() == Some(true),
+            mentionable: value.get("mentionable").as_bool() == Some(true),
+            icon: owned(value.get("icon")),
+            unicode_emoji: owned(value.get("unicode_emoji")),
+        })
+    }
+}
+
+/// Discord's `GuildTemplateSnapshotResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct TemplateServer {
+    pub name: String,
+    pub description: Option<String>,
+    pub region: Option<String>,
+    pub verification_level: VerificationLevel,
+    pub default_message_notifications: NotificationSetting,
+    pub explicit_content_filter: ContentFilter,
+    pub preferred_locale: String,
+    pub afk_channel_id: Option<u64>,
+    pub afk_timeout: AfkTimeout,
+    pub system_channel_id: Option<u64>,
+    pub system_channel_flags: u64,
+    pub roles: Vec<TemplateRole>,
+    pub channels: Vec<TemplateChannel>,
+}
+
+impl TemplateServer {
+    pub fn from_json(value: &Value) -> Option<TemplateServer> {
+        Some(TemplateServer {
+            name: text(value, "name"),
+            description: owned(value.get("description")),
+            region: owned(value.get("region")),
+            verification_level: VerificationLevel::from_json(value.get("verification_level"))?,
+            default_message_notifications: NotificationSetting::from_json(value.get("default_message_notifications"))?,
+            explicit_content_filter: ContentFilter::from_json(value.get("explicit_content_filter"))?,
+            preferred_locale: text(value, "preferred_locale"),
+            afk_channel_id: value.get("afk_channel_id").as_id(),
+            afk_timeout: AfkTimeout::from_json(value.get("afk_timeout"))?,
+            system_channel_id: value.get("system_channel_id").as_id(),
+            system_channel_flags: value.get("system_channel_flags").as_u64().unwrap_or(0),
+            roles: items(value.get("roles"), TemplateRole::from_json),
+            channels: items(value.get("channels"), TemplateChannel::from_json),
+        })
+    }
+}
+
+/// Discord's `GuildTemplateChannelTags`.
+#[derive(Clone, Debug, Drop)]
+pub struct TemplateTag {
+    pub id: Option<u64>,
+    pub name: String,
+    pub emoji_id: Option<u64>,
+    pub emoji_name: Option<String>,
+    pub moderated: bool,
+}
+
+impl TemplateTag {
+    pub fn from_json(value: &Value) -> Option<TemplateTag> {
+        if value.is_null() {
+            return None;
+        }
+        Some(TemplateTag {
+            id: value.get("id").as_u64(),
+            name: text(value, "name"),
+            emoji_id: value.get("emoji_id").as_id(),
+            emoji_name: owned(value.get("emoji_name")),
+            moderated: value.get("moderated").as_bool() == Some(true),
+        })
+    }
+}
+
+/// Discord's `ThreadMemberResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct ThreadMember {
+    pub id: Option<u64>,
+    pub user_id: Option<u64>,
+    pub join_timestamp: String,
+    pub flags: u64,
+    pub member: Option<Member>,
+}
+
+impl ThreadMember {
+    pub fn from_json(value: &Value) -> Option<ThreadMember> {
+        if value.is_null() {
+            return None;
+        }
+        Some(ThreadMember {
+            id: value.get("id").as_id(),
+            user_id: value.get("user_id").as_id(),
+            join_timestamp: text(value, "join_timestamp"),
+            flags: value.get("flags").as_u64().unwrap_or(0),
+            member: Member::from_json(value.get("member")),
+        })
+    }
+}
+
+/// Discord's `ThreadSearchResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct ThreadSearch {
+    pub threads: Vec<Channel>,
+    pub members: Vec<ThreadMember>,
+    pub has_more: bool,
+    pub first_messages: Vec<Message>,
+    pub total_results: u64,
+}
+
+impl ThreadSearch {
+    pub fn from_json(value: &Value) -> Option<ThreadSearch> {
+        if value.is_null() {
+            return None;
+        }
+        Some(ThreadSearch {
+            threads: items(value.get("threads"), Channel::from_json),
+            members: items(value.get("members"), ThreadMember::from_json),
+            has_more: value.get("has_more").as_bool() == Some(true),
+            first_messages: items(value.get("first_messages"), Message::from_json),
+            total_results: value.get("total_results").as_u64().unwrap_or(0),
+        })
+    }
+}
+
+/// Discord's `ThreadsResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Threads {
+    pub threads: Vec<Channel>,
+    pub members: Vec<ThreadMember>,
+    pub has_more: bool,
+    pub first_messages: Vec<Message>,
+}
+
+impl Threads {
+    pub fn from_json(value: &Value) -> Option<Threads> {
+        if value.is_null() {
+            return None;
+        }
+        Some(Threads {
+            threads: items(value.get("threads"), Channel::from_json),
+            members: items(value.get("members"), ThreadMember::from_json),
+            has_more: value.get("has_more").as_bool() == Some(true),
+            first_messages: items(value.get("first_messages"), Message::from_json),
+        })
+    }
+}
+
+/// Discord's `VanityURLResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct VanityInvite {
+    pub code: Option<String>,
+    pub uses: u64,
+    pub error: Option<VanityURLError>,
+}
+
+impl VanityInvite {
+    pub fn from_json(value: &Value) -> Option<VanityInvite> {
+        if value.is_null() {
+            return None;
+        }
+        Some(VanityInvite {
+            code: owned(value.get("code")),
+            uses: value.get("uses").as_u64().unwrap_or(0),
+            error: VanityURLError::from_json(value.get("error")),
+        })
+    }
+}
+
+/// Discord's `VanityURLErrorResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct VanityURLError {
+    pub message: String,
+    pub code: u64,
+}
+
+impl VanityURLError {
+    pub fn from_json(value: &Value) -> Option<VanityURLError> {
+        if value.is_null() {
+            return None;
+        }
+        Some(VanityURLError {
+            message: text(value, "message"),
+            code: value.get("code").as_u64().unwrap_or(0),
+        })
+    }
+}
+
+/// Discord's `VoiceRegionResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct VoiceRegion {
+    pub id: String,
+    pub name: String,
+    pub custom: bool,
+    pub deprecated: bool,
+    pub optimal: bool,
+}
+
+impl VoiceRegion {
+    pub fn from_json(value: &Value) -> Option<VoiceRegion> {
+        if value.is_null() {
+            return None;
+        }
+        Some(VoiceRegion {
+            id: text(value, "id"),
+            name: text(value, "name"),
+            custom: value.get("custom").as_bool() == Some(true),
+            deprecated: value.get("deprecated").as_bool() == Some(true),
+            optimal: value.get("optimal").as_bool() == Some(true),
+        })
+    }
+}
+
+/// Discord's `VoiceStateResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct VoiceState {
+    pub channel_id: Option<u64>,
+    pub deaf: bool,
+    pub guild_id: Option<u64>,
+    pub member: Option<Member>,
+    pub mute: bool,
+    pub request_to_speak_timestamp: Option<String>,
+    pub suppress: bool,
+    pub self_stream: bool,
+    pub self_deaf: bool,
+    pub self_mute: bool,
+    pub self_video: bool,
+    pub session_id: String,
+    pub user_id: u64,
+}
+
+impl VoiceState {
+    pub fn from_json(value: &Value) -> Option<VoiceState> {
+        Some(VoiceState {
+            channel_id: value.get("channel_id").as_id(),
+            deaf: value.get("deaf").as_bool() == Some(true),
+            guild_id: value.get("guild_id").as_id(),
+            member: Member::from_json(value.get("member")),
+            mute: value.get("mute").as_bool() == Some(true),
+            request_to_speak_timestamp: owned(value.get("request_to_speak_timestamp")),
+            suppress: value.get("suppress").as_bool() == Some(true),
+            self_stream: value.get("self_stream").as_bool() == Some(true),
+            self_deaf: value.get("self_deaf").as_bool() == Some(true),
+            self_mute: value.get("self_mute").as_bool() == Some(true),
+            self_video: value.get("self_video").as_bool() == Some(true),
+            session_id: text(value, "session_id"),
+            user_id: value.get("user_id").as_id()?,
+        })
+    }
+}
+
+/// Discord's `ApplicationIncomingWebhookResponse`, `ChannelFollowerWebhookResponse` and `GuildIncomingWebhookResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Webhook {
+    pub application_id: Option<u64>,
+    pub avatar: Option<String>,
+    pub channel_id: Option<u64>,
+    pub guild_id: Option<u64>,
+    pub id: u64,
+    pub name: String,
+    pub kind: WebhookKind,
+    pub user: Option<User>,
+    pub source_guild: Option<WebhookSourceGuild>,
+    pub source_channel: Option<WebhookSourceChannel>,
+    pub token: Option<Secret>,
+    pub url: Option<Secret>,
+}
+
+impl Webhook {
+    pub fn from_json(value: &Value) -> Option<Webhook> {
+        Some(Webhook {
+            application_id: value.get("application_id").as_id(),
+            avatar: owned(value.get("avatar")),
+            channel_id: value.get("channel_id").as_id(),
+            guild_id: value.get("guild_id").as_id(),
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            kind: WebhookKind::from_json(value.get("type"))?,
+            user: User::from_json(value.get("user")),
+            source_guild: WebhookSourceGuild::from_json(value.get("source_guild")),
+            source_channel: WebhookSourceChannel::from_json(value.get("source_channel")),
+            token: Secret::from_json(value.get("token")),
+            url: Secret::from_json(value.get("url")),
+        })
+    }
+}
+
+/// Discord's `WebhookSourceChannelResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct WebhookSourceChannel {
+    pub id: u64,
+    pub name: String,
+}
+
+impl WebhookSourceChannel {
+    pub fn from_json(value: &Value) -> Option<WebhookSourceChannel> {
+        Some(WebhookSourceChannel {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+        })
+    }
+}
+
+/// Discord's `WebhookSourceGuildResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct WebhookSourceGuild {
+    pub id: u64,
+    pub icon: Option<String>,
+    pub name: String,
+}
+
+impl WebhookSourceGuild {
+    pub fn from_json(value: &Value) -> Option<WebhookSourceGuild> {
+        Some(WebhookSourceGuild {
+            id: value.get("id").as_id()?,
+            icon: owned(value.get("icon")),
+            name: text(value, "name"),
+        })
+    }
+}
+
+/// Discord's `WelcomeMessageResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct WelcomeMessage {
+    pub author_ids: Vec<u64>,
+    pub message: String,
+}
+
+impl WelcomeMessage {
+    pub fn from_json(value: &Value) -> Option<WelcomeMessage> {
+        if value.is_null() {
+            return None;
+        }
+        Some(WelcomeMessage {
+            author_ids: items(value.get("author_ids"), Value::as_id),
+            message: text(value, "message"),
+        })
+    }
+}
+
+/// Discord's `GuildWelcomeScreenResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct WelcomeScreen {
+    pub description: Option<String>,
+    pub welcome_channels: Vec<WelcomeScreenChannel>,
+}
+
+impl WelcomeScreen {
+    pub fn from_json(value: &Value) -> Option<WelcomeScreen> {
+        if value.is_null() {
+            return None;
+        }
+        Some(WelcomeScreen {
+            description: owned(value.get("description")),
+            welcome_channels: items(value.get("welcome_channels"), WelcomeScreenChannel::from_json),
+        })
+    }
+}
+
+/// Discord's `GuildWelcomeScreenChannelResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct WelcomeScreenChannel {
+    pub channel_id: u64,
+    pub description: String,
+    pub emoji_id: Option<u64>,
+    pub emoji_name: Option<String>,
+}
+
+impl WelcomeScreenChannel {
+    pub fn from_json(value: &Value) -> Option<WelcomeScreenChannel> {
+        Some(WelcomeScreenChannel {
+            channel_id: value.get("channel_id").as_id()?,
+            description: text(value, "description"),
+            emoji_id: value.get("emoji_id").as_id(),
+            emoji_name: owned(value.get("emoji_name")),
+        })
+    }
+}
+
+/// Discord's `WidgetSettingsResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct WidgetSettings {
+    pub enabled: bool,
+    pub channel_id: Option<u64>,
+}
+
+impl WidgetSettings {
+    pub fn from_json(value: &Value) -> Option<WidgetSettings> {
+        if value.is_null() {
+            return None;
+        }
+        Some(WidgetSettings {
+            enabled: value.get("enabled").as_bool() == Some(true),
+            channel_id: value.get("channel_id").as_id(),
+        })
+    }
+}

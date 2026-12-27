@@ -1,0 +1,186 @@
+//! Endpoints that take files or messages in a way of their own, so that `codegen` can't write them.
+
+use crate::build::NewMessage;
+use crate::generated::models::Sticker;
+use crate::generated::read::{done, read};
+use crate::generated::write::ids;
+use crate::model::{Channel, Message};
+use crate::route::encode;
+use crate::{Error, Rest};
+use json::Value;
+
+/// How a webhook's message looks, and where it goes.
+///
+/// ```rattle
+/// let sender = Sender::new().name("Weather").avatar("https://example.com/sun.png");
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct Sender {
+    value: Value,
+    thread_id: Option<u64>,
+}
+
+impl Sender {
+    /// The webhook's own name and picture, in its own channel.
+    pub fn new() -> Sender {
+        Sender { value: Value::object(), thread_id: None }
+    }
+
+    pub fn name(self, name: &str) -> Sender {
+        self.set("username", Value::from_text(name))
+    }
+
+    /// The address of a picture.
+    pub fn avatar(self, url: &str) -> Sender {
+        self.set("avatar_url", Value::from_text(url))
+    }
+
+    /// Sends it to a thread of the webhook's channel.
+    pub fn in_thread(mut self, thread_id: u64) -> Sender {
+        self.thread_id = Some(thread_id);
+        self
+    }
+
+    /// Starts a post with it, if the webhook's channel is a forum.
+    pub fn new_post(self, title: &str, tags: &[u64]) -> Sender {
+        self.set("thread_name", Value::from_text(title)).set("applied_tags", ids(tags))
+    }
+
+    fn set(self, name: &str, value: Value) -> Sender {
+        let Sender { value: old, thread_id } = self;
+        Sender { value: old.with(name, value), thread_id }
+    }
+}
+
+/// A file as the text that Discord takes for pictures and sounds, such as `data_uri("image/png", bytes)`.
+///
+/// ```rattle
+/// let picture = data_uri("image/png", &std::fs::read("logo.png")?);
+/// rest.create_guild_emoji(guild_id, &CreateGuildEmoji::new("logo", picture.as_str()))?;
+/// ```
+pub fn data_uri(media_type: &str, bytes: &[u8]) -> String {
+    format!("data:{media_type};base64,{}", websocket::to_base64(bytes))
+}
+
+fn in_thread(path: String, separator: char, thread_id: Option<u64>) -> String {
+    match thread_id {
+        Some(id) => format!("{path}{separator}thread_id={id}"),
+        None => path,
+    }
+}
+
+fn message_path(webhook_id: u64, token: &str, id: u64, thread_id: Option<u64>) -> String {
+    in_thread(format!("/webhooks/{webhook_id}/{}/messages/{id}", encode(token)), '?', thread_id)
+}
+
+impl Rest {
+    /// Starts a post in a forum, with its first message. The tags are ids of the forum's own tags.
+    ///
+    /// ```rattle
+    /// let post = rest.create_post(forum_id, "It crashes", &NewMessage::text("How to fix this?"), &[])?;
+    /// ```
+    pub fn create_post(&self, forum_id: u64, title: &str, message: &NewMessage, tags: &[u64]) -> Result<Channel, Error> {
+        message.check()?;
+        let mut body = Value::object().with("name", Value::from_text(title)).with("message", message.to_value());
+        if !tags.is_empty() {
+            body = body.with("applied_tags", ids(tags));
+        }
+        let path = format!("/channels/{forum_id}/threads");
+        read(self.call_with_files("POST", path.as_str(), Some(body), message.files())?, Channel::from_json)
+    }
+
+    /// Sends a message with a webhook. If the connection breaks, it isn't tried again, since it could show twice.
+    ///
+    /// ```rattle
+    /// let webhook = rest.create_webhook(channel_id, &CreateWebhook::new("Weather"))?;
+    /// if let Some(token) = &webhook.token {
+    ///     rest.run_webhook(webhook.id, token.as_str(), &NewMessage::text("Sunny."), &Sender::new())?;
+    /// }
+    /// ```
+    pub fn run_webhook(
+        &self,
+        webhook_id: u64,
+        token: &str,
+        message: &NewMessage,
+        sender: &Sender,
+    ) -> Result<Message, Error> {
+        message.check()?;
+        let mut body = message.to_value();
+        for (name, value) in sender.value.fields().iter() {
+            body = body.with(name.as_str(), value.clone());
+        }
+        // Without the first, Discord doesn't say whether it worked. Without the second, it leaves out buttons.
+        let path = format!("/webhooks/{webhook_id}/{}?wait=true&with_components=true", encode(token));
+        let path = in_thread(path, '&', sender.thread_id);
+        read(self.call_with_files("POST", path.as_str(), Some(body), message.files())?, Message::from_json)
+    }
+
+    /// A message that a webhook sent. If it is in a thread, that has to be named.
+    ///
+    /// ```rattle
+    /// let message = rest.webhook_message(webhook.id, token.as_str(), message_id, None)?;
+    /// ```
+    pub fn webhook_message(
+        &self,
+        webhook_id: u64,
+        token: &str,
+        id: u64,
+        thread_id: Option<u64>,
+    ) -> Result<Message, Error> {
+        read(self.call("GET", message_path(webhook_id, token, id, thread_id).as_str(), None)?, Message::from_json)
+    }
+
+    /// Changes a message that a webhook sent.
+    ///
+    /// ```rattle
+    /// rest.edit_webhook_message(webhook.id, token.as_str(), message_id, None, &NewMessage::text("Rain."))?;
+    /// ```
+    pub fn edit_webhook_message(
+        &self,
+        webhook_id: u64,
+        token: &str,
+        id: u64,
+        thread_id: Option<u64>,
+        message: &NewMessage,
+    ) -> Result<Message, Error> {
+        message.check()?;
+        let separator = if thread_id.is_some() { '&' } else { '?' };
+        let path = format!("{}{separator}with_components=true", message_path(webhook_id, token, id, thread_id));
+        let answer = self.call_with_files("PATCH", path.as_str(), Some(message.to_edit()), message.files())?;
+        read(answer, Message::from_json)
+    }
+
+    /// Deletes a message that a webhook sent.
+    ///
+    /// ```rattle
+    /// rest.delete_webhook_message(webhook.id, token.as_str(), message_id, None)?;
+    /// ```
+    pub fn delete_webhook_message(
+        &self,
+        webhook_id: u64,
+        token: &str,
+        id: u64,
+        thread_id: Option<u64>,
+    ) -> Result<(), Error> {
+        done(self.call("DELETE", message_path(webhook_id, token, id, thread_id).as_str(), None))
+    }
+
+    /// Adds a sticker to a server, from a PNG, APNG, GIF or Lottie file of up to 512 KiB. The tags help to find it.
+    ///
+    /// ```rattle
+    /// let sticker = rest.create_sticker(guild_id, "Wave", "A hand", "wave", "wave.png", bytes)?;
+    /// ```
+    pub fn create_sticker(
+        &self,
+        guild_id: u64,
+        name: &str,
+        description: &str,
+        tags: &str,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<Sticker, Error> {
+        let fields = [("name", name), ("description", description), ("tags", tags)];
+        let path = format!("/guilds/{guild_id}/stickers");
+        read(self.call_with_form(path.as_str(), &fields, file_name, bytes)?, Sticker::from_json)
+    }
+}

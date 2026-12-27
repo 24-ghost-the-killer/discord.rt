@@ -7,6 +7,7 @@ use crate::{
     Block, Button, ButtonStyle, Choice, CollapsibleItem, Command, CommandOption, Component, Container, Embed, Emoji, Error,
     Event, Field, Media, MenuAction, Modal, NewMessage, OptionKind, OverflowMenu, Place, Reply, Rest, Section, Select, TextInput, ThumbnailSize, Token, Tunnel,
 };
+use json::Value;
 use std::net::{IpAddr, SocketAddr};
 
 #[test]
@@ -334,4 +335,102 @@ fn finds_what_ids_stand_for() {
     assert!(it.resolved_message(8).unwrap().content.as_str() == "hi");
     assert!(it.attachment("file").unwrap().filename.as_str() == "a.png" && it.attachment("other").is_none());
     assert!(it.language.as_deref() == Some("da") && it.bot_permissions == Some(32));
+}
+
+#[test]
+fn writes_queries_and_lists() {
+    use crate::generated::write::{ToValue, from_decimal, with_query};
+    use crate::types::*;
+    let query = AuditLogQuery::new().action_type(AuditLogAction::RoleDelete).user_id(7).limit(5);
+    let path = with_query("/a".to_string(), &query.to_value());
+    assert_eq!(path.as_str(), "/a?action_type=32&user_id=7&limit=5");
+    let query = SearchMessagesQuery::new().content("a b&c").author_id(&[1, 2]);
+    assert_eq!(with_query("/a?x=1".to_string(), &query.to_value()).as_str(), "/a?x=1&content=a%20b%26c&author_id=1&author_id=2");
+    let query = EntitlementsQuery::new().sku_ids(&[1, 2]).exclude_ended(true);
+    assert_eq!(with_query("/a".to_string(), &query.to_value()).as_str(), "/a?sku_ids=1%2C2&exclude_ended=true");
+    assert_eq!(with_query("/a".to_string(), &Value::object()).as_str(), "/a");
+    assert!(from_decimal(0.5).to_json().as_str() == "0.5" && from_decimal(1.0 / 0.0).is_null());
+}
+
+#[test]
+fn builds_generated_requests() {
+    use crate::generated::write::ToValue;
+    use crate::types::*;
+    let rule = CreateAutoModRule::new("r", AutoModEvent::MessageSend, AutoModTriggerKind::Keyword)
+        .actions(&[NewAutoModAction::new(AutoModActionKind::BlockMessage)])
+        .trigger_metadata(&NewAutoModTrigger::new().keyword_filter(&["bad"]))
+        .exempt_roles(&[9]);
+    assert!(is_json(
+        &rule.to_value(),
+        "{\"name\":\"r\",\"event_type\":1,\"trigger_type\":1,\"actions\":[{\"type\":1}],\
+        \"trigger_metadata\":{\"keyword_filter\":[\"bad\"]},\"exempt_roles\":[\"9\"]}"
+    ));
+    let settings = UpdateChannel::new().set("topic", Value::Null).archived(true);
+    assert!(is_json(&settings.to_value(), "{\"topic\":null,\"archived\":true}"));
+    let settings = SetPermissions::new(OverwriteKind::Member).allow(1 << 40).deny(8);
+    assert!(is_json(&settings.to_value(), "{\"type\":1,\"allow\":\"1099511627776\",\"deny\":\"8\"}"));
+}
+
+#[test]
+fn reads_generated_models() {
+    use crate::types::*;
+    let read = |text: &str| json::parse(text).unwrap();
+    assert!(AuditLogAction::from_number(32) == AuditLogAction::RoleDelete && AuditLogAction::RoleDelete.number() == 32);
+    assert!(AuditLogAction::from_number(9999) == AuditLogAction::Other(9999) && AuditLogAction::Other(9999).number() == 9999);
+    let hook = Webhook::from_json(&read("{\"id\":\"1\",\"type\":1,\"name\":\"n\",\"token\":\"tt\",\"url\":\"https://x/tt\"}")).unwrap();
+    assert!(hook.token.as_ref().unwrap().as_str() == "tt" && !format!("{hook:?}").contains("tt"));
+    // A server's subscription has no user, whatever Discord's file says.
+    let bought = read("{\"id\":\"1\",\"sku_id\":\"2\",\"application_id\":\"3\",\"type\":8,\"guild_id\":\"4\"}");
+    assert!(Entitlement::from_json(&bought).unwrap().user_id.is_none());
+    // One item that makes no sense doesn't lose the others.
+    let pins = Pins::from_json(&read("{\"items\":[{\"pinned_at\":\"a\"},{\"pinned_at\":\"b\",\"message\":{\"id\":\"1\",\"channel_id\":\"2\"}}]}"));
+    assert!(pins.unwrap().items.len() == 1);
+    assert!(Sticker::from_json(&Value::Null).is_none() && Webhook::from_json(&read("[]")).is_none());
+}
+
+#[test]
+fn reads_events_about_servers() {
+    let event = |name: &str, text: &str| Event::from_json(name, &json::parse(text).unwrap());
+    let role = event("GUILD_ROLE_CREATE", "{\"guild_id\":\"1\",\"role\":{\"id\":\"2\",\"name\":\"r\"}}");
+    assert!(matches!(role, Event::RoleCreated { guild_id: 1, role } if role.id == 2));
+    let vote = event("MESSAGE_POLL_VOTE_ADD", "{\"user_id\":\"1\",\"channel_id\":\"2\",\"message_id\":\"3\",\"answer_id\":4}");
+    assert!(matches!(vote, Event::PollVoteAdded(vote) if vote.answer_id == 4 && vote.guild_id.is_none()));
+    let left = event("VOICE_STATE_UPDATE", "{\"user_id\":\"1\",\"guild_id\":\"2\",\"channel_id\":null,\"session_id\":\"s\"}");
+    assert!(matches!(left, Event::VoiceChanged(state) if state.channel_id.is_none() && state.user_id == 1));
+    let hit = event(
+        "AUTO_MODERATION_ACTION_EXECUTION",
+        "{\"guild_id\":\"1\",\"rule_id\":\"2\",\"user_id\":\"3\",\"action\":{\"type\":1},\"content\":\"x\",\"matched_keyword\":\"k\"}",
+    );
+    assert!(matches!(hit, Event::AutoMod(hit) if hit.keyword.as_deref() == Some("k") && hit.channel_id.is_none()));
+    let audit = event("GUILD_AUDIT_LOG_ENTRY_CREATE", "{\"guild_id\":\"1\",\"id\":\"2\",\"action_type\":20,\"reason\":\"spam\"}");
+    assert!(matches!(audit, Event::Audit { guild_id: 1, entry } if entry.reason.as_deref() == Some("spam")));
+    assert!(matches!(event("GUILD_ROLE_CREATE", "{\"guild_id\":\"1\"}"), Event::Other { .. }));
+}
+
+#[test]
+fn writes_times() {
+    let times = [
+        (0, "1970-01-01T00:00:00+00:00"),
+        (951782400, "2000-02-29T00:00:00+00:00"),
+        (951868800, "2000-03-01T00:00:00+00:00"),
+        (1798761599, "2026-12-31T23:59:59+00:00"),
+        (1798761600, "2027-01-01T00:00:00+00:00"),
+        (4107542399, "2100-02-28T23:59:59+00:00"),
+        (4107542400, "2100-03-01T00:00:00+00:00"),
+    ];
+    for (seconds, text) in times {
+        assert_eq!(crate::time::written(seconds).as_str(), text);
+    }
+}
+
+#[test]
+fn builds_polls() {
+    let poll = crate::NewPoll::new("Q").answer("A").answer_with(&Emoji::custom("x", 7), "B").hours(2).several();
+    let message = NewMessage::new().poll(poll).to_value();
+    assert!(is_json(
+        message.get("poll"),
+        "{\"question\":{\"text\":\"Q\"},\"duration\":2,\"allow_multiselect\":true,\"answers\":[{\"poll_media\":{\"text\":\"A\"}},\
+        {\"poll_media\":{\"text\":\"B\",\"emoji\":{\"id\":\"7\"}}}]}"
+    ));
+    assert_eq!(crate::data_uri("image/png", b"foo").as_str(), "data:image/png;base64,Zm9v");
 }

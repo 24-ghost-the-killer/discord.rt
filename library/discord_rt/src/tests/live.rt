@@ -368,7 +368,11 @@ fn asks_for_messages_and_reactions() {
 #[test]
 fn manages_single_commands_and_answers() {
     let (mock, rest) = rest(|_, line| {
-        if line.starts_with("DELETE") { (204, "", "") } else { (200, "", "{\"id\":\"5\",\"name\":\"x\",\"channel_id\":\"8\"}") }
+        if line.starts_with("DELETE") {
+            (204, "", "")
+        } else if line.starts_with("GET") {
+            (200, "", "[]")
+        } else { (200, "", "{\"id\":\"5\",\"name\":\"x\",\"channel_id\":\"8\"}") }
     });
     let added = rest.add_command(9, Some(3), &Command::slash("x", "X")).unwrap();
     assert!(added.id == 5 && added.mention().as_str() == "</x:5>");
@@ -425,4 +429,55 @@ fn sends_blocks_and_refuses_mixtures() {
 fn says_when_the_tunnel_is_missing() {
     let rest = Rest::through(Token::new("mock-token").unwrap(), crate::Tunnel::on_ports(1, 1)).unwrap();
     assert!(matches!(rest.send_message(80, &NewMessage::text("x")), Err(Error::Connection(_))));
+}
+
+#[test]
+fn runs_webhooks_and_says_why() {
+    let (mock, rest) = rest(|_, _| (200, "", "{\"id\":\"5\",\"channel_id\":\"8\",\"type\":11}"));
+    let sender = crate::Sender::new().name("Ann").in_thread(4);
+    assert!(rest.run_webhook(3, "to/k", &NewMessage::text("x"), &sender).is_ok());
+    let calls = mock.calls_to("POST /api/v10/webhooks/3/to%2Fk?wait=true&with_components=true&thread_id=4 ");
+    let body = &calls.first().unwrap().body;
+    assert!(body.get("username").as_text() == Some("Ann") && !body.get("allowed_mentions").is_null());
+    assert!(rest.edit_webhook_message(3, "t", 5, None, &NewMessage::text("y")).is_ok());
+    assert!(mock.calls_to("PATCH /api/v10/webhooks/3/t/messages/5?with_components=true ").len() == 1);
+    assert!(rest.create_post(80, "Title", &NewMessage::text("x"), &[6]).is_ok());
+    let calls = mock.calls_to("POST /api/v10/channels/80/threads ");
+    let body = &calls.first().unwrap().body;
+    assert!(body.get("message").get("content").as_text() == Some("x") && body.get("applied_tags").items().len() == 1);
+
+    // The reason is for one use of the API, and can't add headers of its own.
+    assert!(rest.because("Spam\r\nX: \u{e6}").kick(1, 2).is_ok() && rest.kick(1, 2).is_ok());
+    let calls = mock.calls_to("DELETE");
+    assert!(calls.first().unwrap().head.contains("X-Audit-Log-Reason: Spam%0D%0AX%3A%20%C3%A6\r\n"));
+    assert!(!calls.get(1).unwrap().head.contains("X-Audit-Log-Reason"));
+}
+
+#[test]
+fn uploads_a_sticker() {
+    let (mock, rest) = rest(|_, _| (201, "", "{\"id\":\"5\",\"name\":\"Wave\",\"type\":2,\"format_type\":1}"));
+    let sticker = rest.create_sticker(3, "Wave", "A \u{e6}", "wave", "a\"b.gif", b"bytes").unwrap();
+    assert!(sticker.id == 5 && sticker.name.as_str() == "Wave");
+    let calls = mock.calls_to("POST /api/v10/guilds/3/stickers ");
+    let form = calls.first().unwrap().body.as_text().unwrap();
+    assert!(form.contains("name=\"description\"\r\n\r\nA \u{e6}\r\n--"));
+    assert!(form.contains("name=\"file\"; filename=\"a_b.gif\"\r\nContent-Type: image/gif\r\n\r\nbytes\r\n--"));
+}
+
+#[test]
+fn waits_for_a_search() {
+    use crate::types::SearchMessagesQuery;
+    let (mock, rest) = rest(|number, _| match number {
+        0 => (202, "", "{\"code\":110000,\"message\":\"Index not yet available\",\"retry_after\":0}"),
+        _ => (200, "", "{\"total_results\":1,\"messages\":[[{\"id\":\"5\",\"channel_id\":\"8\"}]]}"),
+    });
+    let found = rest.search_messages(3, &SearchMessagesQuery::new().content("x")).unwrap();
+    assert!(found.total_results == 1 && found.messages.first().unwrap().len() == 1 && mock.calls_to("GET").len() == 2);
+}
+
+#[test]
+fn refuses_answers_of_the_wrong_kind() {
+    let (_, rest) = rest(|_, _| (200, "", "{\"message\":\"no list\"}"));
+    assert!(matches!(rest.guild_emojis(3), Err(Error::BadAnswer(_))));
+    assert!(matches!(rest.role(3, 4), Err(Error::BadAnswer(_))));
 }

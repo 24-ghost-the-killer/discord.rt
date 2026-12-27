@@ -1,2 +1,7 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+codegen/openapi.json linguist-generated=true -diff
+library/discord_rt/src/generated/enums.rt linguist-generated=true
+library/discord_rt/src/generated/models.rt linguist-generated=true
+library/discord_rt/src/generated/requests.rt linguist-generated=true
+library/discord_rt/src/generated/endpoints.rt linguist-generated=true

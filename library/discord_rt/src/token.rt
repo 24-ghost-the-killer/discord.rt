@@ -1,4 +1,5 @@
 use crate::Error;
+use json::Value;
 use std::fmt::{self, Debug, Formatter};
 
 /// The bot's token. `{:?}` hides it, and there is no way to get at its text.
@@ -24,6 +25,27 @@ impl Token {
     /// The text itself, for the two places that send it to Discord.
     pub(crate) fn secret(&self) -> &str {
         self.0.as_str()
+    }
+}
+
+/// A part of an answer that lets anyone act for the bot, such as the token of a webhook. `{:?}` hides it.
+#[derive(Clone, Drop)]
+pub struct Secret(String);
+
+impl Secret {
+    pub(crate) fn from_json(value: &Value) -> Option<Secret> {
+        Some(Secret(value.as_text()?.to_string()))
+    }
+
+    /// The text itself. Don't print it or write it to a log.
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl Debug for Secret {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(hidden)")
     }
 }
 

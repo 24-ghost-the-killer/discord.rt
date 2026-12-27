@@ -2,6 +2,8 @@
 
 use crate::Error;
 use crate::interact::Component;
+use crate::generated::write::ToValue;
+use crate::poll::NewPoll;
 use crate::layout::{Block, CollapsibleItem, Container, check};
 use json::Value;
 
@@ -32,6 +34,7 @@ pub struct NewMessage {
     reply_to: Option<u64>,
     is_hidden: bool,
     drops_files: bool,
+    poll: Option<Value>,
 }
 
 impl NewMessage {
@@ -48,6 +51,7 @@ impl NewMessage {
             reply_to: None,
             is_hidden: false,
             drops_files: false,
+            poll: None,
         }
     }
 
@@ -104,6 +108,12 @@ impl NewMessage {
     /// Removes the files that a message had, in an edit. New ones from `file` stay.
     pub fn no_files(mut self) -> NewMessage {
         self.drops_files = true;
+        self
+    }
+
+    /// Adds a poll. A message with one can't be edited later.
+    pub fn poll(mut self, poll: NewPoll) -> NewMessage {
+        self.poll = Some(poll.to_value());
         self
     }
 
@@ -204,6 +214,7 @@ impl NewMessage {
             .with_some("message_reference", reference)
             .with_some("flags", flags)
             .with_some("attachments", attachments)
+            .with_some("poll", self.poll.clone())
             .with("allowed_mentions", allowed)
     }
 }

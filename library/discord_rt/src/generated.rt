@@ -1,0 +1,8 @@
+//! What `codegen` writes from Discord's OpenAPI file, and the functions that its code uses.
+
+mod endpoints;
+pub(crate) mod enums;
+pub(crate) mod models;
+pub(crate) mod read;
+pub(crate) mod requests;
+pub(crate) mod write;

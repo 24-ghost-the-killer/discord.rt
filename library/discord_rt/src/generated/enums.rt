@@ -1,0 +1,2170 @@
+//! Written by `codegen`. Don't change it by hand.
+
+use crate::generated::write::ToValue;
+use json::Value;
+
+/// Discord's `AfkTimeouts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfkTimeout {
+    OneMinute,
+    FiveMinutes,
+    FifteenMinutes,
+    ThirtyMinutes,
+    OneHour,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl AfkTimeout {
+    pub fn from_number(number: u64) -> AfkTimeout {
+        match number {
+            60 => AfkTimeout::OneMinute,
+            300 => AfkTimeout::FiveMinutes,
+            900 => AfkTimeout::FifteenMinutes,
+            1800 => AfkTimeout::ThirtyMinutes,
+            3600 => AfkTimeout::OneHour,
+            other => AfkTimeout::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            AfkTimeout::OneMinute => 60,
+            AfkTimeout::FiveMinutes => 300,
+            AfkTimeout::FifteenMinutes => 900,
+            AfkTimeout::ThirtyMinutes => 1800,
+            AfkTimeout::OneHour => 3600,
+            AfkTimeout::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<AfkTimeout> {
+        Some(AfkTimeout::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for AfkTimeout {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `ApplicationExplicitContentFilterTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplicationContentFilter {
+    /// inherit guild content filter setting.
+    Inherit,
+    /// interactions will always be scanned.
+    Always,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ApplicationContentFilter {
+    pub fn from_number(number: u64) -> ApplicationContentFilter {
+        match number {
+            0 => ApplicationContentFilter::Inherit,
+            1 => ApplicationContentFilter::Always,
+            other => ApplicationContentFilter::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            ApplicationContentFilter::Inherit => 0,
+            ApplicationContentFilter::Always => 1,
+            ApplicationContentFilter::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ApplicationContentFilter> {
+        Some(ApplicationContentFilter::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ApplicationContentFilter {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `ApplicationTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplicationKind {
+    GuildRoleSubscriptions,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ApplicationKind {
+    pub fn from_number(number: u64) -> ApplicationKind {
+        match number {
+            4 => ApplicationKind::GuildRoleSubscriptions,
+            other => ApplicationKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            ApplicationKind::GuildRoleSubscriptions => 4,
+            ApplicationKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ApplicationKind> {
+        Some(ApplicationKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ApplicationKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `ThreadAutoArchiveDuration`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArchiveAfter {
+    /// One hour.
+    OneHour,
+    /// One day.
+    OneDay,
+    /// Three days.
+    ThreeDay,
+    /// Seven days.
+    SevenDay,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ArchiveAfter {
+    pub fn from_number(number: u64) -> ArchiveAfter {
+        match number {
+            60 => ArchiveAfter::OneHour,
+            1440 => ArchiveAfter::OneDay,
+            4320 => ArchiveAfter::ThreeDay,
+            10080 => ArchiveAfter::SevenDay,
+            other => ArchiveAfter::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            ArchiveAfter::OneHour => 60,
+            ArchiveAfter::OneDay => 1440,
+            ArchiveAfter::ThreeDay => 4320,
+            ArchiveAfter::SevenDay => 10080,
+            ArchiveAfter::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ArchiveAfter> {
+        Some(ArchiveAfter::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ArchiveAfter {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `AuditLogActionTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditLogAction {
+    GuildUpdate,
+    ChannelCreate,
+    ChannelUpdate,
+    ChannelDelete,
+    ChannelOverwriteCreate,
+    ChannelOverwriteUpdate,
+    ChannelOverwriteDelete,
+    /// Channels were reordered.
+    ChannelPositionUpdate,
+    MemberKick,
+    MemberPrune,
+    MemberBanAdd,
+    MemberBanRemove,
+    MemberUpdate,
+    MemberRoleUpdate,
+    MemberMove,
+    MemberDisconnect,
+    BotAdd,
+    RoleCreate,
+    RoleUpdate,
+    RoleDelete,
+    /// Roles were reordered.
+    RolePositionUpdate,
+    InviteCreate,
+    InviteUpdate,
+    InviteDelete,
+    WebhookCreate,
+    WebhookUpdate,
+    WebhookDelete,
+    EmojiCreate,
+    EmojiUpdate,
+    EmojiDelete,
+    MessageDelete,
+    MessageBulkDelete,
+    MessagePin,
+    MessageUnpin,
+    IntegrationCreate,
+    IntegrationUpdate,
+    IntegrationDelete,
+    StageInstanceCreate,
+    StageInstanceUpdate,
+    StageInstanceDelete,
+    StickerCreate,
+    StickerUpdate,
+    StickerDelete,
+    GuildScheduledEventCreate,
+    GuildScheduledEventUpdate,
+    GuildScheduledEventDelete,
+    ThreadCreate,
+    ThreadUpdate,
+    ThreadDelete,
+    ApplicationCommandPermissionUpdate,
+    SoundboardSoundCreate,
+    SoundboardSoundUpdate,
+    SoundboardSoundDelete,
+    AutoModerationRuleCreate,
+    AutoModerationRuleUpdate,
+    AutoModerationRuleDelete,
+    AutoModerationBlockMessage,
+    AutoModerationFlagToChannel,
+    AutoModerationUserCommDisabled,
+    AutoModerationQuarantineUser,
+    CreatorMonetizationRequestCreated,
+    CreatorMonetizationTermsAccepted,
+    OnboardingPromptCreate,
+    OnboardingPromptUpdate,
+    OnboardingPromptDelete,
+    OnboardingCreate,
+    OnboardingUpdate,
+    GuildHomeFeatureItem,
+    GuildHomeRemoveItem,
+    HarmfulLinksBlockedMessage,
+    HomeSettingsCreate,
+    HomeSettingsUpdate,
+    VoiceChannelStatusCreate,
+    VoiceChannelStatusDelete,
+    /// Scheduled event exception was created.
+    GuildScheduledEventExceptionCreate,
+    /// Scheduled event exception was updated.
+    GuildScheduledEventExceptionUpdate,
+    /// Scheduled event exception was deleted.
+    GuildScheduledEventExceptionDelete,
+    GuildProfileUpdate,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl AuditLogAction {
+    pub fn from_number(number: u64) -> AuditLogAction {
+        match number {
+            1 => AuditLogAction::GuildUpdate,
+            10 => AuditLogAction::ChannelCreate,
+            11 => AuditLogAction::ChannelUpdate,
+            12 => AuditLogAction::ChannelDelete,
+            13 => AuditLogAction::ChannelOverwriteCreate,
+            14 => AuditLogAction::ChannelOverwriteUpdate,
+            15 => AuditLogAction::ChannelOverwriteDelete,
+            16 => AuditLogAction::ChannelPositionUpdate,
+            20 => AuditLogAction::MemberKick,
+            21 => AuditLogAction::MemberPrune,
+            22 => AuditLogAction::MemberBanAdd,
+            23 => AuditLogAction::MemberBanRemove,
+            24 => AuditLogAction::MemberUpdate,
+            25 => AuditLogAction::MemberRoleUpdate,
+            26 => AuditLogAction::MemberMove,
+            27 => AuditLogAction::MemberDisconnect,
+            28 => AuditLogAction::BotAdd,
+            30 => AuditLogAction::RoleCreate,
+            31 => AuditLogAction::RoleUpdate,
+            32 => AuditLogAction::RoleDelete,
+            33 => AuditLogAction::RolePositionUpdate,
+            40 => AuditLogAction::InviteCreate,
+            41 => AuditLogAction::InviteUpdate,
+            42 => AuditLogAction::InviteDelete,
+            50 => AuditLogAction::WebhookCreate,
+            51 => AuditLogAction::WebhookUpdate,
+            52 => AuditLogAction::WebhookDelete,
+            60 => AuditLogAction::EmojiCreate,
+            61 => AuditLogAction::EmojiUpdate,
+            62 => AuditLogAction::EmojiDelete,
+            72 => AuditLogAction::MessageDelete,
+            73 => AuditLogAction::MessageBulkDelete,
+            74 => AuditLogAction::MessagePin,
+            75 => AuditLogAction::MessageUnpin,
+            80 => AuditLogAction::IntegrationCreate,
+            81 => AuditLogAction::IntegrationUpdate,
+            82 => AuditLogAction::IntegrationDelete,
+            83 => AuditLogAction::StageInstanceCreate,
+            84 => AuditLogAction::StageInstanceUpdate,
+            85 => AuditLogAction::StageInstanceDelete,
+            90 => AuditLogAction::StickerCreate,
+            91 => AuditLogAction::StickerUpdate,
+            92 => AuditLogAction::StickerDelete,
+            100 => AuditLogAction::GuildScheduledEventCreate,
+            101 => AuditLogAction::GuildScheduledEventUpdate,
+            102 => AuditLogAction::GuildScheduledEventDelete,
+            110 => AuditLogAction::ThreadCreate,
+            111 => AuditLogAction::ThreadUpdate,
+            112 => AuditLogAction::ThreadDelete,
+            121 => AuditLogAction::ApplicationCommandPermissionUpdate,
+            130 => AuditLogAction::SoundboardSoundCreate,
+            131 => AuditLogAction::SoundboardSoundUpdate,
+            132 => AuditLogAction::SoundboardSoundDelete,
+            140 => AuditLogAction::AutoModerationRuleCreate,
+            141 => AuditLogAction::AutoModerationRuleUpdate,
+            142 => AuditLogAction::AutoModerationRuleDelete,
+            143 => AuditLogAction::AutoModerationBlockMessage,
+            144 => AuditLogAction::AutoModerationFlagToChannel,
+            145 => AuditLogAction::AutoModerationUserCommDisabled,
+            146 => AuditLogAction::AutoModerationQuarantineUser,
+            150 => AuditLogAction::CreatorMonetizationRequestCreated,
+            151 => AuditLogAction::CreatorMonetizationTermsAccepted,
+            163 => AuditLogAction::OnboardingPromptCreate,
+            164 => AuditLogAction::OnboardingPromptUpdate,
+            165 => AuditLogAction::OnboardingPromptDelete,
+            166 => AuditLogAction::OnboardingCreate,
+            167 => AuditLogAction::OnboardingUpdate,
+            171 => AuditLogAction::GuildHomeFeatureItem,
+            172 => AuditLogAction::GuildHomeRemoveItem,
+            180 => AuditLogAction::HarmfulLinksBlockedMessage,
+            190 => AuditLogAction::HomeSettingsCreate,
+            191 => AuditLogAction::HomeSettingsUpdate,
+            192 => AuditLogAction::VoiceChannelStatusCreate,
+            193 => AuditLogAction::VoiceChannelStatusDelete,
+            200 => AuditLogAction::GuildScheduledEventExceptionCreate,
+            201 => AuditLogAction::GuildScheduledEventExceptionUpdate,
+            202 => AuditLogAction::GuildScheduledEventExceptionDelete,
+            211 => AuditLogAction::GuildProfileUpdate,
+            other => AuditLogAction::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            AuditLogAction::GuildUpdate => 1,
+            AuditLogAction::ChannelCreate => 10,
+            AuditLogAction::ChannelUpdate => 11,
+            AuditLogAction::ChannelDelete => 12,
+            AuditLogAction::ChannelOverwriteCreate => 13,
+            AuditLogAction::ChannelOverwriteUpdate => 14,
+            AuditLogAction::ChannelOverwriteDelete => 15,
+            AuditLogAction::ChannelPositionUpdate => 16,
+            AuditLogAction::MemberKick => 20,
+            AuditLogAction::MemberPrune => 21,
+            AuditLogAction::MemberBanAdd => 22,
+            AuditLogAction::MemberBanRemove => 23,
+            AuditLogAction::MemberUpdate => 24,
+            AuditLogAction::MemberRoleUpdate => 25,
+            AuditLogAction::MemberMove => 26,
+            AuditLogAction::MemberDisconnect => 27,
+            AuditLogAction::BotAdd => 28,
+            AuditLogAction::RoleCreate => 30,
+            AuditLogAction::RoleUpdate => 31,
+            AuditLogAction::RoleDelete => 32,
+            AuditLogAction::RolePositionUpdate => 33,
+            AuditLogAction::InviteCreate => 40,
+            AuditLogAction::InviteUpdate => 41,
+            AuditLogAction::InviteDelete => 42,
+            AuditLogAction::WebhookCreate => 50,
+            AuditLogAction::WebhookUpdate => 51,
+            AuditLogAction::WebhookDelete => 52,
+            AuditLogAction::EmojiCreate => 60,
+            AuditLogAction::EmojiUpdate => 61,
+            AuditLogAction::EmojiDelete => 62,
+            AuditLogAction::MessageDelete => 72,
+            AuditLogAction::MessageBulkDelete => 73,
+            AuditLogAction::MessagePin => 74,
+            AuditLogAction::MessageUnpin => 75,
+            AuditLogAction::IntegrationCreate => 80,
+            AuditLogAction::IntegrationUpdate => 81,
+            AuditLogAction::IntegrationDelete => 82,
+            AuditLogAction::StageInstanceCreate => 83,
+            AuditLogAction::StageInstanceUpdate => 84,
+            AuditLogAction::StageInstanceDelete => 85,
+            AuditLogAction::StickerCreate => 90,
+            AuditLogAction::StickerUpdate => 91,
+            AuditLogAction::StickerDelete => 92,
+            AuditLogAction::GuildScheduledEventCreate => 100,
+            AuditLogAction::GuildScheduledEventUpdate => 101,
+            AuditLogAction::GuildScheduledEventDelete => 102,
+            AuditLogAction::ThreadCreate => 110,
+            AuditLogAction::ThreadUpdate => 111,
+            AuditLogAction::ThreadDelete => 112,
+            AuditLogAction::ApplicationCommandPermissionUpdate => 121,
+            AuditLogAction::SoundboardSoundCreate => 130,
+            AuditLogAction::SoundboardSoundUpdate => 131,
+            AuditLogAction::SoundboardSoundDelete => 132,
+            AuditLogAction::AutoModerationRuleCreate => 140,
+            AuditLogAction::AutoModerationRuleUpdate => 141,
+            AuditLogAction::AutoModerationRuleDelete => 142,
+            AuditLogAction::AutoModerationBlockMessage => 143,
+            AuditLogAction::AutoModerationFlagToChannel => 144,
+            AuditLogAction::AutoModerationUserCommDisabled => 145,
+            AuditLogAction::AutoModerationQuarantineUser => 146,
+            AuditLogAction::CreatorMonetizationRequestCreated => 150,
+            AuditLogAction::CreatorMonetizationTermsAccepted => 151,
+            AuditLogAction::OnboardingPromptCreate => 163,
+            AuditLogAction::OnboardingPromptUpdate => 164,
+            AuditLogAction::OnboardingPromptDelete => 165,
+            AuditLogAction::OnboardingCreate => 166,
+            AuditLogAction::OnboardingUpdate => 167,
+            AuditLogAction::GuildHomeFeatureItem => 171,
+            AuditLogAction::GuildHomeRemoveItem => 172,
+            AuditLogAction::HarmfulLinksBlockedMessage => 180,
+            AuditLogAction::HomeSettingsCreate => 190,
+            AuditLogAction::HomeSettingsUpdate => 191,
+            AuditLogAction::VoiceChannelStatusCreate => 192,
+            AuditLogAction::VoiceChannelStatusDelete => 193,
+            AuditLogAction::GuildScheduledEventExceptionCreate => 200,
+            AuditLogAction::GuildScheduledEventExceptionUpdate => 201,
+            AuditLogAction::GuildScheduledEventExceptionDelete => 202,
+            AuditLogAction::GuildProfileUpdate => 211,
+            AuditLogAction::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<AuditLogAction> {
+        Some(AuditLogAction::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for AuditLogAction {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `AutomodActionType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoModActionKind {
+    /// Block a user's message and prevent it from being posted. A custom explanation can be specified and shown to members whenever their message is blocked.
+    BlockMessage,
+    /// Send a system message to a channel in order to log the user message that triggered the rule.
+    FlagToChannel,
+    /// Temporarily disable a user's ability to communicate in the server (timeout).
+    UserCommunicationDisabled,
+    /// Prevent a user from interacting in the server.
+    QuarantineUser,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl AutoModActionKind {
+    pub fn from_number(number: u64) -> AutoModActionKind {
+        match number {
+            1 => AutoModActionKind::BlockMessage,
+            2 => AutoModActionKind::FlagToChannel,
+            3 => AutoModActionKind::UserCommunicationDisabled,
+            4 => AutoModActionKind::QuarantineUser,
+            other => AutoModActionKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            AutoModActionKind::BlockMessage => 1,
+            AutoModActionKind::FlagToChannel => 2,
+            AutoModActionKind::UserCommunicationDisabled => 3,
+            AutoModActionKind::QuarantineUser => 4,
+            AutoModActionKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<AutoModActionKind> {
+        Some(AutoModActionKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for AutoModActionKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `AutomodEventType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoModEvent {
+    /// A user submitted a message to a channel.
+    MessageSend,
+    /// A user is attempting to join the server or a member's properties were updated.
+    GuildMemberJoinOrUpdate,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl AutoModEvent {
+    pub fn from_number(number: u64) -> AutoModEvent {
+        match number {
+            1 => AutoModEvent::MessageSend,
+            2 => AutoModEvent::GuildMemberJoinOrUpdate,
+            other => AutoModEvent::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            AutoModEvent::MessageSend => 1,
+            AutoModEvent::GuildMemberJoinOrUpdate => 2,
+            AutoModEvent::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<AutoModEvent> {
+        Some(AutoModEvent::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for AutoModEvent {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `AutomodKeywordPresetType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoModPreset {
+    /// Words and phrases that may be considered profanity.
+    Profanity,
+    /// Words and phrases that may be considered as sexual content.
+    SexualContent,
+    /// Words and phrases that may be considered slurs and hate speech.
+    Slurs,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl AutoModPreset {
+    pub fn from_number(number: u64) -> AutoModPreset {
+        match number {
+            1 => AutoModPreset::Profanity,
+            2 => AutoModPreset::SexualContent,
+            3 => AutoModPreset::Slurs,
+            other => AutoModPreset::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            AutoModPreset::Profanity => 1,
+            AutoModPreset::SexualContent => 2,
+            AutoModPreset::Slurs => 3,
+            AutoModPreset::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<AutoModPreset> {
+        Some(AutoModPreset::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for AutoModPreset {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `AutomodTriggerType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoModTriggerKind {
+    /// Check if content contains words from a list of keywords or matches regex.
+    Keyword,
+    /// Check if content represents generic spam.
+    MlSpam,
+    /// Check if content contains words from internal pre-defined wordsets.
+    DefaultKeywordList,
+    /// Check if content contains more unique mentions than allowed.
+    MentionSpam,
+    /// Check if user profile fields contains words from a list of keywords or matches regex.
+    UserProfile,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl AutoModTriggerKind {
+    pub fn from_number(number: u64) -> AutoModTriggerKind {
+        match number {
+            1 => AutoModTriggerKind::Keyword,
+            3 => AutoModTriggerKind::MlSpam,
+            4 => AutoModTriggerKind::DefaultKeywordList,
+            5 => AutoModTriggerKind::MentionSpam,
+            6 => AutoModTriggerKind::UserProfile,
+            other => AutoModTriggerKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            AutoModTriggerKind::Keyword => 1,
+            AutoModTriggerKind::MlSpam => 3,
+            AutoModTriggerKind::DefaultKeywordList => 4,
+            AutoModTriggerKind::MentionSpam => 5,
+            AutoModTriggerKind::UserProfile => 6,
+            AutoModTriggerKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<AutoModTriggerKind> {
+        Some(AutoModTriggerKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for AutoModTriggerKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `ChannelTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelKind {
+    /// A direct message between users.
+    Dm,
+    /// A direct message between multiple users.
+    GroupDm,
+    /// A text channel within a server.
+    GuildText,
+    /// A voice channel within a server.
+    GuildVoice,
+    /// An organizational category that contains up to 50 channels.
+    GuildCategory,
+    /// A channel that users can follow and crosspost into their own server (formerly news channels).
+    GuildAnnouncement,
+    /// A temporary sub-channel within a GUILD_ANNOUNCEMENT channel.
+    AnnouncementThread,
+    /// A temporary sub-channel within a GUILD_TEXT or GUILD_THREADS_ONLY channel type set.
+    PublicThread,
+    /// A temporary sub-channel within a GUILD_TEXT channel that is only viewable by those invited and those with the MANAGE_THREADS permission.
+    PrivateThread,
+    /// A voice channel for hosting events with an audience.
+    GuildStageVoice,
+    /// The channel in a hub containing the listed servers.
+    GuildDirectory,
+    /// Channel that can only contain threads.
+    GuildForum,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ChannelKind {
+    pub fn from_number(number: u64) -> ChannelKind {
+        match number {
+            1 => ChannelKind::Dm,
+            3 => ChannelKind::GroupDm,
+            0 => ChannelKind::GuildText,
+            2 => ChannelKind::GuildVoice,
+            4 => ChannelKind::GuildCategory,
+            5 => ChannelKind::GuildAnnouncement,
+            10 => ChannelKind::AnnouncementThread,
+            11 => ChannelKind::PublicThread,
+            12 => ChannelKind::PrivateThread,
+            13 => ChannelKind::GuildStageVoice,
+            14 => ChannelKind::GuildDirectory,
+            15 => ChannelKind::GuildForum,
+            other => ChannelKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            ChannelKind::Dm => 1,
+            ChannelKind::GroupDm => 3,
+            ChannelKind::GuildText => 0,
+            ChannelKind::GuildVoice => 2,
+            ChannelKind::GuildCategory => 4,
+            ChannelKind::GuildAnnouncement => 5,
+            ChannelKind::AnnouncementThread => 10,
+            ChannelKind::PublicThread => 11,
+            ChannelKind::PrivateThread => 12,
+            ChannelKind::GuildStageVoice => 13,
+            ChannelKind::GuildDirectory => 14,
+            ChannelKind::GuildForum => 15,
+            ChannelKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ChannelKind> {
+        Some(ChannelKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ChannelKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `GuildExplicitContentFilterTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContentFilter {
+    /// media content will not be scanned.
+    Disabled,
+    /// media content sent by members without roles will be scanned.
+    MembersWithoutRoles,
+    /// media content sent by all members will be scanned.
+    AllMembers,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ContentFilter {
+    pub fn from_number(number: u64) -> ContentFilter {
+        match number {
+            0 => ContentFilter::Disabled,
+            1 => ContentFilter::MembersWithoutRoles,
+            2 => ContentFilter::AllMembers,
+            other => ContentFilter::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            ContentFilter::Disabled => 0,
+            ContentFilter::MembersWithoutRoles => 1,
+            ContentFilter::AllMembers => 2,
+            ContentFilter::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ContentFilter> {
+        Some(ContentFilter::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ContentFilter {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `EntitlementTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntitlementKind {
+    ApplicationSubscription,
+    QuestReward,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl EntitlementKind {
+    pub fn from_number(number: u64) -> EntitlementKind {
+        match number {
+            8 => EntitlementKind::ApplicationSubscription,
+            10 => EntitlementKind::QuestReward,
+            other => EntitlementKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            EntitlementKind::ApplicationSubscription => 8,
+            EntitlementKind::QuestReward => 10,
+            EntitlementKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<EntitlementKind> {
+        Some(EntitlementKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for EntitlementKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `EntitlementOwnerTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntitlementOwner {
+    /// A guild subscription.
+    Guild,
+    /// A user subscription.
+    User,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl EntitlementOwner {
+    pub fn from_number(number: u64) -> EntitlementOwner {
+        match number {
+            1 => EntitlementOwner::Guild,
+            2 => EntitlementOwner::User,
+            other => EntitlementOwner::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            EntitlementOwner::Guild => 1,
+            EntitlementOwner::User => 2,
+            EntitlementOwner::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<EntitlementOwner> {
+        Some(EntitlementOwner::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for EntitlementOwner {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `ApplicationEventWebhooksStatus`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EventWebhooksStatus {
+    /// Webhook events are disabled by developer.
+    Disabled,
+    /// Webhook events are enabled by developer.
+    Enabled,
+    /// Webhook events are disabled by Discord, usually due to inactivity.
+    DisabledByDiscord,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl EventWebhooksStatus {
+    pub fn from_number(number: u64) -> EventWebhooksStatus {
+        match number {
+            1 => EventWebhooksStatus::Disabled,
+            2 => EventWebhooksStatus::Enabled,
+            3 => EventWebhooksStatus::DisabledByDiscord,
+            other => EventWebhooksStatus::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            EventWebhooksStatus::Disabled => 1,
+            EventWebhooksStatus::Enabled => 2,
+            EventWebhooksStatus::DisabledByDiscord => 3,
+            EventWebhooksStatus::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<EventWebhooksStatus> {
+        Some(EventWebhooksStatus::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for EventWebhooksStatus {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `IntegrationExpireBehaviorTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExpireBehavior {
+    /// Remove role.
+    RemoveRole,
+    /// Kick.
+    Kick,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ExpireBehavior {
+    pub fn from_number(number: u64) -> ExpireBehavior {
+        match number {
+            0 => ExpireBehavior::RemoveRole,
+            1 => ExpireBehavior::Kick,
+            other => ExpireBehavior::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            ExpireBehavior::RemoveRole => 0,
+            ExpireBehavior::Kick => 1,
+            ExpireBehavior::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ExpireBehavior> {
+        Some(ExpireBehavior::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ExpireBehavior {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `IntegrationExpireGracePeriodTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExpireGracePeriod {
+    /// 1 day.
+    OneDay,
+    /// 3 days.
+    ThreeDays,
+    /// 7 days.
+    SevenDays,
+    /// 14 days.
+    FourteenDays,
+    /// 30 days.
+    ThirtyDays,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ExpireGracePeriod {
+    pub fn from_number(number: u64) -> ExpireGracePeriod {
+        match number {
+            1 => ExpireGracePeriod::OneDay,
+            3 => ExpireGracePeriod::ThreeDays,
+            7 => ExpireGracePeriod::SevenDays,
+            14 => ExpireGracePeriod::FourteenDays,
+            30 => ExpireGracePeriod::ThirtyDays,
+            other => ExpireGracePeriod::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            ExpireGracePeriod::OneDay => 1,
+            ExpireGracePeriod::ThreeDays => 3,
+            ExpireGracePeriod::SevenDays => 7,
+            ExpireGracePeriod::FourteenDays => 14,
+            ExpireGracePeriod::ThirtyDays => 30,
+            ExpireGracePeriod::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ExpireGracePeriod> {
+        Some(ExpireGracePeriod::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ExpireGracePeriod {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `ForumLayout`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForumLayout {
+    /// No default has been set for forum channel.
+    Default,
+    /// Display posts as a list.
+    List,
+    /// Display posts as a collection of tiles.
+    Grid,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ForumLayout {
+    pub fn from_number(number: u64) -> ForumLayout {
+        match number {
+            0 => ForumLayout::Default,
+            1 => ForumLayout::List,
+            2 => ForumLayout::Grid,
+            other => ForumLayout::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            ForumLayout::Default => 0,
+            ForumLayout::List => 1,
+            ForumLayout::Grid => 2,
+            ForumLayout::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ForumLayout> {
+        Some(ForumLayout::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ForumLayout {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `RecurrenceRuleFrequencies`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Frequency {
+    Daily,
+    Weekly,
+    Monthly,
+    Yearly,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl Frequency {
+    pub fn from_number(number: u64) -> Frequency {
+        match number {
+            3 => Frequency::Daily,
+            2 => Frequency::Weekly,
+            1 => Frequency::Monthly,
+            0 => Frequency::Yearly,
+            other => Frequency::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            Frequency::Daily => 3,
+            Frequency::Weekly => 2,
+            Frequency::Monthly => 1,
+            Frequency::Yearly => 0,
+            Frequency::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<Frequency> {
+        Some(Frequency::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for Frequency {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `EntitlementTenantFulfillmentStatusResponse`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FulfillmentStatus {
+    Unknown,
+    FulfillmentNotNeeded,
+    FulfillmentNeeded,
+    Fulfilled,
+    FulfillmentFailed,
+    UnfulfillmentNeeded,
+    Unfulfilled,
+    UnfulfillmentFailed,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl FulfillmentStatus {
+    pub fn from_number(number: u64) -> FulfillmentStatus {
+        match number {
+            0 => FulfillmentStatus::Unknown,
+            1 => FulfillmentStatus::FulfillmentNotNeeded,
+            2 => FulfillmentStatus::FulfillmentNeeded,
+            3 => FulfillmentStatus::Fulfilled,
+            4 => FulfillmentStatus::FulfillmentFailed,
+            5 => FulfillmentStatus::UnfulfillmentNeeded,
+            6 => FulfillmentStatus::Unfulfilled,
+            7 => FulfillmentStatus::UnfulfillmentFailed,
+            other => FulfillmentStatus::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            FulfillmentStatus::Unknown => 0,
+            FulfillmentStatus::FulfillmentNotNeeded => 1,
+            FulfillmentStatus::FulfillmentNeeded => 2,
+            FulfillmentStatus::Fulfilled => 3,
+            FulfillmentStatus::FulfillmentFailed => 4,
+            FulfillmentStatus::UnfulfillmentNeeded => 5,
+            FulfillmentStatus::Unfulfilled => 6,
+            FulfillmentStatus::UnfulfillmentFailed => 7,
+            FulfillmentStatus::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<FulfillmentStatus> {
+        Some(FulfillmentStatus::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for FulfillmentStatus {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `InviteTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InviteKind {
+    Guild,
+    GroupDm,
+    Friend,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl InviteKind {
+    pub fn from_number(number: u64) -> InviteKind {
+        match number {
+            0 => InviteKind::Guild,
+            1 => InviteKind::GroupDm,
+            2 => InviteKind::Friend,
+            other => InviteKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            InviteKind::Guild => 0,
+            InviteKind::GroupDm => 1,
+            InviteKind::Friend => 2,
+            InviteKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<InviteKind> {
+        Some(InviteKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for InviteKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `InviteTargetTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InviteTarget {
+    Stream,
+    EmbeddedApplication,
+    RoleSubscriptionsPurchase,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl InviteTarget {
+    pub fn from_number(number: u64) -> InviteTarget {
+        match number {
+            1 => InviteTarget::Stream,
+            2 => InviteTarget::EmbeddedApplication,
+            3 => InviteTarget::RoleSubscriptionsPurchase,
+            other => InviteTarget::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            InviteTarget::Stream => 1,
+            InviteTarget::EmbeddedApplication => 2,
+            InviteTarget::RoleSubscriptionsPurchase => 3,
+            InviteTarget::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<InviteTarget> {
+        Some(InviteTarget::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for InviteTarget {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `RecurrenceRuleMonths`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Month {
+    January,
+    February,
+    March,
+    April,
+    May,
+    June,
+    July,
+    August,
+    September,
+    October,
+    November,
+    December,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl Month {
+    pub fn from_number(number: u64) -> Month {
+        match number {
+            1 => Month::January,
+            2 => Month::February,
+            3 => Month::March,
+            4 => Month::April,
+            5 => Month::May,
+            6 => Month::June,
+            7 => Month::July,
+            8 => Month::August,
+            9 => Month::September,
+            10 => Month::October,
+            11 => Month::November,
+            12 => Month::December,
+            other => Month::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            Month::January => 1,
+            Month::February => 2,
+            Month::March => 3,
+            Month::April => 4,
+            Month::May => 5,
+            Month::June => 6,
+            Month::July => 7,
+            Month::August => 8,
+            Month::September => 9,
+            Month::October => 10,
+            Month::November => 11,
+            Month::December => 12,
+            Month::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<Month> {
+        Some(Month::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for Month {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `NewMemberActionType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NewMemberActionKind {
+    View,
+    Talk,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl NewMemberActionKind {
+    pub fn from_number(number: u64) -> NewMemberActionKind {
+        match number {
+            0 => NewMemberActionKind::View,
+            1 => NewMemberActionKind::Talk,
+            other => NewMemberActionKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            NewMemberActionKind::View => 0,
+            NewMemberActionKind::Talk => 1,
+            NewMemberActionKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<NewMemberActionKind> {
+        Some(NewMemberActionKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for NewMemberActionKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `UserNotificationSettings`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotificationSetting {
+    /// members will receive notifications for all messages by default.
+    AllMessages,
+    /// members will receive notifications only for messages that @mention them by default.
+    OnlyMentions,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl NotificationSetting {
+    pub fn from_number(number: u64) -> NotificationSetting {
+        match number {
+            0 => NotificationSetting::AllMessages,
+            1 => NotificationSetting::OnlyMentions,
+            other => NotificationSetting::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            NotificationSetting::AllMessages => 0,
+            NotificationSetting::OnlyMentions => 1,
+            NotificationSetting::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<NotificationSetting> {
+        Some(NotificationSetting::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for NotificationSetting {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `GuildNSFWContentLevel`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NsfwLevel {
+    Default,
+    Explicit,
+    Safe,
+    AgeRestricted,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl NsfwLevel {
+    pub fn from_number(number: u64) -> NsfwLevel {
+        match number {
+            0 => NsfwLevel::Default,
+            1 => NsfwLevel::Explicit,
+            2 => NsfwLevel::Safe,
+            3 => NsfwLevel::AgeRestricted,
+            other => NsfwLevel::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            NsfwLevel::Default => 0,
+            NsfwLevel::Explicit => 1,
+            NsfwLevel::Safe => 2,
+            NsfwLevel::AgeRestricted => 3,
+            NsfwLevel::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<NsfwLevel> {
+        Some(NsfwLevel::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for NsfwLevel {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `GuildOnboardingMode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnboardingMode {
+    /// Only Default Channels considered in constraints.
+    OnboardingDefault,
+    /// Default Channels and Onboarding Prompts considered in constraints.
+    OnboardingAdvanced,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl OnboardingMode {
+    pub fn from_number(number: u64) -> OnboardingMode {
+        match number {
+            0 => OnboardingMode::OnboardingDefault,
+            1 => OnboardingMode::OnboardingAdvanced,
+            other => OnboardingMode::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            OnboardingMode::OnboardingDefault => 0,
+            OnboardingMode::OnboardingAdvanced => 1,
+            OnboardingMode::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<OnboardingMode> {
+        Some(OnboardingMode::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for OnboardingMode {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `OnboardingPromptType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnboardingPromptKind {
+    /// Multiple choice options.
+    MultipleChoice,
+    /// Many options shown as a dropdown.
+    Dropdown,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl OnboardingPromptKind {
+    pub fn from_number(number: u64) -> OnboardingPromptKind {
+        match number {
+            0 => OnboardingPromptKind::MultipleChoice,
+            1 => OnboardingPromptKind::Dropdown,
+            other => OnboardingPromptKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            OnboardingPromptKind::MultipleChoice => 0,
+            OnboardingPromptKind::Dropdown => 1,
+            OnboardingPromptKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<OnboardingPromptKind> {
+        Some(OnboardingPromptKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for OnboardingPromptKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `ChannelPermissionOverwrites`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverwriteKind {
+    Role,
+    Member,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl OverwriteKind {
+    pub fn from_number(number: u64) -> OverwriteKind {
+        match number {
+            0 => OverwriteKind::Role,
+            1 => OverwriteKind::Member,
+            other => OverwriteKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            OverwriteKind::Role => 0,
+            OverwriteKind::Member => 1,
+            OverwriteKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<OverwriteKind> {
+        Some(OverwriteKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for OverwriteKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `MetadataItemTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoleConnectionKind {
+    /// the metadata value (integer) is less than or equal to the guild's configured value (integer).
+    IntegerLessThanEqual,
+    /// the metadata value (integer) is greater than or equal to the guild's configured value (integer).
+    IntegerGreaterThanEqual,
+    /// the metadata value (integer) is equal to the guild's configured value (integer).
+    IntegerEqual,
+    /// the metadata value (integer) is not equal to the guild's configured value (integer).
+    IntegerNotEqual,
+    /// the metadata value (ISO8601 string) is less than or equal to the guild's configured value (integer; days before current date).
+    DatetimeLessThanEqual,
+    /// the metadata value (ISO8601 string) is greater than or equal to the guild's configured value (integer; days before current date).
+    DatetimeGreaterThanEqual,
+    /// the metadata value (integer) is equal to the guild's configured value (integer; 1).
+    BooleanEqual,
+    /// the metadata value (integer) is not equal to the guild's configured value (integer; 1).
+    BooleanNotEqual,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl RoleConnectionKind {
+    pub fn from_number(number: u64) -> RoleConnectionKind {
+        match number {
+            1 => RoleConnectionKind::IntegerLessThanEqual,
+            2 => RoleConnectionKind::IntegerGreaterThanEqual,
+            3 => RoleConnectionKind::IntegerEqual,
+            4 => RoleConnectionKind::IntegerNotEqual,
+            5 => RoleConnectionKind::DatetimeLessThanEqual,
+            6 => RoleConnectionKind::DatetimeGreaterThanEqual,
+            7 => RoleConnectionKind::BooleanEqual,
+            8 => RoleConnectionKind::BooleanNotEqual,
+            other => RoleConnectionKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            RoleConnectionKind::IntegerLessThanEqual => 1,
+            RoleConnectionKind::IntegerGreaterThanEqual => 2,
+            RoleConnectionKind::IntegerEqual => 3,
+            RoleConnectionKind::IntegerNotEqual => 4,
+            RoleConnectionKind::DatetimeLessThanEqual => 5,
+            RoleConnectionKind::DatetimeGreaterThanEqual => 6,
+            RoleConnectionKind::BooleanEqual => 7,
+            RoleConnectionKind::BooleanNotEqual => 8,
+            RoleConnectionKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<RoleConnectionKind> {
+        Some(RoleConnectionKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for RoleConnectionKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `GuildScheduledEventUserResponses`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduledEventAnswer {
+    /// User is not interested in the event.
+    Uninterested,
+    /// User is interested in the event.
+    Interested,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ScheduledEventAnswer {
+    pub fn from_number(number: u64) -> ScheduledEventAnswer {
+        match number {
+            0 => ScheduledEventAnswer::Uninterested,
+            1 => ScheduledEventAnswer::Interested,
+            other => ScheduledEventAnswer::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            ScheduledEventAnswer::Uninterested => 0,
+            ScheduledEventAnswer::Interested => 1,
+            ScheduledEventAnswer::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ScheduledEventAnswer> {
+        Some(ScheduledEventAnswer::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ScheduledEventAnswer {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `GuildScheduledEventEntityTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduledEventKind {
+    None,
+    StageInstance,
+    Voice,
+    External,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ScheduledEventKind {
+    pub fn from_number(number: u64) -> ScheduledEventKind {
+        match number {
+            0 => ScheduledEventKind::None,
+            1 => ScheduledEventKind::StageInstance,
+            2 => ScheduledEventKind::Voice,
+            3 => ScheduledEventKind::External,
+            other => ScheduledEventKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            ScheduledEventKind::None => 0,
+            ScheduledEventKind::StageInstance => 1,
+            ScheduledEventKind::Voice => 2,
+            ScheduledEventKind::External => 3,
+            ScheduledEventKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ScheduledEventKind> {
+        Some(ScheduledEventKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ScheduledEventKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `GuildScheduledEventPrivacyLevels`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduledEventPrivacy {
+    /// the scheduled event is only accessible to guild members.
+    GuildOnly,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ScheduledEventPrivacy {
+    pub fn from_number(number: u64) -> ScheduledEventPrivacy {
+        match number {
+            2 => ScheduledEventPrivacy::GuildOnly,
+            other => ScheduledEventPrivacy::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            ScheduledEventPrivacy::GuildOnly => 2,
+            ScheduledEventPrivacy::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ScheduledEventPrivacy> {
+        Some(ScheduledEventPrivacy::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ScheduledEventPrivacy {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `GuildScheduledEventStatuses`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduledEventStatus {
+    Scheduled,
+    Active,
+    Completed,
+    Canceled,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl ScheduledEventStatus {
+    pub fn from_number(number: u64) -> ScheduledEventStatus {
+        match number {
+            1 => ScheduledEventStatus::Scheduled,
+            2 => ScheduledEventStatus::Active,
+            3 => ScheduledEventStatus::Completed,
+            4 => ScheduledEventStatus::Canceled,
+            other => ScheduledEventStatus::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            ScheduledEventStatus::Scheduled => 1,
+            ScheduledEventStatus::Active => 2,
+            ScheduledEventStatus::Completed => 3,
+            ScheduledEventStatus::Canceled => 4,
+            ScheduledEventStatus::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<ScheduledEventStatus> {
+        Some(ScheduledEventStatus::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for ScheduledEventStatus {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `ThreadSortOrder`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SortOrder {
+    /// Sort forum posts by activity.
+    LatestActivity,
+    /// Sort forum posts by creation time (from most recent to oldest).
+    CreationDate,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl SortOrder {
+    pub fn from_number(number: u64) -> SortOrder {
+        match number {
+            0 => SortOrder::LatestActivity,
+            1 => SortOrder::CreationDate,
+            other => SortOrder::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            SortOrder::LatestActivity => 0,
+            SortOrder::CreationDate => 1,
+            SortOrder::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<SortOrder> {
+        Some(SortOrder::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for SortOrder {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `StageInstancesPrivacyLevels`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StagePrivacy {
+    /// The Stage instance is visible publicly. (deprecated).
+    Public,
+    /// The Stage instance is visible to only guild members.
+    GuildOnly,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl StagePrivacy {
+    pub fn from_number(number: u64) -> StagePrivacy {
+        match number {
+            1 => StagePrivacy::Public,
+            2 => StagePrivacy::GuildOnly,
+            other => StagePrivacy::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            StagePrivacy::Public => 1,
+            StagePrivacy::GuildOnly => 2,
+            StagePrivacy::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<StagePrivacy> {
+        Some(StagePrivacy::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for StagePrivacy {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `StickerFormatTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StickerFormat {
+    Png,
+    Apng,
+    Lottie,
+    Gif,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl StickerFormat {
+    pub fn from_number(number: u64) -> StickerFormat {
+        match number {
+            1 => StickerFormat::Png,
+            2 => StickerFormat::Apng,
+            3 => StickerFormat::Lottie,
+            4 => StickerFormat::Gif,
+            other => StickerFormat::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            StickerFormat::Png => 1,
+            StickerFormat::Apng => 2,
+            StickerFormat::Lottie => 3,
+            StickerFormat::Gif => 4,
+            StickerFormat::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<StickerFormat> {
+        Some(StickerFormat::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for StickerFormat {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `StickerTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StickerKind {
+    /// an official sticker in a pack, part of Nitro or in a removed purchasable pack.
+    Standard,
+    /// a sticker uploaded to a guild for the guild's members.
+    Guild,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl StickerKind {
+    pub fn from_number(number: u64) -> StickerKind {
+        match number {
+            1 => StickerKind::Standard,
+            2 => StickerKind::Guild,
+            other => StickerKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            StickerKind::Standard => 1,
+            StickerKind::Guild => 2,
+            StickerKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<StickerKind> {
+        Some(StickerKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for StickerKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `SubscriptionResponseStatusType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubscriptionStatus {
+    /// Subscription is active and scheduled to renew.
+    Active,
+    /// Subscription is inactive and not being charged.
+    Inactive,
+    /// Subscription is active but will not renew.
+    Ending,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl SubscriptionStatus {
+    pub fn from_number(number: u64) -> SubscriptionStatus {
+        match number {
+            0 => SubscriptionStatus::Active,
+            1 => SubscriptionStatus::Inactive,
+            2 => SubscriptionStatus::Ending,
+            other => SubscriptionStatus::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            SubscriptionStatus::Active => 0,
+            SubscriptionStatus::Inactive => 1,
+            SubscriptionStatus::Ending => 2,
+            SubscriptionStatus::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<SubscriptionStatus> {
+        Some(SubscriptionStatus::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for SubscriptionStatus {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `TargetUsersJobStatusTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetUsersStatus {
+    /// The default value.
+    Unspecified,
+    /// The job is still being processed.
+    Processing,
+    /// The job has been completed successfully.
+    Completed,
+    /// The job has failed, see error_message field for more details.
+    Failed,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl TargetUsersStatus {
+    pub fn from_number(number: u64) -> TargetUsersStatus {
+        match number {
+            0 => TargetUsersStatus::Unspecified,
+            1 => TargetUsersStatus::Processing,
+            2 => TargetUsersStatus::Completed,
+            3 => TargetUsersStatus::Failed,
+            other => TargetUsersStatus::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            TargetUsersStatus::Unspecified => 0,
+            TargetUsersStatus::Processing => 1,
+            TargetUsersStatus::Completed => 2,
+            TargetUsersStatus::Failed => 3,
+            TargetUsersStatus::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<TargetUsersStatus> {
+        Some(TargetUsersStatus::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for TargetUsersStatus {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `TeamMembershipStates`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TeamMembership {
+    /// User has been invited to the team.
+    Invited,
+    /// User has accepted the team invitation.
+    Accepted,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl TeamMembership {
+    pub fn from_number(number: u64) -> TeamMembership {
+        match number {
+            1 => TeamMembership::Invited,
+            2 => TeamMembership::Accepted,
+            other => TeamMembership::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            TeamMembership::Invited => 1,
+            TeamMembership::Accepted => 2,
+            TeamMembership::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<TeamMembership> {
+        Some(TeamMembership::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for TeamMembership {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `VerificationLevels`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerificationLevel {
+    /// unrestricted.
+    None,
+    /// must have verified email on account.
+    Low,
+    /// must be registered on Discord for longer than 5 minutes.
+    Medium,
+    /// must be a member of the server for longer than 10 minutes.
+    High,
+    /// must have a verified phone number.
+    VeryHigh,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl VerificationLevel {
+    pub fn from_number(number: u64) -> VerificationLevel {
+        match number {
+            0 => VerificationLevel::None,
+            1 => VerificationLevel::Low,
+            2 => VerificationLevel::Medium,
+            3 => VerificationLevel::High,
+            4 => VerificationLevel::VeryHigh,
+            other => VerificationLevel::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            VerificationLevel::None => 0,
+            VerificationLevel::Low => 1,
+            VerificationLevel::Medium => 2,
+            VerificationLevel::High => 3,
+            VerificationLevel::VeryHigh => 4,
+            VerificationLevel::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<VerificationLevel> {
+        Some(VerificationLevel::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for VerificationLevel {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `VideoQualityModes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoQuality {
+    /// Discord chooses the quality for optimal performance.
+    Auto,
+    /// 720p.
+    Full,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl VideoQuality {
+    pub fn from_number(number: u64) -> VideoQuality {
+        match number {
+            1 => VideoQuality::Auto,
+            2 => VideoQuality::Full,
+            other => VideoQuality::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            VideoQuality::Auto => 1,
+            VideoQuality::Full => 2,
+            VideoQuality::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<VideoQuality> {
+        Some(VideoQuality::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for VideoQuality {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `WebhookTypes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebhookKind {
+    /// Incoming Webhooks can post messages to channels with a generated token.
+    GuildIncoming,
+    /// Channel Follower Webhooks are internal webhooks used with Channel Following to post new messages into channels.
+    ChannelFollower,
+    /// Application webhooks are webhooks used with Interactions.
+    ApplicationIncoming,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl WebhookKind {
+    pub fn from_number(number: u64) -> WebhookKind {
+        match number {
+            1 => WebhookKind::GuildIncoming,
+            2 => WebhookKind::ChannelFollower,
+            3 => WebhookKind::ApplicationIncoming,
+            other => WebhookKind::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            WebhookKind::GuildIncoming => 1,
+            WebhookKind::ChannelFollower => 2,
+            WebhookKind::ApplicationIncoming => 3,
+            WebhookKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<WebhookKind> {
+        Some(WebhookKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for WebhookKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
+/// Discord's `RecurrenceRuleWeekdays`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weekday {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl Weekday {
+    pub fn from_number(number: u64) -> Weekday {
+        match number {
+            0 => Weekday::Monday,
+            1 => Weekday::Tuesday,
+            2 => Weekday::Wednesday,
+            3 => Weekday::Thursday,
+            4 => Weekday::Friday,
+            5 => Weekday::Saturday,
+            6 => Weekday::Sunday,
+            other => Weekday::Other(other),
+        }
+    }
+
+    pub fn number(self) -> u64 {
+        match self {
+            Weekday::Monday => 0,
+            Weekday::Tuesday => 1,
+            Weekday::Wednesday => 2,
+            Weekday::Thursday => 3,
+            Weekday::Friday => 4,
+            Weekday::Saturday => 5,
+            Weekday::Sunday => 6,
+            Weekday::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<Weekday> {
+        Some(Weekday::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for Weekday {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}

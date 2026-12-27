@@ -1,0 +1,14 @@
+//! Discord's types for servers, channels, roles, events, AutoMod and all the rest, made from its OpenAPI file.
+//!
+//! Those that start with `New` are parts of requests, and those that end with `Query` choose what a function looks for.
+//!
+//! ```rattle
+//! use discord_rt::types::{ChannelKind, CreateChannel};
+//!
+//! let settings = CreateChannel::new("news").kind(ChannelKind::GuildText).topic("What is new");
+//! let channel = rest.create_channel(guild_id, &settings)?;
+//! ```
+
+pub use crate::generated::enums::*;
+pub use crate::generated::models::*;
+pub use crate::generated::requests::*;

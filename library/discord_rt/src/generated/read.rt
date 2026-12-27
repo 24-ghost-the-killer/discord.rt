@@ -1,0 +1,63 @@
+//! Reads answers. This file is written by hand.
+
+use crate::Error;
+use json::Value;
+
+pub(crate) fn text(value: &Value, name: &str) -> String {
+    value.get(name).as_text().unwrap_or("").to_string()
+}
+
+pub(crate) fn owned(value: &Value) -> Option<String> {
+    Some(value.as_text()?.to_string())
+}
+
+pub(crate) fn whole(value: &Value) -> Option<Value> {
+    Some(value.clone())
+}
+
+pub(crate) fn decimal(value: &Value) -> Option<f64> {
+    match value {
+        Value::Number(text) => text.parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+/// The items that can be read. One of a kind that is new to this library doesn't lose the others.
+pub(crate) fn items<T: Drop>(value: &Value, read: fn(&Value) -> Option<T>) -> Vec<T> {
+    let mut all = Vec::new();
+    for item in value.items().iter() {
+        if let Some(item) = read(item) {
+            all.push(item);
+        }
+    }
+    all
+}
+
+pub(crate) fn read<T>(value: Value, model: fn(&Value) -> Option<T>) -> Result<T, Error> {
+    match model(&value) {
+        Some(it) => Ok(it),
+        None => Err(Error::BadAnswer("a field is missing".to_string())),
+    }
+}
+
+/// The same for an answer that can be empty.
+pub(crate) fn read_maybe<T>(value: Value, model: fn(&Value) -> Option<T>) -> Result<Option<T>, Error> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    Ok(Some(read(value, model)?))
+}
+
+pub(crate) fn read_list<T: Drop>(value: Value, model: fn(&Value) -> Option<T>) -> Result<Vec<T>, Error> {
+    match &value {
+        Value::Array(_) | Value::Null => Ok(items(&value, model)),
+        _ => Err(Error::BadAnswer("a list is missing".to_string())),
+    }
+}
+
+pub(crate) fn done(result: Result<Value, Error>) -> Result<(), Error> {
+    match result {
+        Ok(_) => Ok(()),
+        Err(error) => Err(error),
+    }
+}

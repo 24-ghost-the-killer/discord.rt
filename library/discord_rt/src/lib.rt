@@ -22,25 +22,31 @@ mod client;
 mod error;
 mod event;
 mod explain;
+mod extra;
 mod form;
+mod generated;
 pub mod intents;
 mod interact;
 mod layout;
 mod link;
 mod model;
 mod multipart;
+mod poll;
 mod random;
 mod rest;
 mod route;
 mod session;
 mod socket;
+mod time;
 mod token;
 mod tunnel;
+pub mod types;
 
 pub use build::{Embed, NewMessage};
 pub use client::{Client, Context, Stopper};
 pub use error::Error;
-pub use event::Event;
+pub use event::{AutoModHit, Event, PollVote};
+pub use extra::{Sender, data_uri};
 pub use form::{Choice, Field, Modal, TextInput};
 pub use interact::{
     Button, ButtonStyle, Command, CommandOption, Component, Interaction, InteractionKind, OptionKind, Place, Reply, Select,
@@ -50,8 +56,10 @@ pub use layout::{
     Block, CollapsibleItem, Container, Media, MenuAction, OverflowMenu, Section, ThumbnailSize,
 };
 pub use model::{Attachment, Channel, Emoji, Guild, Member, Message, Reaction, RegisteredCommand, Role, User};
+pub use poll::NewPoll;
 pub use rest::Rest;
-pub use token::Token;
+pub use time::time_after;
+pub use token::{Secret, Token};
 pub use tunnel::Tunnel;
 
 #[cfg(test)]

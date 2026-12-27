@@ -1,35 +1,12 @@
 //! One function for each endpoint that bots use most. `Rest::call` reaches the others.
 
 use crate::build::NewMessage;
+use crate::generated::read::{done, read, read_list};
 use crate::interact::{Command, Interaction, Reply};
 use crate::model::{Channel, Emoji, Guild, Member, Message, RegisteredCommand, Role, User};
 use crate::route::encode;
 use crate::{Error, Rest};
 use json::Value;
-
-fn read<T>(value: Value, model: fn(&Value) -> Option<T>) -> Result<T, Error> {
-    match model(&value) {
-        Some(it) => Ok(it),
-        None => Err(Error::BadAnswer("a field is missing".to_string())),
-    }
-}
-
-fn read_all<T: Drop>(value: Value, model: fn(&Value) -> Option<T>) -> Vec<T> {
-    let mut all = Vec::new();
-    for item in value.items().iter() {
-        if let Some(item) = model(item) {
-            all.push(item);
-        }
-    }
-    all
-}
-
-fn done(result: Result<Value, Error>) -> Result<(), Error> {
-    match result {
-        Ok(_) => Ok(()),
-        Err(error) => Err(error),
-    }
-}
 
 fn commands_path(application_id: u64, guild_id: Option<u64>) -> String {
     match guild_id {
@@ -77,7 +54,7 @@ impl Rest {
     /// The newest messages, the newest first. Discord gives up to 100 at once.
     pub fn messages(&self, channel_id: u64, count: u32) -> Result<Vec<Message>, Error> {
         let path = format!("/channels/{channel_id}/messages?limit={}", count.clamp(1, 100));
-        Ok(read_all(self.call("GET", path.as_str(), None)?, Message::from_json))
+        read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
     }
 
     /// The messages right before this one, the newest first. It may be deleted already, so any id can mark the place.
@@ -90,13 +67,13 @@ impl Rest {
     /// ```
     pub fn messages_before(&self, channel_id: u64, id: u64, count: u32) -> Result<Vec<Message>, Error> {
         let path = format!("/channels/{channel_id}/messages?limit={}&before={id}", count.clamp(1, 100));
-        Ok(read_all(self.call("GET", path.as_str(), None)?, Message::from_json))
+        read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
     }
 
     /// The messages right after this one, the newest first.
     pub fn messages_after(&self, channel_id: u64, id: u64, count: u32) -> Result<Vec<Message>, Error> {
         let path = format!("/channels/{channel_id}/messages?limit={}&after={id}", count.clamp(1, 100));
-        Ok(read_all(self.call("GET", path.as_str(), None)?, Message::from_json))
+        read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
     }
 
     /// Changes a message of the bot. What the new one leaves out stays as it is, but blocks replace everything.
@@ -153,7 +130,7 @@ impl Rest {
             "/channels/{channel_id}/messages/{message_id}/reactions/{}?limit=100&after={after}",
             emoji_part(emoji)
         );
-        Ok(read_all(self.call("GET", path.as_str(), None)?, User::from_json))
+        read_list(self.call("GET", path.as_str(), None)?, User::from_json)
     }
 
     /// Takes all reactions with this emoji away.
@@ -174,15 +151,15 @@ impl Rest {
     }
 
     pub fn guild(&self, id: u64) -> Result<Guild, Error> {
-        read(self.call("GET", format!("/guilds/{id}").as_str(), None)?, Guild::from_json)
+        read(self.call("GET", format!("/guilds/{id}?with_counts=true").as_str(), None)?, Guild::from_json)
     }
 
     pub fn guild_channels(&self, guild_id: u64) -> Result<Vec<Channel>, Error> {
-        Ok(read_all(self.call("GET", format!("/guilds/{guild_id}/channels").as_str(), None)?, Channel::from_json))
+        read_list(self.call("GET", format!("/guilds/{guild_id}/channels").as_str(), None)?, Channel::from_json)
     }
 
     pub fn guild_roles(&self, guild_id: u64) -> Result<Vec<Role>, Error> {
-        Ok(read_all(self.call("GET", format!("/guilds/{guild_id}/roles").as_str(), None)?, Role::from_json))
+        read_list(self.call("GET", format!("/guilds/{guild_id}/roles").as_str(), None)?, Role::from_json)
     }
 
     pub fn member(&self, guild_id: u64, user_id: u64) -> Result<Member, Error> {
@@ -243,7 +220,7 @@ impl Rest {
     /// The bot's commands in one server, or those for all servers.
     pub fn commands(&self, application_id: u64, guild_id: Option<u64>) -> Result<Vec<RegisteredCommand>, Error> {
         let path = commands_path(application_id, guild_id);
-        Ok(read_all(self.call("GET", path.as_str(), None)?, RegisteredCommand::from_json))
+        read_list(self.call("GET", path.as_str(), None)?, RegisteredCommand::from_json)
     }
 
     /// Adds one command and leaves the others, or replaces the one with the same name.

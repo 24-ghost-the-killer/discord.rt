@@ -1,0 +1,63 @@
+use crate::generated::write::ToValue;
+use crate::model::Emoji;
+use json::Value;
+
+/// A poll to send, with a question and up to 10 answers. It runs for a day, unless `hours` says something else.
+///
+/// ```rattle
+/// let poll = NewPoll::new("Pizza or pasta?").answer("Pizza").answer("Pasta").hours(2);
+/// rest.send_message(channel_id, &NewMessage::new().poll(poll))?;
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct NewPoll {
+    value: Value,
+    answers: Vec<Value>,
+}
+
+impl NewPoll {
+    pub fn new(question: &str) -> NewPoll {
+        let question = Value::object().with("text", Value::from_text(question));
+        NewPoll { value: Value::object().with("question", question), answers: Vec::new() }
+    }
+
+    pub fn answer(self, text: &str) -> NewPoll {
+        self.add(text, None)
+    }
+
+    /// The same with an emoji in front of the text.
+    pub fn answer_with(self, emoji: &Emoji, text: &str) -> NewPoll {
+        // Discord takes either the id or the name.
+        let emoji = match emoji.id {
+            Some(id) => Value::object().with("id", Value::from_id(id)),
+            None => Value::object().with("name", Value::from_text(emoji.name.as_str())),
+        };
+        self.add(text, Some(emoji))
+    }
+
+    fn add(mut self, text: &str, emoji: Option<Value>) -> NewPoll {
+        let media = Value::object().with("text", Value::from_text(text)).with_some("emoji", emoji);
+        self.answers.push(Value::object().with("poll_media", media));
+        self
+    }
+
+    /// How long it runs, up to 768 hours.
+    pub fn hours(self, hours: u64) -> NewPoll {
+        self.set("duration", Value::from_u64(hours))
+    }
+
+    /// Lets users choose several answers.
+    pub fn several(self) -> NewPoll {
+        self.set("allow_multiselect", Value::Bool(true))
+    }
+
+    fn set(self, name: &str, value: Value) -> NewPoll {
+        let NewPoll { value: old, answers } = self;
+        NewPoll { value: old.with(name, value), answers }
+    }
+}
+
+impl ToValue for NewPoll {
+    fn to_value(&self) -> Value {
+        self.value.clone().with("answers", Value::Array(self.answers.clone()))
+    }
+}

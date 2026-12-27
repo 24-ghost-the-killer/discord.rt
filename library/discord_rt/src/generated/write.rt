@@ -1,0 +1,93 @@
+//! Writes requests. This file is written by hand.
+
+use crate::route::encode;
+use json::Value;
+
+/// These lists are one text with commas. Discord wants the others as `a=1&a=2`.
+const WITH_COMMAS: [&str; 3] = ["sku_ids", "include_roles", "tag"];
+
+pub trait ToValue {
+    fn to_value(&self) -> Value;
+}
+
+impl ToValue for i64 {
+    fn to_value(&self) -> Value {
+        Value::from_i64(*self)
+    }
+}
+
+pub(crate) fn values<T: ToValue>(all: &[T]) -> Value {
+    let mut out = Vec::new();
+    for item in all.iter() {
+        out.push(item.to_value());
+    }
+    Value::Array(out)
+}
+
+pub(crate) fn ids(all: &[u64]) -> Value {
+    let mut out = Vec::new();
+    for id in all.iter() {
+        out.push(Value::from_id(*id));
+    }
+    Value::Array(out)
+}
+
+pub(crate) fn numbers(all: &[u64]) -> Value {
+    let mut out = Vec::new();
+    for number in all.iter() {
+        out.push(Value::from_u64(*number));
+    }
+    Value::Array(out)
+}
+
+pub(crate) fn texts(all: &[&str]) -> Value {
+    let mut out = Vec::new();
+    for text in all.iter() {
+        out.push(Value::from_text(*text));
+    }
+    Value::Array(out)
+}
+
+/// JSON has no way to write infinity, so that becomes `null`.
+pub(crate) fn from_decimal(number: f64) -> Value {
+    if number.is_finite() { Value::Number(format!("{number}")) } else { Value::Null }
+}
+
+/// Adds the fields of an object to a path.
+pub(crate) fn with_query(path: String, query: &Value) -> String {
+    let mut out = path;
+    for (name, value) in query.fields().iter() {
+        if value.items().is_empty() {
+            add(&mut out, name.as_str(), plain(value).as_str());
+        } else if WITH_COMMAS.contains(&name.as_str()) {
+            let mut all = Vec::new();
+            for item in value.items().iter() {
+                all.push(plain(item));
+            }
+            add(&mut out, name.as_str(), all.join(",").as_str());
+        } else {
+            for item in value.items().iter() {
+                add(&mut out, name.as_str(), plain(item).as_str());
+            }
+        }
+    }
+    out
+}
+
+fn add(path: &mut String, name: &str, value: &str) {
+    if value.is_empty() {
+        return;
+    }
+    path.push(if path.contains('?') { '&' } else { '?' });
+    path.push_str(name);
+    path.push('=');
+    path.push_str(encode(value).as_str());
+}
+
+fn plain(value: &Value) -> String {
+    match value {
+        Value::Text(text) => text.clone(),
+        Value::Bool(_) | Value::Number(_) => value.to_json(),
+        _ => String::new(),
+    }
+}

@@ -1,5 +1,7 @@
 use crate::interact::Interaction;
 use crate::model::{Channel, Emoji, Guild, Member, Message, Reaction, User};
+use crate::generated::models::{AuditLogEntry, AutoModAction, Entitlement, ScheduledEvent, Stage, VoiceState};
+use crate::model::Role;
 use json::Value;
 
 /// Something that happened on Discord.
@@ -28,8 +30,98 @@ pub enum Event {
     ChannelDeleted(Channel),
     MemberJoined { guild_id: u64, member: Member },
     MemberLeft { guild_id: u64, user: User },
+    /// This has the nickname, the roles and the rest as they are now.
+    MemberChanged { guild_id: u64, member: Member },
+    MemberBanned { guild_id: u64, user: User },
+    MemberUnbanned { guild_id: u64, user: User },
+    RoleCreated { guild_id: u64, role: Role },
+    RoleChanged { guild_id: u64, role: Role },
+    RoleDeleted { guild_id: u64, role_id: u64 },
+    /// A thread is new, or the bot was added to it.
+    ThreadCreated(Channel),
+    ThreadChanged(Channel),
+    ThreadDeleted { id: u64, guild_id: u64, parent_id: Option<u64> },
+    /// A message was pinned or unpinned.
+    PinsChanged { channel_id: u64, guild_id: Option<u64> },
+    InviteCreated { code: String, channel_id: u64, guild_id: Option<u64>, inviter: Option<User> },
+    InviteDeleted { code: String, channel_id: u64, guild_id: Option<u64> },
+    PollVoteAdded(PollVote),
+    PollVoteRemoved(PollVote),
+    ScheduledEventCreated(ScheduledEvent),
+    ScheduledEventChanged(ScheduledEvent),
+    ScheduledEventDeleted(ScheduledEvent),
+    StageStarted(Stage),
+    StageChanged(Stage),
+    StageEnded(Stage),
+    /// Somebody joined or left voice, or was muted. Without a `channel_id`, they left.
+    VoiceChanged(VoiceState),
+    /// AutoMod did something.
+    AutoMod(AutoModHit),
+    /// The audit log has something new. The bot needs the permission to see it.
+    Audit { guild_id: u64, entry: AuditLogEntry },
+    Typing { user_id: u64, channel_id: u64, guild_id: Option<u64> },
+    /// Somebody bought something from the bot.
+    EntitlementCreated(Entitlement),
+    EntitlementChanged(Entitlement),
+    EntitlementDeleted(Entitlement),
     /// Any other event, or one with a field missing, with Discord's own name and data.
     Other { name: String, data: Value },
+}
+
+/// A vote for one answer in a poll. A user who chose several sends several.
+#[derive(Clone, Copy, Debug)]
+pub struct PollVote {
+    pub user_id: u64,
+    pub channel_id: u64,
+    pub message_id: u64,
+    pub guild_id: Option<u64>,
+    pub answer_id: u64,
+}
+
+impl PollVote {
+    fn from_json(value: &Value) -> Option<PollVote> {
+        Some(PollVote {
+            user_id: value.get("user_id").as_id()?,
+            channel_id: value.get("channel_id").as_id()?,
+            message_id: value.get("message_id").as_id()?,
+            guild_id: value.get("guild_id").as_id(),
+            answer_id: value.get("answer_id").as_u64()?,
+        })
+    }
+}
+
+/// What AutoMod found, and what it did about it.
+#[derive(Clone, Debug, Drop)]
+pub struct AutoModHit {
+    pub guild_id: u64,
+    pub rule_id: u64,
+    pub user_id: u64,
+    pub channel_id: Option<u64>,
+    /// It is missing if AutoMod blocked the message.
+    pub message_id: Option<u64>,
+    pub action: AutoModAction,
+    /// What the user wrote. It is empty without the intent `MESSAGE_CONTENT`.
+    pub content: String,
+    /// The word in the rule that matched.
+    pub keyword: Option<String>,
+}
+
+impl AutoModHit {
+    fn from_json(value: &Value) -> Option<AutoModHit> {
+        Some(AutoModHit {
+            guild_id: value.get("guild_id").as_id()?,
+            rule_id: value.get("rule_id").as_id()?,
+            user_id: value.get("user_id").as_id()?,
+            channel_id: value.get("channel_id").as_id(),
+            message_id: value.get("message_id").as_id(),
+            action: AutoModAction::from_json(value.get("action"))?,
+            content: value.get("content").as_text().unwrap_or("").to_string(),
+            keyword: match value.get("matched_keyword").as_text() {
+                Some(keyword) => Some(keyword.to_string()),
+                None => None,
+            },
+        })
+    }
 }
 
 impl Event {
@@ -79,6 +171,50 @@ fn known(name: &str, data: &Value) -> Option<Event> {
         "CHANNEL_DELETE" => Event::ChannelDeleted(Channel::from_json(data)?),
         "GUILD_MEMBER_ADD" => Event::MemberJoined { guild_id: guild_id?, member: Member::from_json(data)? },
         "GUILD_MEMBER_REMOVE" => Event::MemberLeft { guild_id: guild_id?, user: User::from_json(data.get("user"))? },
+        "GUILD_MEMBER_UPDATE" => Event::MemberChanged { guild_id: guild_id?, member: Member::from_json(data)? },
+        "GUILD_BAN_ADD" => Event::MemberBanned { guild_id: guild_id?, user: User::from_json(data.get("user"))? },
+        "GUILD_BAN_REMOVE" => Event::MemberUnbanned { guild_id: guild_id?, user: User::from_json(data.get("user"))? },
+        "GUILD_ROLE_CREATE" => Event::RoleCreated { guild_id: guild_id?, role: Role::from_json(data.get("role"))? },
+        "GUILD_ROLE_UPDATE" => Event::RoleChanged { guild_id: guild_id?, role: Role::from_json(data.get("role"))? },
+        "GUILD_ROLE_DELETE" => Event::RoleDeleted { guild_id: guild_id?, role_id: data.get("role_id").as_id()? },
+        "THREAD_CREATE" => Event::ThreadCreated(Channel::from_json(data)?),
+        "THREAD_UPDATE" => Event::ThreadChanged(Channel::from_json(data)?),
+        "THREAD_DELETE" => Event::ThreadDeleted {
+            id: data.get("id").as_id()?,
+            guild_id: guild_id?,
+            parent_id: data.get("parent_id").as_id(),
+        },
+        "CHANNEL_PINS_UPDATE" => Event::PinsChanged { channel_id: data.get("channel_id").as_id()?, guild_id },
+        "INVITE_CREATE" => Event::InviteCreated {
+            code: data.get("code").as_text()?.to_string(),
+            channel_id: data.get("channel_id").as_id()?,
+            guild_id,
+            inviter: User::from_json(data.get("inviter")),
+        },
+        "INVITE_DELETE" => Event::InviteDeleted {
+            code: data.get("code").as_text()?.to_string(),
+            channel_id: data.get("channel_id").as_id()?,
+            guild_id,
+        },
+        "MESSAGE_POLL_VOTE_ADD" => Event::PollVoteAdded(PollVote::from_json(data)?),
+        "MESSAGE_POLL_VOTE_REMOVE" => Event::PollVoteRemoved(PollVote::from_json(data)?),
+        "GUILD_SCHEDULED_EVENT_CREATE" => Event::ScheduledEventCreated(ScheduledEvent::from_json(data)?),
+        "GUILD_SCHEDULED_EVENT_UPDATE" => Event::ScheduledEventChanged(ScheduledEvent::from_json(data)?),
+        "GUILD_SCHEDULED_EVENT_DELETE" => Event::ScheduledEventDeleted(ScheduledEvent::from_json(data)?),
+        "STAGE_INSTANCE_CREATE" => Event::StageStarted(Stage::from_json(data)?),
+        "STAGE_INSTANCE_UPDATE" => Event::StageChanged(Stage::from_json(data)?),
+        "STAGE_INSTANCE_DELETE" => Event::StageEnded(Stage::from_json(data)?),
+        "VOICE_STATE_UPDATE" => Event::VoiceChanged(VoiceState::from_json(data)?),
+        "AUTO_MODERATION_ACTION_EXECUTION" => Event::AutoMod(AutoModHit::from_json(data)?),
+        "GUILD_AUDIT_LOG_ENTRY_CREATE" => Event::Audit { guild_id: guild_id?, entry: AuditLogEntry::from_json(data)? },
+        "TYPING_START" => Event::Typing {
+            user_id: data.get("user_id").as_id()?,
+            channel_id: data.get("channel_id").as_id()?,
+            guild_id,
+        },
+        "ENTITLEMENT_CREATE" => Event::EntitlementCreated(Entitlement::from_json(data)?),
+        "ENTITLEMENT_UPDATE" => Event::EntitlementChanged(Entitlement::from_json(data)?),
+        "ENTITLEMENT_DELETE" => Event::EntitlementDeleted(Entitlement::from_json(data)?),
         _ => return None,
     };
     Some(event)

@@ -1,0 +1,3509 @@
+//! Written by `codegen`. Don't change it by hand.
+
+use crate::generated::write::*;
+use crate::generated::enums::*;
+use json::Value;
+
+/// What `Rest::add_member` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct AddMember {
+    value: Value,
+}
+
+impl AddMember {
+    pub fn new(access_token: &str) -> AddMember {
+        let value = Value::object()
+            .with("access_token", Value::from_text(access_token));
+        AddMember { value }
+    }
+
+    pub fn nick(self, nick: &str) -> AddMember {
+        self.set("nick", Value::from_text(nick))
+    }
+
+    pub fn roles(self, roles: &[u64]) -> AddMember {
+        self.set("roles", ids(roles))
+    }
+
+    pub fn mute(self, mute: bool) -> AddMember {
+        self.set("mute", Value::Bool(mute))
+    }
+
+    pub fn deaf(self, deaf: bool) -> AddMember {
+        self.set("deaf", Value::Bool(deaf))
+    }
+
+    pub fn flags(self, flags: u64) -> AddMember {
+        self.set("flags", Value::from_u64(flags))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> AddMember {
+        AddMember { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for AddMember {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::audit_log` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct AuditLogQuery {
+    value: Value,
+}
+
+impl AuditLogQuery {
+    pub fn new() -> AuditLogQuery {
+        let value = Value::object();
+        AuditLogQuery { value }
+    }
+
+    pub fn user_id(self, user_id: u64) -> AuditLogQuery {
+        self.set("user_id", Value::from_id(user_id))
+    }
+
+    pub fn target_id(self, target_id: u64) -> AuditLogQuery {
+        self.set("target_id", Value::from_id(target_id))
+    }
+
+    pub fn action_type(self, action_type: AuditLogAction) -> AuditLogQuery {
+        self.set("action_type", Value::from_u64(action_type.number()))
+    }
+
+    pub fn before(self, before: u64) -> AuditLogQuery {
+        self.set("before", Value::from_id(before))
+    }
+
+    pub fn after(self, after: u64) -> AuditLogQuery {
+        self.set("after", Value::from_id(after))
+    }
+
+    pub fn limit(self, limit: u64) -> AuditLogQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> AuditLogQuery {
+        AuditLogQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for AuditLogQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::ban_all` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct BanAll {
+    value: Value,
+}
+
+impl BanAll {
+    pub fn new(user_ids: &[u64]) -> BanAll {
+        let value = Value::object()
+            .with("user_ids", ids(user_ids));
+        BanAll { value }
+    }
+
+    pub fn delete_message_seconds(self, delete_message_seconds: u64) -> BanAll {
+        self.set("delete_message_seconds", Value::from_u64(delete_message_seconds))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> BanAll {
+        BanAll { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for BanAll {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::bans` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct BansQuery {
+    value: Value,
+}
+
+impl BansQuery {
+    pub fn new() -> BansQuery {
+        let value = Value::object();
+        BansQuery { value }
+    }
+
+    pub fn limit(self, limit: u64) -> BansQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    pub fn before(self, before: u64) -> BansQuery {
+        self.set("before", Value::from_id(before))
+    }
+
+    pub fn after(self, after: u64) -> BansQuery {
+        self.set("after", Value::from_id(after))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> BansQuery {
+        BansQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for BansQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// A part of `Rest::move_channels`.
+#[derive(Clone, Debug, Drop)]
+pub struct ChannelPlace {
+    value: Value,
+}
+
+impl ChannelPlace {
+    pub fn new() -> ChannelPlace {
+        let value = Value::object();
+        ChannelPlace { value }
+    }
+
+    pub fn id(self, id: u64) -> ChannelPlace {
+        self.set("id", Value::from_id(id))
+    }
+
+    pub fn position(self, position: u64) -> ChannelPlace {
+        self.set("position", Value::from_u64(position))
+    }
+
+    pub fn parent_id(self, parent_id: u64) -> ChannelPlace {
+        self.set("parent_id", Value::from_id(parent_id))
+    }
+
+    pub fn lock_permissions(self, lock_permissions: bool) -> ChannelPlace {
+        self.set("lock_permissions", Value::Bool(lock_permissions))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> ChannelPlace {
+        ChannelPlace { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for ChannelPlace {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::count_event_users` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct CountEventUsersQuery {
+    value: Value,
+}
+
+impl CountEventUsersQuery {
+    pub fn new() -> CountEventUsersQuery {
+        let value = Value::object();
+        CountEventUsersQuery { value }
+    }
+
+    pub fn guild_scheduled_event_exception_ids(self, guild_scheduled_event_exception_ids: &[u64]) -> CountEventUsersQuery {
+        self.set("guild_scheduled_event_exception_ids", ids(guild_scheduled_event_exception_ids))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CountEventUsersQuery {
+        CountEventUsersQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CountEventUsersQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::count_prune` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct CountPruneQuery {
+    value: Value,
+}
+
+impl CountPruneQuery {
+    pub fn new() -> CountPruneQuery {
+        let value = Value::object();
+        CountPruneQuery { value }
+    }
+
+    pub fn days(self, days: u64) -> CountPruneQuery {
+        self.set("days", Value::from_u64(days))
+    }
+
+    pub fn include_roles(self, include_roles: &[u64]) -> CountPruneQuery {
+        self.set("include_roles", ids(include_roles))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CountPruneQuery {
+        CountPruneQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CountPruneQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_auto_mod_rule` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateAutoModRule {
+    value: Value,
+}
+
+impl CreateAutoModRule {
+    pub fn new(name: &str, event_type: AutoModEvent, trigger_type: AutoModTriggerKind) -> CreateAutoModRule {
+        let value = Value::object()
+            .with("name", Value::from_text(name))
+            .with("event_type", Value::from_u64(event_type.number()))
+            .with("trigger_type", Value::from_u64(trigger_type.number()));
+        CreateAutoModRule { value }
+    }
+
+    pub fn actions(self, actions: &[NewAutoModAction]) -> CreateAutoModRule {
+        self.set("actions", values(actions))
+    }
+
+    pub fn enabled(self, enabled: bool) -> CreateAutoModRule {
+        self.set("enabled", Value::Bool(enabled))
+    }
+
+    pub fn exempt_roles(self, exempt_roles: &[u64]) -> CreateAutoModRule {
+        self.set("exempt_roles", ids(exempt_roles))
+    }
+
+    pub fn exempt_channels(self, exempt_channels: &[u64]) -> CreateAutoModRule {
+        self.set("exempt_channels", ids(exempt_channels))
+    }
+
+    pub fn trigger_metadata(self, trigger_metadata: &NewAutoModTrigger) -> CreateAutoModRule {
+        self.set("trigger_metadata", trigger_metadata.to_value())
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CreateAutoModRule {
+        CreateAutoModRule { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateAutoModRule {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_channel` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateChannel {
+    value: Value,
+}
+
+impl CreateChannel {
+    pub fn new(name: &str) -> CreateChannel {
+        let value = Value::object()
+            .with("name", Value::from_text(name));
+        CreateChannel { value }
+    }
+
+    pub fn kind(self, kind: ChannelKind) -> CreateChannel {
+        self.set("type", Value::from_u64(kind.number()))
+    }
+
+    pub fn position(self, position: u64) -> CreateChannel {
+        self.set("position", Value::from_u64(position))
+    }
+
+    pub fn topic(self, topic: &str) -> CreateChannel {
+        self.set("topic", Value::from_text(topic))
+    }
+
+    pub fn bitrate(self, bitrate: u64) -> CreateChannel {
+        self.set("bitrate", Value::from_u64(bitrate))
+    }
+
+    pub fn user_limit(self, user_limit: u64) -> CreateChannel {
+        self.set("user_limit", Value::from_u64(user_limit))
+    }
+
+    pub fn nsfw(self, nsfw: bool) -> CreateChannel {
+        self.set("nsfw", Value::Bool(nsfw))
+    }
+
+    pub fn rate_limit_per_user(self, rate_limit_per_user: u64) -> CreateChannel {
+        self.set("rate_limit_per_user", Value::from_u64(rate_limit_per_user))
+    }
+
+    pub fn parent_id(self, parent_id: u64) -> CreateChannel {
+        self.set("parent_id", Value::from_id(parent_id))
+    }
+
+    pub fn permission_overwrites(self, permission_overwrites: &[NewPermissionOverwrite]) -> CreateChannel {
+        self.set("permission_overwrites", values(permission_overwrites))
+    }
+
+    pub fn rtc_region(self, rtc_region: &str) -> CreateChannel {
+        self.set("rtc_region", Value::from_text(rtc_region))
+    }
+
+    pub fn video_quality_mode(self, video_quality_mode: VideoQuality) -> CreateChannel {
+        self.set("video_quality_mode", Value::from_u64(video_quality_mode.number()))
+    }
+
+    pub fn default_auto_archive_duration(self, default_auto_archive_duration: ArchiveAfter) -> CreateChannel {
+        self.set("default_auto_archive_duration", Value::from_u64(default_auto_archive_duration.number()))
+    }
+
+    pub fn default_reaction_emoji(self, default_reaction_emoji: &NewDefaultReaction) -> CreateChannel {
+        self.set("default_reaction_emoji", default_reaction_emoji.to_value())
+    }
+
+    pub fn default_thread_rate_limit_per_user(self, default_thread_rate_limit_per_user: u64) -> CreateChannel {
+        self.set("default_thread_rate_limit_per_user", Value::from_u64(default_thread_rate_limit_per_user))
+    }
+
+    pub fn default_sort_order(self, default_sort_order: SortOrder) -> CreateChannel {
+        self.set("default_sort_order", Value::from_u64(default_sort_order.number()))
+    }
+
+    pub fn default_forum_layout(self, default_forum_layout: ForumLayout) -> CreateChannel {
+        self.set("default_forum_layout", Value::from_u64(default_forum_layout.number()))
+    }
+
+    pub fn default_tag_setting(self, default_tag_setting: &str) -> CreateChannel {
+        self.set("default_tag_setting", Value::from_text(default_tag_setting))
+    }
+
+    pub fn available_tags(self, available_tags: &[NewForumTag]) -> CreateChannel {
+        self.set("available_tags", values(available_tags))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CreateChannel {
+        CreateChannel { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateChannel {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_event_exception` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateEventException {
+    value: Value,
+}
+
+impl CreateEventException {
+    pub fn new(original_scheduled_start_time: &str) -> CreateEventException {
+        let value = Value::object()
+            .with("original_scheduled_start_time", Value::from_text(original_scheduled_start_time));
+        CreateEventException { value }
+    }
+
+    pub fn scheduled_start_time(self, scheduled_start_time: &str) -> CreateEventException {
+        self.set("scheduled_start_time", Value::from_text(scheduled_start_time))
+    }
+
+    pub fn scheduled_end_time(self, scheduled_end_time: &str) -> CreateEventException {
+        self.set("scheduled_end_time", Value::from_text(scheduled_end_time))
+    }
+
+    pub fn is_canceled(self, is_canceled: bool) -> CreateEventException {
+        self.set("is_canceled", Value::Bool(is_canceled))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CreateEventException {
+        CreateEventException { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateEventException {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_guild_emoji` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateGuildEmoji {
+    value: Value,
+}
+
+impl CreateGuildEmoji {
+    pub fn new(name: &str, image: &str) -> CreateGuildEmoji {
+        let value = Value::object()
+            .with("name", Value::from_text(name))
+            .with("image", Value::from_text(image));
+        CreateGuildEmoji { value }
+    }
+
+    pub fn roles(self, roles: &[u64]) -> CreateGuildEmoji {
+        self.set("roles", ids(roles))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CreateGuildEmoji {
+        CreateGuildEmoji { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateGuildEmoji {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_invite` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateInvite {
+    value: Value,
+}
+
+impl CreateInvite {
+    pub fn new() -> CreateInvite {
+        let value = Value::object();
+        CreateInvite { value }
+    }
+
+    pub fn max_age(self, max_age: u64) -> CreateInvite {
+        self.set("max_age", Value::from_u64(max_age))
+    }
+
+    pub fn temporary(self, temporary: bool) -> CreateInvite {
+        self.set("temporary", Value::Bool(temporary))
+    }
+
+    pub fn max_uses(self, max_uses: u64) -> CreateInvite {
+        self.set("max_uses", Value::from_u64(max_uses))
+    }
+
+    pub fn unique(self, unique: bool) -> CreateInvite {
+        self.set("unique", Value::Bool(unique))
+    }
+
+    pub fn target_user_id(self, target_user_id: u64) -> CreateInvite {
+        self.set("target_user_id", Value::from_id(target_user_id))
+    }
+
+    pub fn target_application_id(self, target_application_id: u64) -> CreateInvite {
+        self.set("target_application_id", Value::from_id(target_application_id))
+    }
+
+    pub fn target_type(self, target_type: InviteTarget) -> CreateInvite {
+        self.set("target_type", Value::from_u64(target_type.number()))
+    }
+
+    pub fn role_ids(self, role_ids: &[u64]) -> CreateInvite {
+        self.set("role_ids", ids(role_ids))
+    }
+
+    pub fn target_user_ids(self, target_user_ids: &[u64]) -> CreateInvite {
+        self.set("target_user_ids", ids(target_user_ids))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CreateInvite {
+        CreateInvite { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateInvite {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_role` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateRole {
+    value: Value,
+}
+
+impl CreateRole {
+    pub fn new() -> CreateRole {
+        let value = Value::object();
+        CreateRole { value }
+    }
+
+    pub fn name(self, name: &str) -> CreateRole {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn permissions(self, permissions: u64) -> CreateRole {
+        self.set("permissions", Value::from_id(permissions))
+    }
+
+    pub fn color(self, color: u64) -> CreateRole {
+        self.set("color", Value::from_u64(color))
+    }
+
+    pub fn colors(self, colors: &NewRoleColors) -> CreateRole {
+        self.set("colors", colors.to_value())
+    }
+
+    pub fn hoist(self, hoist: bool) -> CreateRole {
+        self.set("hoist", Value::Bool(hoist))
+    }
+
+    pub fn mentionable(self, mentionable: bool) -> CreateRole {
+        self.set("mentionable", Value::Bool(mentionable))
+    }
+
+    pub fn icon(self, icon: &str) -> CreateRole {
+        self.set("icon", Value::from_text(icon))
+    }
+
+    pub fn unicode_emoji(self, unicode_emoji: &str) -> CreateRole {
+        self.set("unicode_emoji", Value::from_text(unicode_emoji))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CreateRole {
+        CreateRole { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateRole {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_scheduled_event` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateScheduledEvent {
+    value: Value,
+}
+
+impl CreateScheduledEvent {
+    pub fn new(
+        name: &str,
+        scheduled_start_time: &str,
+        privacy_level: ScheduledEventPrivacy,
+        entity_type: ScheduledEventKind,
+    ) -> CreateScheduledEvent {
+        let value = Value::object()
+            .with("name", Value::from_text(name))
+            .with("scheduled_start_time", Value::from_text(scheduled_start_time))
+            .with("privacy_level", Value::from_u64(privacy_level.number()))
+            .with("entity_type", Value::from_u64(entity_type.number()));
+        CreateScheduledEvent { value }
+    }
+
+    pub fn description(self, description: &str) -> CreateScheduledEvent {
+        self.set("description", Value::from_text(description))
+    }
+
+    pub fn image(self, image: &str) -> CreateScheduledEvent {
+        self.set("image", Value::from_text(image))
+    }
+
+    pub fn scheduled_end_time(self, scheduled_end_time: &str) -> CreateScheduledEvent {
+        self.set("scheduled_end_time", Value::from_text(scheduled_end_time))
+    }
+
+    pub fn channel_id(self, channel_id: u64) -> CreateScheduledEvent {
+        self.set("channel_id", Value::from_id(channel_id))
+    }
+
+    pub fn recurrence_rule(self, recurrence_rule: &NewRecurrenceRule) -> CreateScheduledEvent {
+        self.set("recurrence_rule", recurrence_rule.to_value())
+    }
+
+    pub fn entity_metadata(self, entity_metadata: &NewScheduledEventPlace) -> CreateScheduledEvent {
+        self.set("entity_metadata", entity_metadata.to_value())
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CreateScheduledEvent {
+        CreateScheduledEvent { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateScheduledEvent {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_sound` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateSound {
+    value: Value,
+}
+
+impl CreateSound {
+    pub fn new(name: &str, sound: &str) -> CreateSound {
+        let value = Value::object()
+            .with("name", Value::from_text(name))
+            .with("sound", Value::from_text(sound));
+        CreateSound { value }
+    }
+
+    pub fn volume(self, volume: f64) -> CreateSound {
+        self.set("volume", from_decimal(volume))
+    }
+
+    pub fn emoji_id(self, emoji_id: u64) -> CreateSound {
+        self.set("emoji_id", Value::from_id(emoji_id))
+    }
+
+    pub fn emoji_name(self, emoji_name: &str) -> CreateSound {
+        self.set("emoji_name", Value::from_text(emoji_name))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CreateSound {
+        CreateSound { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateSound {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_template` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateTemplate {
+    value: Value,
+}
+
+impl CreateTemplate {
+    pub fn new(name: &str) -> CreateTemplate {
+        let value = Value::object()
+            .with("name", Value::from_text(name));
+        CreateTemplate { value }
+    }
+
+    pub fn description(self, description: &str) -> CreateTemplate {
+        self.set("description", Value::from_text(description))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CreateTemplate {
+        CreateTemplate { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateTemplate {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_thread` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateThread {
+    value: Value,
+}
+
+impl CreateThread {
+    pub fn new(name: &str) -> CreateThread {
+        let value = Value::object()
+            .with("name", Value::from_text(name));
+        CreateThread { value }
+    }
+
+    pub fn auto_archive_duration(self, auto_archive_duration: ArchiveAfter) -> CreateThread {
+        self.set("auto_archive_duration", Value::from_u64(auto_archive_duration.number()))
+    }
+
+    pub fn rate_limit_per_user(self, rate_limit_per_user: u64) -> CreateThread {
+        self.set("rate_limit_per_user", Value::from_u64(rate_limit_per_user))
+    }
+
+    pub fn kind(self, kind: ChannelKind) -> CreateThread {
+        self.set("type", Value::from_u64(kind.number()))
+    }
+
+    pub fn invitable(self, invitable: bool) -> CreateThread {
+        self.set("invitable", Value::Bool(invitable))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CreateThread {
+        CreateThread { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateThread {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_thread_from_message` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateThreadFromMessage {
+    value: Value,
+}
+
+impl CreateThreadFromMessage {
+    pub fn new(name: &str) -> CreateThreadFromMessage {
+        let value = Value::object()
+            .with("name", Value::from_text(name));
+        CreateThreadFromMessage { value }
+    }
+
+    pub fn auto_archive_duration(self, auto_archive_duration: ArchiveAfter) -> CreateThreadFromMessage {
+        self.set("auto_archive_duration", Value::from_u64(auto_archive_duration.number()))
+    }
+
+    pub fn rate_limit_per_user(self, rate_limit_per_user: u64) -> CreateThreadFromMessage {
+        self.set("rate_limit_per_user", Value::from_u64(rate_limit_per_user))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CreateThreadFromMessage {
+        CreateThreadFromMessage { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateThreadFromMessage {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_webhook` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateWebhook {
+    value: Value,
+}
+
+impl CreateWebhook {
+    pub fn new(name: &str) -> CreateWebhook {
+        let value = Value::object()
+            .with("name", Value::from_text(name));
+        CreateWebhook { value }
+    }
+
+    pub fn avatar(self, avatar: &str) -> CreateWebhook {
+        self.set("avatar", Value::from_text(avatar))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> CreateWebhook {
+        CreateWebhook { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateWebhook {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::decide_join_request` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct DecideJoinRequest {
+    value: Value,
+}
+
+impl DecideJoinRequest {
+    pub fn new() -> DecideJoinRequest {
+        let value = Value::object();
+        DecideJoinRequest { value }
+    }
+
+    pub fn action(self, action: &str) -> DecideJoinRequest {
+        self.set("action", Value::from_text(action))
+    }
+
+    pub fn rejection_reason(self, rejection_reason: &str) -> DecideJoinRequest {
+        self.set("rejection_reason", Value::from_text(rejection_reason))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> DecideJoinRequest {
+        DecideJoinRequest { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for DecideJoinRequest {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::entitlements` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct EntitlementsQuery {
+    value: Value,
+}
+
+impl EntitlementsQuery {
+    pub fn new() -> EntitlementsQuery {
+        let value = Value::object();
+        EntitlementsQuery { value }
+    }
+
+    pub fn user_id(self, user_id: u64) -> EntitlementsQuery {
+        self.set("user_id", Value::from_id(user_id))
+    }
+
+    pub fn sku_ids(self, sku_ids: &[u64]) -> EntitlementsQuery {
+        self.set("sku_ids", ids(sku_ids))
+    }
+
+    pub fn guild_id(self, guild_id: u64) -> EntitlementsQuery {
+        self.set("guild_id", Value::from_id(guild_id))
+    }
+
+    pub fn before(self, before: u64) -> EntitlementsQuery {
+        self.set("before", Value::from_id(before))
+    }
+
+    pub fn after(self, after: u64) -> EntitlementsQuery {
+        self.set("after", Value::from_id(after))
+    }
+
+    pub fn limit(self, limit: u64) -> EntitlementsQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    pub fn exclude_ended(self, exclude_ended: bool) -> EntitlementsQuery {
+        self.set("exclude_ended", Value::Bool(exclude_ended))
+    }
+
+    pub fn exclude_deleted(self, exclude_deleted: bool) -> EntitlementsQuery {
+        self.set("exclude_deleted", Value::Bool(exclude_deleted))
+    }
+
+    pub fn only_active(self, only_active: bool) -> EntitlementsQuery {
+        self.set("only_active", Value::Bool(only_active))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> EntitlementsQuery {
+        EntitlementsQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for EntitlementsQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::event_exception_users` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct EventExceptionUsersQuery {
+    value: Value,
+}
+
+impl EventExceptionUsersQuery {
+    pub fn new() -> EventExceptionUsersQuery {
+        let value = Value::object();
+        EventExceptionUsersQuery { value }
+    }
+
+    pub fn limit(self, limit: u64) -> EventExceptionUsersQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    pub fn before(self, before: u64) -> EventExceptionUsersQuery {
+        self.set("before", Value::from_id(before))
+    }
+
+    pub fn after(self, after: u64) -> EventExceptionUsersQuery {
+        self.set("after", Value::from_id(after))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> EventExceptionUsersQuery {
+        EventExceptionUsersQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for EventExceptionUsersQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::event_users` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct EventUsersQuery {
+    value: Value,
+}
+
+impl EventUsersQuery {
+    pub fn new() -> EventUsersQuery {
+        let value = Value::object();
+        EventUsersQuery { value }
+    }
+
+    pub fn limit(self, limit: u64) -> EventUsersQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    pub fn before(self, before: u64) -> EventUsersQuery {
+        self.set("before", Value::from_id(before))
+    }
+
+    pub fn after(self, after: u64) -> EventUsersQuery {
+        self.set("after", Value::from_id(after))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> EventUsersQuery {
+        EventUsersQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for EventUsersQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::invite` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct InviteQuery {
+    value: Value,
+}
+
+impl InviteQuery {
+    pub fn new() -> InviteQuery {
+        let value = Value::object();
+        InviteQuery { value }
+    }
+
+    pub fn guild_scheduled_event_id(self, guild_scheduled_event_id: u64) -> InviteQuery {
+        self.set("guild_scheduled_event_id", Value::from_id(guild_scheduled_event_id))
+    }
+
+    pub fn target_channel_id(self, target_channel_id: u64) -> InviteQuery {
+        self.set("target_channel_id", Value::from_id(target_channel_id))
+    }
+
+    pub fn target_message_id(self, target_message_id: u64) -> InviteQuery {
+        self.set("target_message_id", Value::from_id(target_message_id))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> InviteQuery {
+        InviteQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for InviteQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::join_requests` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct JoinRequestsQuery {
+    value: Value,
+}
+
+impl JoinRequestsQuery {
+    pub fn new() -> JoinRequestsQuery {
+        let value = Value::object();
+        JoinRequestsQuery { value }
+    }
+
+    pub fn status(self, status: &str) -> JoinRequestsQuery {
+        self.set("status", Value::from_text(status))
+    }
+
+    pub fn limit(self, limit: u64) -> JoinRequestsQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    pub fn before(self, before: u64) -> JoinRequestsQuery {
+        self.set("before", Value::from_id(before))
+    }
+
+    pub fn after(self, after: u64) -> JoinRequestsQuery {
+        self.set("after", Value::from_id(after))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> JoinRequestsQuery {
+        JoinRequestsQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for JoinRequestsQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::members` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct MembersQuery {
+    value: Value,
+}
+
+impl MembersQuery {
+    pub fn new() -> MembersQuery {
+        let value = Value::object();
+        MembersQuery { value }
+    }
+
+    pub fn limit(self, limit: u64) -> MembersQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    pub fn after(self, after: u64) -> MembersQuery {
+        self.set("after", Value::from_id(after))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> MembersQuery {
+        MembersQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for MembersQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::my_guilds` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct MyGuildsQuery {
+    value: Value,
+}
+
+impl MyGuildsQuery {
+    pub fn new() -> MyGuildsQuery {
+        let value = Value::object();
+        MyGuildsQuery { value }
+    }
+
+    pub fn before(self, before: u64) -> MyGuildsQuery {
+        self.set("before", Value::from_id(before))
+    }
+
+    pub fn after(self, after: u64) -> MyGuildsQuery {
+        self.set("after", Value::from_id(after))
+    }
+
+    pub fn limit(self, limit: u64) -> MyGuildsQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    pub fn shard(self, shard: u64) -> MyGuildsQuery {
+        self.set("shard", Value::from_u64(shard))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> MyGuildsQuery {
+        MyGuildsQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for MyGuildsQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::my_private_archived_threads` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct MyPrivateArchivedThreadsQuery {
+    value: Value,
+}
+
+impl MyPrivateArchivedThreadsQuery {
+    pub fn new() -> MyPrivateArchivedThreadsQuery {
+        let value = Value::object();
+        MyPrivateArchivedThreadsQuery { value }
+    }
+
+    pub fn before(self, before: u64) -> MyPrivateArchivedThreadsQuery {
+        self.set("before", Value::from_id(before))
+    }
+
+    pub fn limit(self, limit: u64) -> MyPrivateArchivedThreadsQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> MyPrivateArchivedThreadsQuery {
+        MyPrivateArchivedThreadsQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for MyPrivateArchivedThreadsQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `BlockMessageAction`, `FlagToChannelAction`, `QuarantineUserAction` and `UserCommunicationDisabledAction`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewAutoModAction {
+    value: Value,
+}
+
+impl NewAutoModAction {
+    pub fn new(kind: AutoModActionKind) -> NewAutoModAction {
+        let value = Value::object()
+            .with("type", Value::from_u64(kind.number()));
+        NewAutoModAction { value }
+    }
+
+    pub fn metadata(self, metadata: &NewAutoModActionDetails) -> NewAutoModAction {
+        self.set("metadata", metadata.to_value())
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewAutoModAction {
+        NewAutoModAction { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewAutoModAction {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `BlockMessageActionMetadata`, `FlagToChannelActionMetadata`, `QuarantineUserActionMetadata` and `UserCommunicationDisabledActionMetadata`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewAutoModActionDetails {
+    value: Value,
+}
+
+impl NewAutoModActionDetails {
+    pub fn new() -> NewAutoModActionDetails {
+        let value = Value::object();
+        NewAutoModActionDetails { value }
+    }
+
+    pub fn custom_message(self, custom_message: &str) -> NewAutoModActionDetails {
+        self.set("custom_message", Value::from_text(custom_message))
+    }
+
+    pub fn channel_id(self, channel_id: u64) -> NewAutoModActionDetails {
+        self.set("channel_id", Value::from_id(channel_id))
+    }
+
+    pub fn duration_seconds(self, duration_seconds: u64) -> NewAutoModActionDetails {
+        self.set("duration_seconds", Value::from_u64(duration_seconds))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewAutoModActionDetails {
+        NewAutoModActionDetails { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewAutoModActionDetails {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `DefaultKeywordListTriggerMetadata`, `KeywordTriggerMetadata`, `MLSpamTriggerMetadata`, `MentionSpamTriggerMetadata` and `UserProfileMetadata`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewAutoModTrigger {
+    value: Value,
+}
+
+impl NewAutoModTrigger {
+    pub fn new() -> NewAutoModTrigger {
+        let value = Value::object();
+        NewAutoModTrigger { value }
+    }
+
+    pub fn allow_list(self, allow_list: &[&str]) -> NewAutoModTrigger {
+        self.set("allow_list", texts(allow_list))
+    }
+
+    pub fn presets(self, presets: &[AutoModPreset]) -> NewAutoModTrigger {
+        self.set("presets", values(presets))
+    }
+
+    pub fn keyword_filter(self, keyword_filter: &[&str]) -> NewAutoModTrigger {
+        self.set("keyword_filter", texts(keyword_filter))
+    }
+
+    pub fn regex_patterns(self, regex_patterns: &[&str]) -> NewAutoModTrigger {
+        self.set("regex_patterns", texts(regex_patterns))
+    }
+
+    pub fn mention_total_limit(self, mention_total_limit: u64) -> NewAutoModTrigger {
+        self.set("mention_total_limit", Value::from_u64(mention_total_limit))
+    }
+
+    pub fn mention_raid_protection_enabled(self, mention_raid_protection_enabled: bool) -> NewAutoModTrigger {
+        self.set("mention_raid_protection_enabled", Value::Bool(mention_raid_protection_enabled))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewAutoModTrigger {
+        NewAutoModTrigger { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewAutoModTrigger {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `UpdateDefaultReactionEmojiRequest`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewDefaultReaction {
+    value: Value,
+}
+
+impl NewDefaultReaction {
+    pub fn new() -> NewDefaultReaction {
+        let value = Value::object();
+        NewDefaultReaction { value }
+    }
+
+    pub fn emoji_id(self, emoji_id: u64) -> NewDefaultReaction {
+        self.set("emoji_id", Value::from_id(emoji_id))
+    }
+
+    pub fn emoji_name(self, emoji_name: &str) -> NewDefaultReaction {
+        self.set("emoji_name", Value::from_text(emoji_name))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewDefaultReaction {
+        NewDefaultReaction { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewDefaultReaction {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `CreateOrUpdateThreadTagRequest` and `UpdateThreadTagRequest`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewForumTag {
+    value: Value,
+}
+
+impl NewForumTag {
+    pub fn new(name: &str) -> NewForumTag {
+        let value = Value::object()
+            .with("name", Value::from_text(name));
+        NewForumTag { value }
+    }
+
+    pub fn emoji_id(self, emoji_id: u64) -> NewForumTag {
+        self.set("emoji_id", Value::from_id(emoji_id))
+    }
+
+    pub fn emoji_name(self, emoji_name: &str) -> NewForumTag {
+        self.set("emoji_name", Value::from_text(emoji_name))
+    }
+
+    pub fn moderated(self, moderated: bool) -> NewForumTag {
+        self.set("moderated", Value::Bool(moderated))
+    }
+
+    pub fn id(self, id: u64) -> NewForumTag {
+        self.set("id", Value::from_id(id))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewForumTag {
+        NewForumTag { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewForumTag {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `ApplicationOAuth2InstallParams`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewInstallSettings {
+    value: Value,
+}
+
+impl NewInstallSettings {
+    pub fn new() -> NewInstallSettings {
+        let value = Value::object();
+        NewInstallSettings { value }
+    }
+
+    pub fn scopes(self, scopes: &[&str]) -> NewInstallSettings {
+        self.set("scopes", texts(scopes))
+    }
+
+    pub fn permissions(self, permissions: u64) -> NewInstallSettings {
+        self.set("permissions", Value::from_id(permissions))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewInstallSettings {
+        NewInstallSettings { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewInstallSettings {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `ByNWeekday`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewNthWeekday {
+    value: Value,
+}
+
+impl NewNthWeekday {
+    pub fn new(n: u64, day: Weekday) -> NewNthWeekday {
+        let value = Value::object()
+            .with("n", Value::from_u64(n))
+            .with("day", Value::from_u64(day.number()));
+        NewNthWeekday { value }
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewNthWeekday {
+        NewNthWeekday { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewNthWeekday {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `OnboardingPromptOptionRequest`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewOnboardingOption {
+    value: Value,
+}
+
+impl NewOnboardingOption {
+    pub fn new(title: &str) -> NewOnboardingOption {
+        let value = Value::object()
+            .with("title", Value::from_text(title));
+        NewOnboardingOption { value }
+    }
+
+    pub fn id(self, id: u64) -> NewOnboardingOption {
+        self.set("id", Value::from_id(id))
+    }
+
+    pub fn description(self, description: &str) -> NewOnboardingOption {
+        self.set("description", Value::from_text(description))
+    }
+
+    pub fn emoji_id(self, emoji_id: u64) -> NewOnboardingOption {
+        self.set("emoji_id", Value::from_id(emoji_id))
+    }
+
+    pub fn emoji_name(self, emoji_name: &str) -> NewOnboardingOption {
+        self.set("emoji_name", Value::from_text(emoji_name))
+    }
+
+    pub fn emoji_animated(self, emoji_animated: bool) -> NewOnboardingOption {
+        self.set("emoji_animated", Value::Bool(emoji_animated))
+    }
+
+    pub fn role_ids(self, role_ids: &[u64]) -> NewOnboardingOption {
+        self.set("role_ids", ids(role_ids))
+    }
+
+    pub fn channel_ids(self, channel_ids: &[u64]) -> NewOnboardingOption {
+        self.set("channel_ids", ids(channel_ids))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewOnboardingOption {
+        NewOnboardingOption { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewOnboardingOption {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `UpdateOnboardingPromptRequest`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewOnboardingPrompt {
+    value: Value,
+}
+
+impl NewOnboardingPrompt {
+    pub fn new(title: &str, options: &[NewOnboardingOption], id: u64) -> NewOnboardingPrompt {
+        let value = Value::object()
+            .with("title", Value::from_text(title))
+            .with("options", values(options))
+            .with("id", Value::from_id(id));
+        NewOnboardingPrompt { value }
+    }
+
+    pub fn single_select(self, single_select: bool) -> NewOnboardingPrompt {
+        self.set("single_select", Value::Bool(single_select))
+    }
+
+    pub fn required(self, required: bool) -> NewOnboardingPrompt {
+        self.set("required", Value::Bool(required))
+    }
+
+    pub fn in_onboarding(self, in_onboarding: bool) -> NewOnboardingPrompt {
+        self.set("in_onboarding", Value::Bool(in_onboarding))
+    }
+
+    pub fn kind(self, kind: OnboardingPromptKind) -> NewOnboardingPrompt {
+        self.set("type", Value::from_u64(kind.number()))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewOnboardingPrompt {
+        NewOnboardingPrompt { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewOnboardingPrompt {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `ChannelPermissionOverwriteRequest`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewPermissionOverwrite {
+    value: Value,
+}
+
+impl NewPermissionOverwrite {
+    pub fn new(id: u64, kind: OverwriteKind) -> NewPermissionOverwrite {
+        let value = Value::object()
+            .with("id", Value::from_id(id))
+            .with("type", Value::from_u64(kind.number()));
+        NewPermissionOverwrite { value }
+    }
+
+    pub fn allow(self, allow: u64) -> NewPermissionOverwrite {
+        self.set("allow", Value::from_id(allow))
+    }
+
+    pub fn deny(self, deny: u64) -> NewPermissionOverwrite {
+        self.set("deny", Value::from_id(deny))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewPermissionOverwrite {
+        NewPermissionOverwrite { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewPermissionOverwrite {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `RecurrenceRule`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewRecurrenceRule {
+    value: Value,
+}
+
+impl NewRecurrenceRule {
+    pub fn new(start: &str, frequency: Frequency) -> NewRecurrenceRule {
+        let value = Value::object()
+            .with("start", Value::from_text(start))
+            .with("frequency", Value::from_u64(frequency.number()));
+        NewRecurrenceRule { value }
+    }
+
+    pub fn end(self, end: &str) -> NewRecurrenceRule {
+        self.set("end", Value::from_text(end))
+    }
+
+    pub fn interval(self, interval: u64) -> NewRecurrenceRule {
+        self.set("interval", Value::from_u64(interval))
+    }
+
+    pub fn by_weekday(self, by_weekday: &[Weekday]) -> NewRecurrenceRule {
+        self.set("by_weekday", values(by_weekday))
+    }
+
+    pub fn by_n_weekday(self, by_n_weekday: &[NewNthWeekday]) -> NewRecurrenceRule {
+        self.set("by_n_weekday", values(by_n_weekday))
+    }
+
+    pub fn by_month(self, by_month: &[Month]) -> NewRecurrenceRule {
+        self.set("by_month", values(by_month))
+    }
+
+    pub fn by_month_day(self, by_month_day: &[i64]) -> NewRecurrenceRule {
+        self.set("by_month_day", values(by_month_day))
+    }
+
+    pub fn by_year_day(self, by_year_day: &[i64]) -> NewRecurrenceRule {
+        self.set("by_year_day", values(by_year_day))
+    }
+
+    pub fn count(self, count: u64) -> NewRecurrenceRule {
+        self.set("count", Value::from_u64(count))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewRecurrenceRule {
+        NewRecurrenceRule { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewRecurrenceRule {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `RoleColors`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewRoleColors {
+    value: Value,
+}
+
+impl NewRoleColors {
+    pub fn new() -> NewRoleColors {
+        let value = Value::object();
+        NewRoleColors { value }
+    }
+
+    pub fn primary_color(self, primary_color: u64) -> NewRoleColors {
+        self.set("primary_color", Value::from_u64(primary_color))
+    }
+
+    pub fn secondary_color(self, secondary_color: u64) -> NewRoleColors {
+        self.set("secondary_color", Value::from_u64(secondary_color))
+    }
+
+    pub fn tertiary_color(self, tertiary_color: u64) -> NewRoleColors {
+        self.set("tertiary_color", Value::from_u64(tertiary_color))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewRoleColors {
+        NewRoleColors { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewRoleColors {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `ApplicationRoleConnectionsMetadataItemRequest`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewRoleConnection {
+    value: Value,
+}
+
+impl NewRoleConnection {
+    pub fn new(kind: RoleConnectionKind, key: &str, name: &str, description: &str) -> NewRoleConnection {
+        let value = Value::object()
+            .with("type", Value::from_u64(kind.number()))
+            .with("key", Value::from_text(key))
+            .with("name", Value::from_text(name))
+            .with("description", Value::from_text(description));
+        NewRoleConnection { value }
+    }
+
+    pub fn name_localizations(self, name_localizations: Value) -> NewRoleConnection {
+        self.set("name_localizations", name_localizations)
+    }
+
+    pub fn description_localizations(self, description_localizations: Value) -> NewRoleConnection {
+        self.set("description_localizations", description_localizations)
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewRoleConnection {
+        NewRoleConnection { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewRoleConnection {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `EntityMetadataExternal`, `EntityMetadataStageInstance` and `EntityMetadataVoice`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewScheduledEventPlace {
+    value: Value,
+}
+
+impl NewScheduledEventPlace {
+    pub fn new() -> NewScheduledEventPlace {
+        let value = Value::object();
+        NewScheduledEventPlace { value }
+    }
+
+    pub fn location(self, location: &str) -> NewScheduledEventPlace {
+        self.set("location", Value::from_text(location))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewScheduledEventPlace {
+        NewScheduledEventPlace { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewScheduledEventPlace {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `GuildWelcomeChannel`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewWelcomeChannel {
+    value: Value,
+}
+
+impl NewWelcomeChannel {
+    pub fn new(channel_id: u64, description: &str) -> NewWelcomeChannel {
+        let value = Value::object()
+            .with("channel_id", Value::from_id(channel_id))
+            .with("description", Value::from_text(description));
+        NewWelcomeChannel { value }
+    }
+
+    pub fn emoji_id(self, emoji_id: u64) -> NewWelcomeChannel {
+        self.set("emoji_id", Value::from_id(emoji_id))
+    }
+
+    pub fn emoji_name(self, emoji_name: &str) -> NewWelcomeChannel {
+        self.set("emoji_name", Value::from_text(emoji_name))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> NewWelcomeChannel {
+        NewWelcomeChannel { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewWelcomeChannel {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::pins` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct PinsQuery {
+    value: Value,
+}
+
+impl PinsQuery {
+    pub fn new() -> PinsQuery {
+        let value = Value::object();
+        PinsQuery { value }
+    }
+
+    pub fn before(self, before: &str) -> PinsQuery {
+        self.set("before", Value::from_text(before))
+    }
+
+    pub fn limit(self, limit: u64) -> PinsQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> PinsQuery {
+        PinsQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for PinsQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::play_sound` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct PlaySound {
+    value: Value,
+}
+
+impl PlaySound {
+    pub fn new(sound_id: u64) -> PlaySound {
+        let value = Value::object()
+            .with("sound_id", Value::from_id(sound_id));
+        PlaySound { value }
+    }
+
+    pub fn source_guild_id(self, source_guild_id: u64) -> PlaySound {
+        self.set("source_guild_id", Value::from_id(source_guild_id))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> PlaySound {
+        PlaySound { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for PlaySound {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::poll_voters` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct PollVotersQuery {
+    value: Value,
+}
+
+impl PollVotersQuery {
+    pub fn new() -> PollVotersQuery {
+        let value = Value::object();
+        PollVotersQuery { value }
+    }
+
+    pub fn after(self, after: u64) -> PollVotersQuery {
+        self.set("after", Value::from_id(after))
+    }
+
+    pub fn limit(self, limit: u64) -> PollVotersQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> PollVotersQuery {
+        PollVotersQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for PollVotersQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::private_archived_threads` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct PrivateArchivedThreadsQuery {
+    value: Value,
+}
+
+impl PrivateArchivedThreadsQuery {
+    pub fn new() -> PrivateArchivedThreadsQuery {
+        let value = Value::object();
+        PrivateArchivedThreadsQuery { value }
+    }
+
+    pub fn before(self, before: &str) -> PrivateArchivedThreadsQuery {
+        self.set("before", Value::from_text(before))
+    }
+
+    pub fn limit(self, limit: u64) -> PrivateArchivedThreadsQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> PrivateArchivedThreadsQuery {
+        PrivateArchivedThreadsQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for PrivateArchivedThreadsQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::prune` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct Prune {
+    value: Value,
+}
+
+impl Prune {
+    pub fn new() -> Prune {
+        let value = Value::object();
+        Prune { value }
+    }
+
+    pub fn days(self, days: u64) -> Prune {
+        self.set("days", Value::from_u64(days))
+    }
+
+    pub fn compute_prune_count(self, compute_prune_count: bool) -> Prune {
+        self.set("compute_prune_count", Value::Bool(compute_prune_count))
+    }
+
+    pub fn include_roles(self, include_roles: &[u64]) -> Prune {
+        self.set("include_roles", ids(include_roles))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> Prune {
+        Prune { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for Prune {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::public_archived_threads` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct PublicArchivedThreadsQuery {
+    value: Value,
+}
+
+impl PublicArchivedThreadsQuery {
+    pub fn new() -> PublicArchivedThreadsQuery {
+        let value = Value::object();
+        PublicArchivedThreadsQuery { value }
+    }
+
+    pub fn before(self, before: &str) -> PublicArchivedThreadsQuery {
+        self.set("before", Value::from_text(before))
+    }
+
+    pub fn limit(self, limit: u64) -> PublicArchivedThreadsQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> PublicArchivedThreadsQuery {
+        PublicArchivedThreadsQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for PublicArchivedThreadsQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `UpdateRolePositionsRequest`.
+#[derive(Clone, Debug, Drop)]
+pub struct RolePlace {
+    value: Value,
+}
+
+impl RolePlace {
+    pub fn new() -> RolePlace {
+        let value = Value::object();
+        RolePlace { value }
+    }
+
+    pub fn id(self, id: u64) -> RolePlace {
+        self.set("id", Value::from_id(id))
+    }
+
+    pub fn position(self, position: u64) -> RolePlace {
+        self.set("position", Value::from_u64(position))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> RolePlace {
+        RolePlace { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for RolePlace {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::search_members` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct SearchMembersQuery {
+    value: Value,
+}
+
+impl SearchMembersQuery {
+    pub fn new(query: &str) -> SearchMembersQuery {
+        let value = Value::object()
+            .with("query", Value::from_text(query));
+        SearchMembersQuery { value }
+    }
+
+    pub fn limit(self, limit: u64) -> SearchMembersQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> SearchMembersQuery {
+        SearchMembersQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for SearchMembersQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::search_messages` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct SearchMessagesQuery {
+    value: Value,
+}
+
+impl SearchMessagesQuery {
+    pub fn new() -> SearchMessagesQuery {
+        let value = Value::object();
+        SearchMessagesQuery { value }
+    }
+
+    pub fn sort_by(self, sort_by: &str) -> SearchMessagesQuery {
+        self.set("sort_by", Value::from_text(sort_by))
+    }
+
+    pub fn sort_order(self, sort_order: &str) -> SearchMessagesQuery {
+        self.set("sort_order", Value::from_text(sort_order))
+    }
+
+    pub fn content(self, content: &str) -> SearchMessagesQuery {
+        self.set("content", Value::from_text(content))
+    }
+
+    pub fn slop(self, slop: u64) -> SearchMessagesQuery {
+        self.set("slop", Value::from_u64(slop))
+    }
+
+    pub fn author_id(self, author_id: &[u64]) -> SearchMessagesQuery {
+        self.set("author_id", ids(author_id))
+    }
+
+    pub fn author_type(self, author_type: &[&str]) -> SearchMessagesQuery {
+        self.set("author_type", texts(author_type))
+    }
+
+    pub fn mentions(self, mentions: &[u64]) -> SearchMessagesQuery {
+        self.set("mentions", ids(mentions))
+    }
+
+    pub fn mentions_role_id(self, mentions_role_id: &[u64]) -> SearchMessagesQuery {
+        self.set("mentions_role_id", ids(mentions_role_id))
+    }
+
+    pub fn replied_to_user_id(self, replied_to_user_id: &[u64]) -> SearchMessagesQuery {
+        self.set("replied_to_user_id", ids(replied_to_user_id))
+    }
+
+    pub fn replied_to_message_id(self, replied_to_message_id: &[u64]) -> SearchMessagesQuery {
+        self.set("replied_to_message_id", ids(replied_to_message_id))
+    }
+
+    pub fn mention_everyone(self, mention_everyone: bool) -> SearchMessagesQuery {
+        self.set("mention_everyone", Value::Bool(mention_everyone))
+    }
+
+    pub fn min_id(self, min_id: u64) -> SearchMessagesQuery {
+        self.set("min_id", Value::from_id(min_id))
+    }
+
+    pub fn max_id(self, max_id: u64) -> SearchMessagesQuery {
+        self.set("max_id", Value::from_id(max_id))
+    }
+
+    pub fn limit(self, limit: u64) -> SearchMessagesQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    pub fn offset(self, offset: u64) -> SearchMessagesQuery {
+        self.set("offset", Value::from_u64(offset))
+    }
+
+    pub fn has(self, has: &[&str]) -> SearchMessagesQuery {
+        self.set("has", texts(has))
+    }
+
+    pub fn link_hostname(self, link_hostname: &[&str]) -> SearchMessagesQuery {
+        self.set("link_hostname", texts(link_hostname))
+    }
+
+    pub fn embed_provider(self, embed_provider: &[&str]) -> SearchMessagesQuery {
+        self.set("embed_provider", texts(embed_provider))
+    }
+
+    pub fn embed_type(self, embed_type: &[&str]) -> SearchMessagesQuery {
+        self.set("embed_type", texts(embed_type))
+    }
+
+    pub fn attachment_extension(self, attachment_extension: &[&str]) -> SearchMessagesQuery {
+        self.set("attachment_extension", texts(attachment_extension))
+    }
+
+    pub fn attachment_filename(self, attachment_filename: &[&str]) -> SearchMessagesQuery {
+        self.set("attachment_filename", texts(attachment_filename))
+    }
+
+    pub fn pinned(self, pinned: bool) -> SearchMessagesQuery {
+        self.set("pinned", Value::Bool(pinned))
+    }
+
+    pub fn include_nsfw(self, include_nsfw: bool) -> SearchMessagesQuery {
+        self.set("include_nsfw", Value::Bool(include_nsfw))
+    }
+
+    pub fn channel_id(self, channel_id: &[u64]) -> SearchMessagesQuery {
+        self.set("channel_id", ids(channel_id))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> SearchMessagesQuery {
+        SearchMessagesQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for SearchMessagesQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::search_threads` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct SearchThreadsQuery {
+    value: Value,
+}
+
+impl SearchThreadsQuery {
+    pub fn new() -> SearchThreadsQuery {
+        let value = Value::object();
+        SearchThreadsQuery { value }
+    }
+
+    pub fn name(self, name: &str) -> SearchThreadsQuery {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn slop(self, slop: u64) -> SearchThreadsQuery {
+        self.set("slop", Value::from_u64(slop))
+    }
+
+    pub fn min_id(self, min_id: u64) -> SearchThreadsQuery {
+        self.set("min_id", Value::from_id(min_id))
+    }
+
+    pub fn max_id(self, max_id: u64) -> SearchThreadsQuery {
+        self.set("max_id", Value::from_id(max_id))
+    }
+
+    pub fn tag(self, tag: &[u64]) -> SearchThreadsQuery {
+        self.set("tag", ids(tag))
+    }
+
+    pub fn tag_setting(self, tag_setting: &str) -> SearchThreadsQuery {
+        self.set("tag_setting", Value::from_text(tag_setting))
+    }
+
+    pub fn archived(self, archived: bool) -> SearchThreadsQuery {
+        self.set("archived", Value::Bool(archived))
+    }
+
+    pub fn sort_by(self, sort_by: &str) -> SearchThreadsQuery {
+        self.set("sort_by", Value::from_text(sort_by))
+    }
+
+    pub fn sort_order(self, sort_order: &str) -> SearchThreadsQuery {
+        self.set("sort_order", Value::from_text(sort_order))
+    }
+
+    pub fn limit(self, limit: u64) -> SearchThreadsQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    pub fn offset(self, offset: u64) -> SearchThreadsQuery {
+        self.set("offset", Value::from_u64(offset))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> SearchThreadsQuery {
+        SearchThreadsQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for SearchThreadsQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::set_incident_actions` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct SetIncidentActions {
+    value: Value,
+}
+
+impl SetIncidentActions {
+    pub fn new() -> SetIncidentActions {
+        let value = Value::object();
+        SetIncidentActions { value }
+    }
+
+    pub fn invites_disabled_until(self, invites_disabled_until: &str) -> SetIncidentActions {
+        self.set("invites_disabled_until", Value::from_text(invites_disabled_until))
+    }
+
+    pub fn dms_disabled_until(self, dms_disabled_until: &str) -> SetIncidentActions {
+        self.set("dms_disabled_until", Value::from_text(dms_disabled_until))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> SetIncidentActions {
+        SetIncidentActions { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for SetIncidentActions {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::set_onboarding` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct SetOnboarding {
+    value: Value,
+}
+
+impl SetOnboarding {
+    pub fn new() -> SetOnboarding {
+        let value = Value::object();
+        SetOnboarding { value }
+    }
+
+    pub fn prompts(self, prompts: &[NewOnboardingPrompt]) -> SetOnboarding {
+        self.set("prompts", values(prompts))
+    }
+
+    pub fn enabled(self, enabled: bool) -> SetOnboarding {
+        self.set("enabled", Value::Bool(enabled))
+    }
+
+    pub fn default_channel_ids(self, default_channel_ids: &[u64]) -> SetOnboarding {
+        self.set("default_channel_ids", ids(default_channel_ids))
+    }
+
+    pub fn mode(self, mode: OnboardingMode) -> SetOnboarding {
+        self.set("mode", Value::from_u64(mode.number()))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> SetOnboarding {
+        SetOnboarding { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for SetOnboarding {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::set_permissions` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct SetPermissions {
+    value: Value,
+}
+
+impl SetPermissions {
+    pub fn new(kind: OverwriteKind) -> SetPermissions {
+        let value = Value::object()
+            .with("type", Value::from_u64(kind.number()));
+        SetPermissions { value }
+    }
+
+    pub fn allow(self, allow: u64) -> SetPermissions {
+        self.set("allow", Value::from_id(allow))
+    }
+
+    pub fn deny(self, deny: u64) -> SetPermissions {
+        self.set("deny", Value::from_id(deny))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> SetPermissions {
+        SetPermissions { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for SetPermissions {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::set_voice_status` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct SetVoiceStatus {
+    value: Value,
+}
+
+impl SetVoiceStatus {
+    pub fn new() -> SetVoiceStatus {
+        let value = Value::object();
+        SetVoiceStatus { value }
+    }
+
+    pub fn status(self, status: &str) -> SetVoiceStatus {
+        self.set("status", Value::from_text(status))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> SetVoiceStatus {
+        SetVoiceStatus { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for SetVoiceStatus {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::start_stage` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct StartStage {
+    value: Value,
+}
+
+impl StartStage {
+    pub fn new(topic: &str, channel_id: u64) -> StartStage {
+        let value = Value::object()
+            .with("topic", Value::from_text(topic))
+            .with("channel_id", Value::from_id(channel_id));
+        StartStage { value }
+    }
+
+    pub fn privacy_level(self, privacy_level: StagePrivacy) -> StartStage {
+        self.set("privacy_level", Value::from_u64(privacy_level.number()))
+    }
+
+    pub fn guild_scheduled_event_id(self, guild_scheduled_event_id: u64) -> StartStage {
+        self.set("guild_scheduled_event_id", Value::from_id(guild_scheduled_event_id))
+    }
+
+    pub fn send_start_notification(self, send_start_notification: bool) -> StartStage {
+        self.set("send_start_notification", Value::Bool(send_start_notification))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> StartStage {
+        StartStage { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for StartStage {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::subscription` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct SubscriptionQuery {
+    value: Value,
+}
+
+impl SubscriptionQuery {
+    pub fn new() -> SubscriptionQuery {
+        let value = Value::object();
+        SubscriptionQuery { value }
+    }
+
+    pub fn user_id(self, user_id: u64) -> SubscriptionQuery {
+        self.set("user_id", Value::from_id(user_id))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> SubscriptionQuery {
+        SubscriptionQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for SubscriptionQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::subscriptions` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct SubscriptionsQuery {
+    value: Value,
+}
+
+impl SubscriptionsQuery {
+    pub fn new() -> SubscriptionsQuery {
+        let value = Value::object();
+        SubscriptionsQuery { value }
+    }
+
+    pub fn before(self, before: u64) -> SubscriptionsQuery {
+        self.set("before", Value::from_id(before))
+    }
+
+    pub fn after(self, after: u64) -> SubscriptionsQuery {
+        self.set("after", Value::from_id(after))
+    }
+
+    pub fn limit(self, limit: u64) -> SubscriptionsQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    pub fn user_id(self, user_id: u64) -> SubscriptionsQuery {
+        self.set("user_id", Value::from_id(user_id))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> SubscriptionsQuery {
+        SubscriptionsQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for SubscriptionsQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::thread_members` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct ThreadMembersQuery {
+    value: Value,
+}
+
+impl ThreadMembersQuery {
+    pub fn new() -> ThreadMembersQuery {
+        let value = Value::object();
+        ThreadMembersQuery { value }
+    }
+
+    pub fn limit(self, limit: u64) -> ThreadMembersQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    pub fn after(self, after: u64) -> ThreadMembersQuery {
+        self.set("after", Value::from_id(after))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> ThreadMembersQuery {
+        ThreadMembersQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for ThreadMembersQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_application` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateApplication {
+    value: Value,
+}
+
+impl UpdateApplication {
+    pub fn new() -> UpdateApplication {
+        let value = Value::object();
+        UpdateApplication { value }
+    }
+
+    pub fn description(self, description: Value) -> UpdateApplication {
+        self.set("description", description)
+    }
+
+    pub fn icon(self, icon: &str) -> UpdateApplication {
+        self.set("icon", Value::from_text(icon))
+    }
+
+    pub fn cover_image(self, cover_image: &str) -> UpdateApplication {
+        self.set("cover_image", Value::from_text(cover_image))
+    }
+
+    pub fn team_id(self, team_id: u64) -> UpdateApplication {
+        self.set("team_id", Value::from_id(team_id))
+    }
+
+    pub fn flags(self, flags: u64) -> UpdateApplication {
+        self.set("flags", Value::from_u64(flags))
+    }
+
+    pub fn interactions_endpoint_url(self, interactions_endpoint_url: &str) -> UpdateApplication {
+        self.set("interactions_endpoint_url", Value::from_text(interactions_endpoint_url))
+    }
+
+    pub fn explicit_content_filter(self, explicit_content_filter: ApplicationContentFilter) -> UpdateApplication {
+        self.set("explicit_content_filter", Value::from_u64(explicit_content_filter.number()))
+    }
+
+    pub fn max_participants(self, max_participants: i64) -> UpdateApplication {
+        self.set("max_participants", Value::from_i64(max_participants))
+    }
+
+    pub fn kind(self, kind: ApplicationKind) -> UpdateApplication {
+        self.set("type", Value::from_u64(kind.number()))
+    }
+
+    pub fn tags(self, tags: &[&str]) -> UpdateApplication {
+        self.set("tags", texts(tags))
+    }
+
+    pub fn custom_install_url(self, custom_install_url: &str) -> UpdateApplication {
+        self.set("custom_install_url", Value::from_text(custom_install_url))
+    }
+
+    pub fn install_params(self, install_params: &NewInstallSettings) -> UpdateApplication {
+        self.set("install_params", install_params.to_value())
+    }
+
+    pub fn role_connections_verification_url(self, role_connections_verification_url: &str) -> UpdateApplication {
+        self.set("role_connections_verification_url", Value::from_text(role_connections_verification_url))
+    }
+
+    pub fn integration_types_config(self, integration_types_config: Value) -> UpdateApplication {
+        self.set("integration_types_config", integration_types_config)
+    }
+
+    pub fn event_webhooks_status(self, event_webhooks_status: EventWebhooksStatus) -> UpdateApplication {
+        self.set("event_webhooks_status", Value::from_u64(event_webhooks_status.number()))
+    }
+
+    pub fn event_webhooks_url(self, event_webhooks_url: &str) -> UpdateApplication {
+        self.set("event_webhooks_url", Value::from_text(event_webhooks_url))
+    }
+
+    pub fn event_webhooks_types(self, event_webhooks_types: &[&str]) -> UpdateApplication {
+        self.set("event_webhooks_types", texts(event_webhooks_types))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateApplication {
+        UpdateApplication { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateApplication {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_application_emoji` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateApplicationEmoji {
+    value: Value,
+}
+
+impl UpdateApplicationEmoji {
+    pub fn new() -> UpdateApplicationEmoji {
+        let value = Value::object();
+        UpdateApplicationEmoji { value }
+    }
+
+    pub fn name(self, name: &str) -> UpdateApplicationEmoji {
+        self.set("name", Value::from_text(name))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateApplicationEmoji {
+        UpdateApplicationEmoji { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateApplicationEmoji {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_auto_mod_rule` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateAutoModRule {
+    value: Value,
+}
+
+impl UpdateAutoModRule {
+    pub fn new() -> UpdateAutoModRule {
+        let value = Value::object();
+        UpdateAutoModRule { value }
+    }
+
+    pub fn name(self, name: &str) -> UpdateAutoModRule {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn event_type(self, event_type: AutoModEvent) -> UpdateAutoModRule {
+        self.set("event_type", Value::from_u64(event_type.number()))
+    }
+
+    pub fn actions(self, actions: &[NewAutoModAction]) -> UpdateAutoModRule {
+        self.set("actions", values(actions))
+    }
+
+    pub fn enabled(self, enabled: bool) -> UpdateAutoModRule {
+        self.set("enabled", Value::Bool(enabled))
+    }
+
+    pub fn exempt_roles(self, exempt_roles: &[u64]) -> UpdateAutoModRule {
+        self.set("exempt_roles", ids(exempt_roles))
+    }
+
+    pub fn exempt_channels(self, exempt_channels: &[u64]) -> UpdateAutoModRule {
+        self.set("exempt_channels", ids(exempt_channels))
+    }
+
+    pub fn trigger_type(self, trigger_type: AutoModTriggerKind) -> UpdateAutoModRule {
+        self.set("trigger_type", Value::from_u64(trigger_type.number()))
+    }
+
+    pub fn trigger_metadata(self, trigger_metadata: &NewAutoModTrigger) -> UpdateAutoModRule {
+        self.set("trigger_metadata", trigger_metadata.to_value())
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateAutoModRule {
+        UpdateAutoModRule { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateAutoModRule {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_channel` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateChannel {
+    value: Value,
+}
+
+impl UpdateChannel {
+    pub fn new() -> UpdateChannel {
+        let value = Value::object();
+        UpdateChannel { value }
+    }
+
+    pub fn kind(self, kind: ChannelKind) -> UpdateChannel {
+        self.set("type", Value::from_u64(kind.number()))
+    }
+
+    pub fn name(self, name: &str) -> UpdateChannel {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn position(self, position: u64) -> UpdateChannel {
+        self.set("position", Value::from_u64(position))
+    }
+
+    pub fn topic(self, topic: &str) -> UpdateChannel {
+        self.set("topic", Value::from_text(topic))
+    }
+
+    pub fn bitrate(self, bitrate: u64) -> UpdateChannel {
+        self.set("bitrate", Value::from_u64(bitrate))
+    }
+
+    pub fn user_limit(self, user_limit: u64) -> UpdateChannel {
+        self.set("user_limit", Value::from_u64(user_limit))
+    }
+
+    pub fn nsfw(self, nsfw: bool) -> UpdateChannel {
+        self.set("nsfw", Value::Bool(nsfw))
+    }
+
+    pub fn rate_limit_per_user(self, rate_limit_per_user: u64) -> UpdateChannel {
+        self.set("rate_limit_per_user", Value::from_u64(rate_limit_per_user))
+    }
+
+    pub fn parent_id(self, parent_id: u64) -> UpdateChannel {
+        self.set("parent_id", Value::from_id(parent_id))
+    }
+
+    pub fn permission_overwrites(self, permission_overwrites: &[NewPermissionOverwrite]) -> UpdateChannel {
+        self.set("permission_overwrites", values(permission_overwrites))
+    }
+
+    pub fn rtc_region(self, rtc_region: &str) -> UpdateChannel {
+        self.set("rtc_region", Value::from_text(rtc_region))
+    }
+
+    pub fn video_quality_mode(self, video_quality_mode: VideoQuality) -> UpdateChannel {
+        self.set("video_quality_mode", Value::from_u64(video_quality_mode.number()))
+    }
+
+    pub fn default_auto_archive_duration(self, default_auto_archive_duration: ArchiveAfter) -> UpdateChannel {
+        self.set("default_auto_archive_duration", Value::from_u64(default_auto_archive_duration.number()))
+    }
+
+    pub fn default_reaction_emoji(self, default_reaction_emoji: &NewDefaultReaction) -> UpdateChannel {
+        self.set("default_reaction_emoji", default_reaction_emoji.to_value())
+    }
+
+    pub fn default_thread_rate_limit_per_user(self, default_thread_rate_limit_per_user: u64) -> UpdateChannel {
+        self.set("default_thread_rate_limit_per_user", Value::from_u64(default_thread_rate_limit_per_user))
+    }
+
+    pub fn default_sort_order(self, default_sort_order: SortOrder) -> UpdateChannel {
+        self.set("default_sort_order", Value::from_u64(default_sort_order.number()))
+    }
+
+    pub fn default_forum_layout(self, default_forum_layout: ForumLayout) -> UpdateChannel {
+        self.set("default_forum_layout", Value::from_u64(default_forum_layout.number()))
+    }
+
+    pub fn default_tag_setting(self, default_tag_setting: &str) -> UpdateChannel {
+        self.set("default_tag_setting", Value::from_text(default_tag_setting))
+    }
+
+    pub fn flags(self, flags: u64) -> UpdateChannel {
+        self.set("flags", Value::from_u64(flags))
+    }
+
+    pub fn available_tags(self, available_tags: &[NewForumTag]) -> UpdateChannel {
+        self.set("available_tags", values(available_tags))
+    }
+
+    pub fn archived(self, archived: bool) -> UpdateChannel {
+        self.set("archived", Value::Bool(archived))
+    }
+
+    pub fn locked(self, locked: bool) -> UpdateChannel {
+        self.set("locked", Value::Bool(locked))
+    }
+
+    pub fn invitable(self, invitable: bool) -> UpdateChannel {
+        self.set("invitable", Value::Bool(invitable))
+    }
+
+    pub fn auto_archive_duration(self, auto_archive_duration: ArchiveAfter) -> UpdateChannel {
+        self.set("auto_archive_duration", Value::from_u64(auto_archive_duration.number()))
+    }
+
+    pub fn applied_tags(self, applied_tags: &[u64]) -> UpdateChannel {
+        self.set("applied_tags", ids(applied_tags))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateChannel {
+        UpdateChannel { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateChannel {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_event_exception` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateEventException {
+    value: Value,
+}
+
+impl UpdateEventException {
+    pub fn new() -> UpdateEventException {
+        let value = Value::object();
+        UpdateEventException { value }
+    }
+
+    pub fn scheduled_start_time(self, scheduled_start_time: &str) -> UpdateEventException {
+        self.set("scheduled_start_time", Value::from_text(scheduled_start_time))
+    }
+
+    pub fn scheduled_end_time(self, scheduled_end_time: &str) -> UpdateEventException {
+        self.set("scheduled_end_time", Value::from_text(scheduled_end_time))
+    }
+
+    pub fn is_canceled(self, is_canceled: bool) -> UpdateEventException {
+        self.set("is_canceled", Value::Bool(is_canceled))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateEventException {
+        UpdateEventException { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateEventException {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_guild` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateGuild {
+    value: Value,
+}
+
+impl UpdateGuild {
+    pub fn new() -> UpdateGuild {
+        let value = Value::object();
+        UpdateGuild { value }
+    }
+
+    pub fn name(self, name: &str) -> UpdateGuild {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn description(self, description: &str) -> UpdateGuild {
+        self.set("description", Value::from_text(description))
+    }
+
+    pub fn region(self, region: &str) -> UpdateGuild {
+        self.set("region", Value::from_text(region))
+    }
+
+    pub fn icon(self, icon: &str) -> UpdateGuild {
+        self.set("icon", Value::from_text(icon))
+    }
+
+    pub fn verification_level(self, verification_level: VerificationLevel) -> UpdateGuild {
+        self.set("verification_level", Value::from_u64(verification_level.number()))
+    }
+
+    pub fn default_message_notifications(self, default_message_notifications: NotificationSetting) -> UpdateGuild {
+        self.set("default_message_notifications", Value::from_u64(default_message_notifications.number()))
+    }
+
+    pub fn explicit_content_filter(self, explicit_content_filter: ContentFilter) -> UpdateGuild {
+        self.set("explicit_content_filter", Value::from_u64(explicit_content_filter.number()))
+    }
+
+    pub fn preferred_locale(self, preferred_locale: &str) -> UpdateGuild {
+        self.set("preferred_locale", Value::from_text(preferred_locale))
+    }
+
+    pub fn afk_timeout(self, afk_timeout: AfkTimeout) -> UpdateGuild {
+        self.set("afk_timeout", Value::from_u64(afk_timeout.number()))
+    }
+
+    pub fn afk_channel_id(self, afk_channel_id: u64) -> UpdateGuild {
+        self.set("afk_channel_id", Value::from_id(afk_channel_id))
+    }
+
+    pub fn system_channel_id(self, system_channel_id: u64) -> UpdateGuild {
+        self.set("system_channel_id", Value::from_id(system_channel_id))
+    }
+
+    pub fn splash(self, splash: &str) -> UpdateGuild {
+        self.set("splash", Value::from_text(splash))
+    }
+
+    pub fn banner(self, banner: &str) -> UpdateGuild {
+        self.set("banner", Value::from_text(banner))
+    }
+
+    pub fn system_channel_flags(self, system_channel_flags: u64) -> UpdateGuild {
+        self.set("system_channel_flags", Value::from_u64(system_channel_flags))
+    }
+
+    pub fn features(self, features: &[&str]) -> UpdateGuild {
+        self.set("features", texts(features))
+    }
+
+    pub fn discovery_splash(self, discovery_splash: &str) -> UpdateGuild {
+        self.set("discovery_splash", Value::from_text(discovery_splash))
+    }
+
+    pub fn home_header(self, home_header: &str) -> UpdateGuild {
+        self.set("home_header", Value::from_text(home_header))
+    }
+
+    pub fn rules_channel_id(self, rules_channel_id: u64) -> UpdateGuild {
+        self.set("rules_channel_id", Value::from_id(rules_channel_id))
+    }
+
+    pub fn safety_alerts_channel_id(self, safety_alerts_channel_id: u64) -> UpdateGuild {
+        self.set("safety_alerts_channel_id", Value::from_id(safety_alerts_channel_id))
+    }
+
+    pub fn public_updates_channel_id(self, public_updates_channel_id: u64) -> UpdateGuild {
+        self.set("public_updates_channel_id", Value::from_id(public_updates_channel_id))
+    }
+
+    pub fn premium_progress_bar_enabled(self, premium_progress_bar_enabled: bool) -> UpdateGuild {
+        self.set("premium_progress_bar_enabled", Value::Bool(premium_progress_bar_enabled))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateGuild {
+        UpdateGuild { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateGuild {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_guild_emoji` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateGuildEmoji {
+    value: Value,
+}
+
+impl UpdateGuildEmoji {
+    pub fn new() -> UpdateGuildEmoji {
+        let value = Value::object();
+        UpdateGuildEmoji { value }
+    }
+
+    pub fn name(self, name: &str) -> UpdateGuildEmoji {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn roles(self, roles: &[u64]) -> UpdateGuildEmoji {
+        self.set("roles", ids(roles))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateGuildEmoji {
+        UpdateGuildEmoji { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateGuildEmoji {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_me` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateMe {
+    value: Value,
+}
+
+impl UpdateMe {
+    pub fn new(username: &str) -> UpdateMe {
+        let value = Value::object()
+            .with("username", Value::from_text(username));
+        UpdateMe { value }
+    }
+
+    pub fn avatar(self, avatar: &str) -> UpdateMe {
+        self.set("avatar", Value::from_text(avatar))
+    }
+
+    pub fn banner(self, banner: &str) -> UpdateMe {
+        self.set("banner", Value::from_text(banner))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateMe {
+        UpdateMe { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateMe {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_me_in` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateMeIn {
+    value: Value,
+}
+
+impl UpdateMeIn {
+    pub fn new() -> UpdateMeIn {
+        let value = Value::object();
+        UpdateMeIn { value }
+    }
+
+    pub fn nick(self, nick: &str) -> UpdateMeIn {
+        self.set("nick", Value::from_text(nick))
+    }
+
+    pub fn avatar(self, avatar: &str) -> UpdateMeIn {
+        self.set("avatar", Value::from_text(avatar))
+    }
+
+    pub fn bio(self, bio: &str) -> UpdateMeIn {
+        self.set("bio", Value::from_text(bio))
+    }
+
+    pub fn banner(self, banner: &str) -> UpdateMeIn {
+        self.set("banner", Value::from_text(banner))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateMeIn {
+        UpdateMeIn { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateMeIn {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_member` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateMember {
+    value: Value,
+}
+
+impl UpdateMember {
+    pub fn new() -> UpdateMember {
+        let value = Value::object();
+        UpdateMember { value }
+    }
+
+    pub fn nick(self, nick: &str) -> UpdateMember {
+        self.set("nick", Value::from_text(nick))
+    }
+
+    pub fn roles(self, roles: &[u64]) -> UpdateMember {
+        self.set("roles", ids(roles))
+    }
+
+    pub fn mute(self, mute: bool) -> UpdateMember {
+        self.set("mute", Value::Bool(mute))
+    }
+
+    pub fn deaf(self, deaf: bool) -> UpdateMember {
+        self.set("deaf", Value::Bool(deaf))
+    }
+
+    pub fn channel_id(self, channel_id: u64) -> UpdateMember {
+        self.set("channel_id", Value::from_id(channel_id))
+    }
+
+    pub fn communication_disabled_until(self, communication_disabled_until: &str) -> UpdateMember {
+        self.set("communication_disabled_until", Value::from_text(communication_disabled_until))
+    }
+
+    pub fn flags(self, flags: u64) -> UpdateMember {
+        self.set("flags", Value::from_u64(flags))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateMember {
+        UpdateMember { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateMember {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_my_voice_state` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateMyVoiceState {
+    value: Value,
+}
+
+impl UpdateMyVoiceState {
+    pub fn new() -> UpdateMyVoiceState {
+        let value = Value::object();
+        UpdateMyVoiceState { value }
+    }
+
+    pub fn request_to_speak_timestamp(self, request_to_speak_timestamp: &str) -> UpdateMyVoiceState {
+        self.set("request_to_speak_timestamp", Value::from_text(request_to_speak_timestamp))
+    }
+
+    pub fn suppress(self, suppress: bool) -> UpdateMyVoiceState {
+        self.set("suppress", Value::Bool(suppress))
+    }
+
+    pub fn channel_id(self, channel_id: u64) -> UpdateMyVoiceState {
+        self.set("channel_id", Value::from_id(channel_id))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateMyVoiceState {
+        UpdateMyVoiceState { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateMyVoiceState {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_role` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateRole {
+    value: Value,
+}
+
+impl UpdateRole {
+    pub fn new() -> UpdateRole {
+        let value = Value::object();
+        UpdateRole { value }
+    }
+
+    pub fn name(self, name: &str) -> UpdateRole {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn permissions(self, permissions: u64) -> UpdateRole {
+        self.set("permissions", Value::from_id(permissions))
+    }
+
+    pub fn color(self, color: u64) -> UpdateRole {
+        self.set("color", Value::from_u64(color))
+    }
+
+    pub fn colors(self, colors: &NewRoleColors) -> UpdateRole {
+        self.set("colors", colors.to_value())
+    }
+
+    pub fn hoist(self, hoist: bool) -> UpdateRole {
+        self.set("hoist", Value::Bool(hoist))
+    }
+
+    pub fn mentionable(self, mentionable: bool) -> UpdateRole {
+        self.set("mentionable", Value::Bool(mentionable))
+    }
+
+    pub fn icon(self, icon: &str) -> UpdateRole {
+        self.set("icon", Value::from_text(icon))
+    }
+
+    pub fn unicode_emoji(self, unicode_emoji: &str) -> UpdateRole {
+        self.set("unicode_emoji", Value::from_text(unicode_emoji))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateRole {
+        UpdateRole { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateRole {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_scheduled_event` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateScheduledEvent {
+    value: Value,
+}
+
+impl UpdateScheduledEvent {
+    pub fn new() -> UpdateScheduledEvent {
+        let value = Value::object();
+        UpdateScheduledEvent { value }
+    }
+
+    pub fn status(self, status: ScheduledEventStatus) -> UpdateScheduledEvent {
+        self.set("status", Value::from_u64(status.number()))
+    }
+
+    pub fn name(self, name: &str) -> UpdateScheduledEvent {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn description(self, description: &str) -> UpdateScheduledEvent {
+        self.set("description", Value::from_text(description))
+    }
+
+    pub fn image(self, image: &str) -> UpdateScheduledEvent {
+        self.set("image", Value::from_text(image))
+    }
+
+    pub fn scheduled_start_time(self, scheduled_start_time: &str) -> UpdateScheduledEvent {
+        self.set("scheduled_start_time", Value::from_text(scheduled_start_time))
+    }
+
+    pub fn scheduled_end_time(self, scheduled_end_time: &str) -> UpdateScheduledEvent {
+        self.set("scheduled_end_time", Value::from_text(scheduled_end_time))
+    }
+
+    pub fn entity_type(self, entity_type: ScheduledEventKind) -> UpdateScheduledEvent {
+        self.set("entity_type", Value::from_u64(entity_type.number()))
+    }
+
+    pub fn privacy_level(self, privacy_level: ScheduledEventPrivacy) -> UpdateScheduledEvent {
+        self.set("privacy_level", Value::from_u64(privacy_level.number()))
+    }
+
+    pub fn channel_id(self, channel_id: u64) -> UpdateScheduledEvent {
+        self.set("channel_id", Value::from_id(channel_id))
+    }
+
+    pub fn recurrence_rule(self, recurrence_rule: &NewRecurrenceRule) -> UpdateScheduledEvent {
+        self.set("recurrence_rule", recurrence_rule.to_value())
+    }
+
+    pub fn entity_metadata(self, entity_metadata: &NewScheduledEventPlace) -> UpdateScheduledEvent {
+        self.set("entity_metadata", entity_metadata.to_value())
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateScheduledEvent {
+        UpdateScheduledEvent { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateScheduledEvent {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_sound` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateSound {
+    value: Value,
+}
+
+impl UpdateSound {
+    pub fn new() -> UpdateSound {
+        let value = Value::object();
+        UpdateSound { value }
+    }
+
+    pub fn name(self, name: &str) -> UpdateSound {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn volume(self, volume: f64) -> UpdateSound {
+        self.set("volume", from_decimal(volume))
+    }
+
+    pub fn emoji_id(self, emoji_id: u64) -> UpdateSound {
+        self.set("emoji_id", Value::from_id(emoji_id))
+    }
+
+    pub fn emoji_name(self, emoji_name: &str) -> UpdateSound {
+        self.set("emoji_name", Value::from_text(emoji_name))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateSound {
+        UpdateSound { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateSound {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_stage` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateStage {
+    value: Value,
+}
+
+impl UpdateStage {
+    pub fn new() -> UpdateStage {
+        let value = Value::object();
+        UpdateStage { value }
+    }
+
+    pub fn topic(self, topic: &str) -> UpdateStage {
+        self.set("topic", Value::from_text(topic))
+    }
+
+    pub fn privacy_level(self, privacy_level: StagePrivacy) -> UpdateStage {
+        self.set("privacy_level", Value::from_u64(privacy_level.number()))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateStage {
+        UpdateStage { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateStage {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_sticker` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateSticker {
+    value: Value,
+}
+
+impl UpdateSticker {
+    pub fn new() -> UpdateSticker {
+        let value = Value::object();
+        UpdateSticker { value }
+    }
+
+    pub fn name(self, name: &str) -> UpdateSticker {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn tags(self, tags: &str) -> UpdateSticker {
+        self.set("tags", Value::from_text(tags))
+    }
+
+    pub fn description(self, description: &str) -> UpdateSticker {
+        self.set("description", Value::from_text(description))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateSticker {
+        UpdateSticker { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateSticker {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_template` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateTemplate {
+    value: Value,
+}
+
+impl UpdateTemplate {
+    pub fn new() -> UpdateTemplate {
+        let value = Value::object();
+        UpdateTemplate { value }
+    }
+
+    pub fn name(self, name: &str) -> UpdateTemplate {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn description(self, description: &str) -> UpdateTemplate {
+        self.set("description", Value::from_text(description))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateTemplate {
+        UpdateTemplate { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateTemplate {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_voice_state` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateVoiceState {
+    value: Value,
+}
+
+impl UpdateVoiceState {
+    pub fn new() -> UpdateVoiceState {
+        let value = Value::object();
+        UpdateVoiceState { value }
+    }
+
+    pub fn suppress(self, suppress: bool) -> UpdateVoiceState {
+        self.set("suppress", Value::Bool(suppress))
+    }
+
+    pub fn channel_id(self, channel_id: u64) -> UpdateVoiceState {
+        self.set("channel_id", Value::from_id(channel_id))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateVoiceState {
+        UpdateVoiceState { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateVoiceState {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_webhook` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateWebhook {
+    value: Value,
+}
+
+impl UpdateWebhook {
+    pub fn new() -> UpdateWebhook {
+        let value = Value::object();
+        UpdateWebhook { value }
+    }
+
+    pub fn name(self, name: &str) -> UpdateWebhook {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn avatar(self, avatar: &str) -> UpdateWebhook {
+        self.set("avatar", Value::from_text(avatar))
+    }
+
+    pub fn channel_id(self, channel_id: u64) -> UpdateWebhook {
+        self.set("channel_id", Value::from_id(channel_id))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateWebhook {
+        UpdateWebhook { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateWebhook {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_webhook_by_token` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateWebhookByToken {
+    value: Value,
+}
+
+impl UpdateWebhookByToken {
+    pub fn new() -> UpdateWebhookByToken {
+        let value = Value::object();
+        UpdateWebhookByToken { value }
+    }
+
+    pub fn name(self, name: &str) -> UpdateWebhookByToken {
+        self.set("name", Value::from_text(name))
+    }
+
+    pub fn avatar(self, avatar: &str) -> UpdateWebhookByToken {
+        self.set("avatar", Value::from_text(avatar))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateWebhookByToken {
+        UpdateWebhookByToken { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateWebhookByToken {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_welcome_screen` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateWelcomeScreen {
+    value: Value,
+}
+
+impl UpdateWelcomeScreen {
+    pub fn new() -> UpdateWelcomeScreen {
+        let value = Value::object();
+        UpdateWelcomeScreen { value }
+    }
+
+    pub fn description(self, description: &str) -> UpdateWelcomeScreen {
+        self.set("description", Value::from_text(description))
+    }
+
+    pub fn welcome_channels(self, welcome_channels: &[NewWelcomeChannel]) -> UpdateWelcomeScreen {
+        self.set("welcome_channels", values(welcome_channels))
+    }
+
+    pub fn enabled(self, enabled: bool) -> UpdateWelcomeScreen {
+        self.set("enabled", Value::Bool(enabled))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateWelcomeScreen {
+        UpdateWelcomeScreen { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateWelcomeScreen {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_widget_settings` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateWidgetSettings {
+    value: Value,
+}
+
+impl UpdateWidgetSettings {
+    pub fn new() -> UpdateWidgetSettings {
+        let value = Value::object();
+        UpdateWidgetSettings { value }
+    }
+
+    pub fn channel_id(self, channel_id: u64) -> UpdateWidgetSettings {
+        self.set("channel_id", Value::from_id(channel_id))
+    }
+
+    pub fn enabled(self, enabled: bool) -> UpdateWidgetSettings {
+        self.set("enabled", Value::Bool(enabled))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    pub fn set(self, field: &str, value: Value) -> UpdateWidgetSettings {
+        UpdateWidgetSettings { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateWidgetSettings {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
