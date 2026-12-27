@@ -1,5 +1,6 @@
 //! What all shards of a bot share. A shard is one connection, which gets the events of some of the servers.
 
+use crate::log::Log;
 use crate::presence::Presence;
 use crate::{Error, Rest};
 use json::Value;
@@ -46,6 +47,11 @@ pub(crate) struct Shards {
     /// It counts up with each change.
     presence: Mutex<(u64, Option<Presence>)>,
     outboxes: Vec<Mutex<Vec<(Instant, Value)>>>,
+    /// How long Discord took to answer the last heartbeat of each shard.
+    latencies: Vec<Mutex<Option<Duration>>>,
+    /// Whether Discord may compress what it sends.
+    pub is_compressed: bool,
+    pub log: Log,
 }
 
 impl Shards {
@@ -54,11 +60,13 @@ impl Shards {
         for _ in 0..max_concurrency.max(1) {
             free_at.push(Mutex::new(None));
         }
-        let mut outboxes = Vec::new();
+        let (mut outboxes, mut latencies) = (Vec::new(), Vec::new());
         for _ in 0..count {
             outboxes.push(Mutex::new(Vec::new()));
+            latencies.push(Mutex::new(None));
         }
-        Shards { first, total, free_at, presence: Mutex::new((0, presence)), outboxes }
+        let presence = Mutex::new((0, presence));
+        Shards { first, total, free_at, presence, outboxes, latencies, is_compressed: false, log: Log::usual() }
     }
 
     pub(crate) fn of_guild(&self, guild_id: u64) -> u64 {
@@ -95,6 +103,18 @@ impl Shards {
         };
         *free_at = Some(turn + IDENTIFY_EVERY);
         turn
+    }
+
+    pub(crate) fn latency(&self, shard: u64) -> Option<Duration> {
+        *self.latencies.get(shard.checked_sub(self.first)? as usize)?.lock()
+    }
+
+    pub(crate) fn set_latency(&self, shard: u64, latency: Option<Duration>) {
+        if let Some(index) = shard.checked_sub(self.first) {
+            if let Some(it) = self.latencies.get(index as usize) {
+                *it.lock() = latency;
+            }
+        }
     }
 
     pub(crate) fn set_presence(&self, new: &Presence) {

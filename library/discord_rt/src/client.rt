@@ -1,17 +1,19 @@
 use crate::cache::{Cache, Old};
 use crate::event::Event;
 use crate::link::Way;
+use crate::log::{Log, LogLevel};
 use crate::generated::models::VoiceState;
 use crate::model::{Channel, Guild, Member, Message, Role};
 use crate::presence::Presence;
 use crate::queue::Queue;
 use crate::rest::PER_SECOND;
-use crate::session::Session;
+use crate::session::{Session, started_too_often};
 use crate::shards::{Shards, Start};
 use crate::{Error, Rest, Token, Tunnel, intents, permissions};
 use std::marker::Unconditional;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::signal::{Signal, Signals};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -153,6 +155,27 @@ impl Context {
         self.shards.set_presence(presence);
     }
 
+    /// How long Discord took to answer the last heartbeat of a shard, which it gets about every 40 seconds. It is
+    /// `None` before the first answer, while the shard has no connection, and for shards of other processes.
+    ///
+    /// ```rattle
+    /// if let Some(latency) = context.latency(context.shard_of(guild_id)) {
+    ///     println!("{} ms", latency.as_millis());
+    /// }
+    /// ```
+    pub fn latency(&self, shard: u64) -> Option<Duration> {
+        self.shards.latency(shard)
+    }
+
+    /// The shard that gets the events of a server. Direct messages come to shard 0.
+    ///
+    /// ```rattle
+    /// let shard = context.shard_of(guild_id);
+    /// ```
+    pub fn shard_of(&self, guild_id: u64) -> u64 {
+        self.shards.of_guild(guild_id)
+    }
+
     /// Asks for all members of a server, for the cache. They come in parts, each with an `Event::MembersLoaded`. Discord
     /// answers this only once in a while for each server, and the library then asks again by itself. If the bot loses
     /// its session meanwhile, `Event::Ready` comes again, and so has the question to.
@@ -262,6 +285,9 @@ pub struct Client {
     per_second: u32,
     /// How many milliseconds to wait at most before a new connection. Only tests change it.
     longest_wait: u64,
+    is_compressed: bool,
+    log: Log,
+    signals: Option<Signals>,
 }
 
 impl Client {
@@ -286,6 +312,9 @@ impl Client {
             max_waiting: 10000,
             per_second: PER_SECOND,
             longest_wait: u64::MAX,
+            is_compressed: false,
+            log: Log::usual(),
+            signals: None,
         }
     }
 
@@ -392,7 +421,61 @@ impl Client {
         self
     }
 
-    /// Something to end the bot with, for a signal handler or another thread.
+    /// Takes the lines that the library writes about itself, which go to standard error otherwise. None has a token in
+    /// it. It is called from many threads, and a connection waits for it, so it should be quick.
+    ///
+    /// ```rattle
+    /// let client = client.logger(|level, text| println!("[{level:?}] {text}"));
+    /// ```
+    pub fn logger<L>(mut self, logger: L) -> Client
+    where
+        L: Fn(LogLevel, &str) + Send + Sync + Unconditional + Drop + 'static,
+    {
+        self.log.to(Box::new(logger));
+        self
+    }
+
+    /// Leaves out the lines that matter less than this. At first, that is what comes before `LogLevel::Info`.
+    ///
+    /// ```rattle
+    /// let client = client.log_level(LogLevel::Debug);
+    /// ```
+    pub fn log_level(mut self, least: LogLevel) -> Client {
+        self.log.least = least;
+        self
+    }
+
+    /// Lets Discord compress what it sends, which is mostly the first events of large servers. It saves traffic, and
+    /// costs some work of the processor. It is off at first.
+    ///
+    /// ```rattle
+    /// let client = client.compressed();
+    /// ```
+    pub fn compressed(mut self) -> Client {
+        self.is_compressed = true;
+        self
+    }
+
+    /// Ends the bot well when the system asks it to: at Ctrl-C, and at the signal `SIGTERM`, which `docker stop` and
+    /// `systemctl stop` send. The bot then shows as offline at once, and handlers finish what they do. Another one ends
+    /// the program without waiting.
+    ///
+    /// This has to come before the program starts any thread, or it gives an error.
+    ///
+    /// ```rattle
+    /// let client = Client::new(Token::from_env()?, intents::GUILD_MESSAGES).stops_on_signals()?;
+    /// ```
+    pub fn stops_on_signals(mut self) -> Result<Client, Error> {
+        match Signals::new(&[Signal::Interrupt, Signal::Terminate]) {
+            Ok(signals) => {
+                self.signals = Some(signals);
+                Ok(self)
+            }
+            Err(_) => Err(Error::Invalid("Client::stops_on_signals has to come before the program starts a thread")),
+        }
+    }
+
+    /// Something to end the bot with, for another thread.
     ///
     /// ```rattle
     /// let stopper = client.stopper();
@@ -421,7 +504,7 @@ impl Client {
     ///     }
     /// })?;
     /// ```
-    pub fn run<H>(self, handler: H) -> Result<(), Error>
+    pub fn run<H>(mut self, handler: H) -> Result<(), Error>
     where
         H: Fn(&Context, &Event) + Send + Sync + Unconditional + Drop + 'static,
     {
@@ -438,6 +521,10 @@ impl Client {
         if self.max_waiting == 0 {
             return Err(Error::Invalid("at least one event has to be able to wait"));
         }
+        if let Some(signals) = self.signals.take() {
+            let (stopper, log) = (self.stopper.clone(), self.log.clone());
+            thread::spawn_detached(move || listen(&signals, &stopper, &log));
+        }
         let way = Way::new(self.tunnel)?;
         let rest = Rest::over(self.token.clone(), way.clone()).requests_per_second(self.per_second)?;
         let Some(start) = self.may_start(&rest)? else { return Ok(()) };
@@ -445,7 +532,10 @@ impl Client {
             Some((which, total)) => (which.start, which.end - which.start, *total),
             None => (0, start.shards, start.shards),
         };
-        let shards = Arc::new(Shards::new(first, count, total, start.max_concurrency, self.presence.clone()));
+        let mut shards = Shards::new(first, count, total, start.max_concurrency, self.presence.clone());
+        shards.is_compressed = self.is_compressed;
+        shards.log = self.log.clone();
+        let shards = Arc::new(shards);
         let hears_of_members = self.intents & intents::GUILD_MEMBERS != 0;
         let context = Context {
             rest: rest.clone(),
@@ -511,12 +601,12 @@ impl Client {
                     if start.remaining >= count {
                         return Ok(Some(start));
                     }
-                    eprintln!("discord.rt: the bot started too often, and may start again in {} s", start.reset_after / 1000);
+                    self.log.error(started_too_often(&start).as_str());
                     start.reset_after
                 }
                 Err(Error::Unauthorized) => return Err(Error::Unauthorized),
                 Err(error) => {
-                    eprintln!("discord.rt: {error}");
+                    self.log.warning(error.to_string().as_str());
                     failures += 1;
                     gateway::wait_before_retry(failures - 1).min(self.longest_wait)
                 }
@@ -548,7 +638,8 @@ fn connect(mut session: Session, shard: u64, context: &Context, queues: &Queues)
                 let old = context.cache.learn(&event, &data, |guild_id| context.shards.of_guild(guild_id) == shard);
                 let queue = if matches!(event, Event::Interaction(_)) { &queues.interactions } else { &queues.events };
                 if let Some(lost) = queue.push(event, old, Instant::now()) {
-                    eprintln!("discord.rt: the handlers are too slow, so {lost} events are lost by now");
+                    let text = format!("the handlers are too slow, so {lost} events are lost by now");
+                    context.shards.log.warning(text.as_str());
                 }
             }
             Ok(None) => {}
@@ -572,9 +663,22 @@ where
         let waited = next.since.elapsed();
         if is_for_interactions && waited >= LATE && queue.may_warn(Instant::now()) {
             let seconds = waited.as_secs();
-            eprintln!("discord.rt: an interaction waited {seconds} s for a worker. Client::interaction_workers sets how many there are");
+            let text = format!("an interaction waited {seconds} s for a worker. Client::interaction_workers sets how many there are");
+            context.shards.log.warning(text.as_str());
         }
         context.old = Arc::new(next.old);
         handler(&context, &next.event);
+    }
+}
+
+/// Ends the bot at the first signal, and the program at one after that. Once `run` is over, any signal ends the program.
+fn listen(signals: &Signals, stopper: &Stopper, log: &Log) {
+    while let Ok(signal) = signals.wait() {
+        if stopper.is_stopped() {
+            // What a shell gives for a program that this signal ended.
+            std::process::exit(128 + signal.number() as i32);
+        }
+        log.info("the bot stops, and another signal ends it at once");
+        stopper.stop();
     }
 }

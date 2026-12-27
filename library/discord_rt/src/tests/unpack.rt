@@ -1,0 +1,75 @@
+//! Compressed payloads. The data here comes from Python's zlib.
+
+use crate::unpack::unpack;
+
+pub const HELLO: &[u8] = b"\x78\x9c\xab\x56\xca\x2f\x50\xb2\x32\x34\xd0\x51\x4a\x51\xb2\xaa\x56\xca\x48\x4d\x2c\x2a\x49\x4a\x4d\x2c\x89\xcf\xcc\x2b\x49\x2d\x2a\x4b\xcc\x51\xb2\x32\x36\x30\xa8\xad\x05\x00\x03\x0e\x0d\x42";
+pub const MESSAGE: &[u8] = b"\x78\x9c\xab\x56\xca\x2f\x50\xb2\x32\xd0\x51\x2a\x56\xb2\x32\xd2\x51\x2a\x51\xb2\x52\xf2\x75\x0d\x0e\x76\x74\x77\x8d\x77\x0e\x72\x75\x0c\x71\x55\xd2\x51\x4a\x51\xb2\xaa\x56\xca\x04\x92\x4a\x86\x06\x06\x40\x7e\x72\x46\x62\x5e\x5e\x6a\x4e\x3c\x58\xc8\x02\x2c\x92\x9f\x57\x92\x9a\x07\xd2\x5c\x90\x98\x9c\x9d\x9a\xa2\x70\x78\xa5\x52\x6d\x2d\x00\x73\x30\x1a\xad";
+/// 100000 times the letter a.
+const MANY: &[u8] = b"\x78\xda\xed\xc1\x31\x01\x00\x00\x00\xc2\xa0\xac\xeb\x5f\xc2\x1a\x1e\x40\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\xaf\x06\x79\x66\x0b\x4d";
+
+/// This many zeros in the zlib format, in a single block with the fixed codes.
+fn zeros(count: usize) -> Vec<u8> {
+    let mut bits = Vec::new();
+    let mut put = |code: u32, length: u32| {
+        for at in 0..length {
+            bits.push((code >> (length - 1 - at) & 1) as u8);
+        }
+    };
+    // The last block, and the kind 1, whose lowest bit comes first.
+    put(0b110, 3);
+    // Some zeros as they are, and the others as copies of 258, each from one place before.
+    for _ in 0..(count - 1) % 258 + 1 {
+        put(0b00110000, 8);
+    }
+    for _ in 0..(count - 1) / 258 {
+        put(0b11000101, 8);
+        put(0, 5);
+    }
+    put(0, 7);
+    let mut stream = vec![0x78, 0xda];
+    for eight in bits.chunks(8) {
+        let mut byte = 0;
+        for (at, bit) in eight.iter().enumerate() {
+            byte |= *bit << at;
+        }
+        stream.push(byte);
+    }
+    let sum = (count as u32 % 65521) << 16 | 1;
+    stream.extend_from_slice(&sum.to_be_bytes());
+    stream
+}
+
+#[test]
+fn unpacks_what_zlib_packed() {
+    assert!(unpack(HELLO).unwrap().as_slice() == b"{\"op\":10,\"d\":{\"heartbeat_interval\":300}}".as_slice());
+    let many = unpack(MANY).unwrap();
+    assert!(many.len() == 100000 && many.iter().all(|it| *it == b'a'));
+    assert!(unpack(b"\x78\xda\x03\x00\x00\x00\x00\x01").unwrap().is_empty());
+}
+
+#[test]
+fn refuses_broken_data() {
+    for length in 0..MESSAGE.len() {
+        assert!(unpack(&MESSAGE[..length]).is_none());
+    }
+    // No single wrong bit gets through, because of the checksum.
+    for at in 0..MESSAGE.len() * 8 {
+        let mut wrong = MESSAGE.to_vec();
+        wrong[at / 8] ^= 1 << (at % 8);
+        let unpacked = unpack(wrong.as_slice());
+        assert!(unpacked.is_none() || unpacked == unpack(MESSAGE));
+    }
+    let mut longer = MESSAGE.to_vec();
+    longer.push(0);
+    assert!(unpack(longer.as_slice()).is_none());
+    // It needs words that only the sender knows.
+    assert!(unpack(b"\x78\xf9\x06\x2c\x02\x15\xcb\x00\x11\x00\x06\x2c\x02\x15").is_none());
+}
+
+#[test]
+fn unpacks_only_up_to_a_limit() {
+    assert!(unpack(zeros(1000).as_slice()).unwrap().len() == 1000);
+    let most = zeros(16777216);
+    assert!(most.len() < 110000 && unpack(most.as_slice()).unwrap().len() == 16777216);
+    assert!(unpack(zeros(16777217).as_slice()).is_none());
+}

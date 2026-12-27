@@ -1,7 +1,7 @@
 //! The whole library against the mock. Each script asserts what the bot sends, and a failure ends the test.
 
 use super::mock::{CUT, Peer, SILENT, start};
-use crate::{Client, Command, Error, Event, NewMessage, Presence, Rest, Token, intents};
+use crate::{Client, Command, Error, Event, LogLevel, NewMessage, Presence, Rest, Token, intents};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -865,4 +865,110 @@ fn reads_answers_and_who_may_use_commands() {
     ] {
         assert!(mock.calls_to(format!("GET /api/v10{path}").as_str()).len() == 1);
     }
+}
+
+#[test]
+fn reads_compressed_payloads() {
+    let mock = start(usual, |number, peer| {
+        peer.send_packed(super::unpack::HELLO);
+        if number == 0 {
+            assert!(peer.expect(2).get("compress").as_bool() == Some(true));
+            peer.ready();
+            peer.send_packed(super::unpack::MESSAGE);
+            // A broken one ends the connection. Otherwise an event would be missing without a trace.
+            peer.send_packed(b"\x78\x9c\x00");
+        } else {
+            assert!(peer.expect(6).get("seq").as_u64() == Some(2));
+            peer.send("{\"op\":0,\"s\":3,\"t\":\"RESUMED\",\"d\":{}}");
+            peer.message(4, "stop");
+        }
+        peer.stay();
+    });
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let all = seen.clone();
+    let result = mock.client().compressed().run(move |context, event| {
+        if let Event::Message(message) = event {
+            all.lock().push(message.content.clone());
+            if message.content.as_str() == "stop" {
+                context.stopper.stop();
+            }
+        }
+    });
+    let seen = seen.lock();
+    assert!(result.is_ok() && seen.len() == 2 && seen[0].as_str() == "packed \u{e9}");
+}
+
+#[test]
+fn measures_and_logs_without_a_token() {
+    let mock = start(
+        |number, line| if number == 0 { (500, "", "{}") } else { usual(number, line) },
+        |number, peer| {
+            peer.hello(150);
+            if number == 0 {
+                let _ = peer.expect(2);
+                peer.ready();
+                peer.send("not json, with mock-token");
+                let _ = peer.expect(1);
+                peer.send("{\"op\":7}");
+            } else {
+                let _ = peer.expect(6);
+                peer.send("{\"op\":0,\"s\":3,\"t\":\"RESUMED\",\"d\":{}}");
+                let _ = peer.expect(1);
+                let _ = peer.expect(1);
+                peer.message(4, "stop");
+            }
+            peer.stay();
+        },
+    );
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let all = lines.clone();
+    let latencies = Arc::new(Mutex::new(Vec::new()));
+    let found = latencies.clone();
+    let client = mock.client().log_level(LogLevel::Debug).logger(move |level, text| all.lock().push((level, text.to_string())));
+    let result = client.run(move |context, event| match event {
+        Event::Ready { .. } => found.lock().push(context.latency(0)),
+        Event::Message(_) => {
+            assert!(context.shard_of(1 << 22) == 0 && context.latency(1).is_none());
+            found.lock().push(context.latency(0));
+            context.stopper.stop();
+        }
+        _ => {}
+    });
+    assert!(result.is_ok());
+    let latencies = latencies.lock();
+    assert!(latencies[0].is_none() && latencies[1].unwrap() < Duration::from_secs(1));
+    let has = |level: LogLevel, part: &str| lines.lock().iter().any(|(it, text)| *it == level && text.contains(part));
+    assert!(has(LogLevel::Debug, "shard 0 is online") && has(LogLevel::Debug, "goes on with its session"));
+    assert!(has(LogLevel::Debug, "heartbeat back in") && has(LogLevel::Info, "Discord asked for a new connection"));
+    assert!(has(LogLevel::Warning, "isn't JSON") && has(LogLevel::Warning, "500"));
+    // Neither the token nor anything that came from the gateway is in them.
+    assert!(!lines.lock().iter().any(|(_, text)| text.contains("mock-token") || text.contains("abc")));
+}
+
+#[test]
+fn leaves_out_what_matters_less() {
+    let mock = start(usual, |number, peer| {
+        peer.hello(40000);
+        if number == 0 {
+            let _ = peer.expect(2);
+            peer.ready();
+            peer.send("no json");
+            peer.send("{\"op\":7}");
+        } else {
+            let _ = peer.expect(6);
+            peer.message(4, "stop");
+        }
+        peer.stay();
+    });
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let all = lines.clone();
+    let client = mock.client().logger(move |level, _| all.lock().push(level)).log_level(LogLevel::Warning);
+    assert!(answer_pings(client).is_ok() && lines.lock().as_slice() == [LogLevel::Warning].as_slice());
+}
+
+#[test]
+fn says_when_it_is_too_late_for_signals() {
+    std::thread::spawn(|| {}).join();
+    let client = crate::Client::new(Token::new("x").unwrap(), 0);
+    assert!(matches!(client.stops_on_signals(), Err(Error::Invalid(_))));
 }

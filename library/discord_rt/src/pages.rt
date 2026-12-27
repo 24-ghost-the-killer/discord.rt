@@ -1,0 +1,195 @@
+//! Long lists, which Discord gives in pages.
+
+use crate::api::emoji_part;
+use crate::generated::models::{AuditLogEntry, Ban};
+use crate::generated::read::items;
+use crate::generated::requests::AuditLogQuery;
+use crate::generated::write::{ToValue, with_query};
+use crate::model::{Channel, Emoji, Member, Message, User};
+use crate::{Error, Rest};
+use json::Value;
+
+/// How the pages of a list follow each other.
+#[derive(Clone, Copy)]
+enum Order {
+    /// The newest first, each page before the last one.
+    Down,
+    /// By their ids, each page after the last one.
+    Up,
+}
+
+fn own_id(value: &Value) -> Option<u64> {
+    value.get("id").as_id()
+}
+
+fn user_id(value: &Value) -> Option<u64> {
+    value.get("user").get("id").as_id()
+}
+
+fn joined(path: &str) -> char {
+    if path.contains('?') { '&' } else { '?' }
+}
+
+impl Rest {
+    /// The newest messages of a channel, the newest first, up to this many. It takes one request for each 100, and one
+    /// more to see that there are no others.
+    ///
+    /// ```rattle
+    /// let messages = rest.all_messages(channel_id, 500)?;
+    /// ```
+    pub fn all_messages(&self, channel_id: u64, most: usize) -> Result<Vec<Message>, Error> {
+        self.all(format!("/channels/{channel_id}/messages"), "", most, 100, Order::Down, own_id, Message::from_json)
+    }
+
+    /// The members of a server by their ids, up to this many. It takes one request for each 1000, and needs the intent
+    /// `GUILD_MEMBERS` in the developer portal. `Context::load_members` fills the cache instead.
+    ///
+    /// ```rattle
+    /// for member in rest.all_members(guild_id, 10000)?.iter() {
+    ///     println!("{:?}", member.nick);
+    /// }
+    /// ```
+    pub fn all_members(&self, guild_id: u64, most: usize) -> Result<Vec<Member>, Error> {
+        self.all(format!("/guilds/{guild_id}/members"), "", most, 1000, Order::Up, user_id, Member::from_json)
+    }
+
+    /// The users that are banned from a server by their ids, up to this many. It takes one request for each 1000.
+    ///
+    /// ```rattle
+    /// println!("{} bans", rest.all_bans(guild_id, 5000)?.len());
+    /// ```
+    pub fn all_bans(&self, guild_id: u64, most: usize) -> Result<Vec<Ban>, Error> {
+        self.all(format!("/guilds/{guild_id}/bans"), "", most, 1000, Order::Up, user_id, Ban::from_json)
+    }
+
+    /// What was done in a server, the newest first, up to this many. The query can ask for one user or one kind. Its
+    /// `limit` and `after` don't count.
+    ///
+    /// ```rattle
+    /// let bans = AuditLogQuery::new().action_type(AuditLogAction::MemberBanAdd);
+    /// let entries = rest.all_audit_log(guild_id, &bans, 300)?;
+    /// ```
+    pub fn all_audit_log(&self, guild_id: u64, query: &AuditLogQuery, most: usize) -> Result<Vec<AuditLogEntry>, Error> {
+        let mut fields = Vec::new();
+        let mut before = None;
+        for (name, value) in query.to_value().fields().iter() {
+            match name.as_str() {
+                "limit" | "after" => {}
+                "before" => before = value.as_id(),
+                _ => fields.push((name.clone(), value.clone())),
+            }
+        }
+        let path = with_query(format!("/guilds/{guild_id}/audit-logs"), &Value::Object(fields));
+        let list = "audit_log_entries";
+        self.all_from(path, list, most, 100, Order::Down, before, own_id, AuditLogEntry::from_json)
+    }
+
+    /// Who reacted to a message with this emoji by their ids, up to this many. It takes one request for each 100.
+    ///
+    /// ```rattle
+    /// let voters = rest.all_reactions(channel_id, message_id, &Emoji::unicode("\u{1f44d}"), 1000)?;
+    /// ```
+    pub fn all_reactions(&self, channel_id: u64, message_id: u64, emoji: &Emoji, most: usize) -> Result<Vec<User>, Error> {
+        let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}", emoji_part(emoji));
+        self.all(path, "", most, 100, Order::Up, own_id, User::from_json)
+    }
+
+    /// The archived threads of a channel, the last archived first, up to this many. The private ones need the permission
+    /// `MANAGE_THREADS`.
+    ///
+    /// ```rattle
+    /// let is_private = false;
+    /// for thread in rest.all_archived_threads(channel_id, is_private, 200)?.iter() {
+    ///     println!("{}", thread.name);
+    /// }
+    /// ```
+    pub fn all_archived_threads(&self, channel_id: u64, is_private: bool, most: usize) -> Result<Vec<Channel>, Error> {
+        let kind = if is_private { "private" } else { "public" };
+        let mut found: Vec<Channel> = Vec::new();
+        let mut before: Option<String> = None;
+        while found.len() < most {
+            // Discord wants at least 2 here.
+            let limit = (most - found.len()).clamp(2, 100);
+            let mut query = Value::object().with("limit", Value::from_u64(limit as u64));
+            if let Some(before) = &before {
+                query = query.with("before", Value::from_text(before.as_str()));
+            }
+            let path = with_query(format!("/channels/{channel_id}/threads/archived/{kind}"), &query);
+            let page = self.call("GET", path.as_str(), None)?;
+            found.append(&mut items(page.get("threads"), Channel::from_json));
+            // These pages go by the time at which a thread was archived, and not by an id.
+            let last = match page.get("threads").items().last() {
+                Some(last) => last.get("thread_metadata").get("archive_timestamp").as_text(),
+                None => None,
+            };
+            let Some(last) = last else { break };
+            if page.get("has_more").as_bool() != Some(true) || before.as_deref() == Some(last) {
+                break;
+            }
+            before = Some(last.to_string());
+        }
+        found.truncate(most);
+        Ok(found)
+    }
+
+    fn all<T: Drop>(
+        &self,
+        path: String,
+        list: &str,
+        most: usize,
+        page: usize,
+        order: Order,
+        id: fn(&Value) -> Option<u64>,
+        read: fn(&Value) -> Option<T>,
+    ) -> Result<Vec<T>, Error> {
+        self.all_from(path, list, most, page, order, None, id, read)
+    }
+
+    /// Asks for one page after the other. `list` names the field with the items, if the answer isn't a list itself.
+    fn all_from<T: Drop>(
+        &self,
+        path: String,
+        list: &str,
+        most: usize,
+        page: usize,
+        order: Order,
+        start: Option<u64>,
+        id: fn(&Value) -> Option<u64>,
+        read: fn(&Value) -> Option<T>,
+    ) -> Result<Vec<T>, Error> {
+        let mut found = Vec::new();
+        let mut mark = start;
+        while found.len() < most {
+            let limit = (most - found.len()).min(page);
+            let mut address = format!("{path}{}limit={limit}", joined(path.as_str()));
+            match (order, mark) {
+                (Order::Down, Some(mark)) => address.push_str(format!("&before={mark}").as_str()),
+                (Order::Up, mark) => address.push_str(format!("&after={}", mark.unwrap_or(0)).as_str()),
+                (Order::Down, None) => {}
+            }
+            let answer = self.call("GET", address.as_str(), None)?;
+            let all = if list.is_empty() { &answer } else { answer.get(list) };
+            if !matches!(all, Value::Array(_)) {
+                return Err(Error::BadAnswer("a list is missing".to_string()));
+            }
+            found.append(&mut items(all, read));
+            // An empty page is the end. A wrong answer that doesn't go on can't keep this busy forever.
+            let next = match all.items().last() {
+                Some(last) => id(last),
+                None => None,
+            };
+            let goes_on = match (order, mark, next) {
+                (_, _, None) => false,
+                (_, None, Some(_)) => true,
+                (Order::Down, Some(mark), Some(next)) => next < mark,
+                (Order::Up, Some(mark), Some(next)) => next > mark,
+            };
+            if !goes_on {
+                break;
+            }
+            mark = next;
+        }
+        found.truncate(most);
+        Ok(found)
+    }
+}

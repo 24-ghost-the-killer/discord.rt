@@ -34,8 +34,10 @@ pub mod intents;
 mod interact;
 mod layout;
 mod link;
+mod log;
 mod model;
 mod multipart;
+mod pages;
 mod parts;
 pub mod permissions;
 mod poll;
@@ -51,6 +53,7 @@ mod time;
 mod token;
 mod tunnel;
 pub mod types;
+mod unpack;
 
 pub use build::{Embed, NewMessage};
 pub use cache::Cache;
@@ -67,6 +70,7 @@ pub use json::Value;
 pub use layout::{
     Block, CollapsibleItem, Container, Media, MenuAction, OverflowMenu, Section, ThumbnailSize,
 };
+pub use log::LogLevel;
 pub use model::{
     Attachment, Channel, CommandKind, CommandPermissions, CommandRule, CommandRuleKind, Emoji, Guild, Member, Message, Reaction,
     RegisteredCommand, Role, User,

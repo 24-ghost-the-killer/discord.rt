@@ -1,0 +1,61 @@
+use std::marker::Unconditional;
+use std::sync::Arc;
+
+/// How much a line matters that the library writes about itself. The later ones matter more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum LogLevel {
+    /// Each step of a connection, for finding a problem.
+    Debug,
+    /// What happens now and then, such as when Discord asks for a new connection.
+    Info,
+    /// Something went wrong, and the bot goes on.
+    Warning,
+    /// The bot can't go on, or not for a long time.
+    Error,
+}
+
+type Write = Box<dyn Fn(LogLevel, &str) + Unconditional + Drop + Send + Sync>;
+
+/// Where those lines go. None of them has a token in it.
+#[derive(Clone, Drop)]
+pub(crate) struct Log {
+    pub least: LogLevel,
+    write: Option<Arc<Write>>,
+}
+
+impl Log {
+    /// The terminal, by standard error.
+    pub(crate) fn usual() -> Log {
+        Log { least: LogLevel::Info, write: None }
+    }
+
+    pub(crate) fn to(&mut self, write: Write) {
+        self.write = Some(Arc::new(write));
+    }
+
+    fn line(&self, level: LogLevel, text: &str) {
+        if level < self.least {
+            return;
+        }
+        match &self.write {
+            Some(write) => (**write)(level, text),
+            None => eprintln!("discord.rt: {text}"),
+        }
+    }
+
+    pub(crate) fn debug(&self, text: &str) {
+        self.line(LogLevel::Debug, text);
+    }
+
+    pub(crate) fn info(&self, text: &str) {
+        self.line(LogLevel::Info, text);
+    }
+
+    pub(crate) fn warning(&self, text: &str) {
+        self.line(LogLevel::Warning, text);
+    }
+
+    pub(crate) fn error(&self, text: &str) {
+        self.line(LogLevel::Error, text);
+    }
+}
