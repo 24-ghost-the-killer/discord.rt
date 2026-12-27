@@ -14,8 +14,8 @@
 
 1. **Encryption**, done and proved: AES-128-GCM, XChaCha20-Poly1305, and secret keys on P-256, with Wycheproof's cases.
 2. **MLS**, done and proved: `library/mls`, only what DAVE uses. `//tests/mls` runs the official cases of the MLS working group, which Bazel fetches because they have no license, and pretend calls in which members come and go.
-3. **DAVE**, in progress: the frames, and which message comes when.
-4. **The voice gateway and UDP:** joining, resuming, the transport encryption, with a pretend voice server.
+3. **DAVE**, done and proved: `library/dave` has the frames, the keys, and which message comes when. `//tests/dave` runs whole calls with a pretend voice server. It hasn't met Discord's real one.
+4. **The voice gateway and UDP**, in progress: joining, resuming, the transport encryption, with a pretend voice server.
 5. **Playing files** in Opus. Then a first call at the real Discord, which needs the user's yes.
 6. **Opus itself**, to make sound and to understand it.
 

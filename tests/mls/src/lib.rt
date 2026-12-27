@@ -6,6 +6,7 @@
 mod group;
 mod leaf;
 mod message;
+mod outsider;
 mod schedule;
 mod suite;
 mod tree;

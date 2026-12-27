@@ -1,0 +1,460 @@
+//! Which message of the voice gateway means what, and what to answer.
+
+use crate::frame::{SILENCE, read};
+use crate::keys::{GRACE, Opener, Sealer};
+use mls::{Application, Group, Invalid, Made, Member};
+use std::collections::{BTreeMap, BTreeSet};
+
+const LABEL: &str = "Discord Secure Frames v0";
+/// How many of our own commits we keep in one epoch. Discord may pick any of them.
+const MAX_MADE: usize = 16;
+/// After this many frames in a row that nobody could decrypt, something is wrong with our keys. As in discord.js.
+const MAX_FAILURES: u32 = 36;
+
+/// What the voice gateway should get, in this order.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub enum Answer {
+    /// Opcode 26, in binary.
+    KeyPackage(Vec<u8>),
+    /// Opcode 28, in binary.
+    Commit(Vec<u8>),
+    /// Opcode 23, with this `transition_id`.
+    Ready(u16),
+    /// Opcode 31, with this `transition_id`.
+    Invalid(u16),
+    /// Nothing to send. This is for the log, and has no secret in it.
+    Note(&'static str),
+}
+
+/// How our own sound goes out.
+#[derive(Drop)]
+enum Sending {
+    /// Not at all, since there is no key yet.
+    Nothing,
+    /// As it is, since Discord moved the call to unencrypted sound.
+    Plain,
+    /// Encrypted, and whether others have the key too.
+    Sealed(Sealer, bool),
+}
+
+/// A change that waits until Discord says that everybody is ready.
+#[derive(Drop)]
+struct Change {
+    id: u16,
+    version: u16,
+    sealer: Option<Sealer>,
+}
+
+/// The encryption of one voice connection.
+///
+/// ```rattle
+/// // After the session description (opcode 4) with a `dave_protocol_version` of 1.
+/// let answers = session.begin(1)?;
+/// ```
+#[derive(Drop)]
+pub struct Session {
+    user: u64,
+    channel: u64,
+    member: Member,
+    /// The protocol's version in this call. 0 is without encryption.
+    version: u16,
+    /// Who adds and removes members, as Discord sent it.
+    sender: Option<Vec<u8>>,
+    /// Our key package, as long as nobody has let us into the group.
+    application: Option<Application>,
+    group: Option<Group>,
+    /// Whether that is only our own group, which nobody else is in.
+    is_alone: bool,
+    /// Our key for that group. It is taken out when it gets used, so that there is never a second one.
+    own: Option<Sealer>,
+    made: Vec<Made>,
+    /// The other users in the call.
+    users: BTreeSet<u64>,
+    changes: Vec<Change>,
+    sending: Sending,
+    openers: BTreeMap<u64, Opener>,
+    /// Until when unencrypted sound of others counts.
+    plain_until: u64,
+    failures: u32,
+    last_change: u16,
+}
+
+fn name_of(user: u64) -> [u8; 8] {
+    user.to_be_bytes()
+}
+
+fn user_of(name: &[u8]) -> Option<u64> {
+    Some(u64::from_be_bytes(name.try_into().ok()?))
+}
+
+/// A member's secret for sound in this epoch. Here the user's ID has its lowest byte first, unlike in the group.
+fn secret_of(group: &Group, user: u64) -> Vec<u8> {
+    group.export(LABEL, &user.to_le_bytes(), 16)
+}
+
+/// Splits the number of a change from what comes after it.
+fn split_id(body: &[u8]) -> Option<(u16, &[u8])> {
+    let id: [u8; 2] = body.get(..2)?.try_into().ok()?;
+    Some((u16::from_be_bytes(id), body.get(2..)?))
+}
+
+impl Session {
+    /// For one connection to a channel, with new keys. It sends nothing until `begin`.
+    #[unconfined]
+    pub fn new(user: u64, channel: u64) -> Result<Session, Invalid> {
+        Ok(Session {
+            user,
+            channel,
+            member: Member::new(&name_of(user))?,
+            version: 0,
+            sender: None,
+            application: None,
+            group: None,
+            is_alone: false,
+            own: None,
+            made: Vec::new(),
+            users: BTreeSet::new(),
+            changes: Vec::new(),
+            sending: Sending::Nothing,
+            openers: BTreeMap::new(),
+            plain_until: 0,
+            failures: 0,
+            last_change: 0,
+        })
+    }
+
+    /// The session description (opcode 4) came, with this `dave_protocol_version`.
+    #[unconfined]
+    pub fn begin(&mut self, version: u16) -> Result<Vec<Answer>, Invalid> {
+        self.version = version;
+        if version == 0 {
+            self.sending = Sending::Plain;
+            self.plain_until = u64::MAX;
+            return Ok(vec![Answer::Note("Discord runs this call without end-to-end encryption")]);
+        }
+        self.sending = Sending::Nothing;
+        self.plain_until = 0;
+        Ok(vec![self.restart()?])
+    }
+
+    /// Users are in the call (opcode 11).
+    pub fn joined(&mut self, users: &[u64]) {
+        for user in users.iter() {
+            if *user != self.user {
+                let _ = self.users.insert(*user);
+            }
+        }
+    }
+
+    /// A user has left (opcode 13).
+    pub fn left(&mut self, user: u64) {
+        let _ = self.users.remove(&user);
+    }
+
+    /// Forgets the group, and makes a new key package for the next one. What we send stays as it is until Discord says that
+    /// everybody changes.
+    #[unconfined]
+    fn restart(&mut self) -> Result<Answer, Invalid> {
+        self.group = None;
+        self.made.clear();
+        self.changes.clear();
+        self.failures = 0;
+        let application = Application::new(&self.member)?;
+        // The document says that this is a whole MLS message. But `libdave` and the library behind discord.js, which both
+        // work in real calls, send only the key package.
+        let package = application.bytes();
+        self.application = Some(application);
+        self.start_group();
+        Ok(Answer::KeyPackage(package))
+    }
+
+    /// Makes our own group, if we know enough for one.
+    #[unconfined]
+    fn start_group(&mut self) {
+        let (Some(application), Some(sender)) = (&self.application, &self.sender) else { return };
+        if let Ok(group) = Group::new(application, &name_of(self.channel), sender.as_slice()) {
+            self.own = Some(Sealer::new(secret_of(&group, self.user).as_slice()));
+            self.group = Some(group);
+            self.is_alone = true;
+            self.made.clear();
+        }
+    }
+
+    /// Who may add and remove members (opcode 25).
+    #[unconfined]
+    pub fn external_sender(&mut self, body: &[u8]) -> Vec<Answer> {
+        let is_same = self.sender.as_ref().is_some_and(|it| it.as_slice() == body);
+        if self.group.is_some() && (is_same || !self.is_alone) {
+            return if is_same { Vec::new() } else { vec![Answer::Note("Discord changed its key while the group had one")] };
+        }
+        self.group = None;
+        self.sender = Some(body.to_vec());
+        self.start_group();
+        if self.application.is_some() && self.group.is_none() {
+            self.sender = None;
+            return vec![Answer::Note("Discord's key for the group can't be read")];
+        }
+        Vec::new()
+    }
+
+    /// Proposals came, or should go (opcode 27). The answer is a commit with all that are left.
+    #[unconfined]
+    pub fn proposals(&mut self, body: &[u8]) -> Vec<Answer> {
+        // Without a group there is nothing that they could change.
+        let Some(group) = &self.group else { return Vec::new() };
+        let mut next = group.clone();
+        if let Err(Invalid(why)) = self.take_proposals(&mut next, body) {
+            return vec![Answer::Note(why)];
+        }
+        let made = if next.has_proposals() { Some(next.commit()) } else { None };
+        self.group = Some(next);
+        match made {
+            None => Vec::new(),
+            // This is so when we are the one who has to go.
+            Some(Err(Invalid(why))) => vec![Answer::Note(why)],
+            Some(Ok(made)) => {
+                let mut message = made.commit.clone();
+                if let Some(welcome) = &made.welcome {
+                    message.extend_from_slice(welcome.as_slice());
+                }
+                if self.made.len() >= MAX_MADE {
+                    let _ = self.made.remove(0);
+                }
+                self.made.push(made);
+                vec![Answer::Commit(message)]
+            }
+        }
+    }
+
+    fn take_proposals(&self, group: &mut Group, body: &[u8]) -> Result<(), Invalid> {
+        let list = body.get(1..).unwrap_or(&[]);
+        match body.first() {
+            Some(0) => {
+                for name in group.propose_all(list)?.iter() {
+                    self.check_user(name.as_slice())?;
+                }
+                Ok(())
+            }
+            Some(1) => group.revoke_all(list),
+            _ => Err(Invalid("proposals neither come nor go")),
+        }
+    }
+
+    /// Nobody may be in the group who isn't in the call.
+    fn check_user(&self, name: &[u8]) -> Result<(), Invalid> {
+        match user_of(name) {
+            Some(user) if user == self.user || self.users.contains(&user) => Ok(()),
+            _ => Err(Invalid("somebody would be in the group who isn't in the call")),
+        }
+    }
+
+    /// The commit that counts (opcode 29).
+    #[unconfined]
+    pub fn commit(&mut self, body: &[u8], now: u64) -> Result<Vec<Answer>, Invalid> {
+        let Some((id, message)) = split_id(body) else { return Ok(vec![Answer::Note("a commit is cut off")]) };
+        let Some(group) = &self.group else {
+            return Ok(vec![Answer::Note("a commit came while there was no group")]);
+        };
+        if self.is_alone && self.made.is_empty() {
+            return Ok(vec![Answer::Note("a commit came before the welcome")]);
+        }
+        let next = match self.made.iter().find(|it| it.commit.as_slice() == message) {
+            Some(made) => Ok(made.group.clone()),
+            None if self.is_alone => Err(Invalid("a commit came for a group that we aren't in")),
+            None => group.follow(message),
+        };
+        self.enter(next, id, now)
+    }
+
+    /// Somebody let us into the group (opcode 30).
+    #[unconfined]
+    pub fn welcome(&mut self, body: &[u8], now: u64) -> Result<Vec<Answer>, Invalid> {
+        let Some((id, message)) = split_id(body) else { return Ok(vec![Answer::Note("a welcome is cut off")]) };
+        let next = self.read_welcome(message);
+        self.enter(next, id, now)
+    }
+
+    fn read_welcome(&self, message: &[u8]) -> Result<Group, Invalid> {
+        let (Some(application), Some(sender)) = (&self.application, &self.sender) else {
+            return Err(Invalid("a welcome came that we didn't ask for"));
+        };
+        let group = Group::join(application, message, sender.as_slice())?;
+        if group.id() != &name_of(self.channel)[..] {
+            return Err(Invalid("a welcome is for another call"));
+        }
+        for name in group.members().iter() {
+            self.check_user(name.as_slice())?;
+        }
+        Ok(group)
+    }
+
+    /// Goes on with the next group, or asks to be let in again if there is something wrong with it.
+    #[unconfined]
+    fn enter(&mut self, next: Result<Group, Invalid>, id: u16, now: u64) -> Result<Vec<Answer>, Invalid> {
+        let group = match next {
+            Ok(group) => group,
+            Err(Invalid(why)) => return Ok(vec![Answer::Note(why), Answer::Invalid(id), self.restart()?]),
+        };
+        let mut members: BTreeSet<u64> = BTreeSet::new();
+        for name in group.members().iter() {
+            if let Some(user) = user_of(name.as_slice()) {
+                let _ = members.insert(user);
+            }
+        }
+        for user in members.iter().filter(|it| **it != self.user) {
+            self.openers.entry(*user).or_insert_with(Opener::new).add(secret_of(&group, *user), now);
+        }
+        for (user, opener) in self.openers.iter_mut() {
+            if !members.contains(user) {
+                opener.retire(now);
+            }
+        }
+        self.openers.retain(|_, it| !it.is_empty());
+        let sealer = Sealer::new(secret_of(&group, self.user).as_slice());
+        self.group = Some(group);
+        self.is_alone = false;
+        self.own = None;
+        self.made.clear();
+        self.application = None;
+        self.failures = 0;
+        self.changes.retain(|it| it.id != id);
+        self.changes.push(Change { id, version: self.version, sealer: Some(sealer) });
+        if id == 0 {
+            self.execute(id, now);
+            return Ok(Vec::new());
+        }
+        Ok(vec![Answer::Ready(id)])
+    }
+
+    /// The call will change its version, or starts (opcode 21).
+    pub fn prepare(&mut self, id: u16, version: u16, now: u64) -> Vec<Answer> {
+        if version == 0 {
+            self.plain_until = u64::MAX;
+        }
+        // Number 0 is for a start, or for when all others have left. We then go on with the key of our own group.
+        let sealer = if id == 0 && version > 0 && self.is_alone { self.own.take() } else { None };
+        self.changes.retain(|it| it.id != id);
+        self.changes.push(Change { id, version, sealer });
+        if id == 0 {
+            self.execute(id, now);
+            return Vec::new();
+        }
+        vec![Answer::Ready(id)]
+    }
+
+    /// Everybody is ready, so the change counts now (opcode 22).
+    pub fn execute(&mut self, id: u16, now: u64) {
+        let Some(place) = self.changes.iter().position(|it| it.id == id) else { return };
+        // Those before it are out of date.
+        let mut change = self.changes.remove(place);
+        for _ in 0..place {
+            let _ = self.changes.remove(0);
+        }
+        self.last_change = id;
+        self.version = change.version;
+        if change.version == 0 {
+            self.sending = Sending::Plain;
+            return;
+        }
+        if self.plain_until == u64::MAX {
+            self.plain_until = now.saturating_add(GRACE);
+        }
+        match (change.sealer.take(), &self.sending) {
+            (Some(sealer), _) => self.sending = Sending::Sealed(sealer, !self.is_alone),
+            // Sound may not go out unencrypted any more, even if we have no key.
+            (None, Sending::Plain) => self.sending = Sending::Nothing,
+            _ => {}
+        }
+    }
+
+    /// The group starts again, or changes its version (opcode 24).
+    #[unconfined]
+    pub fn epoch(&mut self, epoch: u64, version: u16) -> Result<Vec<Answer>, Invalid> {
+        if epoch != 1 {
+            return Ok(Vec::new());
+        }
+        self.version = version;
+        Ok(vec![self.restart()?])
+    }
+
+    /// Whether sound that goes out now can be heard. Without anybody else in the call, there is nobody to wait for.
+    pub fn is_ready(&self) -> bool {
+        match &self.sending {
+            Sending::Plain | Sending::Sealed(_, true) => true,
+            Sending::Sealed(_, false) => self.users.is_empty(),
+            Sending::Nothing => self.users.is_empty() && self.own.is_some(),
+        }
+    }
+
+    /// Whether our sound goes out encrypted from end to end.
+    pub fn is_encrypted(&self) -> bool {
+        !matches!(self.sending, Sending::Plain)
+    }
+
+    /// Encrypts a frame of Opus. It is `None` as long as there is no key, and then the frame must not be sent.
+    pub fn seal(&mut self, frame: &[u8]) -> Option<Vec<u8>> {
+        if let (Sending::Nothing, Some(_)) = (&self.sending, &self.own) {
+            // Nobody else has this key, so it gives nothing away.
+            if let Some(sealer) = self.own.take() {
+                self.sending = Sending::Sealed(sealer, false);
+            }
+        }
+        match &mut self.sending {
+            Sending::Nothing => None,
+            Sending::Plain => Some(frame.to_vec()),
+            Sending::Sealed(sealer, _) => Some(sealer.seal(frame)),
+        }
+    }
+
+    /// Decrypts a frame of Opus from this user.
+    pub fn open(&mut self, user: u64, frame: &[u8], now: u64) -> Result<Vec<u8>, Invalid> {
+        if frame == &SILENCE[..] {
+            return Ok(frame.to_vec());
+        }
+        let Some(parts) = read(frame) else {
+            return if now < self.plain_until { Ok(frame.to_vec()) } else { Err(Invalid("a frame isn't encrypted")) };
+        };
+        let opened = match self.openers.get_mut(&user) {
+            Some(opener) => opener.open(&parts, now),
+            None => Err(Invalid("there is no key for this member")),
+        };
+        if opened.is_ok() {
+            self.failures = 0;
+        } else if self.changes.is_empty() && !self.is_alone && self.group.is_some() {
+            self.failures = self.failures.saturating_add(1);
+        }
+        opened
+    }
+
+    /// Asks to be let in again if our keys don't fit those of the others. Call it now and then while listening.
+    #[unconfined]
+    pub fn repair(&mut self) -> Result<Vec<Answer>, Invalid> {
+        if self.failures <= MAX_FAILURES {
+            return Ok(Vec::new());
+        }
+        let id = self.last_change;
+        Ok(vec![Answer::Note("many frames in a row can't be decrypted"), Answer::Invalid(id), self.restart()?])
+    }
+
+    /// The call's 30 digits, as Discord shows them. If all see the same, nobody sits between them. It is `None` without a
+    /// group of more than one.
+    pub fn code(&self) -> Option<String> {
+        match &self.group {
+            Some(group) if !self.is_alone => Some(digits(group.authenticator().as_slice(), 6)),
+            _ => None,
+        }
+    }
+}
+
+/// Makes 5 digits from each 5 bytes.
+pub(crate) fn digits(bytes: &[u8], groups: usize) -> String {
+    let mut out = String::new();
+    for group in bytes.chunks_exact(5).take(groups) {
+        let mut number = 0u64;
+        for byte in group.iter() {
+            number = number << 8 | *byte as u64;
+        }
+        out.push_str(format!("{:05}", number % 100_000).as_str());
+    }
+    out
+}

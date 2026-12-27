@@ -1,0 +1,403 @@
+use crate::frame::{SILENCE, is_sealed, read, write};
+use crate::keys::{Opener, Sealer};
+use crate::pretend::{Order, Server};
+use crate::session::{Answer, Session, digits};
+use mls::{Invalid, Ratchet};
+use std::collections::BTreeMap;
+
+const SECRET: [u8; 16] = [206, 221, 97, 177, 184, 161, 202, 105, 4, 101, 84, 40, 44, 247, 11, 123];
+
+fn right<T: Drop>(result: Result<T, Invalid>) -> T {
+    match result {
+        Ok(it) => it,
+        Err(Invalid(why)) => {
+            println!("it was refused: {why}");
+            panic!("refused")
+        }
+    }
+}
+
+/// From the tests of davey and libdave, which work in real calls.
+#[test]
+fn known_answers() {
+    let key = [117u8, 48, 249, 169, 148, 94, 45, 46, 6, 208, 101, 31, 123, 42, 134, 75];
+    assert_eq!(Ratchet::new(&SECRET).next(), key);
+    assert_eq!(digits(&[0xaa, 0xbb, 0xcc, 0xdd, 0xee], 1), "05870");
+    let mut long: Vec<u8> = Vec::new();
+    for pair in b"aabbccddeebbccddeeffccddeeffaaddeeffaabbeeffaabbccffaabbccdd".chunks(2) {
+        long.push(u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap());
+    }
+    assert_eq!(digits(long.as_slice(), 6), "058708105556138052119572494877");
+}
+
+#[test]
+fn frames() {
+    for (counter, size) in [(0u32, 12usize), (127, 12), (128, 13), (16383, 13), (16384, 14), (1 << 24, 15), (u32::MAX, 16)] {
+        let frame = write(b"text", &[7; 16], counter);
+        assert_eq!(frame.len(), 4 + size);
+        let parts = read(frame.as_slice()).unwrap();
+        assert!(parts.text == b"text" && parts.tag == &[7u8; 8][..] && parts.counter == counter);
+        for length in 0..frame.len() {
+            assert!(read(&frame[..length]).is_none());
+        }
+    }
+    // Without any text, with a size that is too large or too small, and with a counter that isn't one.
+    assert!(is_sealed(write(b"", &[7; 16], 5).as_slice()));
+    for tail in [&[5u8, 13, 0xfa, 0xfa][..], &[5, 11, 0xfa, 0xfa], &[5, 0, 0xfa, 0xfa], &[0x80, 12, 0xfa, 0xfa], &[5, 5, 13, 0xfa, 0xfa]] {
+        let mut frame = vec![1u8; 8];
+        frame.extend_from_slice(tail);
+        assert!(!is_sealed(frame.as_slice()));
+    }
+    assert!(!is_sealed(&SILENCE) && !is_sealed(&[]));
+}
+
+#[test]
+fn keys_change_and_frames_count_once() {
+    let (mut sealer, mut opener) = (Sealer::new(&SECRET), Opener::new());
+    opener.add(SECRET.to_vec(), 0);
+    let open = |opener: &mut Opener, frame: &Vec<u8>, now: u64| opener.open(&read(frame.as_slice()).unwrap(), now);
+    let mut frames: Vec<Vec<u8>> = Vec::new();
+    for number in 0..40u8 {
+        frames.push(sealer.seal(&[number; 30]));
+    }
+    // In the wrong order, each of them once.
+    for number in [3usize, 1, 0, 2, 39, 20] {
+        assert_eq!(open(&mut opener, &frames[number], 0).ok(), Some(vec![number as u8; 30]));
+        assert!(open(&mut opener, &frames[number], 0).is_err());
+    }
+    let mut changed = frames[5].clone();
+    changed[0] ^= 1;
+    assert!(open(&mut opener, &changed, 0).is_err());
+    assert!(open(&mut opener, &frames[5], 0).is_ok());
+    // The same secret again doesn't make old frames count again.
+    opener.add(SECRET.to_vec(), 0);
+    assert!(open(&mut opener, &frames[5], 0).is_err());
+
+    // After 2^24 frames there is a new key, and the one before still counts for 10 seconds. Nobody can have sent that much
+    // in the first hours.
+    let day = 86_400_000u64;
+    sealer.skip_to((1 << 24) - 1);
+    let (last, first, second) = (sealer.seal(b"last"), sealer.seal(b"first"), sealer.seal(b"second"));
+    assert!(open(&mut opener, &first, 1000).is_err());
+    assert_eq!(open(&mut opener, &first, 2 * day).ok(), Some(b"first".to_vec()));
+    assert_eq!(open(&mut opener, &last, 2 * day + 9999).ok(), Some(b"last".to_vec()));
+    assert!(open(&mut opener, &last, 2 * day + 9999).is_err());
+    assert!(open(&mut opener, &second, 2 * day + 10_000).is_ok());
+    assert!(open(&mut opener, &frames[6], 2 * day).is_err());
+
+    // The number in the frame starts again after 2^32 frames, and the keys go on.
+    let year = 365 * day;
+    sealer.skip_to((250 << 24) + 5);
+    assert_eq!(open(&mut opener, &sealer.seal(b"far"), 3 * year).ok(), Some(b"far".to_vec()));
+    sealer.skip_to((1 << 32) + 7);
+    let around = sealer.seal(b"around");
+    assert_eq!(read(around.as_slice()).unwrap().counter, 7);
+    assert_eq!(open(&mut opener, &around, 3 * year).ok(), Some(b"around".to_vec()));
+
+    // A new secret lets the old one run out.
+    let mut next = Sealer::new(&[1; 16]);
+    opener.add(vec![1; 16], 3 * year);
+    assert!(open(&mut opener, &sealer.seal(b"old"), 3 * year + 9999).is_ok());
+    assert!(open(&mut opener, &sealer.seal(b"old"), 3 * year + 10_000).is_err());
+    assert!(open(&mut opener, &next.seal(b"new"), 3 * year + 10_000).is_ok());
+}
+
+const CHANNEL: u64 = 900_100_200_300_400;
+
+/// A call, with a pretend server and the sessions of all users.
+#[derive(Drop)]
+struct Call {
+    server: Server,
+    sessions: BTreeMap<u64, Session>,
+    now: u64,
+    /// What is still on its way.
+    orders: Vec<(u64, Order)>,
+    /// How many answers of each kind there were: commits, notes and complaints.
+    commits: u32,
+    complaints: u32,
+}
+
+impl Call {
+    fn new() -> Call {
+        Call { server: right(Server::new(CHANNEL)), sessions: BTreeMap::new(), now: 5000, orders: Vec::new(), commits: 0, complaints: 0 }
+    }
+
+    fn answer(&mut self, user: u64, answers: Vec<Answer>) {
+        for answer in answers.iter() {
+            match answer {
+                Answer::Commit(_) => self.commits += 1,
+                Answer::Invalid(_) => self.complaints += 1,
+                _ => {}
+            }
+            right(self.server.take(user, answer));
+        }
+    }
+
+    fn join(&mut self, user: u64) {
+        let mut session = right(Session::new(user, CHANNEL));
+        let answers = right(session.begin(1));
+        let _ = self.sessions.insert(user, session);
+        self.server.connect(user);
+        self.answer(user, answers);
+    }
+
+    fn leave(&mut self, user: u64) {
+        let _ = self.sessions.remove(&user);
+        right(self.server.disconnect(user));
+    }
+
+    /// Lets one message arrive, and tells whether there was one.
+    fn step(&mut self) -> bool {
+        self.orders.append(&mut self.server.orders());
+        if self.orders.is_empty() {
+            return false;
+        }
+        let (user, order) = self.orders.remove(0);
+        if let Some(session) = self.sessions.get_mut(&user) {
+            let answers = right(order.give(session, self.now));
+            self.answer(user, answers);
+        }
+        true
+    }
+
+    /// Lets all messages come and go.
+    fn run(&mut self) {
+        let mut count = 0u32;
+        while self.step() {
+            count += 1;
+            assert!(count < 3000);
+        }
+    }
+
+    /// Everybody says something, and all others have to understand it.
+    fn talk(&mut self) {
+        let users: Vec<u64> = self.sessions.keys().copied().collect();
+        for from in users.iter() {
+            let speaker = self.sessions.get_mut(from).unwrap();
+            assert!(speaker.is_ready() && speaker.is_encrypted());
+            let text = format!("this is {from}");
+            let frame = speaker.seal(text.as_bytes()).unwrap();
+            assert!(is_sealed(frame.as_slice()));
+            for to in users.iter() {
+                let heard = self.sessions.get_mut(to).unwrap().open(*from, frame.as_slice(), self.now);
+                if to != from {
+                    assert_eq!(right(heard), text.as_bytes().to_vec());
+                }
+            }
+        }
+        if users.len() > 1 {
+            let codes: Vec<Option<String>> = self.sessions.values().map(|it| it.code()).collect();
+            assert!(codes[0].as_ref().is_some_and(|it| it.len() == 30));
+            assert!(codes.iter().all(|it| *it == codes[0]));
+        }
+    }
+}
+
+#[test]
+fn a_call_from_start_to_end() {
+    let mut call = Call::new();
+    call.join(1);
+    call.run();
+    // Alone, a bot can already play. Nobody hears it, and nobody could.
+    call.talk();
+    assert!(call.sessions.get(&1).unwrap().code().is_none());
+    for user in [2, 3, 4, 5] {
+        call.join(user);
+        call.run();
+        call.talk();
+    }
+    let before = call.sessions.get(&1).unwrap().code();
+    call.leave(3);
+    call.run();
+    call.talk();
+    assert!(call.sessions.get(&1).unwrap().code() != before);
+    // Two at once.
+    call.join(6);
+    call.join(7);
+    call.run();
+    call.talk();
+    // Somebody comes back, with new keys.
+    call.leave(6);
+    call.join(6);
+    call.run();
+    call.talk();
+    for user in [1, 2, 4, 5, 6] {
+        call.leave(user);
+        call.run();
+        call.talk();
+    }
+    // The last one is alone again, with a new group, and somebody comes.
+    call.join(8);
+    call.run();
+    call.talk();
+    assert_eq!(call.complaints, 0);
+    assert!(call.commits > 10);
+}
+
+#[test]
+fn several_start_a_call_at_once() {
+    let mut call = Call::new();
+    for user in 1..=6 {
+        call.join(user);
+    }
+    call.run();
+    call.talk();
+    assert_eq!(call.complaints, 0);
+}
+
+#[test]
+fn nothing_goes_out_unencrypted() {
+    let mut session = right(Session::new(1, CHANNEL));
+    assert!(session.seal(b"early").is_none() && !session.is_ready());
+    let _ = right(session.begin(1));
+    // Discord hasn't said yet who may add members.
+    assert!(session.seal(b"early").is_none() && !session.is_ready());
+    assert!(session.open(2, b"plain", 0).is_err());
+    assert_eq!(session.open(2, &SILENCE, 0).ok(), Some(SILENCE.to_vec()));
+
+    // Once somebody is there, it isn't ready before they have the key. Whatever goes out on the way is encrypted.
+    let mut call = Call::new();
+    call.join(1);
+    call.run();
+    call.join(2);
+    let (mut steps, mut waits) = (0u32, 0u32);
+    while call.step() {
+        steps += 1;
+        for session in call.sessions.values_mut() {
+            assert!(session.seal(b"text").is_none_or(|it| is_sealed(it.as_slice())));
+        }
+        if !call.sessions.get(&1).unwrap().is_ready() {
+            waits += 1;
+        }
+    }
+    assert!(steps > waits && waits > 2);
+    call.talk();
+}
+
+/// Discord moves a call to unencrypted sound while somebody is there who can't do anything else, and back.
+#[test]
+fn versions_change() {
+    let mut call = Call::new();
+    call.join(1);
+    call.join(2);
+    call.run();
+    call.talk();
+    let now = call.now;
+    let mut last: Vec<u8> = Vec::new();
+    for session in call.sessions.values_mut() {
+        assert_eq!(session.prepare(70, 0, now), vec![Answer::Ready(70)]);
+        // It is encrypted until Discord says that all are ready.
+        last = session.seal(b"text").unwrap();
+        assert!(is_sealed(last.as_slice()) && session.is_encrypted());
+        session.execute(71, now);
+        assert!(session.is_encrypted());
+        session.execute(70, now);
+        assert!(!session.is_encrypted() && session.is_ready());
+        assert_eq!(session.seal(b"text"), Some(b"text".to_vec()));
+    }
+    let first = call.sessions.get_mut(&1).unwrap();
+    assert!(first.open(2, b"text", now).is_ok() && first.open(2, last.as_slice(), now).is_ok());
+
+    // Back again: a new group, and unencrypted sound until everybody is ready.
+    let mut server = right(Server::new(CHANNEL));
+    server.connect(1);
+    server.connect(2);
+    call.server = server;
+    for user in [1u64, 2] {
+        let answers = right(call.sessions.get_mut(&user).unwrap().epoch(1, 1));
+        assert!(!call.sessions.get(&user).unwrap().is_encrypted());
+        call.answer(user, answers);
+    }
+    call.run();
+    call.talk();
+    let now = call.now;
+    let first = call.sessions.get_mut(&1).unwrap();
+    assert!(first.open(2, b"text", now + 9999).is_ok());
+    assert!(first.open(2, b"text", now + 10_000).is_err());
+}
+
+#[test]
+fn comes_back_after_a_bad_commit() {
+    let mut call = Call::new();
+    for user in 1..=3 {
+        call.join(user);
+    }
+    call.run();
+    call.talk();
+    // One gets something that isn't the right commit. It says so, and is taken out and let in again.
+    let answers = right(call.sessions.get_mut(&2).unwrap().commit(&[0, 9, 1, 2, 3], call.now));
+    assert!(matches!(answers.as_slice(), [Answer::Note(_), Answer::Invalid(9), Answer::KeyPackage(_)]));
+    call.answer(2, answers);
+    call.run();
+    call.talk();
+    assert_eq!(call.complaints, 1);
+
+    // The same after many frames that it can't read.
+    let mut wrong = Sealer::new(&[9; 16]);
+    let now = call.now;
+    let second = call.sessions.get_mut(&2).unwrap();
+    for _ in 0..36 {
+        assert!(second.open(1, wrong.seal(b"wrong").as_slice(), now).is_err());
+    }
+    assert!(right(second.repair()).is_empty());
+    assert!(second.open(1, wrong.seal(b"wrong").as_slice(), now).is_err());
+    let answers = right(second.repair());
+    assert_eq!(answers.len(), 3);
+    call.answer(2, answers);
+    call.run();
+    call.talk();
+}
+
+/// Only users who Discord says are in the call may be in the group.
+#[test]
+fn refuses_strangers() {
+    let mut server = right(Server::new(CHANNEL));
+    let (mut first, mut second) = (right(Session::new(1, CHANNEL)), right(Session::new(2, CHANNEL)));
+    let (mut hers, mut theirs) = (right(first.begin(1)), right(second.begin(1)));
+    server.connect(1);
+    server.connect(2);
+    for (user, answers) in [(1u64, &mut hers), (2, &mut theirs)] {
+        for answer in answers.iter() {
+            right(server.take(user, answer));
+        }
+    }
+    let mut notes: Vec<Answer> = Vec::new();
+    for (user, order) in server.orders() {
+        // The first one doesn't hear that the second joined.
+        if user == 1 && !matches!(order, Order::Joined(_)) {
+            notes.append(&mut right(order.give(&mut first, 0)));
+        }
+    }
+    assert_eq!(notes, vec![Answer::Note("somebody would be in the group who isn't in the call")]);
+}
+
+/// Whatever comes, it gives an answer and goes on.
+#[test]
+fn survives_rubbish() {
+    let mut call = Call::new();
+    call.join(1);
+    call.join(2);
+    call.run();
+    let mut dice = 5u64;
+    let mut roll = |most: usize| {
+        dice = dice.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((dice >> 33) as usize) % most
+    };
+    let session = call.sessions.get_mut(&1).unwrap();
+    for round in 0..300 {
+        let mut body: Vec<u8> = Vec::new();
+        for _ in 0..roll(60) {
+            body.push(if roll(3) == 0 { 0 } else { roll(256) as u8 });
+        }
+        let _ = session.proposals(body.as_slice());
+        let _ = session.open(2, body.as_slice(), 0);
+        body.extend_from_slice(&[0xfa, 0xfa]);
+        let _ = session.open(2, body.as_slice(), 0);
+        // These start again each time, which is slow.
+        if round % 20 == 0 {
+            let _ = right(session.commit(body.as_slice(), 0));
+            let _ = right(session.welcome(body.as_slice(), 0));
+            let _ = session.external_sender(body.as_slice());
+        }
+    }
+}

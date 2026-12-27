@@ -1,0 +1,262 @@
+//! What Discord's voice server does with a call, for tests without Discord.
+
+use crate::session::{Answer, Session};
+use mls::{Invalid, Outsider, Signed, write_list};
+use std::collections::BTreeSet;
+
+/// What the server tells one user.
+#[derive(Clone, Debug, PartialEq, Eq, Drop)]
+pub enum Order {
+    /// Opcode 11.
+    Joined(Vec<u64>),
+    /// Opcode 13.
+    Left(u64),
+    /// Opcode 21, with the change's number and the version.
+    Prepare(u16, u16),
+    /// Opcode 22.
+    Execute(u16),
+    /// Opcode 24, with the epoch and the version.
+    Epoch(u64, u16),
+    /// Opcode 25.
+    Sender(Vec<u8>),
+    /// Opcode 27.
+    Proposals(Vec<u8>),
+    /// Opcode 29.
+    Commit(Vec<u8>),
+    /// Opcode 30.
+    Welcome(Vec<u8>),
+}
+
+impl Order {
+    /// Gives it to a session, as a client does with what comes from the server.
+    #[unconfined]
+    pub fn give(&self, session: &mut Session, now: u64) -> Result<Vec<Answer>, Invalid> {
+        match self {
+            Order::Joined(users) => session.joined(users.as_slice()),
+            Order::Left(user) => session.left(*user),
+            Order::Prepare(id, version) => return Ok(session.prepare(*id, *version, now)),
+            Order::Execute(id) => session.execute(*id, now),
+            Order::Epoch(epoch, version) => return session.epoch(*epoch, *version),
+            Order::Sender(body) => return Ok(session.external_sender(body.as_slice())),
+            Order::Proposals(body) => return Ok(session.proposals(body.as_slice())),
+            Order::Commit(body) => return session.commit(body.as_slice(), now),
+            Order::Welcome(body) => return session.welcome(body.as_slice(), now),
+        }
+        Ok(Vec::new())
+    }
+}
+
+#[derive(Clone, Drop)]
+enum What {
+    Add(u64),
+    Remove(u32),
+}
+
+/// A pretend voice server, as far as DAVE goes.
+#[derive(Drop)]
+pub struct Server {
+    outsider: Outsider,
+    group: [u8; 8],
+    users: Vec<u64>,
+    /// Who is in the group, at their places in the tree. It is empty as long as there is no group.
+    places: Vec<Option<u64>>,
+    epoch: u64,
+    proposals: Vec<(What, Signed)>,
+    change: u16,
+    /// Who still has to be ready for that change.
+    waiting: BTreeSet<u64>,
+    orders: Vec<(u64, Order)>,
+}
+
+fn with_id(id: u16, message: &[u8]) -> Vec<u8> {
+    let mut out = id.to_be_bytes().to_vec();
+    out.extend_from_slice(message);
+    out
+}
+
+impl Server {
+    #[unconfined]
+    pub fn new(channel: u64) -> Result<Server, Invalid> {
+        Ok(Server {
+            outsider: Outsider::new()?,
+            group: channel.to_be_bytes(),
+            users: Vec::new(),
+            places: Vec::new(),
+            epoch: 0,
+            proposals: Vec::new(),
+            change: 0,
+            waiting: BTreeSet::new(),
+            orders: Vec::new(),
+        })
+    }
+
+    /// What there is to say, and to whom, in this order.
+    pub fn orders(&mut self) -> Vec<(u64, Order)> {
+        std::mem::take(&mut self.orders)
+    }
+
+    fn members(&self) -> Vec<u64> {
+        self.places.iter().filter_map(|it| *it).collect()
+    }
+
+    fn tell(&mut self, users: &[u64], order: Order) {
+        for user in users.iter() {
+            self.orders.push((*user, order.clone()));
+        }
+    }
+
+    /// A user joins the call. It should send a key package next.
+    pub fn connect(&mut self, user: u64) {
+        let others = self.users.clone();
+        if !others.is_empty() {
+            self.tell(&[user], Order::Joined(others.clone()));
+        }
+        self.tell(others.as_slice(), Order::Joined(vec![user]));
+        self.users.push(user);
+        let sender = self.outsider.sender().to_vec();
+        self.tell(&[user], Order::Sender(sender));
+        // Without a group, new ones get the proposals for all others.
+        if self.places.is_empty() {
+            let messages: Vec<Vec<u8>> = self.proposals.iter().map(|it| it.1.message.clone()).collect();
+            if !messages.is_empty() {
+                self.tell(&[user], Order::Proposals(appended(messages.as_slice())));
+            }
+        }
+    }
+
+    /// A user leaves the call.
+    pub fn disconnect(&mut self, user: u64) -> Result<(), Invalid> {
+        self.users.retain(|it| *it != user);
+        let others = self.users.clone();
+        self.tell(others.as_slice(), Order::Left(user));
+        self.done(user);
+        if !self.places.is_empty() && others.len() == 1 {
+            // The last one starts again, so that nobody keeps a group for themself.
+            self.places.clear();
+            self.epoch = 0;
+            self.proposals.clear();
+            self.tell(others.as_slice(), Order::Epoch(1, 1));
+            self.tell(others.as_slice(), Order::Prepare(0, 1));
+            return Ok(());
+        }
+        self.drop_member(user)
+    }
+
+    /// Takes back the proposal to add somebody, and proposes that they go if they are in the group.
+    fn drop_member(&mut self, user: u64) -> Result<(), Invalid> {
+        let mut names: Vec<Vec<u8>> = Vec::new();
+        self.proposals.retain(|it| {
+            let is_theirs = matches!(it.0, What::Add(added) if added == user);
+            if is_theirs {
+                names.push(it.1.name.clone());
+            }
+            !is_theirs
+        });
+        let mut to = if self.places.is_empty() { self.users.clone() } else { self.members() };
+        to.retain(|it| *it != user);
+        if !names.is_empty() {
+            let mut body: Vec<u8> = vec![1];
+            body.extend_from_slice(write_list(names.as_slice(), true).as_slice());
+            self.tell(to.as_slice(), Order::Proposals(body));
+        }
+        let Some(place) = self.places.iter().position(|it| *it == Some(user)) else { return Ok(()) };
+        let place = (place & 0xffff) as u32;
+        if self.proposals.iter().any(|it| matches!(it.0, What::Remove(index) if index == place)) {
+            return Ok(());
+        }
+        let signed = self.outsider.remove(&self.group, self.epoch, place)?;
+        let body = appended(&[signed.message.clone()]);
+        self.proposals.push((What::Remove(place), signed));
+        self.tell(self.members().as_slice(), Order::Proposals(body));
+        Ok(())
+    }
+
+    /// A user answered.
+    pub fn take(&mut self, user: u64, answer: &Answer) -> Result<(), Invalid> {
+        match answer {
+            Answer::KeyPackage(package) => {
+                self.drop_member(user)?;
+                let signed = self.outsider.add(&self.group, self.epoch, package.as_slice())?;
+                let body = appended(&[signed.message.clone()]);
+                self.proposals.push((What::Add(user), signed));
+                let mut to = if self.places.is_empty() { self.users.clone() } else { self.members() };
+                to.retain(|it| *it != user);
+                self.tell(to.as_slice(), Order::Proposals(body));
+                Ok(())
+            }
+            Answer::Commit(sent) => self.take_commit(user, sent.as_slice()),
+            Answer::Ready(id) => {
+                if *id == self.change {
+                    self.done(user);
+                }
+                Ok(())
+            }
+            Answer::Invalid(_) => self.drop_member(user),
+            Answer::Note(_) => Ok(()),
+        }
+    }
+
+    fn done(&mut self, user: u64) {
+        if self.waiting.remove(&user) && self.waiting.is_empty() {
+            let (id, to) = (self.change, self.users.clone());
+            self.tell(to.as_slice(), Order::Execute(id));
+        }
+    }
+
+    /// The first good commit counts, and the others come too late.
+    fn take_commit(&mut self, user: u64, sent: &[u8]) -> Result<(), Invalid> {
+        let sent = Outsider::read(sent)?;
+        let is_new = self.places.is_empty();
+        if sent.epoch != self.epoch || self.proposals.is_empty() || !(is_new || self.places.contains(&Some(user))) {
+            return Ok(());
+        }
+        let mut places = if is_new { vec![Some(user)] } else { self.places.clone() };
+        let (mut added, mut count) = (Vec::new(), 0usize);
+        for (what, _) in self.proposals.iter() {
+            if let What::Remove(index) = what {
+                if places.get(*index as usize) == Some(&Some(user)) {
+                    return Ok(());
+                }
+                if let Some(place) = places.get_mut(*index as usize) {
+                    *place = None;
+                }
+                count = count.saturating_add(1);
+            }
+        }
+        for (what, _) in self.proposals.iter() {
+            match what {
+                What::Add(it) if *it != user || !is_new => {
+                    match places.iter_mut().find(|it| it.is_none()) {
+                        Some(place) => *place = Some(*it),
+                        None => places.push(Some(*it)),
+                    }
+                    added.push(*it);
+                    count = count.saturating_add(1);
+                }
+                _ => {}
+            }
+        }
+        // This happens if the commit was made before the last proposal came.
+        if count != sent.count {
+            return Ok(());
+        }
+        let mut stay = if is_new { vec![user] } else { self.members() };
+        let left: Vec<Option<u64>> = places.clone();
+        stay.retain(|it| left.contains(&Some(*it)) && !added.contains(it));
+        self.places = places;
+        self.epoch = self.epoch.wrapping_add(1);
+        self.proposals.clear();
+        self.change = self.change.wrapping_add(1).max(1);
+        self.waiting = self.members().into_iter().collect();
+        let id = self.change;
+        self.tell(stay.as_slice(), Order::Commit(with_id(id, sent.commit.as_slice())));
+        self.tell(added.as_slice(), Order::Welcome(with_id(id, sent.welcome.as_slice())));
+        Ok(())
+    }
+}
+
+fn appended(messages: &[Vec<u8>]) -> Vec<u8> {
+    let mut out: Vec<u8> = vec![0];
+    out.extend_from_slice(write_list(messages, false).as_slice());
+    out
+}

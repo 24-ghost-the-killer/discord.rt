@@ -1,11 +1,9 @@
 //! Groups in which members come and go, as in a voice channel, with a pretend Discord that proposes who.
 
 use crate::group::Group;
-use crate::leaf::{Application, Member, put_identity};
-use crate::message::{Sender, frame};
-use crate::suite::{new_key, sign};
-use crate::wire::{Invalid, put_list};
-use crypto::P256Key;
+use crate::leaf::{Application, Member};
+use crate::outsider::Outsider;
+use crate::wire::Invalid;
 
 const LABEL: &str = "Discord Secure Frames v0";
 
@@ -20,42 +18,29 @@ impl Dice {
     }
 }
 
-/// Discord's side: it signs proposals, and passes on what members send.
+/// Discord's side, whose proposals all work here.
 #[derive(Drop)]
-struct Server {
-    key: P256Key,
-    sender: Vec<u8>,
-}
+struct Server(Outsider);
 
 impl Server {
     fn new() -> Server {
-        let key = new_key().unwrap();
-        let mut sender: Vec<u8> = Vec::new();
-        put_list(&mut sender, &key.public());
-        put_identity(&mut sender, b"discord");
-        Server { key, sender }
+        Server(right(Outsider::new()))
+    }
+
+    fn sender(&self) -> &[u8] {
+        self.0.sender()
     }
 
     fn propose(&self, group: &[u8], epoch: u64, proposal: &[u8]) -> Vec<u8> {
-        let mut framed = frame(group, epoch, Sender::External(0), 1 + 1);
-        framed.extend_from_slice(proposal);
-        let mut signed: Vec<u8> = vec![0, 1, 0, 1];
-        signed.extend_from_slice(framed.as_slice());
-        let signature = sign(&self.key, "FramedContentTBS", signed.as_slice());
-        put_list(&mut signed, signature.as_slice());
-        signed
+        right(self.0.propose(group, epoch, proposal)).message
     }
 
     fn add(&self, group: &[u8], epoch: u64, application: &Application) -> Vec<u8> {
-        let mut proposal: Vec<u8> = vec![0, 1];
-        proposal.extend_from_slice(application.package.bytes.as_slice());
-        self.propose(group, epoch, proposal.as_slice())
+        right(self.0.add(group, epoch, application.package.bytes.as_slice())).message
     }
 
     fn remove(&self, group: &[u8], epoch: u64, index: u32) -> Vec<u8> {
-        let mut proposal: Vec<u8> = vec![0, 3];
-        proposal.extend_from_slice(&index.to_be_bytes());
-        self.propose(group, epoch, proposal.as_slice())
+        right(self.0.remove(group, epoch, index)).message
     }
 }
 
@@ -91,7 +76,7 @@ fn agree(groups: &Vec<Group>) {
 fn members_come_and_go() {
     let (server, mut dice, id) = (Server::new(), Dice(7), &b"call"[..]);
     let mut next_user = 1u64;
-    let mut groups = vec![right(Group::new(&user(next_user), id, server.sender.as_slice()))];
+    let mut groups = vec![right(Group::new(&user(next_user), id, server.sender()))];
     let mut most = 0usize;
     for _ in 0..30 {
         let epoch = groups.first().unwrap().epoch();
@@ -138,10 +123,10 @@ fn members_come_and_go() {
         }
         for application in coming.iter() {
             let welcome = made.welcome.as_ref().unwrap();
-            after.push(right(Group::join(application, welcome.as_slice(), server.sender.as_slice())));
+            after.push(right(Group::join(application, welcome.as_slice(), server.sender())));
             // Somebody else can't use it, and it has to be from this Discord.
-            assert!(Group::join(&user(1), welcome.as_slice(), server.sender.as_slice()).is_err());
-            assert!(Group::join(application, welcome.as_slice(), Server::new().sender.as_slice()).is_err());
+            assert!(Group::join(&user(1), welcome.as_slice(), server.sender()).is_err());
+            assert!(Group::join(application, welcome.as_slice(), Server::new().sender()).is_err());
         }
         groups = after;
         agree(&groups);
@@ -153,7 +138,7 @@ fn members_come_and_go() {
 
 /// Three members, with a proposal for a fourth.
 fn call(server: &Server) -> (Vec<Group>, Application) {
-    let mut first = right(Group::new(&user(1), b"call", server.sender.as_slice()));
+    let mut first = right(Group::new(&user(1), b"call", server.sender()));
     let (two, three, four) = (user(2), user(3), user(4));
     for one in [&two, &three] {
         let _ = right(first.propose(server.add(b"call", 0, one).as_slice()));
@@ -162,7 +147,7 @@ fn call(server: &Server) -> (Vec<Group>, Application) {
     let welcome = made.welcome.as_ref().unwrap();
     let mut groups = vec![made.group.clone()];
     for one in [&two, &three] {
-        groups.push(right(Group::join(one, welcome.as_slice(), server.sender.as_slice())));
+        groups.push(right(Group::join(one, welcome.as_slice(), server.sender())));
     }
     for group in groups.iter_mut() {
         let name = right(group.propose(server.add(b"call", 1, &four).as_slice()));
@@ -229,7 +214,7 @@ fn refuses_changed_messages() {
             }
             let is_refused = match kind {
                 0 => follower.follow(changed.as_slice()).is_err(),
-                1 => Group::join(&four, changed.as_slice(), server.sender.as_slice()).is_err(),
+                1 => Group::join(&four, changed.as_slice(), server.sender()).is_err(),
                 _ => follower.clone().propose(changed.as_slice()).is_err(),
             };
             assert!(is_refused);
@@ -254,6 +239,6 @@ fn survives_rubbish() {
         let _ = crate::tree::Tree::read(&mut reader);
         let mut reader = crate::wire::Reader::new(content.as_slice());
         let _ = crate::message::Commit::read(&mut reader);
-        let _ = Group::join(&user(9), content.as_slice(), server.sender.as_slice());
+        let _ = Group::join(&user(9), content.as_slice(), server.sender());
     }
 }

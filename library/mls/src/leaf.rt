@@ -205,6 +205,11 @@ impl Application {
         Ok(Application { member: member.clone(), package, first_key, key })
     }
 
+    /// The key package on its own, without the two numbers of a message in front.
+    pub fn bytes(&self) -> Vec<u8> {
+        self.package.bytes.clone()
+    }
+
     /// The message for the others.
     pub fn message(&self) -> Vec<u8> {
         let mut out: Vec<u8> = Vec::new();

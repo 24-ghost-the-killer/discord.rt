@@ -293,6 +293,10 @@ impl Group {
         })
     }
 
+    pub fn id(&self) -> &[u8] {
+        self.id.as_slice()
+    }
+
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
@@ -370,8 +374,13 @@ impl Group {
 
     fn read(&self, message: &[u8]) -> Result<Message, Invalid> {
         let mut reader = Reader::new(message);
-        let message = Message::read(&mut reader)?;
+        let message = self.read_next(&mut reader)?;
         reader.end()?;
+        Ok(message)
+    }
+
+    fn read_next(&self, reader: &mut Reader<'_>) -> Result<Message, Invalid> {
+        let message = Message::read(reader)?;
         if message.group != self.id || message.epoch != self.epoch {
             return Err(Invalid("a message is for another group or another epoch"));
         }
@@ -384,6 +393,25 @@ impl Group {
     /// that this user is there.
     pub fn propose(&mut self, message: &[u8]) -> Result<Option<Vec<u8>>, Invalid> {
         let message = self.read(message)?;
+        self.keep(message)
+    }
+
+    /// Keeps all proposals of a list, with its length in front. Gives the names of the members that would be added.
+    pub fn propose_all(&mut self, list: &[u8]) -> Result<Vec<Vec<u8>>, Invalid> {
+        let mut reader = Reader::new(list);
+        let mut messages = reader.inner()?;
+        reader.end()?;
+        let mut added: Vec<Vec<u8>> = Vec::new();
+        while !messages.is_empty() {
+            let message = self.read_next(&mut messages)?;
+            if let Some(name) = self.keep(message)? {
+                added.push(name);
+            }
+        }
+        Ok(added)
+    }
+
+    fn keep(&mut self, message: Message) -> Result<Option<Vec<u8>>, Invalid> {
         let Content::Proposal(proposal) = &message.content else { return Err(Invalid("this isn't a proposal")) };
         if self.is_strict && (!matches!(message.sender, Sender::External(_)) || matches!(proposal, Proposal::Update(_) | Proposal::Shared(_))) {
             return Err(Invalid("a proposal isn't one that Discord makes"));
@@ -409,6 +437,21 @@ impl Group {
     /// Forgets a proposal by its name, which is its hash.
     pub fn revoke(&mut self, name: &[u8]) {
         self.proposals.retain(|it| it.name.as_slice() != name);
+    }
+
+    /// Forgets all proposals in a list of names, with its length in front. Each has to be there.
+    pub fn revoke_all(&mut self, list: &[u8]) -> Result<(), Invalid> {
+        let mut reader = Reader::new(list);
+        let mut names = reader.inner()?;
+        reader.end()?;
+        while !names.is_empty() {
+            let (name, before) = (names.list()?, self.proposals.len());
+            self.revoke(name);
+            if self.proposals.len() == before {
+                return Err(Invalid("a proposal should go that never came"));
+            }
+        }
+        Ok(())
     }
 
     /// Forgets the last proposal, for a caller that doesn't want it.

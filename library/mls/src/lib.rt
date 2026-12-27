@@ -8,6 +8,7 @@
 mod group;
 mod leaf;
 mod message;
+mod outsider;
 mod schedule;
 mod suite;
 mod tree;
@@ -15,5 +16,6 @@ mod wire;
 
 pub use group::{Group, Made};
 pub use leaf::{Application, Member};
+pub use outsider::{Outsider, Sent, Signed, write_list};
 pub use schedule::Ratchet;
 pub use wire::Invalid;
