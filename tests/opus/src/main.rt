@@ -1,9 +1,10 @@
-//! Unpacks a file as the reference's `opus_demo` writes it, from the standard input to the standard output. It tells on the
-//! error output how many packets ended at another place than the encoder's.
+//! For comparing with the reference. It unpacks a file as the reference's `opus_demo` writes it, from the standard input to
+//! the standard output, and tells on the error output how many packets ended at another place than the encoder's. With `pack`,
+//! it goes the other way, with so many bytes for each frame.
 
 #![targets("x86_64-linux")]
 
-use opus::Decoder;
+use opus::{Decoder, Encoder, int::Int};
 use std::io::{Read, Write, stdin, stdout};
 use std::time::Instant;
 
@@ -11,9 +12,30 @@ fn number(bytes: &[u8], at: usize) -> usize {
     bytes[at..at + 4].iter().fold(0, |all, it| all * 256 + *it as usize)
 }
 
+/// `pack LENGTH SIZE`, where a frame has 120 samples times 2 to the power of `LENGTH`.
+fn pack(file: &[u8]) {
+    let mut words = std::env::args().skip(2).map(|it| it.parse::<usize>().unwrap());
+    let (length, size) = (words.next().unwrap(), words.next().unwrap());
+    let mut encoder = Encoder::new(64000);
+    let mut out = Vec::new();
+    let start = Instant::now();
+    let mut count = 0u32;
+    for part in file.chunks_exact(480usize << length) {
+        let samples: Vec<i16> = part.chunks_exact(2).map(|it| i16::from_le_bytes([it[0], it[1]])).collect();
+        let frame = encoder.frame(samples.as_slice(), Int(length as i32), size).unwrap();
+        out.extend_from_slice(frame.as_slice());
+        count += 1;
+    }
+    eprintln!("{count} packets, {} ms", start.elapsed().as_millis());
+    stdout().write_all(out.as_slice()).unwrap();
+}
+
 fn main() {
     let mut file = Vec::new();
     stdin().read_to_end(&mut file).unwrap();
+    if std::env::args().nth(1).is_some_and(|it| it == "pack") {
+        return pack(file.as_slice());
+    }
     let mut decoder = Decoder::new();
     let (mut at, mut count, mut wrong, mut broken) = (0usize, 0u32, 0u32, 0u32);
     let mut out = Vec::new();

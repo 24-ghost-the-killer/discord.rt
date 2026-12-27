@@ -6,11 +6,13 @@ mod bands;
 mod celt;
 mod coder;
 mod decoder;
+mod encoder;
 mod energy;
 mod filter;
 mod fourier;
 mod guess;
-mod int;
+#[doc(hidden)]
+pub mod int;
 mod maths;
 mod packet;
 mod pulses;
@@ -22,3 +24,4 @@ mod tables;
 mod voice;
 
 pub use decoder::Decoder;
+pub use encoder::Encoder;
