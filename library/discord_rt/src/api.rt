@@ -2,7 +2,7 @@
 
 use crate::build::NewMessage;
 use crate::interact::{Command, Interaction, Reply};
-use crate::model::{Channel, Emoji, Guild, Member, Message, Role, User};
+use crate::model::{Channel, Emoji, Guild, Member, Message, RegisteredCommand, Role, User};
 use crate::route::encode;
 use crate::{Error, Rest};
 use json::Value;
@@ -29,6 +29,22 @@ fn done(result: Result<Value, Error>) -> Result<(), Error> {
         Ok(_) => Ok(()),
         Err(error) => Err(error),
     }
+}
+
+fn commands_path(application_id: u64, guild_id: Option<u64>) -> String {
+    match guild_id {
+        Some(guild_id) => format!("/applications/{application_id}/guilds/{guild_id}/commands"),
+        None => format!("/applications/{application_id}/commands"),
+    }
+}
+
+/// The answer to an interaction, or one of the messages after it.
+fn answer_path(interaction: &Interaction, id: Option<u64>) -> String {
+    let id = match id {
+        Some(id) => id.to_string(),
+        None => "@original".to_string(),
+    };
+    format!("/webhooks/{}/{}/messages/{id}", interaction.application_id, encode(interaction.token()))
 }
 
 /// An emoji as a part of a path.
@@ -220,11 +236,31 @@ impl Rest {
         for command in commands.iter() {
             all.push(command.to_value());
         }
-        let path = match guild_id {
-            Some(guild_id) => format!("/applications/{application_id}/guilds/{guild_id}/commands"),
-            None => format!("/applications/{application_id}/commands"),
-        };
+        let path = commands_path(application_id, guild_id);
         done(self.call("PUT", path.as_str(), Some(Value::Array(all))))
+    }
+
+    /// The bot's commands in one server, or those for all servers.
+    pub fn commands(&self, application_id: u64, guild_id: Option<u64>) -> Result<Vec<RegisteredCommand>, Error> {
+        let path = commands_path(application_id, guild_id);
+        Ok(read_all(self.call("GET", path.as_str(), None)?, RegisteredCommand::from_json))
+    }
+
+    /// Adds one command and leaves the others, or replaces the one with the same name.
+    pub fn add_command(
+        &self,
+        application_id: u64,
+        guild_id: Option<u64>,
+        command: &Command,
+    ) -> Result<RegisteredCommand, Error> {
+        let path = commands_path(application_id, guild_id);
+        read(self.call("POST", path.as_str(), Some(command.to_value()))?, RegisteredCommand::from_json)
+    }
+
+    pub fn remove_command(&self, application_id: u64, guild_id: Option<u64>, id: u64) -> Result<(), Error> {
+        let mut path = commands_path(application_id, guild_id);
+        path.push_str(format!("/{id}").as_str());
+        done(self.call("DELETE", path.as_str(), None))
     }
 
     /// Answers an interaction. That works once, within 3 seconds.
@@ -241,11 +277,7 @@ impl Rest {
     /// Changes the answer, or gives the one that `Reply::Later` promised. That works for 15 minutes.
     pub fn edit_answer(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
         message.check()?;
-        let path = format!(
-            "/webhooks/{}/{}/messages/@original",
-            interaction.application_id,
-            encode(interaction.token())
-        );
+        let path = answer_path(interaction, None);
         read(self.call_for_interaction("PATCH", path.as_str(), message.to_edit(), message.files())?, Message::from_json)
     }
 
@@ -254,5 +286,21 @@ impl Rest {
         message.check()?;
         let path = format!("/webhooks/{}/{}", interaction.application_id, encode(interaction.token()));
         read(self.call_for_interaction("POST", path.as_str(), message.to_value(), message.files())?, Message::from_json)
+    }
+
+    /// Takes the answer away.
+    pub fn delete_answer(&self, interaction: &Interaction) -> Result<(), Error> {
+        done(self.call_for_interaction("DELETE", answer_path(interaction, None).as_str(), Value::Null, &[]))
+    }
+
+    /// Changes a message that `follow_up` sent.
+    pub fn edit_follow_up(&self, interaction: &Interaction, id: u64, message: &NewMessage) -> Result<Message, Error> {
+        message.check()?;
+        let path = answer_path(interaction, Some(id));
+        read(self.call_for_interaction("PATCH", path.as_str(), message.to_edit(), message.files())?, Message::from_json)
+    }
+
+    pub fn delete_follow_up(&self, interaction: &Interaction, id: u64) -> Result<(), Error> {
+        done(self.call_for_interaction("DELETE", answer_path(interaction, Some(id)).as_str(), Value::Null, &[]))
     }
 }

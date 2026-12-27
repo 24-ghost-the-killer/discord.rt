@@ -58,3 +58,10 @@ fn builds_objects() {
     let value = Value::object().with("op", Value::from_u64(1)).with_some("s", None).with("d", Value::from_id(5));
     assert!(value.to_json().as_str() == "{\"op\":1,\"d\":\"5\"}");
 }
+
+#[test]
+fn replaces_a_field() {
+    let value = Value::object().with("a", Value::Null).with("b", Value::Null).with("a", Value::Bool(true));
+    assert!(value.to_json().as_str() == "{\"a\":true,\"b\":null}");
+    assert!(Value::Null.with("a", Value::Null).is_null());
+}

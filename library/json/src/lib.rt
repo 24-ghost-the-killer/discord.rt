@@ -47,10 +47,16 @@ impl Value {
         Value::Object(Vec::new())
     }
 
-    /// Adds a field to an object. Anything else stays as it is.
+    /// Adds a field to an object, or replaces the one with that name. Anything else stays as it is.
     #[never_panics]
     pub fn with(mut self, name: &str, value: Value) -> Value {
         if let Value::Object(fields) = &mut self {
+            for field in fields.iter_mut() {
+                if field.0.as_str() == name {
+                    field.1 = value;
+                    return self;
+                }
+            }
             fields.push((name.to_string(), value));
         }
         self

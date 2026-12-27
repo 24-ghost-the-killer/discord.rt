@@ -43,13 +43,13 @@ pub use error::Error;
 pub use event::Event;
 pub use form::{Choice, Field, Modal, TextInput};
 pub use interact::{
-    Button, ButtonStyle, Command, CommandOption, Component, Interaction, InteractionKind, OptionKind, Reply, Select,
+    Button, ButtonStyle, Command, CommandOption, Component, Interaction, InteractionKind, OptionKind, Place, Reply, Select,
 };
 pub use json::Value;
 pub use layout::{
     Block, CollapsibleItem, Container, Media, MenuAction, OverflowMenu, Section, ThumbnailSize,
 };
-pub use model::{Attachment, Channel, Emoji, Guild, Member, Message, Reaction, Role, User};
+pub use model::{Attachment, Channel, Emoji, Guild, Member, Message, Reaction, RegisteredCommand, Role, User};
 pub use rest::Rest;
 pub use token::Token;
 pub use tunnel::Tunnel;

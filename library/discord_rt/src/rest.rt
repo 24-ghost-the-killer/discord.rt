@@ -128,7 +128,8 @@ impl Rest {
         files: &[(String, Vec<u8>)],
     ) -> Result<Value, Error> {
         let plan = Plan { is_for_interaction: true, ..usual(method, path) };
-        self.prepare_and_send(method, path, Some(body), files, plan)
+        let body = if body.is_null() { None } else { Some(body) };
+        self.prepare_and_send(method, path, body, files, plan)
     }
 
     fn prepare_and_send(

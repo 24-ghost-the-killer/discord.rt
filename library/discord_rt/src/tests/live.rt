@@ -366,6 +366,29 @@ fn asks_for_messages_and_reactions() {
 }
 
 #[test]
+fn manages_single_commands_and_answers() {
+    let (mock, rest) = rest(|_, line| {
+        if line.starts_with("DELETE") { (204, "", "") } else { (200, "", "{\"id\":\"5\",\"name\":\"x\",\"channel_id\":\"8\"}") }
+    });
+    let added = rest.add_command(9, Some(3), &Command::slash("x", "X")).unwrap();
+    assert!(added.id == 5 && added.mention().as_str() == "</x:5>");
+    assert!(rest.remove_command(9, None, 5).is_ok() && rest.commands(9, None).unwrap().is_empty());
+    let it = interaction();
+    assert!(rest.edit_follow_up(&it, 6, &NewMessage::text("y")).is_ok());
+    assert!(rest.delete_follow_up(&it, 6).is_ok() && rest.delete_answer(&it).is_ok());
+    for line in [
+        "POST /api/v10/applications/9/guilds/3/commands ",
+        "DELETE /api/v10/applications/9/commands/5 ",
+        "GET /api/v10/applications/9/commands ",
+        "PATCH /api/v10/webhooks/2/tok/messages/6 ",
+        "DELETE /api/v10/webhooks/2/tok/messages/6 ",
+        "DELETE /api/v10/webhooks/2/tok/messages/@original ",
+    ] {
+        assert!(mock.calls_to(line).len() == 1);
+    }
+}
+
+#[test]
 fn uploads_files_and_registers_commands() {
     let (mock, rest) = rest(usual);
     let message = NewMessage::text("see").file("a\".txt", b"hello".to_vec());

@@ -131,6 +131,35 @@ impl Channel {
     }
 }
 
+/// A command that Discord has from this bot.
+#[derive(Clone, Debug, Drop)]
+pub struct RegisteredCommand {
+    pub id: u64,
+    pub name: String,
+    /// 1 for a slash command, 2 for an entry in the menu of a user, and 3 for one of a message.
+    pub kind: u64,
+    /// No server if it is for all of them.
+    pub guild_id: Option<u64>,
+    pub raw: Value,
+}
+
+impl RegisteredCommand {
+    pub fn from_json(value: &Value) -> Option<RegisteredCommand> {
+        Some(RegisteredCommand {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            kind: value.get("type").as_u64().unwrap_or(1),
+            guild_id: value.get("guild_id").as_id(),
+            raw: value.clone(),
+        })
+    }
+
+    /// Text that shows as a link to the command.
+    pub fn mention(&self) -> String {
+        format!("</{}:{}>", self.name, self.id)
+    }
+}
+
 /// A server.
 #[derive(Clone, Debug, Drop)]
 pub struct Guild {

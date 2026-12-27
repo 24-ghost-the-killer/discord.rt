@@ -4,7 +4,7 @@ use crate::{Error, Token};
 use crate::build::NewMessage;
 use crate::form::{Choice, Modal};
 use crate::layout::OverflowMenu;
-use crate::model::{Attachment, Emoji, Member, Message, User};
+use crate::model::{Attachment, Channel, Emoji, Member, Message, Role, User};
 use json::Value;
 
 /// A command, to be registered with `Rest::set_commands`.
@@ -48,8 +48,42 @@ impl Command {
 
     /// Only shows it to members with all these permissions.
     pub fn needs_permissions(self, permissions: u64) -> Command {
+        self.set("default_member_permissions", Value::from_id(permissions))
+    }
+
+    /// Only offers it in these places. Commands of one server ignore this.
+    ///
+    /// ```rattle
+    /// let help = Command::slash("help", "Shows what I can do").only_in(&[Place::Server, Place::DirectMessage]);
+    /// ```
+    pub fn only_in(self, places: &[Place]) -> Command {
+        let mut all = Vec::new();
+        for place in places.iter() {
+            all.push(Value::from_u64(match place {
+                Place::Server => 0,
+                Place::DirectMessage => 1,
+                Place::OtherDirectMessage => 2,
+            }));
+        }
+        self.set("contexts", Value::Array(all))
+    }
+
+    /// Only offers it in channels with an age limit.
+    pub fn age_restricted(self) -> Command {
+        self.set("nsfw", Value::Bool(true))
+    }
+
+    /// Its name and description for those who use Discord in this language, such as `da` or `pt-BR`. An entry in a
+    /// menu has no description, so give an empty one.
+    pub fn translated(self, language: &str, name: &str, description: &str) -> Command {
         let Command { value, options } = self;
-        Command { value: value.with("default_member_permissions", Value::from_id(permissions)), options }
+        Command { value: translate(value, language, name, description), options }
+    }
+
+    /// Sets any other field that Discord knows, by its name in Discord's documentation.
+    pub fn set(self, field: &str, value: Value) -> Command {
+        let Command { value: old, options } = self;
+        Command { value: old.with(field, value), options }
     }
 
     pub(crate) fn to_value(&self) -> Value {
@@ -57,6 +91,29 @@ impl Command {
         let options = if self.options.is_empty() { None } else { Some(options_value(&self.options)) };
         self.value.clone().with_some("options", options)
     }
+}
+
+/// Where a command can be used.
+#[derive(Clone, Copy, Debug)]
+pub enum Place {
+    Server,
+    /// The direct messages with the bot.
+    DirectMessage,
+    /// Direct messages and groups of others, for users who installed the bot for themselves.
+    OtherDirectMessage,
+}
+
+fn object_or_new(value: &Value) -> Value {
+    if value.is_null() { Value::object() } else { value.clone() }
+}
+
+/// Adds a language to those that a command or an option has.
+fn translate(value: Value, language: &str, name: &str, description: &str) -> Value {
+    let add = |field: &str, text: &str| object_or_new(value.get(field)).with(language, Value::from_text(text));
+    let names = add("name_localizations", name);
+    let descriptions = add("description_localizations", description);
+    let value = value.with("name_localizations", names);
+    if description.is_empty() { value } else { value.with("description_localizations", descriptions) }
 }
 
 fn options_value(options: &Vec<CommandOption>) -> Value {
@@ -112,7 +169,8 @@ impl CommandOption {
         CommandOption { value, choices: Vec::new(), options: Vec::new() }
     }
 
-    fn set(self, name: &str, value: Value) -> CommandOption {
+    /// Sets any other field that Discord knows, by its name in Discord's documentation.
+    pub fn set(self, name: &str, value: Value) -> CommandOption {
         let CommandOption { value: old, choices, options } = self;
         CommandOption { value: old.with(name, value), choices, options }
     }
@@ -130,6 +188,51 @@ impl CommandOption {
     pub fn choice(mut self, name: &str, value: &str) -> CommandOption {
         self.choices.push(choice(name, value));
         self
+    }
+
+    /// The same for `OptionKind::Integer` and `OptionKind::Number`.
+    pub fn number_choice(mut self, name: &str, value: i64) -> CommandOption {
+        self.choices.push(Value::object().with("name", Value::from_text(name)).with("value", Value::from_i64(value)));
+        self
+    }
+
+    /// The least and the most that a number can be.
+    ///
+    /// ```rattle
+    /// let count = CommandOption::new(OptionKind::Integer, "count", "How many").between(1, 100);
+    /// ```
+    pub fn between(self, least: i64, most: i64) -> CommandOption {
+        self.set("min_value", Value::from_i64(least)).set("max_value", Value::from_i64(most))
+    }
+
+    /// How many characters a text can have, up to 6000.
+    pub fn length(self, least: u64, most: u64) -> CommandOption {
+        self.set("min_length", Value::from_u64(least)).set("max_length", Value::from_u64(most))
+    }
+
+    /// Only offers channels of these kinds, such as 0 for text and 2 for voice.
+    pub fn channel_kinds(self, kinds: &[u64]) -> CommandOption {
+        let mut all = Vec::new();
+        for kind in kinds.iter() {
+            all.push(Value::from_u64(*kind));
+        }
+        self.set("channel_types", Value::Array(all))
+    }
+
+    /// Only takes files of these kinds: `image`, `video`, `audio`, or endings such as `.pdf`. This only looks at
+    /// their names.
+    pub fn file_kinds(self, kinds: &[&str]) -> CommandOption {
+        let mut all = Vec::new();
+        for kind in kinds.iter() {
+            all.push(Value::from_text(*kind));
+        }
+        self.set("file_types", Value::Array(all))
+    }
+
+    /// Its name and description for those who use Discord in this language, such as `da` or `pt-BR`.
+    pub fn translated(self, language: &str, name: &str, description: &str) -> CommandOption {
+        let CommandOption { value, choices, options } = self;
+        CommandOption { value: translate(value, language, name, description), choices, options }
     }
 
     /// Adds an option to a subcommand, or a subcommand to a group.
@@ -351,6 +454,8 @@ pub enum Reply {
     Modal(Modal),
     /// Up to 25 suggestions for autocomplete, each with the name that shows and its value.
     Suggestions(Vec<(String, String)>),
+    /// The same for `OptionKind::Integer` and `OptionKind::Number`.
+    NumberSuggestions(Vec<(String, i64)>),
 }
 
 impl Reply {
@@ -371,6 +476,14 @@ impl Reply {
                 let mut choices = Vec::new();
                 for it in all.iter() {
                     choices.push(choice(it.0.as_str(), it.1.as_str()));
+                }
+                (8, Value::object().with("choices", Value::Array(choices)))
+            }
+            Reply::NumberSuggestions(all) => {
+                let mut choices = Vec::new();
+                for it in all.iter() {
+                    let name = Value::from_text(it.0.as_str());
+                    choices.push(Value::object().with("name", name).with("value", Value::from_i64(it.1)));
                 }
                 (8, Value::object().with("choices", Value::Array(choices)))
             }
@@ -425,6 +538,10 @@ pub struct Interaction {
     pub values: Vec<String>,
     /// The user or message that a command from a menu is about.
     pub target_id: Option<u64>,
+    /// What the bot may do in that channel.
+    pub bot_permissions: Option<u64>,
+    /// The language that the user has Discord in, such as `da` or `en-US`.
+    pub language: Option<String>,
     pub data: Value,
     /// Lets anyone answer in the bot's name for 15 minutes, so `{:?}` hides it.
     token: Token,
@@ -467,6 +584,11 @@ impl Interaction {
             message: Message::from_json(value.get("message")),
             values,
             target_id: data.get("target_id").as_id(),
+            bot_permissions: value.get("app_permissions").as_id(),
+            language: match value.get("locale").as_text() {
+                Some(language) => Some(language.to_string()),
+                None => None,
+            },
             data: data.clone(),
             token: Token::new(value.get("token").as_text()?).ok()?,
         })
@@ -513,6 +635,47 @@ impl Interaction {
             }
         }
         self.data.get("no such option")
+    }
+
+    // ---- What the ids stand for
+
+    /// Discord describes the users, roles, channels, messages and files that options and menus name.
+    fn resolved(&self, kind: &str, id: u64) -> &Value {
+        self.data.get("resolved").get(kind).get(id.to_string().as_str())
+    }
+
+    /// The user with this id, if an option, a menu or a form named them.
+    ///
+    /// ```rattle
+    /// if let Some(user) = interaction.resolved_user(interaction.option("who").as_id().unwrap_or(0)) {
+    ///     println!("{}", user.username);
+    /// }
+    /// ```
+    pub fn resolved_user(&self, id: u64) -> Option<User> {
+        User::from_json(self.resolved("users", id))
+    }
+
+    /// The same as a member of this server. It has no `user`, which `resolved_user` gives.
+    pub fn resolved_member(&self, id: u64) -> Option<Member> {
+        Member::from_json(self.resolved("members", id))
+    }
+
+    pub fn resolved_role(&self, id: u64) -> Option<Role> {
+        Role::from_json(self.resolved("roles", id))
+    }
+
+    pub fn resolved_channel(&self, id: u64) -> Option<Channel> {
+        Channel::from_json(self.resolved("channels", id))
+    }
+
+    /// The message that a command from a message's menu is about, with the id in `target_id`.
+    pub fn resolved_message(&self, id: u64) -> Option<Message> {
+        Message::from_json(self.resolved("messages", id))
+    }
+
+    /// The file in an option for files. Its address stops working after a while.
+    pub fn attachment(&self, option: &str) -> Option<Attachment> {
+        Attachment::from_json(self.resolved("attachments", self.option(option).as_id()?))
     }
 
     /// The option that the user is typing in, with its name and the text so far.
