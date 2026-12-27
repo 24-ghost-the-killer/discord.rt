@@ -45,7 +45,6 @@ mod shared;
 mod time;
 mod token;
 pub mod types;
-mod web;
 
 pub use cache::{Cache, Store};
 pub use client::{Activity, ActivityKind, Client, Context, OnlineStatus, Presence, Stopper, UserPresence};
@@ -54,7 +53,7 @@ pub use component::{
     Block, Button, ButtonStyle, Choice, CollapsibleItem, Component, Container, Field, Media, MenuAction, Modal,
     OverflowMenu, Section, Select, TextInput, ThumbnailSize,
 };
-pub use endpoint::{Endpoint, PublicKey};
+pub use endpoint::{Endpoint, Page, PublicKey, Visit, escape_html};
 pub use error::Error;
 pub use event::{AutoModHit, Event, PollVote, VoiceEffect, VoiceInfo};
 pub use format::{TimeStyle, bold, code_block, created_at, data_uri, emoji_link, escape, spoiler, timestamp};
@@ -74,7 +73,6 @@ pub use rest::{AGENT, Rest, Sender};
 pub use shared::{LimitServer, SharedLimits};
 pub use time::{seconds_of, time_after};
 pub use token::{Secret, Token};
-pub use web::{Page, Visit, escape_html};
 
 #[cfg(test)]
 mod tests;

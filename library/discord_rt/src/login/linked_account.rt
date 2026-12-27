@@ -1,0 +1,143 @@
+//! What a bot knows about a user elsewhere, for a server's linked roles.
+
+use crate::generated::read::{done, owned, read};
+use crate::{Error, Rest};
+use json::Value;
+
+/// What linked roles know about a user: their account somewhere else, and values that servers can ask for.
+/// `Rest::set_role_connections` says which values there are.
+///
+/// ```rattle
+/// fn link(rest: &Rest, token: &UserToken, application_id: u64) -> Result<(), Error> {
+///     let account = LinkedAccount::new("Chess club", "ann").number("wins", 12).flag("verified", true);
+///     rest.for_user(token).set_linked_account(application_id, &account)
+/// }
+/// ```
+#[derive(Clone, Debug, Drop)]
+pub struct LinkedAccount {
+    /// The name of the other place.
+    pub platform: Option<String>,
+    /// The user's name there.
+    pub username: Option<String>,
+    /// Each value with its key, as Discord keeps them: numbers as text, and yes and no as 1 and 0.
+    pub values: Vec<(String, String)>,
+}
+
+impl LinkedAccount {
+    /// The other place has up to 50 characters, and the user's name there up to 100.
+    ///
+    /// ```rattle
+    /// let account = LinkedAccount::new("Chess club", "ann");
+    /// ```
+    pub fn new(platform: &str, username: &str) -> LinkedAccount {
+        LinkedAccount { platform: Some(platform.to_string()), username: Some(username.to_string()), values: Vec::new() }
+    }
+
+    fn value(mut self, key: &str, value: String) -> LinkedAccount {
+        self.values.push((key.to_string(), value));
+        self
+    }
+
+    /// A value for a key of an integer kind.
+    ///
+    /// ```rattle
+    /// let account = LinkedAccount::new("Chess club", "ann").number("wins", 12);
+    /// ```
+    pub fn number(self, key: &str, value: i64) -> LinkedAccount {
+        self.value(key, value.to_string())
+    }
+
+    /// A value for a key of a boolean kind.
+    ///
+    /// ```rattle
+    /// let account = LinkedAccount::new("Chess club", "ann").flag("verified", true);
+    /// ```
+    pub fn flag(self, key: &str, value: bool) -> LinkedAccount {
+        self.value(key, if value { "1".to_string() } else { "0".to_string() })
+    }
+
+    /// A value for a key of a time, in seconds since 1970.
+    ///
+    /// ```rattle
+    /// let account = LinkedAccount::new("Chess club", "ann").time("member_since", 1700000000);
+    /// ```
+    pub fn time(self, key: &str, seconds: u64) -> LinkedAccount {
+        self.value(key, crate::time::written(seconds))
+    }
+
+    fn from_json(value: &Value) -> Option<LinkedAccount> {
+        let mut values = Vec::new();
+        for (key, value) in value.get("metadata").fields().iter() {
+            if let Some(value) = value.as_text() {
+                values.push((key.clone(), value.to_string()));
+            }
+        }
+        if !matches!(value, Value::Object(_)) {
+            return None;
+        }
+        Some(LinkedAccount {
+            platform: owned(value.get("platform_name")),
+            username: owned(value.get("platform_username")),
+            values,
+        })
+    }
+
+    fn to_value(&self) -> Result<Value, Error> {
+        let mut metadata = Value::object();
+        for (key, value) in self.values.iter() {
+            crate::limits::at_most(format!("the value of {key}").as_str(), value.as_str(), 100)?;
+            metadata = metadata.with(key.as_str(), Value::from_text(value.as_str()));
+        }
+        let mut out = Value::object().with("metadata", metadata);
+        if let Some(platform) = &self.platform {
+            crate::limits::at_most("the platform's name", platform.as_str(), 50)?;
+            out = out.with("platform_name", Value::from_text(platform.as_str()));
+        }
+        if let Some(username) = &self.username {
+            crate::limits::at_most("the user's name there", username.as_str(), 100)?;
+            out = out.with("platform_username", Value::from_text(username.as_str()));
+        }
+        Ok(out)
+    }
+}
+
+impl Rest {
+    /// What linked roles know about the user. It needs `for_user`, and the scope `role_connections.write`.
+    ///
+    /// ```rattle
+    /// fn wins(rest: &Rest, token: &UserToken, application_id: u64) -> Result<usize, Error> {
+    ///     Ok(rest.for_user(token).linked_account(application_id)?.values.len())
+    /// }
+    /// ```
+    pub fn linked_account(&self, application_id: u64) -> Result<LinkedAccount, Error> {
+        read(self.call("GET", linked_path(application_id).as_str(), None)?, LinkedAccount::from_json)
+    }
+
+    /// Tells linked roles about the user, in place of what they knew. It needs `for_user`, and the scope
+    /// `role_connections.write`. Servers then give and take the roles that ask for these values.
+    ///
+    /// ```rattle
+    /// fn link(rest: &Rest, token: &UserToken, application_id: u64) -> Result<(), Error> {
+    ///     let account = LinkedAccount::new("Chess club", "ann").number("wins", 12);
+    ///     rest.for_user(token).set_linked_account(application_id, &account)
+    /// }
+    /// ```
+    pub fn set_linked_account(&self, application_id: u64, account: &LinkedAccount) -> Result<(), Error> {
+        done(self.call("PUT", linked_path(application_id).as_str(), Some(account.to_value()?)))
+    }
+
+    /// Lets linked roles forget the user. It needs `for_user`, and the scope `role_connections.write`.
+    ///
+    /// ```rattle
+    /// fn unlink(rest: &Rest, token: &UserToken, application_id: u64) -> Result<(), Error> {
+    ///     rest.for_user(token).remove_linked_account(application_id)
+    /// }
+    /// ```
+    pub fn remove_linked_account(&self, application_id: u64) -> Result<(), Error> {
+        done(self.call("DELETE", linked_path(application_id).as_str(), None))
+    }
+}
+
+fn linked_path(application_id: u64) -> String {
+    format!("/users/@me/applications/{application_id}/role-connection")
+}

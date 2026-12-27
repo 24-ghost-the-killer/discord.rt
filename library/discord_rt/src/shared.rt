@@ -2,7 +2,7 @@
 //!
 //! Each side writes one line of JSON at a time. The first line of a connection has the key.
 
-use crate::endpoint::Timed;
+use crate::endpoint::server::Timed;
 use crate::rest::PER_SECOND;
 use crate::connection::shards::{IDENTIFY_EVERY, MAX_SHARDS};
 use crate::{Error, Secret, Value};

@@ -1,0 +1,51 @@
+//! The key that shows that a request came from Discord.
+
+use crate::endpoint::unhex;
+use crate::Error;
+use crypto::SigningKey;
+
+/// The key that Discord signs its requests with. It isn't secret: the developer portal shows it as "Public Key".
+#[derive(Clone, Drop)]
+pub struct PublicKey(SigningKey);
+
+impl PublicKey {
+    /// Takes the 64 characters from the developer portal.
+    ///
+    /// ```rattle
+    /// let key = PublicKey::new("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")?;
+    /// ```
+    pub fn new(text: &str) -> Result<PublicKey, Error> {
+        match unhex::<32>(text.trim()).and_then(|it| SigningKey::new(&it)) {
+            Some(key) => Ok(PublicKey(key)),
+            None => Err(Error::Invalid("this isn't the Public Key from the developer portal")),
+        }
+    }
+
+    /// Reads `DISCORD_PUBLIC_KEY`.
+    ///
+    /// ```rattle
+    /// let endpoint = Endpoint::new("127.0.0.1:8080")?.signed_by(PublicKey::from_env()?);
+    /// ```
+    pub fn from_env() -> Result<PublicKey, Error> {
+        match std::env::var("DISCORD_PUBLIC_KEY") {
+            Ok(text) => PublicKey::new(text.as_str()),
+            Err(_) => Err(Error::Invalid("DISCORD_PUBLIC_KEY isn't set")),
+        }
+    }
+
+    /// Whether Discord sent this. It takes the headers `X-Signature-Ed25519` and `X-Signature-Timestamp`, and the body
+    /// just as it came. `Endpoint` does this by itself, so it is only for a bot that has another web server.
+    ///
+    /// ```rattle
+    /// let (signature, timestamp, body) = ("00", "1700000000", b"{}");
+    /// if !PublicKey::from_env()?.verify(signature, timestamp, body) {
+    ///     println!("Answer with status 401");
+    /// }
+    /// ```
+    pub fn verify(&self, signature: &str, timestamp: &str, body: &[u8]) -> bool {
+        let Some(signature) = unhex::<64>(signature) else { return false };
+        let mut message = timestamp.as_bytes().to_vec();
+        message.extend_from_slice(body);
+        self.0.verify(message.as_slice(), &signature)
+    }
+}

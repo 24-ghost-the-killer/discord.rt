@@ -1,0 +1,80 @@
+//! What a user lets the bot do in their name.
+
+use crate::generated::read::{items, owned};
+use crate::login::now;
+use crate::Secret;
+use json::Value;
+
+/// What a user allowed the bot to do, for as long as they don't take it back.
+#[derive(Clone, Debug, Drop)]
+pub struct UserToken {
+    /// Works for a week.
+    pub access: Secret,
+    /// Gets the next token, once.
+    pub refresh: Option<Secret>,
+    /// When `access` ends, in seconds since 1970.
+    pub ends_at: u64,
+    /// What the user allowed.
+    pub scopes: Vec<String>,
+}
+
+impl UserToken {
+    pub(super) fn from_answer(value: &Value) -> Option<UserToken> {
+        let mut scopes = Vec::new();
+        for scope in value.get("scope").as_text()?.split(' ') {
+            scopes.push(scope.to_string());
+        }
+        Some(UserToken {
+            access: Secret::from_json(value.get("access_token"))?,
+            refresh: Secret::from_json(value.get("refresh_token")),
+            ends_at: now().saturating_add(value.get("expires_in").as_u64()?),
+            scopes,
+        })
+    }
+
+    /// For keeping it in a file or a database. **It has the secrets in it**, so nobody else may read that place.
+    ///
+    /// ```rattle
+    /// fn save(token: &UserToken, path: &str) -> std::io::Result<()> {
+    ///     std::fs::write(path, token.to_json().to_json())
+    /// }
+    /// ```
+    pub fn to_json(&self) -> Value {
+        let mut scopes = Vec::new();
+        for scope in self.scopes.iter() {
+            scopes.push(Value::from_text(scope.as_str()));
+        }
+        Value::object()
+            .with("access_token", Value::from_text(self.access.as_str()))
+            .with_some("refresh_token", self.refresh.as_ref().map(|it| Value::from_text(it.as_str())))
+            .with("ends_at", Value::from_u64(self.ends_at))
+            .with("scopes", Value::Array(scopes))
+    }
+
+    /// Takes what `to_json` gave.
+    ///
+    /// ```rattle
+    /// if let Some(token) = UserToken::from_json(value) {
+    ///     println!("Signed in as {}", rest.for_user(&token).me()?.username);
+    /// }
+    /// ```
+    pub fn from_json(value: &Value) -> Option<UserToken> {
+        Some(UserToken {
+            access: Secret::from_json(value.get("access_token"))?,
+            refresh: Secret::from_json(value.get("refresh_token")),
+            ends_at: value.get("ends_at").as_u64()?,
+            scopes: items(value.get("scopes"), owned),
+        })
+    }
+
+    /// Whether it doesn't work any longer, or only for a minute. Then `Login::refresh` gets the next one.
+    ///
+    /// ```rattle
+    /// fn current(login: &Login, rest: &Rest, token: UserToken) -> Result<UserToken, Error> {
+    ///     if token.has_ended() { login.refresh(rest, &token) } else { Ok(token) }
+    /// }
+    /// ```
+    pub fn has_ended(&self) -> bool {
+        now().saturating_add(60) >= self.ends_at
+    }
+}
