@@ -1,12 +1,14 @@
 //! From sound to packets. It only makes packets for music, which are good for speech too at the rates that Discord uses.
 
 use crate::bands::{Settings, all_shapes, measure, most_bits, pair_up, unscale};
-use crate::celt::{SILENT, SPREADS, TRIMS, change_for, code_changes};
+use crate::celt::{Echo, HISTORY, SILENT, SPREADS, TRIMS, change_for, code_changes};
 use crate::coder::Coder;
+use crate::decoder::Decoder;
 use crate::energy::{fine, last_bits, to_log, write_coarse};
 use crate::fourier::{OVERLAP, to_pitches};
 use crate::int::{Cells, Int, Table};
 use crate::maths::{long15, mul, q15, square_root};
+use crate::tables::WINDOW;
 use crate::share::{Wanted, share};
 use crate::tables::{BANDS, EDGES, SPREAD_MOST, SPREAD_NONE, SPREAD_NORMAL};
 
@@ -27,6 +29,11 @@ pub struct Encoder {
     tones: Int,
     coded: Int,
     sudden: Int,
+    /// The next packet must not need those before it.
+    is_alone: bool,
+    /// An echo that the listeners' decoder still adds at the start, and the sound that it is from.
+    echo: Echo,
+    past: [Cells; 2],
 }
 
 impl Encoder {
@@ -40,6 +47,9 @@ impl Encoder {
             tones: Int(256),
             coded: Int(0),
             sudden: Int(0),
+            is_alone: false,
+            echo: Echo::NONE,
+            past: [Cells::new(0), Cells::new(0)],
         }
     }
 
@@ -61,13 +71,67 @@ impl Encoder {
         Some(packet)
     }
 
+    /// Goes on for listeners who heard other packets until now, such as those of a file. The next packet doesn't need any
+    /// before it, and nobody hears where the change is.
+    ///
+    /// `heard` has to be what they have: a decoder that got the same packets. A packet always makes the sound late by 2.5 ms.
+    /// To make up for that, `next` has the 240 samples that come next, of both channels in turn. After this, `encode` gets
+    /// those behind them.
+    pub fn follow(&mut self, heard: &Decoder, next: &[i16]) {
+        *self = Encoder::new(self.rate);
+        self.is_alone = true;
+        let mut before = Cells::new(240);
+        let nothing = Cells::new(0);
+        let (past, level, echo) = match heard.music() {
+            Some(music) => music.past(),
+            None => ([&nothing, &nothing], &nothing, Echo::NONE),
+        };
+        self.filter = [-level[Int(0)], -level[Int(1)]];
+        let (new, _) = self.prepare(next, Int(OVERLAP));
+        self.echo = Echo { gain: -echo.gain, ..echo };
+        let history = Int(HISTORY);
+        for (c, (old, kept)) in [Int(0), Int(1)].into_iter().zip(past.into_iter().zip(self.past.iter_mut())) {
+            let mut all = Cells::new((history + OVERLAP).index());
+            all.copy(Int(0), old, Int(0), history);
+            all.copy(history, &new, c * (OVERLAP * 2) + OVERLAP, Int(OVERLAP));
+            let mut i = Int(0);
+            while i.0 < OVERLAP {
+                before[c * OVERLAP + i] = all[history + i] + self.echo.at(&all, history + i);
+                i += 1;
+            }
+            *kept = all;
+        }
+        self.before = before;
+    }
+
+    /// The echo fades out in the first 2.5 ms.
+    fn fade_echo(&mut self, sound: &mut Cells, row: Int) {
+        let start = Int(HISTORY + OVERLAP);
+        for (c, past) in [Int(0), Int(1)].into_iter().zip(self.past.iter()) {
+            let mut all = Cells::new((start + OVERLAP).index());
+            all.copy(Int(0), past, Int(0), start);
+            all.copy(start, sound, c * row + OVERLAP, Int(OVERLAP));
+            let mut i = Int(0);
+            while i.0 < OVERLAP {
+                let w = WINDOW.at(i);
+                sound[c * row + OVERLAP + i] += long15(Int(32767) - q15(w, w), self.echo.at(&all, start + i));
+                i += 1;
+            }
+        }
+        self.echo = Echo::NONE;
+        self.past = [Cells::new(0), Cells::new(0)];
+    }
+
     #[doc(hidden)]
     pub fn frame(&mut self, samples: &[i16], length: Int, size: usize) -> Option<Vec<u8>> {
         let count = Int(120) << length;
         let mut coder = Coder::writer(size);
         let bytes = Int::of((size & 0xffff) as u32);
         let mut total = bytes * 8;
-        let (sound, is_silent) = self.prepare(samples, count);
+        let (mut sound, is_silent) = self.prepare(samples, count);
+        if self.echo.gain.0 != 0 {
+            self.fade_echo(&mut sound, count + OVERLAP);
+        }
         let _ = coder.flag(is_silent, Int(15));
         if is_silent {
             let rest = total - coder.tell();
@@ -103,7 +167,8 @@ impl Encoder {
         let mut x = unscale(&pitches, &energies, END, CHANNELS, length);
         let wanted = wanted_changes(&x, count, is_sudden, bytes, length);
         let mut error = Cells::new(42);
-        write_coarse(END, &logs, &mut self.logs, &mut error, &mut coder, CHANNELS, length, bytes);
+        write_coarse(END, &logs, &mut self.logs, &mut error, &mut coder, CHANNELS, length, bytes, self.is_alone);
+        self.is_alone = false;
         let changes = code_changes(&wanted, Int(0), Int(0), END, is_sudden, length, &mut coder);
         let mut spread = Int(SPREAD_NORMAL);
         if (coder.tell() + 4).0 <= total.0 {

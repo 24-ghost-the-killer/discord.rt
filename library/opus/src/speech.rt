@@ -82,8 +82,7 @@ impl Speech {
         }
         let mut result = Cells::new((samples * 2).index());
         let mut to = Int(0);
-        let mut i = 0usize;
-        while (i as u32) < frames.raw() {
+        for i in 0..frames.index().min(3) {
             let sounds = self.frame(coder, way, is_stereo, i);
             let [one, two] = &sounds;
             let count = self.middle.count();
@@ -102,7 +101,6 @@ impl Speech {
                 k += 1;
             }
             to += left.len();
-            i = i.wrapping_add(1);
         }
         result
     }

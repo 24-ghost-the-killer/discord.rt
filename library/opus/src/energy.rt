@@ -85,6 +85,7 @@ pub(crate) fn read_coarse(first: Int, end: Int, old: &mut Cells, is_alone: bool,
 /// Writes them in both ways, alone and as a change since the last packet, and keeps the one that takes less.
 pub(crate) fn write_coarse(
     end: Int, energies: &Cells, old: &mut Cells, error: &mut Cells, coder: &mut Coder, channels: Int, length: Int, bytes: Int,
+    is_alone: bool,
 ) {
     let budget = bytes * 8;
     let most_decay = Int(16 * 1024).min(bytes << 7);
@@ -101,7 +102,7 @@ pub(crate) fn write_coarse(
     let other_badness =
         coarse(Int(0), end, &mut other_old, true, &mut other, channels, length, budget, Some(energies), &mut other_error, most_decay);
     let is_shorter = other.tell_eighths().0 < coder.tell_eighths().0;
-    if other_badness.0 < badness.0 || (other_badness.0 == badness.0 && is_shorter) {
+    if is_alone || other_badness.0 < badness.0 || (other_badness.0 == badness.0 && is_shorter) {
         *coder = other;
         *old = other_old;
         *error = other_error;

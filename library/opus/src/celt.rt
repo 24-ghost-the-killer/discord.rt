@@ -20,15 +20,27 @@ const CHANGES: Table<i8> = Table(&[
 ]);
 
 /// How much of the sound before is kept, for echoes.
-const HISTORY: i32 = 2048;
+pub(crate) const HISTORY: i32 = 2048;
 pub(crate) const SILENT: Int = Int(-28 * 1024);
 
 /// Adds an echo of the sound itself, which makes tones clearer. It fades over from the old one to the new.
 #[derive(Clone, Copy)]
-struct Echo {
-    delay: Int,
-    gain: Int,
-    shape: Int,
+pub(crate) struct Echo {
+    pub delay: Int,
+    pub gain: Int,
+    pub shape: Int,
+}
+
+impl Echo {
+    pub(crate) const NONE: Echo = Echo { delay: Int(0), gain: Int(0), shape: Int(0) };
+
+    /// What it adds to the sample at a place.
+    pub(crate) fn at(&self, x: &Cells, place: Int) -> Int {
+        let t = place - self.delay;
+        let gain = |i: i32| q15(self.gain, ECHOES.at(self.shape * 3 + i));
+        let near = long15(gain(0), x[t]) + long15(gain(1), x[t - 1]) + long15(gain(1), x[t + 1]);
+        near + long15(gain(2), x[t - 2]) + long15(gain(2), x[t + 2])
+    }
 }
 
 fn add_echo(x: &mut Cells, at: Int, count: Int, old: Echo, new: Echo, fades: bool) {
@@ -68,10 +80,7 @@ fn subtract_echo(x: &mut Cells, from: &Cells, at: Int, echo: Echo) {
     let mut i = Int(0);
     while i.0 < OVERLAP {
         let place = at + i;
-        let t = place - echo.delay;
-        let gain = |i: i32| q15(echo.gain, ECHOES.at(echo.shape * 3 + i));
-        let sum = from[place] + long15(gain(0), from[t]) + long15(gain(1), from[t - 1]) + long15(gain(1), from[t + 1]);
-        x[place] = sum + long15(gain(2), from[t - 2]) + long15(gain(2), from[t + 2]);
+        x[place] = from[place] + echo.at(from, place);
         i += 1;
     }
 }
@@ -137,7 +146,6 @@ pub(crate) struct Celt {
 
 impl Celt {
     pub(crate) fn new() -> Celt {
-        let nothing = Echo { delay: Int(0), gain: Int(0), shape: Int(0) };
         let mut silent = Cells::new(42);
         let mut i = Int(0);
         while i.0 < 42 {
@@ -152,14 +160,19 @@ impl Celt {
             last: silent.clone(),
             before_last: silent,
             background: Cells::new(42),
-            old_echo: nothing,
-            echo: nothing,
+            old_echo: Echo::NONE,
+            echo: Echo::NONE,
             seed: Int(0),
             lost: Int(0),
             pitch: Int(0),
             left_filter: Cells::new(24),
             right_filter: Cells::new(24),
         }
+    }
+
+    /// The sound until now, of both channels, before the last filter. Then what that remembers, and the echo.
+    pub(crate) fn past(&self) -> ([&Cells; 2], &Cells, Echo) {
+        ([&self.left, &self.right], &self.level, self.echo)
     }
 
     /// Reads a block of 120 samples for each channel, times 2 to the power of `length`. `first` and `end` say which bands are
@@ -183,7 +196,7 @@ impl Celt {
             let rest = total - coder.tell();
             coder.skip(rest);
         }
-        let mut echo = Echo { delay: Int(0), gain: Int(0), shape: Int(0) };
+        let mut echo = Echo::NONE;
         if first.0 == 0 && (coder.tell() + 16).0 <= total.0 && coder.flag(false, Int(1)) {
             let octave = coder.uniform(Int(0), Int(6));
             echo.delay = (Int(16) << octave) + coder.raw(Int(0), octave + 4) - 1;

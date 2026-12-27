@@ -45,7 +45,7 @@ fn rounded(a: Int, b: Int, by: Int) -> i64 {
 /// Shifts to the right and rounds, also if it is near the end of the range.
 #[inline(always)]
 pub(crate) fn near(x: Int, by: i32) -> Int {
-    ((x >> (by - 1)) + 1) >> 1
+    ((x >> (Int(by) - 1)) + 1) >> 1
 }
 
 fn shift_up(x: Int, by: Int) -> Int {
@@ -148,6 +148,7 @@ pub(crate) fn energy(x: &Cells, at: Int, count: Int) -> (Int, Int) {
 }
 
 /// The tables for one size of filter.
+#[derive(Clone, Copy)]
 pub(crate) struct Shapes {
     pub order: Int,
     step: Int,
@@ -159,29 +160,38 @@ pub(crate) struct Shapes {
     gaps: Table<i16>,
 }
 
-pub(crate) const NARROW: Shapes = Shapes {
-    order: Int(10),
-    step: Int(11796),
-    shapes: NARROW_SHAPES,
-    choices: NARROW_CHOICES,
-    kinds: NARROW_KINDS,
-    changes: NARROW_CHANGES,
-    weights: NARROW_WEIGHTS,
-    gaps: NARROW_GAPS,
-};
+fn narrow() -> Shapes {
+    Shapes {
+        order: Int(10),
+        step: Int(11796),
+        shapes: NARROW_SHAPES,
+        choices: NARROW_CHOICES,
+        kinds: NARROW_KINDS,
+        changes: NARROW_CHANGES,
+        weights: NARROW_WEIGHTS,
+        gaps: NARROW_GAPS,
+    }
+}
 
-pub(crate) const WIDE: Shapes = Shapes {
-    order: Int(16),
-    step: Int(9830),
-    shapes: WIDE_SHAPES,
-    choices: WIDE_CHOICES,
-    kinds: WIDE_KINDS,
-    changes: WIDE_CHANGES,
-    weights: WIDE_WEIGHTS,
-    gaps: WIDE_GAPS,
-};
+fn wide() -> Shapes {
+    Shapes {
+        order: Int(16),
+        step: Int(9830),
+        shapes: WIDE_SHAPES,
+        choices: WIDE_CHOICES,
+        kinds: WIDE_KINDS,
+        changes: WIDE_CHANGES,
+        weights: WIDE_WEIGHTS,
+        gaps: WIDE_GAPS,
+    }
+}
 
 impl Shapes {
+    /// `rate` is in thousands of samples a second.
+    pub(crate) fn of(rate: Int) -> Shapes {
+        if rate.0 == 16 { wide() } else { narrow() }
+    }
+
     /// For place `i` of a shape: where its changes are in the table, and how much of them the next place gets.
     pub(crate) fn kind(&self, shape: Int, i: Int) -> (Int, Int) {
         let kinds = self.kinds.at((shape * self.order + i) / 2) >> ((i & 1) << 2);

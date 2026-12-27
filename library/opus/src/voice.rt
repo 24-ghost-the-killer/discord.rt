@@ -3,7 +3,7 @@
 
 use crate::coder::Coder;
 use crate::filter::{
-    NARROW, Shapes, WIDE, divide, energy, from_before, inverse, near, power2, random, rest_after, square_root, take_away, times,
+    Shapes, divide, energy, from_before, inverse, near, power2, random, rest_after, square_root, take_away, times,
     times_low, to_filter, weaken,
 };
 use crate::int::{Cells, Int, Table};
@@ -185,8 +185,8 @@ impl Voice {
         }
     }
 
-    fn shapes(&self) -> &'static Shapes {
-        if self.rate.0 == 16 { &WIDE } else { &NARROW }
+    fn shapes(&self) -> Shapes {
+        Shapes::of(self.rate)
     }
 
     pub(crate) fn count(&self) -> Int {

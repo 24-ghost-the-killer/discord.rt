@@ -81,6 +81,11 @@ impl Decoder {
         self.range
     }
 
+    /// The part for music, if it made the last frame.
+    pub(crate) fn music(&self) -> Option<&Celt> {
+        if self.last == Some(Mode::Music) { Some(&self.celt) } else { None }
+    }
+
     fn packet(&mut self, packet: &[u8], is_next: bool) -> Option<Vec<i16>> {
         let (kind, frames) = frames(packet)?;
         self.kind = kind;
