@@ -666,6 +666,7 @@ impl Reply {
     pub(crate) fn check(&self) -> Result<(), Error> {
         match self {
             Reply::Message(message) => message.check(Goal::Answer),
+            Reply::Modal(modal) => modal.check(),
             Reply::Update(message) => message.check(Goal::Edit),
             _ => Ok(()),
         }

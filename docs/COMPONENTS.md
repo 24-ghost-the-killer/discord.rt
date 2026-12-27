@@ -82,4 +82,6 @@ fn read(interaction: &Interaction) {
 | `Field::color` | `interaction.field(id).as_u64()`, or `None` |
 | `Field::files`, `Field::files_of` | `interaction.files(id)` |
 
+A form holds 1 to 5 parts, and each `text` counts as one. The library refuses more before it asks Discord. Discord doesn't open a form as the answer to another form, so for more fields, answer with a button that opens the next one. `/survey` in [the example bot](../examples/bot/src/blocks.rt) does that.
+
 Fields have to be filled in unless they are `optional()`. One that allows none with `between(0, ..)` has to be optional too, or Discord refuses the form. `Field::files_of` only looks at the names of files, so don't trust that a picture is one.

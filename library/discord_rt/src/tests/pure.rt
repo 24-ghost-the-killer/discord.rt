@@ -311,6 +311,16 @@ fn builds_menus_and_forms() {
 }
 
 #[test]
+fn refuses_forms_that_are_too_long() {
+    let mut form = Modal::new("f", "Form");
+    assert!(Reply::Modal(form.clone()).check().is_err());
+    for count in 1..=6 {
+        form = if count == 1 { form.text("Read this") } else { form.input(TextInput::line("name", "Name")) };
+        assert!(Reply::Modal(form.clone()).check().is_ok() == (count <= 5));
+    }
+}
+
+#[test]
 fn reads_forms_with_labels() {
     let it = interaction(
         "{\"id\":\"1\",\"application_id\":\"2\",\"type\":5,\"token\":\"t\",\"user\":{\"id\":\"4\"},\"data\":{\"custom_id\":\"f\",\

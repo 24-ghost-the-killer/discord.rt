@@ -10,8 +10,13 @@
 - **Embeds:** `timestamp`, `author_url`, `author_icon` and `footer_icon`.
 - **The example bot:** `/testall` runs all its tests and writes a report, and `/messagetest` tries the new messages.
 
+### Fixed
+
+- The example bot's `/survey` had 12 parts in one form, and Discord takes 5. It is three forms now.
+
 ### Changed
 
+- The library refuses a form without parts, or with more than 5, before it sends it. Discord refused those anyway.
 - The library refuses a message with both blocks and a poll before it sends it. Discord refused that anyway.
 
 ## 1.0.1

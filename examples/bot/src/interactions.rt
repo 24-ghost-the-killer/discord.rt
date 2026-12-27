@@ -146,7 +146,7 @@ fn command(context: &Context, state: &State, interaction: &Interaction) -> Resul
         "menus" => rest.answer(interaction, &Reply::Message(menus())),
         "form" => rest.answer(interaction, &Reply::Modal(form())),
         "layout" => rest.answer(interaction, &Reply::Message(blocks::layout())),
-        "survey" => rest.answer(interaction, &Reply::Modal(blocks::survey())),
+        "survey" => rest.answer(interaction, &Reply::Modal(blocks::survey("1"))),
         "slow" => {
             rest.answer(interaction, &Reply::Later { is_hidden: false })?;
             std::thread::sleep(Duration::from_secs(4));
@@ -492,6 +492,9 @@ fn component(rest: &Rest, interaction: &Interaction) -> Result<(), Error> {
     if let Some(what) = name.strip_prefix("layout ") {
         return rest.answer(interaction, &blocks::pressed(what));
     }
+    if let Some(number) = name.strip_prefix("survey ") {
+        return rest.answer(interaction, &Reply::Modal(blocks::survey(number)));
+    }
     match name {
         "nothing" => rest.answer(interaction, &Reply::Nothing),
         "form" => rest.answer(interaction, &Reply::Modal(form())),
@@ -501,8 +504,8 @@ fn component(rest: &Rest, interaction: &Interaction) -> Result<(), Error> {
 }
 
 fn form_sent(rest: &Rest, interaction: &Interaction) -> Result<(), Error> {
-    if interaction.name.as_str() == "survey" {
-        return rest.answer(interaction, &Reply::Message(blocks::survey_result(interaction)));
+    if let Some(number) = interaction.name.as_str().strip_prefix("survey ") {
+        return rest.answer(interaction, &Reply::Message(blocks::survey_result(interaction, number)));
     }
     // Discord takes 256 characters for a title, and the field allows more.
     let title = interaction.input("title").unwrap_or("").chars().take(250).collect::<String>();

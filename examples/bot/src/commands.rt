@@ -87,7 +87,7 @@ pub(crate) fn all() -> Vec<Command> {
         Command::slash("menus", "Shows every kind of menu"),
         Command::slash("form", "Opens a form"),
         Command::slash("layout", "Shows a message made of blocks, with every kind of them"),
-        Command::slash("survey", "Opens a form with every kind of field"),
+        Command::slash("survey", "Opens three forms, with every kind of field"),
         Command::slash("slow", "Thinks for a while, answers, and follows up"),
         Command::slash("file", "Sends a picture and a text file"),
         Command::slash("mention", "Pings somebody, which has to be allowed for each message").option(user("Whom")),

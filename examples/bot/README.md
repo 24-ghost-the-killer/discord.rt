@@ -52,7 +52,7 @@ Start with `/testall`, in a channel that the bot can see. It runs the four tests
 | `/fruit` | Suggestions while you type |
 | `/buttons` `/menus` `/form` | Buttons, all kinds of menus, and a form |
 | `/layout` | Components V2: a message with every kind of block. Try its buttons, its menu of actions and its parts that open |
-| `/survey` | A form with every kind of field: texts, choices, menus, a color and files |
+| `/survey` | Three forms, one after the other, with every kind of field: texts, choices, menus, a color and files |
 | `/slow` | Thinking, a late answer, and a message after it |
 | `/file` | Files, with a picture in an embed |
 | `/mention` | A ping that the message allows |
