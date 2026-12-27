@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 const IDENTIFY_EVERY: Duration = Duration::from_secs(5);
 /// How long Discord may take to say Hello, and then to accept the bot.
 const GREETING: Duration = Duration::from_secs(30);
-/// How many times in a row a session may fail to resume before it is given up.
+/// After this many failed connections in a row, the bot tries Discord's main address instead of the session's own.
+const MAX_RESUME_HOST_FAILURES: u32 = 3;
+/// How many times in a row Discord may turn a resume down before the bot gives the session up.
 const MAX_RESUMES: u32 = 3;
 
 #[derive(Drop)]
@@ -41,6 +43,9 @@ pub(crate) struct Session {
     last_identify: Option<Instant>,
     /// How many connections in a row didn't get online.
     failures: u32,
+    /// Whether Resume was sent and has no answer yet, and how many in a row had none.
+    is_resuming: bool,
+    failed_resumes: u32,
 }
 
 impl Session {
@@ -62,6 +67,8 @@ impl Session {
             dial_at: Instant::now(),
             last_identify: None,
             failures: 0,
+            is_resuming: false,
+            failed_resumes: 0,
         }
     }
 
@@ -214,6 +221,8 @@ impl Session {
         }
         if self.advance(Step::Accepted) {
             self.failures = 0;
+            self.is_resuming = false;
+            self.failed_resumes = 0;
             self.greet_by = None;
         }
     }
@@ -232,6 +241,7 @@ impl Session {
         let interval = data.get("heartbeat_interval").as_u64().unwrap_or(40000).clamp(100, 600000);
         self.heartbeat = Duration::from_millis(interval);
         self.is_acknowledged = true;
+        self.is_resuming = known.is_some();
         // Discord wants the first one after a random part of the interval.
         self.next_heartbeat = Some(now + Duration::from_millis(interval.saturating_mul(random_thousandths()) / 1000));
 
@@ -287,6 +297,7 @@ impl Session {
         self.id = None;
         self.sequence = None;
         self.resume_host = None;
+        self.failed_resumes = 0;
     }
 
     /// Leaves this connection for a new one. This code keeps the session alive.
@@ -319,8 +330,16 @@ impl Session {
             self.next_heartbeat = None;
             self.greet_by = None;
             self.dial_later();
-            if self.failures > MAX_RESUMES {
-                self.forget();
+            // An outage says nothing about the session. Discord keeps it for some minutes, and says when it is gone.
+            if self.failures > MAX_RESUME_HOST_FAILURES {
+                self.resume_host = None;
+            }
+            if self.is_resuming {
+                self.is_resuming = false;
+                self.failed_resumes = self.failed_resumes.saturating_add(1);
+                if self.failed_resumes >= MAX_RESUMES {
+                    self.forget();
+                }
             }
         }
     }

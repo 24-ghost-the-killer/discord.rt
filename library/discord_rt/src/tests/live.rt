@@ -2,6 +2,7 @@
 
 use super::mock::{Peer, start};
 use crate::{Command, Error, Event, NewMessage, Rest, Token};
+use std::time::{Duration, Instant};
 
 const SENT: &str = "{\"id\":\"1\",\"channel_id\":\"80\",\"content\":\"\"}";
 
@@ -124,6 +125,112 @@ fn comes_back_when_the_connection_breaks() {
         peer.stay();
     });
     assert!(answer_pings(mock.client()).is_ok());
+}
+
+fn resume(peer: &mut Peer, sequence: u64) {
+    peer.hello(40000);
+    let data = peer.expect(6);
+    assert!(data.get("session_id").as_text() == Some("abc") && data.get("seq").as_u64() == Some(sequence));
+}
+
+#[test]
+fn reconnects_and_resumes_when_discord_asks() {
+    let mock = start(usual, |number, peer| match number {
+        0 => {
+            identify(peer);
+            peer.message(2, "hi");
+            peer.send("{\"op\":7,\"d\":null}");
+            // Closing with 1000 or 1001 would end the session.
+            assert!(peer.expect_close() == 4000);
+        }
+        1 => {
+            resume(peer, 2);
+            // The session goes on after this kind of refusal.
+            peer.send("{\"op\":9,\"d\":true}");
+            assert!(peer.expect_close() == 4000);
+        }
+        _ => {
+            resume(peer, 2);
+            // What was missed comes before RESUMED.
+            peer.message(3, "ping");
+            peer.send("{\"op\":0,\"s\":4,\"t\":\"RESUMED\",\"d\":{}}");
+            peer.message(5, "stop");
+            peer.stay();
+        }
+    });
+    assert!(answer_pings(mock.client()).is_ok());
+    assert!(mock.calls_to("POST /api/v10/channels/80/messages ").len() == 1);
+    // Only a new session has to ask whether it may start.
+    assert!(mock.calls_to("GET /api/v10/gateway/bot ").len() == 1);
+}
+
+#[test]
+fn keeps_the_session_through_an_outage() {
+    // It takes about 17 seconds until the fifth connection.
+    let mock = start(usual, |number, peer| match number {
+        0 => identify(peer),
+        1..=3 => {}
+        _ => {
+            resume(peer, 1);
+            peer.send("{\"op\":0,\"s\":2,\"t\":\"RESUMED\",\"d\":{}}");
+            peer.message(3, "stop");
+            peer.stay();
+        }
+    });
+    assert!(answer_pings(mock.client()).is_ok());
+}
+
+#[test]
+fn starts_over_when_it_never_gets_to_resume() {
+    let mock = start(usual, |number, peer| match number {
+        0 => identify(peer),
+        1..=3 => resume(peer, 1),
+        _ => {
+            identify(peer);
+            peer.message(2, "stop");
+            peer.stay();
+        }
+    });
+    assert!(answer_pings(mock.client()).is_ok());
+}
+
+#[test]
+fn sends_a_heartbeat_when_discord_asks() {
+    let mock = start(usual, |_, peer| {
+        // Its own first one could come at any time within ten minutes, so two at once are Discord's.
+        peer.hello(600000);
+        peer.expect(2);
+        peer.ready();
+        peer.message(6, "hi");
+        for _ in 0..2 {
+            peer.send("{\"op\":1,\"d\":null}");
+            assert!(peer.expect(1).as_u64() == Some(6));
+        }
+        peer.message(7, "stop");
+        peer.stay();
+    });
+    assert!(answer_pings(mock.client()).is_ok());
+}
+
+#[test]
+fn waits_when_it_started_too_often() {
+    let mock = start(
+        |number, _| {
+            if number == 0 {
+                (200, "", "{\"session_start_limit\":{\"remaining\":0,\"reset_after\":1500}}")
+            } else {
+                (200, "", "{\"session_start_limit\":{\"remaining\":1}}")
+            }
+        },
+        |_, peer| {
+            identify(peer);
+            peer.message(2, "stop");
+            peer.stay();
+        },
+    );
+    let start = Instant::now();
+    assert!(answer_pings(mock.client()).is_ok());
+    assert!(start.elapsed() >= Duration::from_millis(1500) && mock.calls_to("GET").len() == 2);
 }
 
 #[test]

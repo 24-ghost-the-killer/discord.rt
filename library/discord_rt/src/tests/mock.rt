@@ -219,6 +219,15 @@ impl Peer {
         }
     }
 
+    /// The code that the bot closes the connection with.
+    pub fn expect_close(&mut self) -> u64 {
+        loop {
+            if let Some(code) = self.receive().unwrap().get("close").as_u64() {
+                return code;
+            }
+        }
+    }
+
     /// Answers heartbeats until the bot leaves.
     pub fn stay(&mut self) {
         while let Some(payload) = self.receive() {
