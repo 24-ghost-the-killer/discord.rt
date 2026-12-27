@@ -47,6 +47,7 @@ So the bot has to take its `Client` from outside, or at least its commands or it
 | `use_command`, `use_on_message`, `use_on_user` | A user uses a command, and the bot answers |
 | `suggestions` | A user types, and the bot suggests |
 | `click`, `choose` | A user presses a button or chooses in a menu |
+| `add_voice_channel`, `enter_voice`, `heard` | Voice. [VOICE.md](VOICE.md#tests) shows it |
 | `submit` | A user sends a form |
 | `join`, `leave`, `give_role` | Members change |
 
@@ -76,7 +77,7 @@ A test that passes here can still fail at Discord:
 
 - It doesn't check what the **bot** may do. A bot without `BAN_MEMBERS` can ban here.
 - Its checks of messages, commands and forms are few. The library checks most limits itself before it sends.
-- There are no rate limits, no voice, and no files to download. A user can't give a file to a command.
+- There are no rate limits, and no files to download. A user can't give a file to a command.
 - It sends events for what it knows, and nothing for what `answer_with` answers.
 
 So try a new version of your bot in a server for tests too. For the same reason, this library is also tested against Discord's own description of its API, and the bot in [examples/bot](../examples/bot) tests it at the real one.

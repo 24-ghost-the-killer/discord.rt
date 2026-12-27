@@ -46,16 +46,16 @@ fn main() -> u8 {
 - **Shards**: as many connections as Discord wants, in one process or several.
 - **Without the gateway**: commands and webhook events over HTTP, with checked signatures. Users can sign in, and get linked roles. [docs/HTTP.md](docs/HTTP.md) shows how.
 - **Large bots**: several processes share Discord's limits, and a copy of the cache can be in a database. [docs/LARGE_BOTS.md](docs/LARGE_BOTS.md) shows how.
+- **Voice**: `discord_voice` joins voice channels and plays files, with end-to-end encryption that is all in Rattle. It hasn't been tried in a real call yet, and nobody has reviewed it. [docs/VOICE.md](docs/VOICE.md) shows how.
 - **Tests without Discord**: `discord_mock` pretends to be it. [docs/TESTING.md](docs/TESTING.md) shows how.
 - **Safe by default**: a message notifies nobody unless you name whom it may. The token can't be printed.
-
-There is no voice yet. [docs/VOICE_PLAN.md](docs/VOICE_PLAN.md) compares two ways to build it.
 
 ## The parts
 
 | Folder | What it is |
 |---|---|
 | `library/discord_rt` | The public library |
+| `library/discord_voice` | Voice channels, for bots that want them |
 | `library/discord_mock` | A pretend Discord, for tests of bots |
 | `doctest` | Compiles every example in the comments and the documents |
 | `website` | Makes a website of the documents and all types. `toolchain/website.sh` writes it to `build/site` |
@@ -64,6 +64,8 @@ There is no voice yet. [docs/VOICE_PLAN.md](docs/VOICE_PLAN.md) compares two way
 | `library/permissions` | What a member may do |
 | `library/rate_limit` | Discord's rate limits |
 | `library/tls`, `library/crypto` | The encryption |
+| `library/voice` | The steps, packets and files of a voice connection |
+| `library/dave`, `library/mls` | The end-to-end encryption of voice |
 | `library/websocket`, `library/http`, `library/json` | The formats on the wire |
 
 [docs/PARITY.md](docs/PARITY.md) compares the library with all that Discord offers. [docs/PROOFS.md](docs/PROOFS.md) says what is proved. [docs/STABILITY.md](docs/STABILITY.md) says what can change in later versions, and [CHANGELOG.md](CHANGELOG.md) what did.

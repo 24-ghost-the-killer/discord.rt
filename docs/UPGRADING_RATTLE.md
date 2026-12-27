@@ -38,9 +38,10 @@ From the bottom to the top, since each crate needs those before it:
 
 ```sh
 docker rm -f discord-rt     # the container still has the old one
-for crate in json permissions rate_limit gateway crypto http websocket tls discord_rt discord_mock; do
+for crate in json permissions rate_limit gateway crypto http websocket tls mls dave voice discord_rt discord_voice discord_mock; do
   toolchain/run.sh bazel test "//library/$crate/..." || break
 done
+toolchain/run.sh bazel test //tests/...
 ```
 
 `bazel test` leaves the proofs out, so this is quick once Rattle's own library is built. What has changed before, or is likely to:

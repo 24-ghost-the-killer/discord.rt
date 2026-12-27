@@ -1,6 +1,6 @@
 # What the library covers
 
-This compares version 1.4.0 with what Discord offers a bot. It was checked on 27 December 2026 against:
+This compares version 2.0.0 with what Discord offers a bot. It was checked on 27 December 2026 against:
 
 - Discord's [OpenAPI file](https://github.com/discord/discord-api-spec), which has the same 250 endpoints as our copy
 - Discord's [list of Gateway events](https://discord.com/developers/docs/events/gateway-events)
@@ -50,7 +50,7 @@ Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to `context.load_chan
 |---|---|
 | Presence, and all members of a server | Yes |
 | Members by name or id, sounds, channel info | Yes |
-| Joining a voice channel | No, see [the plan for voice](VOICE_PLAN.md) |
+| Joining a voice channel | Yes, with `context.set_voice_channel`, or with `discord_voice` |
 
 ## Next to discord.js
 
@@ -72,7 +72,8 @@ Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to `context.load_chan
 | Interactions over HTTP | Yes. discord.js leaves the server to others |
 | A cache outside of the bot, and limits for several processes | Yes. discord.js leaves both to other packages |
 | A pretend Discord for tests | Yes. discord.js has none |
-| Voice | No. [VOICE_PLAN.md](VOICE_PLAN.md) has the plan |
+| Voice: joining, playing Opus files, coming back after a break, DAVE | Yes, with [`discord_voice`](VOICE.md). discord.js leaves it to another package |
+| Voice: volume, other kinds of files, listening | No. That needs code for Opus, which there is none of yet |
 | Commands in files that load themselves | No. discord.js only has a guide for it. Here is [a framework](FRAMEWORK.md), which discord.js leaves to others |
 
 ## Never

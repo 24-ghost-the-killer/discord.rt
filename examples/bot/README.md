@@ -45,6 +45,7 @@ Start with `/testall`, in a channel that the bot can see. It runs the five tests
 | `/servertest` | 84 checks of channels, threads, roles, polls, pins, invites, webhooks, planned events, AutoMod, emojis, stickers and the audit log. It deletes all it makes |
 | `/cachetest` | 29 checks or more that compare what the bot remembers with what Discord says: channels, roles, members, messages and permissions |
 | `/datatest` | 110 checks of the fields of what Discord sends, long lists, old values, collectors, limits, also those that processes share, questions for members and the latency |
+| `/voicetest` | Voice: join a voice channel first. The bot comes, plays a tune of 2.5 seconds, plays it again with a pause in it, and leaves. Its answer has the code that Discord shows for the call, so that you can compare the two. `/testall` leaves this one out |
 | `/permissions` | What a member may do in the channel |
 | `/status` | What the bot is doing, in the list of members |
 | `/help` `/ping` `/events` | An embed, editing an answer, and which events came |
@@ -72,7 +73,7 @@ Start with `/testall`, in a channel that the bot can see. It runs the five tests
 
 The terminal shows each event as it comes: edit or delete a message, add a reaction, change a channel, or let somebody join. To see the bot reconnect, turn your network off for a minute.
 
-`/servertest` and `/messagetest` need more permissions than earlier versions of this bot had. If the bot is in your server already, open the link in the terminal once more and accept.
+`/servertest`, `/messagetest` and `/voicetest` need more permissions than earlier versions of this bot had. If the bot is in your server already, open the link in the terminal once more and accept.
 
 ## If something doesn't work
 
@@ -82,8 +83,10 @@ The terminal shows each event as it comes: edit or delete a message, add a react
 | `Discord ended the connection for good` | Turn both intents on, as in step 1 |
 | `Missing Permissions (50013)` for a role, a kick or a ban | In the server's settings, move the bot's role above the role or the member. Nobody can kick the server's owner |
 | `Missing Permissions (50013)` in `/servertest` or `/messagetest` | Open the link in the terminal again, and accept the new permissions |
+| `Discord doesn't let the bot into the voice channel` | The channel is full, or the bot lacks Connect there. Open the link in the terminal again |
+| `The voice server doesn't answer over UDP` | A firewall blocks it. Voice needs UDP to the internet, and no open port |
 | `Missing Access (50001)` | The bot can't see that channel |
 | `the handlers are too slow` | Events came faster than the bot could handle them. [The guide](../../docs/GUIDE.md) says what to do about slow handlers |
 | No commands | Read what the terminal says about your server. `GUILD_ID` has to be its id |
 
-The library has no voice yet, so there is nothing to try for that. The bot starts as many shards as Discord wants, which is one for a small bot.
+The bot starts as many shards as Discord wants, which is one for a small bot.

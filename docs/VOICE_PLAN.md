@@ -1,6 +1,6 @@
 # The plan for voice
 
-**The decision, on 27 December 2026: way A, all in Rattle.** This page compared two ways to build voice before there was any code. It recommended the other one, and the reasons still hold: no expert has reviewed the encryption here, and Rattle promises nothing about timing. [PLAN.md](../PLAN.md) says how far it is.
+**The decision, on 27 December 2026: way A, all in Rattle.** This page compared two ways to build voice before there was any code. It recommended the other one, and the reasons still hold: no expert has reviewed the encryption here, and Rattle promises nothing about timing. [VOICE.md](VOICE.md) has what came of it.
 
 ## In short
 

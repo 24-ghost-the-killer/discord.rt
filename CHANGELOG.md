@@ -2,6 +2,24 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## 2.0.0, not released yet
+
+Voice, all in Rattle. A bot for 1.x compiles without a change. **Nobody has tried voice in a real call yet, and no expert has reviewed its encryption.** [docs/VOICE.md](docs/VOICE.md) says what that means.
+
+### Added
+
+- **`discord_voice`, a library of its own:** `Voice::join` brings the bot into a voice channel, and `VoiceCall` plays files with Opus in them, with a queue, `pause`, `skip` and `stop`. It comes back by itself after a break, and follows when somebody moves the bot. `Voice::on_event` tells when a track ends.
+- **DAVE, Discord's end-to-end encryption,** which it wants for every call. `VoiceCall::privacy_code` has the code to compare.
+- `context.set_voice_channel`, for those who want to do the rest themselves.
+- `Client::before_handlers` for other libraries, `context.write_log`, `context.intents`, `stopper.is_stopped` and `AGENT`.
+- **A voice server in `discord_mock`:** `add_voice_channel`, `enter_voice`, `leave_voice`, `heard`, `privacy_code`, `break_voice`, `stop_encryption` and `is_in_voice`.
+- `/voicetest` in the example bot.
+- **More tests:** the official cases of the MLS working group, Wycheproof's for AES-GCM, XChaCha20 and P-256, and whole calls in which users come and go and connections break.
+
+### Left out
+
+- **Volume, mixing, other kinds of files, and listening.** They need code that unpacks and packs Opus.
+
 ## 1.4.0, not released yet
 
 ### Added

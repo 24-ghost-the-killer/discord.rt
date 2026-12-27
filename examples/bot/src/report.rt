@@ -198,7 +198,7 @@ fn to_markdown(reports: &[Report], state: &State) -> String {
     out.push_str(
         "\n## What this can't test\n\n\
         These need a person, so try them by hand: `/buttons`, `/menus`, `/form`, `/layout`, `/survey`, `/fruit`, \
-        `/options`, `/status`, `/dm`, `/purge`, `/role`, `/kick`, `/ban`, `/unban`, `/cookie`, `/owner` and `/vote`.\n",
+        `/options`, `/status`, `/dm`, `/purge`, `/role`, `/kick`, `/ban`, `/unban`, `/cookie`, `/owner`, `/vote` and `/voicetest`.\n",
     );
     out
 }

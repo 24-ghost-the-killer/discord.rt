@@ -20,7 +20,10 @@ rattle_library(
     srcs = [":write_tones"],
     proved = False,
     root = ":write_tones",
-    visibility = ["//tests:__subpackages__"],
+    visibility = [
+        "//examples:__subpackages__",
+        "//tests:__subpackages__",
+    ],
     deps = ["@rattle//library/std"],
 )
 

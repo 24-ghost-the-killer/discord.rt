@@ -1,6 +1,7 @@
 //! What the bot remembers while it runs. Handlers run on several threads, so each part has a lock.
 
 use discord_rt::{Context, Error, Event, LimitServer, Secret, SharedLimits};
+use discord_voice::Voice;
 use std::fs::File;
 use std::io::Read;
 use std::sync::Mutex;
@@ -20,6 +21,7 @@ pub(crate) struct State {
     is_testing: Mutex<bool>,
     /// How to reach the limit server of the tests, once it runs.
     limits: Mutex<Option<SharedLimits>>,
+    pub(crate) voice: Voice,
 }
 
 impl State {
@@ -30,6 +32,7 @@ impl State {
             found: Mutex::new(Vec::new()),
             is_testing: Mutex::new(false),
             limits: Mutex::new(None),
+            voice: Voice::new(),
         }
     }
 

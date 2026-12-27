@@ -15,9 +15,9 @@
 1. **Encryption**, done and proved: AES-128-GCM, XChaCha20-Poly1305, and secret keys on P-256, with Wycheproof's cases.
 2. **MLS**, done and proved: `library/mls`, only what DAVE uses. `//tests/mls` runs the official cases of the MLS working group, which Bazel fetches because they have no license, and pretend calls in which members come and go.
 3. **DAVE**, done and proved: `library/dave` has the frames, the keys, and which message comes when. `//tests/dave` runs whole calls with a pretend voice server. It hasn't met Discord's real one.
-4. **The voice gateway and UDP**, in progress: joining, resuming, the transport encryption, with a pretend voice server.
-5. **Playing files** in Opus. Then a first call at the real Discord, which needs the user's yes.
-6. **Opus itself**, to make sound and to understand it.
+4. **The voice gateway and UDP**, done: `library/voice` has the steps, the packets and the Ogg files, and is proved. `library/discord_voice` has the connections and threads, and isn't. `discord_mock` has a voice server, and `//tests/calls` runs whole calls with it.
+5. **Playing files** in Opus, done, with a queue, pause, skip, stop and events. **Next is a first call at the real Discord, with `/voicetest`. It needs the user's yes.** What it shows decides what comes after it.
+6. **Opus itself**, to change the volume, to make sound and to understand it: not started. It is a large part of its own, and can be a 2.1.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 
@@ -99,7 +99,7 @@
 - This version is large, so I'd split it: security first, then tools.
 
 **2.0 Voice**
-- Only `docs/VOICE_PLAN.md`, then I stop.
+- At first only `docs/VOICE_PLAN.md`. Then the user chose all Rattle, and the steps are at the top.
 
 ## How it goes on
 - On 27 December 2026 the user asked for 1.2, 1.3, 1.4 and 2.0 without a stop in between. Pushes, merges, tags and releases still need a yes each time. For 2.0, `docs/VOICE_PLAN.md` comes first, and the user chooses between all Rattle and a helper program before any voice code.

@@ -6,6 +6,7 @@ rattle_binary(
     proved = False,
     deps = [
         "@discord_rt//library/discord_rt",
+        "@discord_rt//library/discord_voice",
         "@rattle//library/std",
     ],
 )

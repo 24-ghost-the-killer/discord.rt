@@ -13,6 +13,8 @@ Discord only takes encrypted connections. Rattle has no TLS library, so this pro
 
 AES-128-GCM is the cipher that every TLS 1.3 server has to know, so a second cipher would be that one. Processors have instructions that do it safely, but Rattle can't use them: it has no `asm!` and no `core::arch`. The usual way without them looks up secret bytes in tables, and that shows in the time it takes. There is a slower way without tables, but it is much code that is easy to get wrong, and Rattle promises nothing about timing that it could be checked against. Discord takes ChaCha20-Poly1305, so a bot would gain nothing from that risk.
 
+[Voice](VOICE.md) is another matter. Discord's end-to-end encryption knows no cipher but AES-128-GCM, so `library/crypto` has it for that alone, in the slow way without tables. TLS still doesn't use it.
+
 ## What it checks
 
 - The certificate is for the right server, valid now, meant for servers, and signed by a root that the system trusts. There is no way to turn this off.
