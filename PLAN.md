@@ -14,10 +14,10 @@
 
 1. **Encryption**, done and proved: AES-128-GCM, XChaCha20-Poly1305, and secret keys on P-256, with Wycheproof's cases.
 2. **MLS**, done and proved: `library/mls`, only what DAVE uses. `//tests/mls` runs the official cases of the MLS working group, which Bazel fetches because they have no license, and pretend calls in which members come and go.
-3. **DAVE**, done and proved: `library/dave` has the frames, the keys, and which message comes when. `//tests/dave` runs whole calls with a pretend voice server. It hasn't met Discord's real one.
+3. **DAVE**, done and proved: `library/dave` has the frames, the keys, and which message comes when. `//tests/dave` runs whole calls with a pretend voice server.
 4. **The voice gateway and UDP**, done: `library/voice` has the steps, the packets and the Ogg files, and is proved. `library/discord_voice` has the connections and threads, and isn't. `discord_mock` has a voice server, and `//tests/calls` runs whole calls with it.
-5. **Playing files** in Opus, done, with a queue, pause, skip, stop and events. **Next is a first call at the real Discord, with `/voicetest`. It needs the user's yes.** What it shows decides what comes after it.
-6. **Opus itself**, to change the volume, to make sound and to understand it: not started. It is a large part of its own, and can be a 2.1.
+5. **Playing files** in Opus, done, with a queue, pause, skip, stop and events. On 27 December 2026 the user ran `/voicetest` on the real Discord, and its 14 checks passed: the bot joined, the call was encrypted, and both tunes ran to their end. The bot can't check whether people heard them, or whether the privacy code is the same in Discord. The user has to say so.
+6. **Opus itself**, to change the volume, to make sound and to understand it: not started. The user wants volume, mixing, MP3 files and listening as 2.1, **and says when it starts**.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 

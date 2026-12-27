@@ -348,7 +348,8 @@ fn known(name: &str, data: &Value) -> Option<Event> {
                 members,
                 is_last: next >= data.get("chunk_count").as_u64()?,
                 request: data.get("nonce").as_id(),
-                not_found: items(data.get("not_found"), Value::as_id),
+                // Discord sends back an id that is too small to be real as a number without quotes.
+                not_found: items(data.get("not_found"), |it| it.as_id().or(it.as_u64())),
                 presences: items(data.get("presences"), UserPresence::from_json),
             }
         }

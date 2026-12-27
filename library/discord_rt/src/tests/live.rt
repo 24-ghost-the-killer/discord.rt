@@ -995,7 +995,7 @@ fn asks_for_some_members_sounds_and_channels() {
             peer.send(format!("{{\"op\":0,\"s\":4,\"t\":\"RATE_LIMITED\",\"d\":{{\"opcode\":8,\"retry_after\":0.5,\"meta\":{{\"guild_id\":\"1\",\"nonce\":\"{number}\"}}}}}}").as_str());
         }
         assert!(peer.expect(8).get("user_ids").items().len() == 2);
-        peer.send("{\"op\":0,\"s\":5,\"t\":\"GUILD_MEMBERS_CHUNK\",\"d\":{\"guild_id\":\"1\",\"chunk_index\":0,\"chunk_count\":1,\"nonce\":\"2\",\"members\":[],\"not_found\":[\"7\",\"8\"]}}");
+        peer.send("{\"op\":0,\"s\":5,\"t\":\"GUILD_MEMBERS_CHUNK\",\"d\":{\"guild_id\":\"1\",\"chunk_index\":0,\"chunk_count\":1,\"nonce\":\"2\",\"members\":[],\"not_found\":[7,\"8\"]}}");
         peer.stay();
     });
     let client = Client::new(Token::new("mock-token").unwrap(), intents::GUILDS | intents::GUILD_PRESENCES);
@@ -1012,7 +1012,8 @@ fn asks_for_some_members_sounds_and_channels() {
             assert!(members.len() == 1 && presences.len() == 1 && context.cache.presence(1, 6).is_some());
         }
         Event::MembersLoaded { request, not_found, .. } => {
-            assert!(*request == Some(2) && not_found.len() == 2);
+            // Discord writes ids that are too small to be real without quotes.
+            assert!(*request == Some(2) && not_found.as_slice() == &[7u64, 8]);
             context.stopper.stop();
         }
         _ => {}

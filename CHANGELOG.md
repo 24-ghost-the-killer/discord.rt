@@ -4,7 +4,7 @@
 
 ## 2.0.0, not released yet
 
-Voice, all in Rattle. A bot for 1.x compiles without a change. **Nobody has tried voice in a real call yet, and no expert has reviewed its encryption.** [docs/VOICE.md](docs/VOICE.md) says what that means.
+Voice, all in Rattle. A bot for 1.x compiles without a change. **Voice has only been in a few short calls on the real Discord, and no expert has reviewed its encryption.** [docs/VOICE.md](docs/VOICE.md) says what that means.
 
 ### Added
 
@@ -15,6 +15,10 @@ Voice, all in Rattle. A bot for 1.x compiles without a change. **Nobody has trie
 - **A voice server in `discord_mock`:** `add_voice_channel`, `enter_voice`, `leave_voice`, `heard`, `privacy_code`, `break_voice`, `stop_encryption` and `is_in_voice`.
 - `/voicetest` in the example bot.
 - **More tests:** the official cases of the MLS working group, Wycheproof's for AES-GCM, XChaCha20 and P-256, and whole calls in which users come and go and connections break.
+
+### Fixed
+
+- `not_found` of `Event::MembersLoaded` left out ids that are too small to be real, since Discord sends those back as numbers without quotes. `discord_mock` does the same now.
 
 ### Left out
 

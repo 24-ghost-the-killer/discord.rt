@@ -46,7 +46,7 @@ fn main() -> u8 {
 - **Shards**: as many connections as Discord wants, in one process or several.
 - **Without the gateway**: commands and webhook events over HTTP, with checked signatures. Users can sign in, and get linked roles. [docs/HTTP.md](docs/HTTP.md) shows how.
 - **Large bots**: several processes share Discord's limits, and a copy of the cache can be in a database. [docs/LARGE_BOTS.md](docs/LARGE_BOTS.md) shows how.
-- **Voice**: `discord_voice` joins voice channels and plays files, with end-to-end encryption that is all in Rattle. It hasn't been tried in a real call yet, and nobody has reviewed it. [docs/VOICE.md](docs/VOICE.md) shows how.
+- **Voice**: `discord_voice` joins voice channels and plays files, with end-to-end encryption that is all in Rattle. It is new and has only been in a few short calls, and nobody has reviewed it. [docs/VOICE.md](docs/VOICE.md) shows how.
 - **Tests without Discord**: `discord_mock` pretends to be it. [docs/TESTING.md](docs/TESTING.md) shows how.
 - **Safe by default**: a message notifies nobody unless you name whom it may. The token can't be printed.
 

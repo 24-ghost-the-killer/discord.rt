@@ -2,7 +2,7 @@
 
 The library `discord_voice` joins voice channels and plays files there. It is written in Rattle like the rest, with no other program and no library in C.
 
-**So far it has only met the pretend Discord of its tests.** Nobody has tried it in a real call yet.
+**It is new.** On the real Discord it has only been in a few short calls so far, with `/voicetest` of the example bot. Long calls, and many people who come and go, have only been tried with the pretend Discord of its tests.
 
 ## Before you use it
 
