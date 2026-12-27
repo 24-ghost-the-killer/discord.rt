@@ -29,7 +29,7 @@ fn main() -> u8 {
 }
 ```
 
-[docs/GUIDE.md](docs/GUIDE.md) shows how to write a bot. [examples](examples/README.md) has three to start from, with the steps to run them.
+`toolchain/new_bot.sh ../my_bot` makes a project to start from, and [docs/GUIDE.md](docs/GUIDE.md) shows how to write a bot. [examples](examples/README.md) has three to start from, with the steps to run them.
 
 **Rattle is an unmaintained research preview, and nobody has audited its security or this library's.** Don't use them for anything that matters. Bots only run on x86-64 Linux.
 
@@ -44,6 +44,9 @@ fn main() -> u8 {
 - **Cache and permissions**: what the bot knows of its servers without asking, and what a member may do in a channel. [docs/CACHE.md](docs/CACHE.md) shows how.
 - **Helpers**: long lists page by page, links to pictures, times that everyone sees in their own time zone, and text that shows as it was typed.
 - **Shards**: as many connections as Discord wants, in one process or several.
+- **Without the gateway**: commands and webhook events over HTTP, with checked signatures. Users can sign in, and get linked roles. [docs/HTTP.md](docs/HTTP.md) shows how.
+- **Large bots**: several processes share Discord's limits, and a copy of the cache can be in a database. [docs/LARGE_BOTS.md](docs/LARGE_BOTS.md) shows how.
+- **Tests without Discord**: `discord_mock` pretends to be it. [docs/TESTING.md](docs/TESTING.md) shows how.
 - **Safe by default**: a message notifies nobody unless you name whom it may. The token can't be printed.
 
 There is no voice yet.
@@ -53,7 +56,9 @@ There is no voice yet.
 | Folder | What it is |
 |---|---|
 | `library/discord_rt` | The public library |
+| `library/discord_mock` | A pretend Discord, for tests of bots |
 | `doctest` | Compiles every example in the comments and the documents |
+| `website` | Makes a website of the documents and all types. `toolchain/website.sh` writes it to `build/site` |
 | `codegen` | Writes most of the endpoints and types from Discord's own description |
 | `library/gateway` | Which step of a connection may follow which |
 | `library/permissions` | What a member may do |
@@ -75,7 +80,7 @@ toolchain/run.sh bazel build //...     # the proofs too
 
 The machine that a bot runs on needs its list of trusted roots, which is the package `ca-certificates` on Debian or Ubuntu. [docs/HOSTING.md](docs/HOSTING.md) keeps a bot running, with systemd or Docker.
 
-[CONTRIBUTING.md](CONTRIBUTING.md) is for those who want to help, and [SECURITY.md](SECURITY.md) says how to report a security problem.
+[docs/UPGRADING_RATTLE.md](docs/UPGRADING_RATTLE.md) is about moving to a newer compiler, [CONTRIBUTING.md](CONTRIBUTING.md) is for those who want to help, and [SECURITY.md](SECURITY.md) says how to report a security problem.
 
 ## Encryption
 

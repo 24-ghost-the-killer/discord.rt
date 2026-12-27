@@ -2,11 +2,11 @@
 
 use crate::picture::PICTURE;
 use crate::report::Report;
-use crate::state::State;
+use crate::state::{LIMITS_ADDRESS, State};
 use discord_rt::types::*;
 use discord_rt::{
     Button, ButtonStyle, Collector, Component, Context, Embed, Emoji, EndReason, Error, Interaction, MessageKind,
-    NewMessage, Place, Rest, User, Value, created_at, seconds_of,
+    NewMessage, Place, Rest, Secret, SharedLimits, Token, User, Value, created_at, seconds_of,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -35,6 +35,7 @@ pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -
     messages(rest, &mut report, channel_id, me.id);
     collectors(context, &mut report, channel_id);
     limits(rest, &mut report, channel_id);
+    shared_limits(state, &mut report, me.id);
     questions(context, state, &mut report, guild_id, &me);
     server(rest, &mut report, guild_id, me.id);
     channel(rest, &mut report, guild_id);
@@ -49,6 +50,19 @@ pub(crate) fn run(context: &Context, state: &State, interaction: &Interaction) -
     let latency = context.latency(context.shard_of(guild_id));
     report.expect("latency: Discord answers heartbeats", latency.is_some_and(|it| it < Duration::from_secs(10)));
     report.end()
+}
+
+/// Two that ask Discord and count their requests at one server, as a bot does with several processes.
+fn shared_limits(state: &State, report: &mut Report, my_id: u64) {
+    let Some(limits) = report.check("shared limits: the server", state.shared_limits()) else { return };
+    let ask = |limits: SharedLimits| Rest::new(Token::from_env()?)?.shared_limits(limits).me();
+    for name in ["shared limits: one process", "shared limits: another process"] {
+        if let Some(me) = report.check(name, ask(limits.clone())) {
+            report.expect("shared limits: the answer", me.id == my_id);
+        }
+    }
+    let wrong = SharedLimits::new(LIMITS_ADDRESS, Secret::new("somebody else's key"));
+    report.expect("shared limits: a wrong key is refused", wrong.and_then(ask).is_err());
 }
 
 /// What came with the command itself.

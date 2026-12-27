@@ -1,6 +1,6 @@
 # Managing servers
 
-Discord's API has some 250 endpoints. The ones that bots use most have functions written by hand, such as `send_message`. 153 more are made from Discord's own description of its API. They all work alike.
+Discord's API has some 250 endpoints. The ones that bots use most have functions written by hand, such as `send_message`. 155 more are made from Discord's own description of its API. They all work alike.
 
 ## Settings
 

@@ -1,6 +1,6 @@
 # What the library covers
 
-This compares version 1.3.0 with what Discord offers a bot. It was checked on 27 December 2026 against:
+This compares version 1.4.0 with what Discord offers a bot. It was checked on 27 December 2026 against:
 
 - Discord's [OpenAPI file](https://github.com/discord/discord-api-spec), which has the same 250 endpoints as our copy
 - Discord's [list of Gateway events](https://discord.com/developers/docs/events/gateway-events)
@@ -12,15 +12,15 @@ This compares version 1.3.0 with what Discord offers a bot. It was checked on 27
 
 | How many | What |
 |---|---|
-| 202 | Have a function |
-| 48 | Are left out |
+| 213 | Have a function |
+| 37 | Are left out |
 
 **Left out:**
 
 | How many | What | Why |
 |---|---|---|
 | 20 | Lobbies, the Social SDK and accounts from games | For games, not for bots |
-| 13 | Signing in users, linked roles, group messages, and changing who may use a command | They need a user's own sign-in, and not the bot's token. The code flow and linked roles are planned for 1.4 |
+| 2 | Adding users to a group message, and removing them | They need that user's own sign-in, and bots can't be in group messages. `rest.for_user(token).call` reaches them |
 | 3 | The old endpoints for pins | Discord replaced them, and the library has the new ones |
 | 2 | Webhooks in the format of GitHub and Slack | For those programs. `run_webhook` does the same |
 | 2 | The widget of a server | For websites |
@@ -34,6 +34,15 @@ This compares version 1.3.0 with what Discord offers a bot. It was checked on 27
 The library has a type for **all 79 events** that Discord documents, compared with its list on 27 December 2026. A new one, or one with a field missing, comes as `Event::Other` with all its data.
 
 Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to `context.load_channel_info` and `context.load_sounds`.
+
+## Without the gateway
+
+| Discord offers | Here |
+|---|---|
+| Commands, clicks and forms over HTTP | Yes, with the signature checked. [HTTP.md](HTTP.md) shows how |
+| Webhook events | `Event::AppAuthorized`, `AppDeauthorized` and those for entitlements. Others come as `Event::Other` |
+| Signing in users, and linked roles | Yes, with `Login` |
+| Signing in without a server, the implicit grant | No. It gives the token to the browser, and a bot has a server anyway |
 
 ## What a bot can ask over the gateway
 
@@ -60,6 +69,9 @@ Two of them, `ChannelInfo` and `SoundsLoaded`, are answers to `context.load_chan
 | Compression | For single payloads. discord.js also has `zlib-stream` and `zstd-stream`, which need more than Rattle's zlib example offers |
 | Collectors for messages, reactions and components | Yes, and for forms |
 | A check of limits before sending | Yes, for messages, forms, polls and commands. The names of channels, roles and such are left to Discord |
+| Interactions over HTTP | Yes. discord.js leaves the server to others |
+| A cache outside of the bot, and limits for several processes | Yes. discord.js leaves both to other packages |
+| A pretend Discord for tests | Yes. discord.js has none |
 | Voice | 2.0 |
 | Commands in files that load themselves | No. discord.js only has a guide for it. Here is [a framework](FRAMEWORK.md), which discord.js leaves to others |
 

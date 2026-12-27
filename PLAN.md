@@ -8,7 +8,9 @@
 
 **1.3 is done on `version-1.3`, and not released.** 131 library tests pass, and `/testall` passes with 312 checks against the pretend Discord. On the real Discord, `/datatest` will also show whether the limits are right, such as how Discord counts emojis. An Activity and the presence cache can't be tested by the example bot, since they need an app with Activities and one more intent.
 
-**Next: 1.4 on `version-1.4`**, from the outline below.
+**1.4 is done on `version-1.4`, and not released.** 148 library tests, 4 of the mock, 3 of the website, Wycheproof, the fuzz tests and all doctests pass. AES-128-GCM is skipped, and `TLS.md` says why. Nobody has tried HTTP interactions, signing in, linked roles and webhook events with the real Discord. They need a public address with HTTPS and the app's secret. `toolchain/new_bot.sh` names the tag of the version in `MODULE.bazel`, so without `--local` it only works once that is released. The website is only made here. Putting it on GitHub Pages needs the user's yes.
+
+**Next: 2.0 on `version-2.0`**, which starts with `docs/VOICE_PLAN.md` and the user's choice.
 
 **Baseline:** 68 of 68 library tests pass here. Your push started the CI on GitHub, and all of it passed in under 3 minutes: tests, examples, bots, generated code and the outside project.
 

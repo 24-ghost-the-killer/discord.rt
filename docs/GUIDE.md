@@ -6,9 +6,21 @@
 
 ## 2. The crate
 
-The easiest start is a copy of [examples/ping](../examples/ping) in this repository, which `examples/run.sh ping` builds and starts.
+The easiest start is a new project, with two commands and a test:
 
-For a project of its own, you need Rattle's compiler in `/rattle`. The container that `toolchain/install.sh` and `toolchain/run.sh` set up has it there. Then your project's `MODULE.bazel` names both:
+```sh
+toolchain/install.sh              # once
+toolchain/new_bot.sh ../my_bot
+cd ../my_bot
+./bot.sh test                     # needs no token. The first time takes some minutes
+./bot.sh run                      # after you put the token in .env
+```
+
+[TESTING.md](TESTING.md) says what tests can do. [examples/ping](../examples/ping) is the smallest bot, without a project of its own, and `examples/run.sh ping` starts it.
+
+### By hand
+
+To add the library to a project that you have, you need Rattle's compiler in `/rattle`. The container that `toolchain/install.sh` and `toolchain/run.sh` set up has it there. Then your project's `MODULE.bazel` names both:
 
 ```
 module(name = "mybot")
@@ -17,7 +29,7 @@ bazel_dep(name = "discord_rt")
 git_override(
     module_name = "discord_rt",
     remote = "https://github.com/24-ghost-the-killer/discord.rt.git",
-    tag = "v1.3.0",
+    tag = "v1.4.0",
 )
 
 bazel_dep(name = "rattle")

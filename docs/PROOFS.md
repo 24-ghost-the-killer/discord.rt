@@ -12,7 +12,7 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 | `crypto`, `tls` | The same, also for the check of Discord's Ed25519 signatures. This doesn't mean that the encryption or the signatures are secure |
 | Rattle's own `inflate`, for `Client::compressed` | It unpacks exactly what the zlib format says, and never panics. That proof comes with Rattle |
 
-**`discord_rt`, the library that bots use, isn't proved.** Its `BUILD.bazel` says `proved = False`. The programs that run the tests, `codegen`, `doctest` and the example bots aren't either.
+**`discord_rt`, the library that bots use, isn't proved.** Its `BUILD.bazel` says `proved = False`. That includes the parts that take data from outside: `endpoint` and `web`, which answer HTTP, `login`, and `shared` and `outside` for large bots. `discord_mock`, `codegen`, `doctest`, `website`, the example bots and the programs that run the tests aren't proved either.
 
 ## What the proofs don't say
 
@@ -24,4 +24,5 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 - That shards keep to one Identify in 5 seconds. That is only tested.
 - That `Session` does what each phase asks for. The proof is about which phase may follow which.
 - That the encryption is secure, that certificates are judged rightly, or that timing gives nothing away. [TLS.md](TLS.md) says how it is tested.
+- That a forged request never reaches a bot. The check of the signature has no undefined behavior, and that is the proof. That it takes the right signatures and refuses others is tested, with Wycheproof's and Discord's cases.
 - Anything about a bot. It uses `discord_rt`, so Rattle gives no guarantees for it.

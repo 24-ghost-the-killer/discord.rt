@@ -2,6 +2,27 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## 1.4.0, not released yet
+
+### Added
+
+- **Interactions and webhook events over HTTP:** `Client::endpoint` with `Endpoint` and the app's `PublicKey`, and `Client::without_gateway` for bots that need nothing else. Each request needs Discord's signature, and a forged or changed one gets a 401. [docs/HTTP.md](docs/HTTP.md) shows it, with the program in front that does the HTTPS.
+- `Event::AppAuthorized` and `Event::AppDeauthorized`.
+- **Signing in users:** `Login`, with a check of the state and with PKCE. `rest.for_user` acts for the user, and `LinkedAccount` is for linked roles. `Page` and `Visit` answer the browser.
+- `rest.set_command_permissions` with `CommandRule`, `my_connections` and `my_member`.
+- `Secret::new` and `Secret::from_env`, for secrets that are never printed.
+- **Shared limits:** `LimitServer` and `SharedLimits`, so that several processes keep to Discord's limits together.
+- **A cache outside of the bot:** `Client::outside_cache` keeps a copy in any `Store`, such as a database. [docs/LARGE_BOTS.md](docs/LARGE_BOTS.md) shows both.
+- **`discord_mock`, a pretend Discord** for testing bots without a token. [docs/TESTING.md](docs/TESTING.md) shows how.
+- **`toolchain/new_bot.sh`** makes a project for a new bot, with a test and a script that builds and starts it.
+- **`toolchain/website.sh`** makes a website of the documents and all public types.
+- [docs/UPGRADING_RATTLE.md](docs/UPGRADING_RATTLE.md).
+- **More tests:** 3,342 cases of Wycheproof for the encryption, and random and broken data for JSON, HTTP, WebSocket and TLS.
+
+### Left out
+
+- **AES-128-GCM.** Rattle has no way to use the processor's instructions for it, and doing without them safely can't be checked. [docs/TLS.md](docs/TLS.md) says more. Discord takes the cipher that is there.
+
 ## 1.3.0, not released yet
 
 ### Added

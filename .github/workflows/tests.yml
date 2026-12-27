@@ -41,5 +41,11 @@ jobs:
           toolchain/run.sh bazel run --color=no --curses=no //codegen --
           /work/codegen/openapi.json /work/codegen/names.json /work/library/discord_rt/src/generated --check
 
+      - name: Make the website
+        run: toolchain/website.sh
+
+      - name: Make a new project, and test it
+        run: toolchain/new_bot.sh --local build/trial_bot && build/trial_bot/bot.sh test
+
       - name: Build a bot in a project of its own
         run: toolchain/run.sh bash -c 'cd tests/outside && bazel build --color=no --curses=no --show_progress_rate_limit=60 //...'

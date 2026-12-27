@@ -1,7 +1,12 @@
 //! What the bot remembers while it runs. Handlers run on several threads, so each part has a lock.
 
-use discord_rt::{Context, Event};
+use discord_rt::{Context, Error, Event, LimitServer, Secret, SharedLimits};
+use std::fs::File;
+use std::io::Read;
 use std::sync::Mutex;
+use std::time::Duration;
+
+pub(crate) const LIMITS_ADDRESS: &str = "127.0.0.1:7071";
 
 #[derive(Drop)]
 pub(crate) struct State {
@@ -13,11 +18,19 @@ pub(crate) struct State {
     found: Mutex<Vec<(u64, Vec<u64>, Vec<u64>)>>,
     /// Whether `/testall` runs. Two at once would count each other's events.
     is_testing: Mutex<bool>,
+    /// How to reach the limit server of the tests, once it runs.
+    limits: Mutex<Option<SharedLimits>>,
 }
 
 impl State {
     pub(crate) fn new() -> State {
-        State { seen: Mutex::new(Vec::new()), guilds: Mutex::new(Vec::new()), found: Mutex::new(Vec::new()), is_testing: Mutex::new(false) }
+        State {
+            seen: Mutex::new(Vec::new()),
+            guilds: Mutex::new(Vec::new()),
+            found: Mutex::new(Vec::new()),
+            is_testing: Mutex::new(false),
+            limits: Mutex::new(None),
+        }
     }
 
     /// Whether the tests may start, which they may only once at a time.
@@ -30,6 +43,30 @@ impl State {
 
     pub(crate) fn stop_testing(&self) {
         *self.is_testing.lock() = false;
+    }
+
+    /// Starts a limit server the first time. It runs until the bot ends.
+    pub(crate) fn shared_limits(&self) -> Result<SharedLimits, Error> {
+        let mut limits = self.limits.lock();
+        if let Some(limits) = &*limits {
+            return Ok(limits.clone());
+        }
+        let mut bytes = [0u8; 16];
+        if File::open("/dev/urandom").and_then(|mut it| it.read_exact(&mut bytes)).is_err() {
+            return Err(Error::Invalid("there are no random numbers"));
+        }
+        let key = Secret::new(format!("{bytes:?}").as_str());
+        let server = LimitServer::new(LIMITS_ADDRESS, key.clone())?;
+        std::thread::spawn(move || {
+            if let Err(error) = server.run() {
+                eprintln!("The limit server: {error}");
+            }
+        });
+        // It needs a moment before it listens.
+        std::thread::sleep(Duration::from_millis(500));
+        let new = SharedLimits::new(LIMITS_ADDRESS, key)?;
+        *limits = Some(new.clone());
+        Ok(new)
     }
 
     /// Who was found for a question, and who wasn't, once the answer is there.
