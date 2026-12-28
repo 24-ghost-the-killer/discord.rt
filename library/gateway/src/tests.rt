@@ -19,6 +19,13 @@ fn connects_and_resumes() {
     assert!(run(again.as_slice()) == Some(Phase::Online));
 }
 
+// The table in specs allows both after Hello, so the proof doesn't tell them apart.
+#[test]
+fn resumes_only_a_known_session() {
+    assert!(run([Event::Dial, Event::Opened, Event::HelloFresh].as_slice()) == Some(Phase::Identifying));
+    assert!(run([Event::Dial, Event::Opened, Event::HelloAgain].as_slice()) == Some(Phase::Resuming));
+}
+
 #[test]
 fn ignores_what_makes_no_sense() {
     assert!(run([Event::Accepted].as_slice()).is_none() && run([Event::Dial, Event::Dial].as_slice()).is_none());
