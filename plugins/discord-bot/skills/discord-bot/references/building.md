@@ -6,15 +6,19 @@ Contents: [The project](#the-project) · [Looking things up](#looking-things-up)
 
 | File | What it is |
 |---|---|
-| `src/lib.rt` | The bot: `INTENTS`, `framework()` with the commands, and `on_event` for everything else. With many commands, give each group a file of its own |
+| `src/lib.rt` | `INTENTS`, and `run`, which puts the parts together |
+| `src/commands.rt`, `src/commands/` | The commands, with one file for each topic |
+| `src/events.rt` | What the bot does without a command |
 | `src/main.rt` | Reads the token and starts the bot. The tests can't see it, so keep it small |
-| `src/tests.rt` | The tests |
+| `src/tests.rt`, `src/tests/` | The tests, by the same topics |
 | `MODULE.bazel` | Names the library and its version |
 | `run.sh` | `./run.sh` starts the bot, and `always`, `test`, `build` and `stop` do what they say |
 | `data/` | What the bot keeps. The bot sees it as `/data` |
 | `.env` | The token. Don't open it |
 
-Keep `remove_old_commands` in `lib.rt`: a bot whose token was used by another program otherwise shows that program's old commands too. Take it out only if the bot uses `Framework::in_guild`, since it would then remove the bot's own.
+**[structure.md](structure.md) says where each piece of code goes.** Read it before the first line.
+
+Keep `remove_old_commands` in `events.rt`: a bot whose token was used by another program otherwise shows that program's old commands too. Take it out only if the bot uses `Framework::in_guild`, since it would then remove the bot's own.
 
 The first build takes about 5 minutes. A later one takes 10 to 20 seconds while the build container runs.
 

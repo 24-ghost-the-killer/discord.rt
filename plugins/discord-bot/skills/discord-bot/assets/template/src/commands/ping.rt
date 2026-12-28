@@ -1,0 +1,12 @@
+//! `/ping`, to see whether the bot is there.
+
+use discord_rt::{Action, Call, Command, Error, Framework};
+
+/// Adds the commands of this file.
+pub fn add_to(framework: Framework) -> Framework {
+    framework.add(Action::new(Command::slash("ping", "Says pong"), ping))
+}
+
+fn ping(call: &Call) -> Result<(), Error> {
+    call.say("Pong!")
+}

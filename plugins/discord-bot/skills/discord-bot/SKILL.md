@@ -37,7 +37,7 @@ Meanwhile, check quietly what you can see yourself: whether the folder is free, 
 
 ## 2. Plan
 
-Read the tables of [intents](references/building.md#intents) and [permissions](references/building.md#permissions) first, since the plan names both. If you aren't sure that something can be built, look it up now, and not after the approval.
+Read the tables of [intents](references/building.md#intents) and [permissions](references/building.md#permissions) first, since the plan names both, and [structure.md](references/structure.md), which has the layout of the files. Sort the commands into topics for it. If you aren't sure that something can be built, look it up now, and not after the approval.
 
 Write the plan in the file that plan mode names, with this structure, and with the headings in the user's language too. Leave out sections that don't apply.
 
@@ -63,7 +63,7 @@ What is kept, for how long, and who can delete it.
 Switches in the developer portal, the bot's permissions with a reason for each, and channels or roles that the user has to make. If it changes or moderates members: the bot's role has to be above theirs.
 
 ## How it's built
-Folder, files, intents, the tests, and where it runs.
+The folder, the intents, the tests, and where it runs. Then the files as a tree, with a few words on what is in each.
 
 ## My choices
 What the user left to me, or didn't say.
@@ -80,10 +80,10 @@ Once it's approved:
 
 1. **Make the project:** `"${CLAUDE_SKILL_DIR}/scripts/new_project.sh" FOLDER [NAME]`. It is in the folder of this skill. It copies a tested template and never overwrites anything. Start `./run.sh build` in the background right after that, since the first one takes some minutes.
 2. **Read** [references/building.md](references/building.md) before you write any code. Rattle looks like Rust and isn't, and that file says what differs, where the documentation is, and how to look up a function.
-3. **Write the commands** in `src/`. Take the tested pieces where they fit: [recipes.md](references/recipes.md) has saved data, random numbers, clocks, buttons, menus, commands with parts, welcome messages and other languages, [moderating.md](references/moderating.md) has timeouts, private messages, roles and filters, and [music.md](references/music.md) plays files. The template's `/ping` and `/help` are examples, so take them out if the plan doesn't have them.
-4. **Write a test for each command** in `src/tests.rt`, also for who may not use it and for what goes wrong. The pretend Discord needs no token.
+3. **Write the bot in the files that the plan names,** one topic after another, as [structure.md](references/structure.md) says. Take the tested pieces where they fit: [recipes.md](references/recipes.md) has saved data, random numbers, clocks, buttons, menus, commands with parts, welcome messages and other languages, [moderating.md](references/moderating.md) has timeouts, private messages, roles and filters, and [music.md](references/music.md) plays files. The template's `/ping` and `/help` are examples, so take them out if the plan doesn't have them, also `commands/ping.rt` and `tests/ping.rt`.
+4. **Write a test for each command** in `src/tests/`, in a file with the name of its topic, also for who may not use it and for what goes wrong. The pretend Discord needs no token.
 5. **Run** `./run.sh test`, and fix the code until it passes. Then run `./run.sh build`.
-6. **Compare the code with the plan**, line by line. If something has to differ, tell the user and don't hide it.
+6. **Compare the code with the plan**, line by line, and the files with its tree. Bring the table of files in the bot's `README.md` up to date. If something has to differ, tell the user and don't hide it.
 
 ## 4. Hand over
 
@@ -94,7 +94,7 @@ Tell the user, in order and briefly:
 3. Where the token goes: in `.env`, right after `DISCORD_TOKEN=`, with no quotes and no spaces.
 4. What they have to make in their server: channels, roles, and the bot's role above those that it changes.
 5. How to start it: `./run.sh`. The bot is only online while that runs, and Ctrl-C stops it. If it should always be on, [server.md](references/server.md) has the steps.
-6. What the tests showed, what only the real Discord can show, and what is different from the plan.
+6. Where the code of each topic is, in a line or two, what the tests showed, what only the real Discord can show, and what is different from the plan.
 
 ## A bot that exists already
 
@@ -103,7 +103,7 @@ For a new command or a change, don't go through the whole interview:
 1. Go into plan mode, and read the bot's code and its tests.
 2. Ask only about what is new: [round 3](references/interview.md#round-3-each-command) for each new command, in two or three calls. Don't ask about the name, the folder, the language or where it runs. What the bot does already shows how it answers, so follow that.
 3. The plan has the new commands as above, and then two more sections: **What changes**, with each file and what happens in it, and **What stays as it is**.
-4. Build it in the bot's own structure, with tests for what is new. All old tests have to pass too.
+4. Build it in the bot's own structure, also if [ours](references/structure.md#a-bot-with-another-layout) is another, with tests for what is new. All old tests have to pass too.
 
 ## The token
 

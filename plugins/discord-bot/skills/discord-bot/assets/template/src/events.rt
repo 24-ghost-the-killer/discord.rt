@@ -1,0 +1,26 @@
+//! What the bot does without a command.
+
+use discord_rt::{Context, Error, Event, Guild};
+
+/// Gets every event that isn't a command. Each kind has a function of its own.
+pub fn handle(context: &Context, event: &Event) -> Result<(), Error> {
+    match event {
+        Event::Ready(me) => {
+            println!("{} is online.", me.name());
+            Ok(())
+        }
+        Event::Guild(guild) => remove_old_commands(context, guild),
+        _ => Ok(()),
+    }
+}
+
+/// The framework's commands are for all servers. This removes those that an older program with the same token had put in
+/// one server only. Commands of other bots stay.
+fn remove_old_commands(context: &Context, guild: &Guild) -> Result<(), Error> {
+    let application = context.rest.application()?;
+    let (_, has_changed) = context.rest.update_commands(application.id, Some(guild.id), &[])?;
+    if has_changed {
+        println!("Removed old commands from {}.", guild.name);
+    }
+    Ok(())
+}

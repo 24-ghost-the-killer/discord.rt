@@ -1,0 +1,7 @@
+use super::home;
+
+#[test]
+fn says_pong() {
+    let home = home();
+    assert!(home.discord.use_command(home.channel_id, home.ann, "ping", &[]).text() == "Pong!");
+}

@@ -62,7 +62,7 @@ fn last_sunday(year: u64, month: u64) -> u64 {
     last - (last + 3 + 1) % 7
 }
 
-/// Writes every Sunday at 18 o'clock Danish time. The clock calls it every 15 seconds. The store knows the last day, so
+/// Writes every Sunday at 18 o'clock Danish time. The clock calls it every few seconds. The store knows the last day, so
 /// that it comes once, also after a restart in that hour. If the bot is off for the whole hour, that week has none.
 pub fn weekly(rest: &Rest, store: &Store, channel_id: u64, utc: u64) -> Result<(), Error> {
     let now = in_europe(utc, 1);

@@ -17,8 +17,9 @@ if [ -e "$folder" ] && { [ ! -d "$folder" ] || [ -n "$(ls -A "$folder")" ]; }; t
   echo "$folder has something in it already."
   exit 1
 fi
-mkdir -p "$folder/src"
-for path in MODULE.bazel BUILD.bazel README.md run.sh bazelversion gitignore env src/main.rt src/lib.rt src/tests.rt; do
+mkdir -p "$folder/src/commands" "$folder/src/tests"
+for path in MODULE.bazel BUILD.bazel README.md run.sh bazelversion gitignore env \
+  src/{main,lib,commands,events,tests}.rt src/{commands,tests}/ping.rt; do
   # These names would do something here too, so the template has them without the dot.
   case $path in bazelversion | gitignore | env) to=.$path ;; *) to=$path ;; esac
   text=$(cat "$template/$path")

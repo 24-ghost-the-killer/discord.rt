@@ -24,6 +24,22 @@ For a newer version: `/plugin marketplace update discord-rt`.
 - Rattle's compiler. [Step 1 of the tutorial](../../docs/SETUP.md#1-install-the-compiler) installs it, once for each computer.
 - A bot in Discord's developer portal. The skill says how to make one.
 
+## How the code is laid out
+
+Every bot gets the same layout, with one file for each topic, such as points, quotes or music:
+
+```
+src/
+  main.rt        reads the token and starts the bot
+  lib.rt         what the bot hears of, and how its parts come together
+  commands.rt    all topics
+  commands/      one file for each topic
+  events.rt      what the bot does without a command
+  tests/         the tests, by the same topics
+```
+
+The plan shows the files before anything is built. In a bot that exists already, the skill follows the layout that is there.
+
 ## Good to know
 
 - **It never asks for your token.** You write it in the file `.env` of your bot yourself. Don't paste it in the chat.

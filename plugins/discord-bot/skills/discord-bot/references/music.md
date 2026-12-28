@@ -4,15 +4,15 @@ Tested on the pretend Discord with `v2.1.0`. In real calls, voice is new and was
 
 The bot plays MP3 and Opus files (`.ogg`, `.opus`) from the folder `data/music` of the project. Add `"@discord_rt//:discord_voice",` to the `deps` of `bot` **and** of the binary in `BUILD.bazel`, and `intents::GUILD_VOICE_STATES` to the intents. The bot needs the permissions `CONNECT` and `SPEAK`.
 
-`main.rt` gives the bot `discord_voice::Voice::new()` and `"/data/music"`, and a test gives it `Voice::for_tests()` and a folder of its own. In `run`:
+`main.rt` gives the bot `discord_voice::Voice::new()` and `"/data/music"`, and a test gives it `Voice::for_tests()` and a folder of its own. `run` in `lib.rt` takes both, and `music` is a `pub mod` in `commands.rt`:
 
 ```rattle
-let voice = Arc::new(music::voice(voice));
+let voice = Arc::new(commands::music::voice(voice));
 let client = voice.attach(client);
-let framework = music::add_to(framework(), &voice, songs);
+let framework = commands::framework(&voice, songs);
 ```
 
-`src/music.rt`:
+`commands.rt` gets one more line, `music::add_to(framework, voice, songs)`. `src/commands/music.rt`:
 
 ```rattle
 //! Music from the bot's own files.

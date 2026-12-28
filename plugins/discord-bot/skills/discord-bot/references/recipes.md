@@ -1,6 +1,6 @@
 # Tested pieces
 
-All of this compiled and passed tests on the pretend Discord with `v2.1.0`. Change it to fit, and keep what the comments say. [moderating.md](moderating.md) has warnings, timeouts, private messages and filters, and [music.md](music.md) plays files in a call.
+All of this compiled and passed tests on the pretend Discord with `v2.1.0`. Change it to fit, and keep what the comments say. [structure.md](structure.md) says in which file each piece goes. [moderating.md](moderating.md) has warnings, timeouts, private messages and filters, and [music.md](music.md) plays files in a call.
 
 Contents: [An option, and a random number](#an-option-and-a-random-number) · [Data that stays](#data-that-stays) · [Something at a later time](#something-at-a-later-time) · [At fixed times](#at-fixed-times) · [A button](#a-button) · [Parts and a menu](#parts-and-a-menu) · [A poll](#a-poll) · [A new member](#a-new-member) · [Another language](#another-language) · [Tests](#tests)
 
@@ -32,7 +32,7 @@ fn roll(call: &Call) -> Result<(), Error> {
 
 ## Data that stays
 
-Copy `assets/extras/store.rt` of this skill to `src/store.rt`, write `pub mod store;` in `src/lib.rt`, and add `"@discord_rt//library/json",` to the `deps` of `bot` in `BUILD.bazel`. `run.sh` gives the bot the folder `data` as `/data`. So `src/main.rt` opens the file, and a test can take another:
+Copy `assets/extras/store.rt` of this skill to `src/store.rt`, write `pub mod store;` in `src/lib.rt` (`main.rt` needs it too), and add `"@discord_rt//library/json",` to the `deps` of `bot` in `BUILD.bazel`. `run.sh` gives the bot the folder `data` as `/data`. So `src/main.rt` opens the file, and a test can take another:
 
 ```rattle
 bot::run(client, bot::store::Store::open("/data/store.json")?)
@@ -62,14 +62,10 @@ let point = Action::new(Command::slash("point", "Gives you a point"), move |call
 
 ## Something at a later time
 
-Don't let a command sleep until then: a restart would forget it. Keep it in the store, and let a clock look for what is due.
+Don't let a command sleep until then: a restart would forget it. Keep it in the store, and let a clock look for what is due. This is `commands/reminders.rt`:
 
 ```rattle
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|it| it.as_secs()).unwrap_or(0)
-}
+use crate::clock::now;
 
 fn remind(call: &Call, store: &Store) -> Result<(), Error> {
     let at = now() + call.get::<u64>("minutes")? * 60;
@@ -89,7 +85,7 @@ fn remind(call: &Call, store: &Store) -> Result<(), Error> {
 }
 
 /// Sends each reminder whose time has come. A reminder goes from the file first, so that none comes twice.
-fn send_reminders(rest: &Rest, store: &Store) -> Result<(), Error> {
+pub fn send_due(rest: &Rest, store: &Store) -> Result<(), Error> {
     let now = now();
     let is_due = |it: &Value| it.get("at").as_u64().unwrap_or(0) <= now;
     let all = store.get("reminders");
@@ -115,7 +111,42 @@ fn send_reminders(rest: &Rest, store: &Store) -> Result<(), Error> {
 }
 ```
 
-One thread is the clock:
+One thread is the clock, in `clock.rt`:
+
+```rattle
+//! What happens at a later time.
+
+use crate::commands::reminders;
+use crate::store::Store;
+use discord_rt::{Error, Rest};
+use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Seconds since 1970.
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|it| it.as_secs()).unwrap_or(0)
+}
+
+/// Starts the thread that looks for what is due.
+pub fn start(rest: Rest, store: Arc<Store>) {
+    thread::spawn(move || {
+        loop {
+            if let Err(error) = tick(&rest, &store) {
+                eprintln!("{error}");
+            }
+            // A test waits 10 seconds for a message, so look more often than that.
+            thread::sleep(Duration::from_secs(5));
+        }
+    });
+}
+
+fn tick(rest: &Rest, store: &Store) -> Result<(), Error> {
+    reminders::send_due(rest, store)
+}
+```
+
+And in `lib.rt`:
 
 ```rattle
 use std::sync::Arc;
@@ -123,25 +154,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub fn run(client: Client, store: Store) -> Result<(), Error> {
     let store = Arc::new(store);
-    let framework = framework(&store);
+    let framework = commands::framework(&store);
     let has_clock = AtomicBool::new(false);
     client.run(move |context, event| {
         // `Ready` comes again after a lost connection, and one clock is enough.
         if matches!(event, Event::Ready(_)) && !has_clock.swap(true, Ordering::SeqCst) {
-            let (rest, store) = (context.rest.clone(), store.clone());
-            std::thread::spawn(move || {
-                loop {
-                    if let Err(error) = send_reminders(&rest, &store) {
-                        eprintln!("{error}");
-                    }
-                    std::thread::sleep(Duration::from_secs(15));
-                }
-            });
+            clock::start(context.rest.clone(), store.clone());
         }
         if framework.handle(context, event) {
             return;
         }
-        if let Err(error) = on_event(context, event) {
+        if let Err(error) = events::handle(context, event) {
             eprintln!("{error}");
         }
     })
@@ -150,10 +173,10 @@ pub fn run(client: Client, store: Store) -> Result<(), Error> {
 
 ## At fixed times
 
-The library has no time zones, and the bot's own clock is in UTC. `assets/extras/clock.rt` of this skill has the local time for countries of the EU, with summer time, and `weekly`, which writes once a week. Copy it to `src/clock.rt`, change the day, the hour and the text, and call it from the clock above:
+The library has no time zones, and the bot's own clock is in UTC. `assets/extras/local_time.rt` of this skill has the local time for countries of the EU, with summer time, and `weekly`, which writes once a week. Copy it to `src/local_time.rt`, change the day, the hour and the text, and call it from the clock above:
 
 ```rattle
-if let Err(error) = clock::weekly(&rest, &store, channel_id, now()) {
+if let Err(error) = local_time::weekly(rest, store, channel_id, now()) {
     eprintln!("{error}");
 }
 ```
