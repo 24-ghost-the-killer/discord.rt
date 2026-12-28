@@ -11,7 +11,7 @@ use websocket::{Decoder, Message, accepts, close_frame, handshake, pong_frame, t
 
 /// A WebSocket to Discord's gateway.
 #[derive(Drop)]
-pub(crate) struct Socket {
+pub(super) struct Socket {
     stream: Link,
     decoder: Decoder,
     log: Log,
@@ -19,7 +19,7 @@ pub(crate) struct Socket {
 
 /// What came in.
 #[derive(Drop)]
-pub(crate) enum Incoming {
+pub(super) enum Incoming {
     Payload(Value),
     /// Nothing, in the time given.
     Nothing,

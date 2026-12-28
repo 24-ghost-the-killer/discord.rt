@@ -39,7 +39,7 @@ pub(crate) const PER_SECOND: u32 = 50;
 /// Discord waits this long for the answer to an interaction.
 const TO_ANSWER: Duration = Duration::from_secs(3);
 
-pub(crate) const NO_REQUESTS: Error = Error::Invalid("a bot needs at least one request per second");
+const NO_REQUESTS: Error = Error::Invalid("a bot needs at least one request per second");
 
 /// Discord's HTTP API. It keeps to the rate limits by itself, so a call may take a while.
 ///
@@ -162,7 +162,7 @@ impl Rest {
         self.prepare_and_send(method, path, None, &[], plan)
     }
 
-    pub(crate) fn call_with_files(
+    fn call_with_files(
         &self,
         method: &str,
         path: &str,
@@ -173,7 +173,7 @@ impl Rest {
     }
 
     /// Sends a new message. Discord knows the nonce for some minutes, so trying again can't send it twice.
-    pub(crate) fn send_once(&self, path: &str, body: Value, files: &[(String, Vec<u8>)]) -> Result<Value, Error> {
+    fn send_once(&self, path: &str, body: Value, files: &[(String, Vec<u8>)]) -> Result<Value, Error> {
         let mut nonce = String::new();
         for byte in random::<12>()?.iter() {
             nonce.push_str(format!("{byte:02x}").as_str());
@@ -184,7 +184,7 @@ impl Rest {
     }
 
     /// Answers an interaction that came at that moment. Discord takes one answer only, so trying again is safe.
-    pub(crate) fn answer_in_time(
+    fn answer_in_time(
         &self,
         path: &str,
         body: Value,
@@ -197,7 +197,7 @@ impl Rest {
     }
 
     /// Changes the answer to an interaction, or sends another message after it.
-    pub(crate) fn call_for_interaction(
+    fn call_for_interaction(
         &self,
         method: &str,
         path: &str,
@@ -229,7 +229,7 @@ impl Rest {
     }
 
     /// Sends a file with some texts, for the endpoint that takes no JSON.
-    pub(crate) fn call_with_form(
+    fn call_with_form(
         &self,
         path: &str,
         fields: &[(&str, &str)],

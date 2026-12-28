@@ -5,13 +5,13 @@ use crate::interaction::{Command, CommandOption, OptionKind, Place, Reply};
 use crate::Error;
 use std::marker::Unconditional;
 
-pub(crate) type Handler = Box<dyn Fn(&Call<'_>) -> Result<(), Error> + Unconditional + Drop + Send + Sync>;
+pub(super) type Handler = Box<dyn Fn(&Call<'_>) -> Result<(), Error> + Unconditional + Drop + Send + Sync>;
 
-pub(crate) type Suggest = Box<dyn Fn(&Call<'_>, &str) -> Result<Reply, Error> + Unconditional + Drop + Send + Sync>;
+pub(super) type Suggest = Box<dyn Fn(&Call<'_>, &str) -> Result<Reply, Error> + Unconditional + Drop + Send + Sync>;
 
 /// A subcommand, maybe in a group.
 #[derive(Drop)]
-pub(crate) struct Sub {
+pub(super) struct Sub {
     /// As `Interaction::subcommand` gives it.
     pub path: String,
     group: Option<String>,
@@ -34,14 +34,14 @@ pub struct Action {
     command: Command,
     /// The groups of subcommands, each with its description.
     groups: Vec<(String, String)>,
-    pub(crate) run: Option<Handler>,
-    pub(crate) subs: Vec<Sub>,
-    pub(crate) suggestions: Vec<(String, Suggest)>,
-    pub(crate) needs: u64,
-    pub(crate) bot_needs: u64,
-    pub(crate) is_for_servers: bool,
-    pub(crate) is_for_owner: bool,
-    pub(crate) cooldowns: Vec<Cooldown>,
+    pub(super) run: Option<Handler>,
+    pub(super) subs: Vec<Sub>,
+    pub(super) suggestions: Vec<(String, Suggest)>,
+    pub(super) needs: u64,
+    pub(super) bot_needs: u64,
+    pub(super) is_for_servers: bool,
+    pub(super) is_for_owner: bool,
+    pub(super) cooldowns: Vec<Cooldown>,
 }
 
 impl Action {
@@ -208,7 +208,7 @@ impl Action {
     }
 
     /// The whole command, as Discord gets it.
-    pub(crate) fn to_command(&self) -> Command {
+    pub(super) fn to_command(&self) -> Command {
         let mut command = self.command.clone();
         let mut done: Vec<&str> = Vec::new();
         for sub in self.subs.iter() {

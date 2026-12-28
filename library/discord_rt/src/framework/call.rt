@@ -161,12 +161,12 @@ impl<'a> Call<'a> {
         Ok(())
     }
 
-    pub(crate) fn has_answer(&self) -> bool {
+    pub(super) fn has_answer(&self) -> bool {
         *self.answer.lock() != Answer::None
     }
 }
 
-pub(crate) fn only_in_servers() -> Error {
+pub(super) fn only_in_servers() -> Error {
     Error::Say("This only works in a server.".to_string())
 }
 

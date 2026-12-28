@@ -39,7 +39,7 @@ pub(crate) fn route_of(method: &str, path: &str) -> String {
 }
 
 /// Whether the path has a token of its own, as those of webhooks and interactions do. A 401 is then about that one.
-pub(crate) fn has_own_token(path: &str) -> bool {
+pub(super) fn has_own_token(path: &str) -> bool {
     path.starts_with("/interactions/") || (path.starts_with("/webhooks/") && path.split('/').count() > 3)
 }
 

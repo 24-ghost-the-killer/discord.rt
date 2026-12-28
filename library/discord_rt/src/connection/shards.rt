@@ -107,7 +107,7 @@ impl Shards {
     }
 
     /// When this shard may connect for a new session. With shared limits, this takes a turn, so ask only once.
-    pub(crate) fn dial_at(&self, shard: u64, now: Instant) -> Result<Instant, Error> {
+    pub(super) fn dial_at(&self, shard: u64, now: Instant) -> Result<Instant, Error> {
         match &self.shared {
             Some(shared) => Ok(now + shared.turn(false, self.group_number(shard))?),
             None => Ok(self.free_at(shard).unwrap_or(now)),
@@ -115,7 +115,7 @@ impl Shards {
     }
 
     /// Takes the next turn to identify, also from the shards of other processes if they share their limits.
-    pub(crate) fn identify_at(&self, shard: u64, now: Instant) -> Result<Instant, Error> {
+    pub(super) fn identify_at(&self, shard: u64, now: Instant) -> Result<Instant, Error> {
         match &self.shared {
             Some(shared) => Ok(now + shared.turn(true, self.group_number(shard))?),
             None => Ok(self.take_turn(shard, now)),
@@ -142,7 +142,7 @@ impl Shards {
         *self.latencies.get(shard.checked_sub(self.first)? as usize)?.lock()
     }
 
-    pub(crate) fn set_latency(&self, shard: u64, latency: Option<Duration>) {
+    pub(super) fn set_latency(&self, shard: u64, latency: Option<Duration>) {
         if let Some(index) = shard.checked_sub(self.first) {
             if let Some(it) = self.latencies.get(index as usize) {
                 *it.lock() = latency;
@@ -201,14 +201,14 @@ impl Shards {
     }
 
     /// Asks one of those questions once more, after this time.
-    pub(crate) fn ask_once_more(&self, guild_id: u64, number: u64, after: Instant) {
+    pub(super) fn ask_once_more(&self, guild_id: u64, number: u64, after: Instant) {
         let data = self.questions.lock().1.iter().find(|it| it.0 == number).map(|it| it.1.clone());
         if let Some(data) = data {
             let _ = self.ask(self.of_guild(guild_id), 8, data, after);
         }
     }
 
-    pub(crate) fn is_answered(&self, number: u64) {
+    pub(super) fn is_answered(&self, number: u64) {
         self.questions.lock().1.retain(|it| it.0 != number);
     }
 
