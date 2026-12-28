@@ -59,7 +59,7 @@ fn main() -> u8 {
 [docs/SETUP.md](docs/SETUP.md) explains each step. In short: you need Docker, on a Mac, Linux or Windows. This makes a project with a bot and a test in it:
 
 ```sh
-git clone https://github.com/24-ghost-the-killer/discord.rt.git
+git clone https://github.com/discord-rt/discord.rt.git
 cd discord.rt
 toolchain/install.sh              # once. It gets the compiler
 toolchain/new_bot.sh ../my_bot

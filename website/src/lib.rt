@@ -9,7 +9,7 @@ use api::{Exports, Item, Method};
 use markdown::{Links, escape};
 use std::collections::{BTreeMap, BTreeSet};
 
-const REPOSITORY: &str = "https://github.com/24-ghost-the-killer/discord.rt/blob/main/";
+const REPOSITORY: &str = "https://github.com/discord-rt/discord.rt/blob/main/";
 
 const STYLE: &str = "\
 :root { color-scheme: light dark; --back: #fff; --text: #1d2125; --soft: #5b636b; --line: #e1e4e8; --code: #f5f6f8; --link: #3b49c4 }

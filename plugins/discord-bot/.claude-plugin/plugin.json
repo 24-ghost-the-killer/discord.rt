@@ -2,8 +2,8 @@
   "name": "discord-bot",
   "description": "Asks about everything that your Discord bot should do, writes a plan, and builds and tests it in Rattle once you approve",
   "author": { "name": "24-ghost-the-killer" },
-  "homepage": "https://github.com/24-ghost-the-killer/discord.rt/tree/main/plugins/discord-bot",
-  "repository": "https://github.com/24-ghost-the-killer/discord.rt",
+  "homepage": "https://github.com/discord-rt/discord.rt/tree/main/plugins/discord-bot",
+  "repository": "https://github.com/discord-rt/discord.rt",
   "license": "Apache-2.0",
   "keywords": ["discord", "bot", "rattle"]
 }

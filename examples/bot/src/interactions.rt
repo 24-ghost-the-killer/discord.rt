@@ -126,7 +126,7 @@ fn command(context: &Context, state: &State, interaction: &Interaction) -> Resul
             let embed = Embed::new()
                 .author(interaction.user.username.as_str())
                 .title("An embed")
-                .url("https://github.com/24-ghost-the-killer/discord.rt")
+                .url("https://github.com/discord-rt/discord.rt")
                 .description("Its edge has the color that you chose.")
                 .color(color)
                 .field("One", "side", true)

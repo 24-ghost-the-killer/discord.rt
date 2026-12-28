@@ -63,5 +63,5 @@ exit /b %errorlevel%
 
 :no_compiler
 echo Rattle's compiler is missing. Step 1 of this page installs it:
-echo https://github.com/24-ghost-the-killer/discord.rt/blob/main/docs/SETUP.md
+echo https://github.com/discord-rt/discord.rt/blob/main/docs/SETUP.md
 exit /b 1

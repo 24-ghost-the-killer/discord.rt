@@ -7,7 +7,7 @@ use discord_rt::{
     MenuAction, Modal, NewMessage, OverflowMenu, Reply, Section, Select, TextInput, ThumbnailSize,
 };
 
-const PAGE: &str = "https://github.com/24-ghost-the-killer/discord.rt";
+const PAGE: &str = "https://github.com/discord-rt/discord.rt";
 
 /// A message with every kind of block.
 pub(crate) fn layout() -> NewMessage {

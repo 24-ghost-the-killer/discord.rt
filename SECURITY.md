@@ -2,7 +2,7 @@
 
 ## Reporting a problem
 
-**Please don't open a public issue.** Use [Report a vulnerability](https://github.com/24-ghost-the-killer/discord.rt/security/advisories/new) on GitHub, which only the maintainers can read. If that page isn't there, open an issue that only asks for a private way to talk, with no details.
+**Please don't open a public issue.** Use [Report a vulnerability](https://github.com/discord-rt/discord.rt/security/advisories/new) on GitHub, which only the maintainers can read. If that page isn't there, open an issue that only asks for a private way to talk, with no details.
 
 It helps to say which version it is, what an attacker could do, and how to see it happen. **Never send a real token**, not even in private.
 

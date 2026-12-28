@@ -30,7 +30,7 @@ if [ -n "$is_local" ]; then
 else
   mount=
   version=$(sed -n 's/^    version = "\(.*\)",$/\1/p' "$root/MODULE.bazel")
-  source=$'git_override(\n    module_name = "discord_rt",\n    remote = "https://github.com/24-ghost-the-killer/discord.rt.git",\n    tag = "v'"$version"$'",\n)'
+  source=$'git_override(\n    module_name = "discord_rt",\n    remote = "https://github.com/discord-rt/discord.rt.git",\n    tag = "v'"$version"$'",\n)'
 fi
 
 script=bot.sh

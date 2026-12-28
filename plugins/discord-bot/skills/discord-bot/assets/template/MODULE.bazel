@@ -3,7 +3,7 @@ module(name = "NAME")
 bazel_dep(name = "discord_rt")
 git_override(
     module_name = "discord_rt",
-    remote = "https://github.com/24-ghost-the-killer/discord.rt.git",
+    remote = "https://github.com/discord-rt/discord.rt.git",
     tag = "v2.1.2",
 )
 

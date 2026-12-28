@@ -68,7 +68,7 @@ pub(super) fn buttons(count: u64) -> NewMessage {
             button(ButtonStyle::Danger, "remove", "Remove the buttons"),
         ])
         .row(vec![
-            Component::Button(Button::link("https://github.com/24-ghost-the-killer/discord.rt", "Open a page")),
+            Component::Button(Button::link("https://github.com/discord-rt/discord.rt", "Open a page")),
             Component::Button(Button::new(ButtonStyle::Secondary, "off", "Turned off").disabled()),
         ])
 }

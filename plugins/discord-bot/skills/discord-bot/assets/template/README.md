@@ -1,6 +1,6 @@
 # NAME
 
-A Discord bot in [Rattle](https://github.com/anthropics/rattle), with [discord.rt](https://github.com/24-ghost-the-killer/discord.rt).
+A Discord bot in [Rattle](https://github.com/anthropics/rattle), with [discord.rt](https://github.com/discord-rt/discord.rt).
 
 | Command | What it does |
 |---|---|

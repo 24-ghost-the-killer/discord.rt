@@ -16,7 +16,7 @@ fi
 docker info > /dev/null 2>&1 || { echo "Docker isn't running. Start it, and try again."; exit 1; }
 if ! docker volume inspect rattle-toolchain > /dev/null 2>&1 || ! docker image inspect discord-rt-toolchain > /dev/null 2>&1; then
   echo "Rattle's compiler is missing. Step 1 of this page installs it:"
-  echo "https://github.com/24-ghost-the-killer/discord.rt/blob/main/docs/SETUP.md"
+  echo "https://github.com/discord-rt/discord.rt/blob/main/docs/SETUP.md"
   exit 1
 fi
 

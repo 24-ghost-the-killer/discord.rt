@@ -13,7 +13,7 @@ From nothing to a bot that answers `/ping`, in a folder of its own. The library 
 You do this once on each computer, like `rustup` for Rust:
 
 ```sh
-git clone --depth 1 --branch v2.1.2 https://github.com/24-ghost-the-killer/discord.rt.git
+git clone --depth 1 --branch v2.1.2 https://github.com/discord-rt/discord.rt.git
 discord.rt/toolchain/install.sh
 ```
 
@@ -47,7 +47,7 @@ module(name = "my_bot")
 bazel_dep(name = "discord_rt")
 git_override(
     module_name = "discord_rt",
-    remote = "https://github.com/24-ghost-the-killer/discord.rt.git",
+    remote = "https://github.com/discord-rt/discord.rt.git",
     tag = "v2.1.2",
 )
 
@@ -156,14 +156,14 @@ After that, the bot starts at once if nothing changed, and a change takes some s
 
 ## On Windows
 
-The compiler and the bot run in Docker there too, so you need no Linux of your own. **This is new, and was only tested with Wine so far, and not on a real Windows.** Please [open an issue](https://github.com/24-ghost-the-killer/discord.rt/issues) if something doesn't work.
+The compiler and the bot run in Docker there too, so you need no Linux of your own. **This is new, and was only tested with Wine so far, and not on a real Windows.** Please [open an issue](https://github.com/discord-rt/discord.rt/issues) if something doesn't work.
 
 **First,** install [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) and [Git](https://git-scm.com/download/win), and start Docker Desktop.
 
 **Then** open PowerShell or the command prompt in the folder where the bot's folder should go. This installs the compiler, and makes a project with two commands and a test:
 
 ```bat
-git clone --depth 1 --branch v2.1.2 https://github.com/24-ghost-the-killer/discord.rt.git
+git clone --depth 1 --branch v2.1.2 https://github.com/discord-rt/discord.rt.git
 discord.rt\toolchain\install.bat
 discord.rt\toolchain\new_bot.bat my_bot
 cd my_bot

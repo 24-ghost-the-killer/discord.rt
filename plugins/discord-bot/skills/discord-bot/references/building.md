@@ -45,7 +45,7 @@ docker exec NAME-build bash -c 'cd /root/.cache/bazel/_bazel_root/*/external/dis
 | `examples/moderator/src/main.rt` | A whole bot for moderators |
 | `examples/bot/src/` | Every feature, used once |
 
-Rattle's own documentation is beside it, in `external/rattle+/docs`, and its standard library in `external/rattle+/library/std/src`. Before the first build, the same files are at `https://raw.githubusercontent.com/24-ghost-the-killer/discord.rt/v2.1.2/docs/FRAMEWORK.md` and so on.
+Rattle's own documentation is beside it, in `external/rattle+/docs`, and its standard library in `external/rattle+/library/std/src`. Before the first build, the same files are at `https://raw.githubusercontent.com/discord-rt/discord.rt/v2.1.2/docs/FRAMEWORK.md` and so on.
 
 ## Rattle isn't Rust
 
@@ -159,7 +159,7 @@ python3 -c 'print(1024 + 2048 + 16384)'   # see channels, write, and show cards:
 
 - Read the first `error:`. The ones after it often come from that one.
 - "no method" or "no visible field": the name is wrong. [Look it up](#looking-things-up).
-- "Rattle's compiler is missing": https://github.com/24-ghost-the-killer/discord.rt/blob/main/docs/SETUP.md, step 1. It installs a compiler from the internet, so let the user do it, or ask first.
+- "Rattle's compiler is missing": https://github.com/discord-rt/discord.rt/blob/main/docs/SETUP.md, step 1. It installs a compiler from the internet, so let the user do it, or ask first.
 - A test only says "panicked": a failed `assert!` names no line. Print what you compare with `eprintln!` before it.
 - A test ends with a line that starts with `discord_mock:`. It says what a real user couldn't have done, or that the bot didn't answer.
 - After three tries at the same error without progress, tell the user what doesn't work, and offer another way. Never leave a part of the plan out silently.

@@ -7,7 +7,7 @@ For [Claude Code](https://code.claude.com). It asks what your bot should do, com
 In Claude Code:
 
 ```
-/plugin marketplace add 24-ghost-the-killer/discord.rt
+/plugin marketplace add discord-rt/discord.rt
 /plugin install discord-bot@discord-rt
 /reload-plugins
 ```
