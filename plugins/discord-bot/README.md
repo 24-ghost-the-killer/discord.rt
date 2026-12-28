@@ -20,8 +20,8 @@ For a newer version: `/plugin marketplace update discord-rt`.
 
 ## What you need
 
-- A Mac, or x86-64 Linux, with Docker. Nobody has tried it on Windows.
-- Rattle's compiler. [Step 1 of the tutorial](../../docs/SETUP.md#1-install-the-compiler) installs it, once for each computer.
+- A Mac, x86-64 Linux, or Windows 10 or 11, with Docker. Windows is new, and nobody has tried it on a real one yet.
+- Rattle's compiler. [Step 1 of the tutorial](../../docs/SETUP.md#1-install-the-compiler) installs it, once for each computer. On Windows, [`install.bat`](../../docs/SETUP.md#on-windows) does.
 - A bot in Discord's developer portal. The skill says how to make one.
 
 ## How the code is laid out

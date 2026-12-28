@@ -12,7 +12,7 @@ Contents: [The project](#the-project) · [Looking things up](#looking-things-up)
 | `src/main.rt` | Reads the token and starts the bot. The tests can't see it, so keep it small |
 | `src/tests.rt`, `src/tests/` | The tests, by the same topics |
 | `MODULE.bazel` | Names the library and its version |
-| `run.sh` | `./run.sh` starts the bot, and `always`, `test`, `build` and `stop` do what they say |
+| `run.sh`, or `run.bat` on Windows | `./run.sh` or `.\run.bat` starts the bot, and `always`, `test`, `build` and `stop` do what they say |
 | `data/` | What the bot keeps. The bot sees it as `/data` |
 | `.env` | The token. Don't open it |
 
