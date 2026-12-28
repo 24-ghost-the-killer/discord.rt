@@ -9,6 +9,7 @@ The library works as in 2.1.0. New are a tutorial and a skill.
 - **[docs/SETUP.md](docs/SETUP.md)** sets up a first bot step by step, in a project of its own.
 - **[A skill for Claude Code](plugins/discord-bot/README.md)** that asks what a bot should do, and then plans, builds and tests it.
 - `docs/VOICE.md` had an example that could leave a call although a sound was waiting, and that stayed after a broken file.
+- The library's files are sorted into folders by topic, and [docs/STRUCTURE.md](docs/STRUCTURE.md) is the map. No public name changed, so bots don't notice.
 
 ## 2.1.0, 27 December 2026
 

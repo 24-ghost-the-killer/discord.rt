@@ -35,7 +35,8 @@ docker exec NAME-build bash -c 'cd /root/.cache/bazel/_bazel_root/*/external/dis
 | `docs/CACHE.md` | What the bot knows without asking, and the status |
 | `docs/TESTING.md` | The pretend Discord |
 | `docs/VOICE.md` | Joining calls and playing files |
-| `library/discord_rt/src/call.rt`, `action.rt`, `build.rt`, `interact.rt` | `Call`, `Action`, `NewMessage` and `Embed`, `Command` and `Button` |
+| `library/discord_rt/src/framework/`, `message/`, `interaction/`, `component/` | `Call` and `Action`, `NewMessage` and `Embed`, `Command` and `Reply`, `Button` and the other parts |
+| `docs/STRUCTURE.md` | A map of the library's files, to find anything else |
 | `library/discord_rt/src/generated/` | One function for each endpoint, and its types |
 | `examples/moderator/src/main.rt` | A whole bot for moderators |
 | `examples/bot/src/` | Every feature, used once |
