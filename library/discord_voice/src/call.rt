@@ -1,5 +1,5 @@
 use crate::track::Track;
-use crate::state::{Inner, State, Status, VoiceEvent, reason};
+use crate::state::{Inner, Keys, State, Status, VoiceEvent, reason};
 use crate::hearing::{self, Heard};
 use crate::{connection, player};
 use discord_rt::{Client, Context, Error, Event, intents};
@@ -26,6 +26,7 @@ pub struct Voice {
     handler: Option<Arc<Handler>>,
     listener: Option<Arc<Listener>>,
     is_pretend: bool,
+    keys: Keys,
 }
 
 impl Voice {
@@ -33,7 +34,8 @@ impl Voice {
     /// let voice = Voice::new();
     /// ```
     pub fn new() -> Voice {
-        Voice { calls: Arc::new(Mutex::new(BTreeMap::new())), handler: None, listener: None, is_pretend: false }
+        let calls = Arc::new(Mutex::new(BTreeMap::new()));
+        Voice { calls, handler: None, listener: None, is_pretend: false, keys: Keys::new() }
     }
 
     /// Only for tests with `discord_mock`: it connects without TLS, and to this machine alone.
@@ -172,7 +174,9 @@ impl Voice {
             match calls.get(&guild_id) {
                 Some(call) => (call.clone(), false),
                 None => {
-                    let inner = Inner::new(context, guild_id, me.id, channel_id, self.is_pretend, self.handler.is_some(), self.listener.is_some());
+                    let (has_handler, can_listen) = (self.handler.is_some(), self.listener.is_some());
+                    let keys = self.keys.clone();
+                    let inner = Inner::new(context, guild_id, me.id, channel_id, self.is_pretend, keys, has_handler, can_listen);
                     let call = VoiceCall(Arc::new(inner));
                     let _ = calls.insert(guild_id, call.clone());
                     (call, true)

@@ -71,12 +71,41 @@ pub(crate) struct State {
     pub(crate) others: BTreeSet<u64>,
 }
 
+/// How many keys are remembered. Each takes under 100 bytes.
+const MAX_KEYS: usize = 10_000;
+
+/// The keys that voice servers gave to this bot, in all its calls. If one comes again, its numbers go on where they were.
+/// Two packets with the same key and number would give away what both have in common.
+#[derive(Clone, Drop)]
+pub(crate) struct Keys(Arc<Mutex<Vec<Arc<Mutex<Transport>>>>>);
+
+impl Keys {
+    pub(crate) fn new() -> Keys {
+        Keys(Arc::new(Mutex::new(Vec::new())))
+    }
+
+    /// What encrypts with this key. It is `None` if the key has the wrong length.
+    pub(crate) fn transport(&self, key: &[u8]) -> Option<Arc<Mutex<Transport>>> {
+        let mut all = self.0.lock();
+        if let Some(known) = all.iter().find(|it| it.lock().has(key)) {
+            return Some(known.clone());
+        }
+        let new = Arc::new(Mutex::new(Transport::new(key)?));
+        if all.len() >= MAX_KEYS {
+            let _ = all.remove(0);
+        }
+        all.push(new.clone());
+        Some(new)
+    }
+}
+
 /// What a packet needs besides its sound.
 #[derive(Drop)]
 pub(crate) struct Line {
     pub(crate) socket: Arc<UdpSocket>,
     pub(crate) ssrc: u32,
-    pub(crate) transport: Transport,
+    /// `Keys` has it too.
+    pub(crate) transport: Arc<Mutex<Transport>>,
     pub(crate) sequence: u16,
     pub(crate) timestamp: u32,
 }
@@ -137,6 +166,7 @@ pub(crate) struct Inner {
     pub(crate) user_id: u64,
     pub(crate) context: Context,
     pub(crate) is_pretend: bool,
+    pub(crate) keys: Keys,
     pub(crate) state: Mutex<State>,
     pub(crate) desk: Mutex<Desk>,
     pub(crate) desk_changed: Condvar,
@@ -158,7 +188,16 @@ pub(crate) fn reason(error: &Error) -> String {
 }
 
 impl Inner {
-    pub(crate) fn new(context: &Context, guild_id: u64, user_id: u64, channel_id: u64, is_pretend: bool, has_handler: bool, can_listen: bool) -> Inner {
+    pub(crate) fn new(
+        context: &Context,
+        guild_id: u64,
+        user_id: u64,
+        channel_id: u64,
+        is_pretend: bool,
+        keys: Keys,
+        has_handler: bool,
+        can_listen: bool,
+    ) -> Inner {
         let state = State {
             wanted: channel_id,
             channel_id: None,
@@ -196,6 +235,7 @@ impl Inner {
             user_id,
             context: context.clone(),
             is_pretend,
+            keys,
             state: Mutex::new(state),
             desk: Mutex::new(desk),
             desk_changed: Condvar::new(),

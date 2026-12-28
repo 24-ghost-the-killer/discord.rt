@@ -2,6 +2,12 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## Not released yet
+
+### Fixed
+
+- **Voice:** if a voice server gives the bot the same key again in a new session, the numbers of the packets go on. Before, they started again, so that two packets could be encrypted with the same key and number.
+
 ## 2.2.0, 28 December 2026
 
 Every endpoint of Discord has a function. Bots that work with 2.1 need no change.

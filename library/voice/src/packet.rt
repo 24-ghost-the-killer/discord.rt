@@ -44,7 +44,8 @@ impl Transport {
         Some(Transport { bytes: key.try_into().ok()?, key: Key::new(key)?, next: Some(0) })
     }
 
-    /// Whether it has this key. If Discord gives the same again, the old one has to go on, so that no number comes twice.
+    /// Whether it has this key. If Discord gives the same again, even in another session, the old one has to go on, so that
+    /// no number comes twice.
     pub fn has(&self, key: &[u8]) -> bool {
         crypto::same(&self.bytes, key)
     }

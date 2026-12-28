@@ -69,6 +69,11 @@ pub struct Room {
     /// The pretend users, who listen.
     users: BTreeMap<u64, Listener>,
     bot: Option<Bot>,
+    /// The key for the bot's packets. Discord makes a new one for each session, and doesn't promise it. Here the bot gets the
+    /// same again when it comes back, which is the worst case for the numbers of its packets.
+    key: [u8; 32],
+    /// All numbers that came with that key. None may come twice.
+    numbers: BTreeSet<[u8; 4]>,
     is_encrypted: bool,
     /// The change to unencrypted sound that the bot has to agree to.
     ending: Option<u16>,
@@ -169,6 +174,8 @@ impl Room {
             since: Instant::now(),
             users: BTreeMap::new(),
             bot: None,
+            key: random::<32>(),
+            numbers: BTreeSet::new(),
             is_encrypted: true,
             ending: None,
             heard: Vec::new(),
@@ -336,6 +343,9 @@ impl Room {
             self.problem = Some("the voice server can't read a packet of the bot".to_string());
             return;
         };
+        if packet.last_chunk::<4>().is_some_and(|it| !self.numbers.insert(*it)) {
+            self.problem = Some("the bot encrypted two packets with the same key and number".to_string());
+        }
         if bot.is_speaking {
             bot.unsaid = None;
         } else if bot.changed.elapsed() > ON_ITS_WAY && bot.unsaid.get_or_insert(Instant::now()).elapsed() > ON_ITS_WAY {
@@ -443,7 +453,7 @@ pub fn enter(world: &mut World, channel_id: u64, user_id: u64) -> bool {
         announce(world, guild_id, user_id, Some(channel_id), session_id.as_str());
         return true;
     }
-    let key = random::<32>();
+    let Some(key) = world.voice.rooms.get(&channel_id).map(|it| it.key) else { return false };
     let ssrc = u32::from_be_bytes(random::<4>());
     let bot = Bot {
         token: format!("voice-token-{}", world.new_id()),

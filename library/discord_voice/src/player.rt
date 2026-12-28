@@ -254,7 +254,7 @@ impl<'a> Player<'a> {
         let head = header(line.sequence, line.timestamp, line.ssrc);
         line.sequence = line.sequence.wrapping_add(1);
         line.timestamp = line.timestamp.wrapping_add(count);
-        if let Some(whole) = line.transport.seal(&head, sealed.as_slice()) {
+        if let Some(whole) = line.transport.lock().seal(&head, sealed.as_slice()) {
             // A packet may get lost, here as on its way. If the network is gone, the other connection finds out.
             let _ = line.socket.send(whole.as_slice());
         }

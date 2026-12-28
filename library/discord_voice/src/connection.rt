@@ -564,7 +564,7 @@ impl<'a> Connection<'a> {
         if !self.take(Event::Described) {
             return Ok(());
         }
-        let Some(transport) = Transport::new(key.as_slice()) else {
+        let Some(transport) = self.call.keys.transport(key.as_slice()) else {
             return Err(End::Broken(Error::BadAnswer("the voice server gives no key".to_string())));
         };
         if data.get("mode").as_text() != Some(MODE) {
