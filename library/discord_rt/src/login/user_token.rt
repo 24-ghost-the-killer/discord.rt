@@ -1,5 +1,6 @@
 //! What a user lets the bot do in their name.
 
+use crate::generated::models::ProvisionalToken;
 use crate::generated::read::{items, owned};
 use crate::login::now;
 use crate::Secret;
@@ -30,6 +31,25 @@ impl UserToken {
             ends_at: now().saturating_add(value.get("expires_in").as_u64()?),
             scopes,
         })
+    }
+
+    /// A token for `for_user`, from what `provisional_token` or `bot_provisional_token` gave for a player.
+    ///
+    /// ```rattle
+    /// let token = rest.bot_provisional_token(&BotProvisionalToken::new("player 7"))?;
+    /// println!("{}", rest.for_user(&UserToken::for_player(&token)).me()?.username);
+    /// ```
+    pub fn for_player(token: &ProvisionalToken) -> UserToken {
+        let mut scopes = Vec::new();
+        for scope in token.scope.split_whitespace() {
+            scopes.push(scope.to_string());
+        }
+        UserToken {
+            access: token.access_token.clone(),
+            refresh: token.refresh_token.clone(),
+            ends_at: now().saturating_add(token.expires_in),
+            scopes,
+        }
     }
 
     /// For keeping it in a file or a database. **It has the secrets in it**, so nobody else may read that place.

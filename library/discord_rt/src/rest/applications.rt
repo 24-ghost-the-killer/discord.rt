@@ -1,0 +1,40 @@
+//! The bot's own application, where `codegen` can't write the function.
+
+use crate::generated::models::Application;
+use crate::generated::read::read;
+use crate::generated::requests::UpdateApplication;
+use crate::generated::write::ToValue;
+use crate::model::Attachment;
+use crate::rest::multipart::FilePart;
+use crate::{Error, Rest};
+
+impl Rest {
+    /// Changes the bot's own application, by its id. `update_application` needs no id.
+    ///
+    /// ```rattle
+    /// let settings = UpdateApplication::new().tags(&["music"]);
+    /// let application = rest.update_application_by_id(application_id, &settings)?;
+    /// ```
+    pub fn update_application_by_id(&self, id: u64, settings: &UpdateApplication) -> Result<Application, Error> {
+        let path = format!("/applications/{id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Application::from_json)
+    }
+
+    /// Uploads a file for one of the bot's activities to show or share. Discord only keeps it for a while.
+    ///
+    /// ```rattle
+    /// let picture = std::fs::read("score.png").unwrap();
+    /// println!("{}", rest.upload_activity_file(application_id, "score.png", &picture)?.url);
+    /// ```
+    pub fn upload_activity_file(
+        &self,
+        application_id: u64,
+        file_name: &str,
+        bytes: &[u8],
+    ) -> Result<Attachment, Error> {
+        let path = format!("/applications/{application_id}/attachment");
+        let file = FilePart { field: "file", name: file_name, bytes };
+        let answer = self.call_with_form("POST", path.as_str(), &[], &file)?;
+        read(answer.get("attachment").clone(), Attachment::from_json)
+    }
+}

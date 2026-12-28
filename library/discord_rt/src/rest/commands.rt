@@ -63,6 +63,32 @@ impl Rest {
         read(self.call("POST", path.as_str(), Some(command))?, RegisteredCommand::from_json)
     }
 
+    /// Changes a command by its id, which can also give it another name. `add_command` would make a second one then. The
+    /// kind of a command stays as it is.
+    ///
+    /// ```rattle
+    /// let command = Command::slash("roll", "Rolls a die");
+    /// rest.edit_command(interaction.application_id, None, command_id, &command)?;
+    /// ```
+    pub fn edit_command(
+        &self,
+        application_id: u64,
+        guild_id: Option<u64>,
+        id: u64,
+        command: &Command,
+    ) -> Result<RegisteredCommand, Error> {
+        let whole = command.to_value();
+        limits::command(&whole)?;
+        let mut body = Value::object();
+        for (name, value) in whole.fields().iter() {
+            if name.as_str() != "type" {
+                body = body.with(name.as_str(), value.clone());
+            }
+        }
+        let path = format!("{}/{id}", commands_path(application_id, guild_id));
+        read(self.call("PATCH", path.as_str(), Some(body))?, RegisteredCommand::from_json)
+    }
+
     /// One of the bot's commands.
     ///
     /// ```rattle

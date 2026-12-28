@@ -10,6 +10,7 @@ mod endpoint;
 mod events;
 mod framework;
 mod interactions;
+mod less_common;
 mod limits;
 mod message;
 mod mock;

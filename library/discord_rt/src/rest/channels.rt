@@ -1,10 +1,10 @@
 //! Channels and the posts of forums.
 
 use crate::message::{Goal, NewMessage};
-use crate::generated::read::read;
+use crate::generated::read::{done, read};
 use crate::generated::write::ids;
 use crate::model::Channel;
-use crate::{Error, Rest};
+use crate::{Error, Rest, UserToken};
 use json::Value;
 
 impl Rest {
@@ -34,5 +34,26 @@ impl Rest {
         }
         let path = format!("/channels/{forum_id}/threads");
         read(self.call_with_files("POST", path.as_str(), Some(body), message.files())?, Channel::from_json)
+    }
+
+    /// Adds a user to a group message, with the name to show them by there. The user has to have allowed the scope `gdm.join`.
+    /// Bots can't be in group messages, so the channel belongs to another user who signed in.
+    ///
+    /// ```rattle
+    /// fn add(rest: &Rest, owner: &UserToken, token: &UserToken, channel_id: u64, user_id: u64) -> Result<(), Error> {
+    ///     rest.for_user(owner).add_group_member(channel_id, user_id, token, Some("Ann"))
+    /// }
+    /// ```
+    pub fn add_group_member(
+        &self,
+        channel_id: u64,
+        user_id: u64,
+        token: &UserToken,
+        name: Option<&str>,
+    ) -> Result<(), Error> {
+        let body = Value::object()
+            .with("access_token", Value::from_text(token.access.as_str()))
+            .with_some("nick", name.map(Value::from_text));
+        done(self.call("PUT", format!("/channels/{channel_id}/recipients/{user_id}").as_str(), Some(body)))
     }
 }

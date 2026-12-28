@@ -24,20 +24,30 @@ pub(crate) fn form(boundary: &str, payload: &Value, files: &[(String, Vec<u8>)])
     out
 }
 
+/// A file in a form.
+#[derive(Drop)]
+pub(super) struct FilePart<'a> {
+    /// What Discord calls it.
+    pub(super) field: &'a str,
+    pub(super) name: &'a str,
+    pub(super) bytes: &'a [u8],
+}
+
 /// A form with a few texts and one file. The boundary has to be random.
-pub(super) fn text_form(boundary: &str, fields: &[(&str, &str)], file_name: &str, bytes: &[u8]) -> Vec<u8> {
+pub(super) fn text_form(boundary: &str, fields: &[(&str, &str)], file: &FilePart<'_>) -> Vec<u8> {
     let mut out: Vec<u8> = Vec::new();
     for (name, text) in fields.iter() {
         let part = format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{text}\r\n");
         out.extend_from_slice(part.as_bytes());
     }
     let head = format!(
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
-        safe_name(file_name),
-        media_type(file_name)
+        "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+        file.field,
+        safe_name(file.name),
+        media_type(file.name)
     );
     out.extend_from_slice(head.as_bytes());
-    out.extend_from_slice(bytes);
+    out.extend_from_slice(file.bytes);
     out.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     out
 }
@@ -47,6 +57,14 @@ fn media_type(file_name: &str) -> &str {
         "application/json"
     } else if file_name.ends_with(".gif") {
         "image/gif"
+    } else if file_name.ends_with(".csv") {
+        "text/csv"
+    } else if file_name.ends_with(".jpg") || file_name.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if file_name.ends_with(".webp") {
+        "image/webp"
+    } else if file_name.ends_with(".mp4") {
+        "video/mp4"
     } else {
         "image/png"
     }

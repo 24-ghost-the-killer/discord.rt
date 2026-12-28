@@ -30,6 +30,58 @@ impl Account {
     }
 }
 
+/// Discord's `EmbeddedActivityInstance`.
+#[derive(Clone, Debug, Drop)]
+pub struct ActivityInstance {
+    pub application_id: u64,
+    pub instance_id: String,
+    pub launch_id: String,
+    pub location: ActivityPlace,
+    pub users: Vec<u64>,
+}
+
+impl ActivityInstance {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = ActivityInstance::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<ActivityInstance> {
+        Some(ActivityInstance {
+            application_id: value.get("application_id").as_id()?,
+            instance_id: text(value, "instance_id"),
+            launch_id: text(value, "launch_id"),
+            location: ActivityPlace::from_json(value.get("location"))?,
+            users: items(value.get("users"), Value::as_id),
+        })
+    }
+}
+
+/// Discord's `GuildChannelLocation` and `PrivateChannelLocation`.
+#[derive(Clone, Debug, Drop)]
+pub struct ActivityPlace {
+    pub id: String,
+    pub kind: String,
+    pub channel_id: u64,
+    pub guild_id: Option<u64>,
+}
+
+impl ActivityPlace {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = ActivityPlace::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<ActivityPlace> {
+        Some(ActivityPlace {
+            id: text(value, "id"),
+            kind: text(value, "kind"),
+            channel_id: value.get("channel_id").as_id()?,
+            guild_id: value.get("guild_id").as_id(),
+        })
+    }
+}
+
 /// Discord's `PrivateApplicationResponse`.
 #[derive(Clone, Debug, Drop)]
 pub struct Application {
@@ -214,6 +266,31 @@ impl AuditLogEntry {
     }
 }
 
+/// Discord's `OAuth2GetAuthorizationResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Authorization {
+    pub application: PublicApplication,
+    pub expires: String,
+    pub scopes: Vec<String>,
+    pub user: Option<User>,
+}
+
+impl Authorization {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = Authorization::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<Authorization> {
+        Some(Authorization {
+            application: PublicApplication::from_json(value.get("application"))?,
+            expires: text(value, "expires"),
+            scopes: items(value.get("scopes"), owned),
+            user: User::from_json(value.get("user")),
+        })
+    }
+}
+
 /// Discord's `BlockMessageActionResponse`, `FlagToChannelActionResponse`, `QuarantineUserActionResponse` and `UserCommunicationDisabledActionResponse`.
 #[derive(Clone, Debug, Drop)]
 pub struct AutoModAction {
@@ -373,6 +450,29 @@ impl BanAllResult {
         Some(BanAllResult {
             banned_users: items(value.get("banned_users"), Value::as_id),
             failed_users: items(value.get("failed_users"), Value::as_id),
+        })
+    }
+}
+
+/// Discord's `GatewayBotResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct BotGateway {
+    pub url: String,
+    pub session_start_limit: LoginLimit,
+    pub shards: u64,
+}
+
+impl BotGateway {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = BotGateway::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<BotGateway> {
+        Some(BotGateway {
+            url: text(value, "url"),
+            session_start_limit: LoginLimit::from_json(value.get("session_start_limit"))?,
+            shards: value.get("shards").as_u64().unwrap_or(0),
         })
     }
 }
@@ -548,6 +648,28 @@ impl Entitlement {
             consumed: value.get("consumed").as_bool() == Some(true),
             gifter_user_id: value.get("gifter_user_id").as_id(),
             parent_id: value.get("parent_id").as_id(),
+        })
+    }
+}
+
+/// Discord's `GatewayResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Gateway {
+    pub url: String,
+}
+
+impl Gateway {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = Gateway::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<Gateway> {
+        if value.is_null() {
+            return None;
+        }
+        Some(Gateway {
+            url: text(value, "url"),
         })
     }
 }
@@ -1148,6 +1270,173 @@ impl JoinRequests {
     }
 }
 
+/// Discord's `LobbyResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Lobby {
+    pub id: u64,
+    pub application_id: u64,
+    pub metadata: Value,
+    pub members: Vec<LobbyMember>,
+    pub linked_channel: Option<Channel>,
+    pub flags: u64,
+    pub override_event_webhooks_url: Option<String>,
+}
+
+impl Lobby {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = Lobby::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<Lobby> {
+        Some(Lobby {
+            id: value.get("id").as_id()?,
+            application_id: value.get("application_id").as_id()?,
+            metadata: value.get("metadata").clone(),
+            members: items(value.get("members"), LobbyMember::from_json),
+            linked_channel: Channel::from_json(value.get("linked_channel")),
+            flags: value.get("flags").as_u64().unwrap_or(0),
+            override_event_webhooks_url: owned(value.get("override_event_webhooks_url")),
+        })
+    }
+}
+
+/// Discord's `LobbyGuildInviteResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct LobbyInvite {
+    pub code: String,
+}
+
+impl LobbyInvite {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = LobbyInvite::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<LobbyInvite> {
+        if value.is_null() {
+            return None;
+        }
+        Some(LobbyInvite {
+            code: text(value, "code"),
+        })
+    }
+}
+
+/// Discord's `LobbyMemberResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct LobbyMember {
+    pub id: u64,
+    pub metadata: Value,
+    pub flags: u64,
+    pub additional_name: Option<String>,
+}
+
+impl LobbyMember {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = LobbyMember::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<LobbyMember> {
+        Some(LobbyMember {
+            id: value.get("id").as_id()?,
+            metadata: value.get("metadata").clone(),
+            flags: value.get("flags").as_u64().unwrap_or(0),
+            additional_name: owned(value.get("additional_name")),
+        })
+    }
+}
+
+/// Discord's `LobbyMessageResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct LobbyMessage {
+    pub id: u64,
+    pub kind: LobbyMessageKind,
+    pub content: String,
+    pub lobby_id: u64,
+    pub channel_id: u64,
+    pub author: User,
+    pub lobby_member: Option<LobbyMessageMember>,
+    pub metadata: Value,
+    pub moderation_metadata: Value,
+    pub flags: u64,
+    pub application_id: Option<u64>,
+}
+
+impl LobbyMessage {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = LobbyMessage::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<LobbyMessage> {
+        Some(LobbyMessage {
+            id: value.get("id").as_id()?,
+            kind: LobbyMessageKind::from_json(value.get("type"))?,
+            content: text(value, "content"),
+            lobby_id: value.get("lobby_id").as_id()?,
+            channel_id: value.get("channel_id").as_id()?,
+            author: User::from_json(value.get("author"))?,
+            lobby_member: LobbyMessageMember::from_json(value.get("lobby_member")),
+            metadata: value.get("metadata").clone(),
+            moderation_metadata: value.get("moderation_metadata").clone(),
+            flags: value.get("flags").as_u64().unwrap_or(0),
+            application_id: value.get("application_id").as_id(),
+        })
+    }
+}
+
+/// Discord's `MessageLobbyMemberResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct LobbyMessageMember {
+    pub additional_name: String,
+}
+
+impl LobbyMessageMember {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = LobbyMessageMember::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<LobbyMessageMember> {
+        if value.is_null() {
+            return None;
+        }
+        Some(LobbyMessageMember {
+            additional_name: text(value, "additional_name"),
+        })
+    }
+}
+
+/// Discord's `GatewayBotSessionStartLimitResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct LoginLimit {
+    pub max_concurrency: u64,
+    pub remaining: u64,
+    pub reset_after: u64,
+    pub total: u64,
+}
+
+impl LoginLimit {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = LoginLimit::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<LoginLimit> {
+        if value.is_null() {
+            return None;
+        }
+        Some(LoginLimit {
+            max_concurrency: value.get("max_concurrency").as_u64().unwrap_or(0),
+            remaining: value.get("remaining").as_u64().unwrap_or(0),
+            reset_after: value.get("reset_after").as_u64().unwrap_or(0),
+            total: value.get("total").as_u64().unwrap_or(0),
+        })
+    }
+}
+
 /// Discord's `GuildSearchResponse`.
 #[derive(Clone, Debug, Drop)]
 pub struct MessageSearch {
@@ -1352,6 +1641,40 @@ impl OnboardingPrompt {
     }
 }
 
+/// Discord's `OAuth2GetOpenIDConnectUserInfoResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct OpenIdUser {
+    pub sub: String,
+    pub email: Option<String>,
+    pub email_verified: bool,
+    pub preferred_username: Option<String>,
+    pub nickname: Option<String>,
+    pub picture: Option<String>,
+    pub locale: Option<String>,
+}
+
+impl OpenIdUser {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = OpenIdUser::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<OpenIdUser> {
+        if value.is_null() {
+            return None;
+        }
+        Some(OpenIdUser {
+            sub: text(value, "sub"),
+            email: owned(value.get("email")),
+            email_verified: value.get("email_verified").as_bool() == Some(true),
+            preferred_username: owned(value.get("preferred_username")),
+            nickname: owned(value.get("nickname")),
+            picture: owned(value.get("picture")),
+            locale: owned(value.get("locale")),
+        })
+    }
+}
+
 /// Discord's `ChannelPermissionOverwriteResponse`.
 #[derive(Clone, Debug, Drop)]
 pub struct PermissionOverwrite {
@@ -1444,6 +1767,39 @@ impl Pins {
     }
 }
 
+/// Discord's `ProvisionalTokenResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct ProvisionalToken {
+    pub token_type: String,
+    pub access_token: Secret,
+    pub expires_in: u64,
+    pub scope: String,
+    pub id_token: Secret,
+    pub refresh_token: Option<Secret>,
+    pub scopes: Vec<String>,
+    pub expires_at_s: Option<u64>,
+}
+
+impl ProvisionalToken {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = ProvisionalToken::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<ProvisionalToken> {
+        Some(ProvisionalToken {
+            token_type: text(value, "token_type"),
+            access_token: Secret::from_json(value.get("access_token"))?,
+            expires_in: value.get("expires_in").as_u64().unwrap_or(0),
+            scope: text(value, "scope"),
+            id_token: Secret::from_json(value.get("id_token"))?,
+            refresh_token: Secret::from_json(value.get("refresh_token")),
+            scopes: items(value.get("scopes"), owned),
+            expires_at_s: value.get("expires_at_s").as_u64(),
+        })
+    }
+}
+
 /// Discord's `GuildPruneResponse`.
 #[derive(Clone, Debug, Drop)]
 pub struct PruneCount {
@@ -1462,6 +1818,71 @@ impl PruneCount {
         }
         Some(PruneCount {
             pruned: value.get("pruned").as_u64(),
+        })
+    }
+}
+
+/// Discord's `ApplicationResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct PublicApplication {
+    pub id: u64,
+    pub name: String,
+    pub icon: Option<String>,
+    pub description: String,
+    pub kind: Option<ApplicationKind>,
+    pub cover_image: Option<String>,
+    pub primary_sku_id: Option<u64>,
+    pub flags: u64,
+    pub flags_new: u64,
+    pub conjure_project_id: Option<u64>,
+    pub bot: Option<User>,
+    pub slug: Option<String>,
+    pub guild_id: Option<u64>,
+    pub rpc_origins: Vec<String>,
+    pub bot_public: bool,
+    pub bot_require_code_grant: bool,
+    pub terms_of_service_url: Option<String>,
+    pub privacy_policy_url: Option<String>,
+    pub custom_install_url: Option<String>,
+    pub install_params: Option<InstallSettings>,
+    pub integration_types_config: Value,
+    pub verify_key: String,
+    pub max_participants: Option<u64>,
+    pub tags: Vec<String>,
+}
+
+impl PublicApplication {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = PublicApplication::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<PublicApplication> {
+        Some(PublicApplication {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            icon: owned(value.get("icon")),
+            description: text(value, "description"),
+            kind: ApplicationKind::from_json(value.get("type")),
+            cover_image: owned(value.get("cover_image")),
+            primary_sku_id: value.get("primary_sku_id").as_id(),
+            flags: value.get("flags").as_u64().unwrap_or(0),
+            flags_new: value.get("flags_new").as_id().unwrap_or(0),
+            conjure_project_id: value.get("conjure_project_id").as_id(),
+            bot: User::from_json(value.get("bot")),
+            slug: owned(value.get("slug")),
+            guild_id: value.get("guild_id").as_id(),
+            rpc_origins: items(value.get("rpc_origins"), owned),
+            bot_public: value.get("bot_public").as_bool() == Some(true),
+            bot_require_code_grant: value.get("bot_require_code_grant").as_bool() == Some(true),
+            terms_of_service_url: owned(value.get("terms_of_service_url")),
+            privacy_policy_url: owned(value.get("privacy_policy_url")),
+            custom_install_url: owned(value.get("custom_install_url")),
+            install_params: InstallSettings::from_json(value.get("install_params")),
+            integration_types_config: value.get("integration_types_config").clone(),
+            verify_key: text(value, "verify_key"),
+            max_participants: value.get("max_participants").as_u64(),
+            tags: items(value.get("tags"), owned),
         })
     }
 }
@@ -1791,6 +2212,38 @@ impl SettingsEmoji {
             id: value.get("id").as_id(),
             name: owned(value.get("name")),
             animated: value.get("animated").as_bool() == Some(true),
+        })
+    }
+}
+
+/// Discord's `OAuth2Key`.
+#[derive(Clone, Debug, Drop)]
+pub struct SignInKey {
+    pub kty: String,
+    pub purpose: String,
+    pub kid: String,
+    pub n: String,
+    pub e: String,
+    pub alg: String,
+}
+
+impl SignInKey {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = SignInKey::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<SignInKey> {
+        if value.is_null() {
+            return None;
+        }
+        Some(SignInKey {
+            kty: text(value, "kty"),
+            purpose: text(value, "use"),
+            kid: text(value, "kid"),
+            n: text(value, "n"),
+            e: text(value, "e"),
+            alg: text(value, "alg"),
         })
     }
 }
@@ -2592,6 +3045,124 @@ impl WelcomeScreenChannel {
             description: text(value, "description"),
             emoji_id: value.get("emoji_id").as_id(),
             emoji_name: owned(value.get("emoji_name")),
+        })
+    }
+}
+
+/// Discord's `WidgetResponse`.
+#[derive(Clone, Debug, Drop)]
+pub struct Widget {
+    pub id: u64,
+    pub name: String,
+    pub instant_invite: Option<String>,
+    pub channels: Vec<WidgetChannel>,
+    pub members: Vec<WidgetMember>,
+    pub presence_count: u64,
+}
+
+impl Widget {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = Widget::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<Widget> {
+        Some(Widget {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            instant_invite: owned(value.get("instant_invite")),
+            channels: items(value.get("channels"), WidgetChannel::from_json),
+            members: items(value.get("members"), WidgetMember::from_json),
+            presence_count: value.get("presence_count").as_u64().unwrap_or(0),
+        })
+    }
+}
+
+/// Discord's `WidgetActivity`.
+#[derive(Clone, Debug, Drop)]
+pub struct WidgetActivity {
+    pub name: String,
+}
+
+impl WidgetActivity {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = WidgetActivity::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<WidgetActivity> {
+        if value.is_null() {
+            return None;
+        }
+        Some(WidgetActivity {
+            name: text(value, "name"),
+        })
+    }
+}
+
+/// Discord's `WidgetChannel`.
+#[derive(Clone, Debug, Drop)]
+pub struct WidgetChannel {
+    pub id: u64,
+    pub name: String,
+    pub position: u64,
+}
+
+impl WidgetChannel {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = WidgetChannel::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<WidgetChannel> {
+        Some(WidgetChannel {
+            id: value.get("id").as_id()?,
+            name: text(value, "name"),
+            position: value.get("position").as_u64().unwrap_or(0),
+        })
+    }
+}
+
+/// Discord's `WidgetMember`.
+#[derive(Clone, Debug, Drop)]
+pub struct WidgetMember {
+    pub id: String,
+    pub username: String,
+    pub discriminator: String,
+    pub status: String,
+    pub avatar_url: String,
+    pub activity: Option<WidgetActivity>,
+    pub deaf: bool,
+    pub mute: bool,
+    pub self_deaf: bool,
+    pub self_mute: bool,
+    pub suppress: bool,
+    pub channel_id: Option<u64>,
+}
+
+impl WidgetMember {
+    /// Reads it from Discord's JSON, such as `Rest::call` gives. It is `None` if something is missing.
+    ///
+    /// ```rattle
+    /// let read = WidgetMember::from_json(&value);
+    /// ```
+    pub fn from_json(value: &Value) -> Option<WidgetMember> {
+        if value.is_null() {
+            return None;
+        }
+        Some(WidgetMember {
+            id: text(value, "id"),
+            username: text(value, "username"),
+            discriminator: text(value, "discriminator"),
+            status: text(value, "status"),
+            avatar_url: text(value, "avatar_url"),
+            activity: WidgetActivity::from_json(value.get("activity")),
+            deaf: value.get("deaf").as_bool() == Some(true),
+            mute: value.get("mute").as_bool() == Some(true),
+            self_deaf: value.get("self_deaf").as_bool() == Some(true),
+            self_mute: value.get("self_mute").as_bool() == Some(true),
+            suppress: value.get("suppress").as_bool() == Some(true),
+            channel_id: value.get("channel_id").as_id(),
         })
     }
 }

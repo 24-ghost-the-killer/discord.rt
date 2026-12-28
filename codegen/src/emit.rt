@@ -772,6 +772,7 @@ fn example_of(kind: &Kind, name: &str) -> String {
 fn safe(name: &str) -> String {
     match name {
         "type" => "kind".to_string(),
+        "use" => "purpose".to_string(),
         other => other.to_string(),
     }
 }

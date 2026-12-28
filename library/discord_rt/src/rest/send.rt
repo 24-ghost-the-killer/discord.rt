@@ -108,6 +108,19 @@ impl Rest {
         content: Option<(String, Vec<u8>)>,
         plan: Plan,
     ) -> Result<Value, Error> {
+        Ok(self.deliver_all(authorization, method, path, content, None, plan)?.0)
+    }
+
+    /// Gives the answer as JSON, which is `Null` if it is something else, and its bytes.
+    pub(super) fn deliver_all(
+        &self,
+        authorization: &str,
+        method: &str,
+        path: &str,
+        content: Option<(String, Vec<u8>)>,
+        header: Option<(&str, &str)>,
+        plan: Plan,
+    ) -> Result<(Value, Vec<u8>), Error> {
         let mut full = "/api/v10".to_string();
         full.push_str(path);
         let mut request = Request::new(method, full.as_str(), HOST)
@@ -116,6 +129,9 @@ impl Rest {
         if let Some(reason) = &self.reason {
             request = request.header("X-Audit-Log-Reason", reason.as_str());
         }
+        if let Some((name, value)) = header {
+            request = request.header(name, value);
+        }
         if let Some((kind, bytes)) = content {
             request = request.body(kind.as_str(), bytes);
         }
@@ -123,7 +139,7 @@ impl Rest {
         self.send(route_of(method, path).as_str(), bytes.as_slice(), plan)
     }
 
-    fn send(&self, route: &str, bytes: &[u8], plan: Plan) -> Result<Value, Error> {
+    fn send(&self, route: &str, bytes: &[u8], plan: Plan) -> Result<(Value, Vec<u8>), Error> {
         let is_repeatable = plan.is_repeatable;
         let mut tries = 0u32;
         // Whether Discord may have done it although its answer got lost.
@@ -142,7 +158,7 @@ impl Rest {
             let result = exchange(&mut stream.0, bytes, &plan);
             // A large file may have taken all the time that was left.
             let is_last = plan.is_over(tries);
-            let response = match result {
+            let mut response = match result {
                 Ok(response) => response,
                 Err(error) => {
                     if is_last || !is_repeatable {
@@ -171,7 +187,7 @@ impl Rest {
                     };
                     thread::sleep(Duration::from_millis(wait.clamp(1000, 15000)));
                 }
-                200..=299 => return Ok(body),
+                200..=299 => return Ok((body, std::mem::take(&mut response.body))),
                 401 if !plan.has_own_token => {
                     self.shared.state.lock().is_unauthorized = true;
                     return Err(Error::Unauthorized);
@@ -184,7 +200,7 @@ impl Rest {
                 }
                 // An earlier try got through after all.
                 400..=499 if plan.until.is_some() && may_be_done && body.get("code").as_u64() == Some(ANSWERED) => {
-                    return Ok(Value::Null);
+                    return Ok((Value::Null, Vec::new()));
                 }
                 status => {
                     let code = body.get("code").as_u64().unwrap_or(0);

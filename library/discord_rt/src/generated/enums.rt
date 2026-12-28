@@ -1208,6 +1208,185 @@ impl ToValue for InviteTarget {
     }
 }
 
+/// Discord's `MessageType`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LobbyMessageKind {
+    /// .
+    Default,
+    /// .
+    RecipientAdd,
+    /// .
+    RecipientRemove,
+    /// .
+    Call,
+    /// .
+    ChannelNameChange,
+    /// .
+    ChannelIconChange,
+    /// .
+    ChannelPinnedMessage,
+    /// .
+    UserJoin,
+    /// .
+    GuildBoost,
+    /// .
+    GuildBoostTier1,
+    /// .
+    GuildBoostTier2,
+    /// .
+    GuildBoostTier3,
+    /// .
+    ChannelFollowAdd,
+    /// .
+    GuildDiscoveryDisqualified,
+    /// .
+    GuildDiscoveryRequalified,
+    /// .
+    GuildDiscoveryGracePeriodInitialWarning,
+    /// .
+    GuildDiscoveryGracePeriodFinalWarning,
+    /// .
+    ThreadCreated,
+    /// .
+    Reply,
+    /// .
+    ChatInputCommand,
+    /// .
+    ThreadStarterMessage,
+    /// .
+    GuildInviteReminder,
+    /// .
+    ContextMenuCommand,
+    /// .
+    AutoModerationAction,
+    /// .
+    RoleSubscriptionPurchase,
+    /// .
+    InteractionPremiumUpsell,
+    /// .
+    StageStart,
+    /// .
+    StageEnd,
+    /// .
+    StageSpeaker,
+    /// .
+    StageTopic,
+    /// .
+    GuildApplicationPremiumSubscription,
+    /// .
+    GuildIncidentAlertModeEnabled,
+    /// .
+    GuildIncidentAlertModeDisabled,
+    /// .
+    GuildIncidentReportRaid,
+    /// .
+    GuildIncidentReportFalseAlarm,
+    /// .
+    PollResult,
+    /// .
+    HdStreamingUpgraded,
+    /// One that this library doesn't know.
+    Other(u64),
+}
+
+impl LobbyMessageKind {
+    pub(crate) fn from_number(number: u64) -> LobbyMessageKind {
+        match number {
+            0 => LobbyMessageKind::Default,
+            1 => LobbyMessageKind::RecipientAdd,
+            2 => LobbyMessageKind::RecipientRemove,
+            3 => LobbyMessageKind::Call,
+            4 => LobbyMessageKind::ChannelNameChange,
+            5 => LobbyMessageKind::ChannelIconChange,
+            6 => LobbyMessageKind::ChannelPinnedMessage,
+            7 => LobbyMessageKind::UserJoin,
+            8 => LobbyMessageKind::GuildBoost,
+            9 => LobbyMessageKind::GuildBoostTier1,
+            10 => LobbyMessageKind::GuildBoostTier2,
+            11 => LobbyMessageKind::GuildBoostTier3,
+            12 => LobbyMessageKind::ChannelFollowAdd,
+            14 => LobbyMessageKind::GuildDiscoveryDisqualified,
+            15 => LobbyMessageKind::GuildDiscoveryRequalified,
+            16 => LobbyMessageKind::GuildDiscoveryGracePeriodInitialWarning,
+            17 => LobbyMessageKind::GuildDiscoveryGracePeriodFinalWarning,
+            18 => LobbyMessageKind::ThreadCreated,
+            19 => LobbyMessageKind::Reply,
+            20 => LobbyMessageKind::ChatInputCommand,
+            21 => LobbyMessageKind::ThreadStarterMessage,
+            22 => LobbyMessageKind::GuildInviteReminder,
+            23 => LobbyMessageKind::ContextMenuCommand,
+            24 => LobbyMessageKind::AutoModerationAction,
+            25 => LobbyMessageKind::RoleSubscriptionPurchase,
+            26 => LobbyMessageKind::InteractionPremiumUpsell,
+            27 => LobbyMessageKind::StageStart,
+            28 => LobbyMessageKind::StageEnd,
+            29 => LobbyMessageKind::StageSpeaker,
+            31 => LobbyMessageKind::StageTopic,
+            32 => LobbyMessageKind::GuildApplicationPremiumSubscription,
+            36 => LobbyMessageKind::GuildIncidentAlertModeEnabled,
+            37 => LobbyMessageKind::GuildIncidentAlertModeDisabled,
+            38 => LobbyMessageKind::GuildIncidentReportRaid,
+            39 => LobbyMessageKind::GuildIncidentReportFalseAlarm,
+            46 => LobbyMessageKind::PollResult,
+            55 => LobbyMessageKind::HdStreamingUpgraded,
+            other => LobbyMessageKind::Other(other),
+        }
+    }
+
+    pub(crate) fn number(self) -> u64 {
+        match self {
+            LobbyMessageKind::Default => 0,
+            LobbyMessageKind::RecipientAdd => 1,
+            LobbyMessageKind::RecipientRemove => 2,
+            LobbyMessageKind::Call => 3,
+            LobbyMessageKind::ChannelNameChange => 4,
+            LobbyMessageKind::ChannelIconChange => 5,
+            LobbyMessageKind::ChannelPinnedMessage => 6,
+            LobbyMessageKind::UserJoin => 7,
+            LobbyMessageKind::GuildBoost => 8,
+            LobbyMessageKind::GuildBoostTier1 => 9,
+            LobbyMessageKind::GuildBoostTier2 => 10,
+            LobbyMessageKind::GuildBoostTier3 => 11,
+            LobbyMessageKind::ChannelFollowAdd => 12,
+            LobbyMessageKind::GuildDiscoveryDisqualified => 14,
+            LobbyMessageKind::GuildDiscoveryRequalified => 15,
+            LobbyMessageKind::GuildDiscoveryGracePeriodInitialWarning => 16,
+            LobbyMessageKind::GuildDiscoveryGracePeriodFinalWarning => 17,
+            LobbyMessageKind::ThreadCreated => 18,
+            LobbyMessageKind::Reply => 19,
+            LobbyMessageKind::ChatInputCommand => 20,
+            LobbyMessageKind::ThreadStarterMessage => 21,
+            LobbyMessageKind::GuildInviteReminder => 22,
+            LobbyMessageKind::ContextMenuCommand => 23,
+            LobbyMessageKind::AutoModerationAction => 24,
+            LobbyMessageKind::RoleSubscriptionPurchase => 25,
+            LobbyMessageKind::InteractionPremiumUpsell => 26,
+            LobbyMessageKind::StageStart => 27,
+            LobbyMessageKind::StageEnd => 28,
+            LobbyMessageKind::StageSpeaker => 29,
+            LobbyMessageKind::StageTopic => 31,
+            LobbyMessageKind::GuildApplicationPremiumSubscription => 32,
+            LobbyMessageKind::GuildIncidentAlertModeEnabled => 36,
+            LobbyMessageKind::GuildIncidentAlertModeDisabled => 37,
+            LobbyMessageKind::GuildIncidentReportRaid => 38,
+            LobbyMessageKind::GuildIncidentReportFalseAlarm => 39,
+            LobbyMessageKind::PollResult => 46,
+            LobbyMessageKind::HdStreamingUpgraded => 55,
+            LobbyMessageKind::Other(number) => number,
+        }
+    }
+
+    pub(crate) fn from_json(value: &Value) -> Option<LobbyMessageKind> {
+        Some(LobbyMessageKind::from_number(value.as_u64()?))
+    }
+}
+
+impl ToValue for LobbyMessageKind {
+    fn to_value(&self) -> Value {
+        Value::from_u64(self.number())
+    }
+}
+
 /// Discord's `RecurrenceRuleMonths`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Month {

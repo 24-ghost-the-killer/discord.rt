@@ -33,6 +33,7 @@ fn run() -> Result<String, String> {
     }
     let is_check = arguments.get(4).map(|it| it.as_str() == "--check").unwrap_or(false);
     let spec = Spec::new(load(arguments[1].as_str())?, load(arguments[2].as_str())?);
+    check_functions(&spec.names, arguments[3].as_str())?;
     let mut writer = Writer::new(&spec);
     writer.write_all()?;
     let texts = [writer.enums(), writer.models(), writer.requests(), writer.endpoints()];
@@ -48,6 +49,27 @@ fn run() -> Result<String, String> {
         }
     }
     Ok(writer.summary())
+}
+
+/// Every endpoint that is written by hand has to name its function, and that function has to exist.
+fn check_functions(names: &json::Value, folder: &str) -> Result<(), String> {
+    let mut code = String::new();
+    for part in ["rest", "login"] {
+        let path = format!("{folder}/../{part}");
+        for entry in fs::read_dir(path.as_str()).map_err(|error| format!("{path}: {error}"))? {
+            let file = entry.map_err(|error| format!("{path}: {error}"))?.path();
+            code.push_str(fs::read_to_string(&file).map_err(|error| format!("{path}: {error}"))?.as_str());
+        }
+    }
+    for (id, reason) in names.get("skipped").fields().iter() {
+        let reason = reason.as_text().unwrap_or("");
+        if let Some(function) = reason.strip_prefix("by hand: ") {
+            if !code.contains(format!("pub fn {function}(").as_str()) {
+                return Err(format!("names.json says that {function} is for {id}, but there is no such function"));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn load(path: &str) -> Result<json::Value, String> {

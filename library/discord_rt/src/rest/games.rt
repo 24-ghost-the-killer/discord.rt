@@ -1,0 +1,112 @@
+//! Games with Discord's Social SDK. The parts here take messages, secrets or free fields, so that `codegen` can't write
+//! them. The other endpoints for lobbies are in `generated`.
+
+use crate::generated::models::{LobbyMessage, ProvisionalToken};
+use crate::generated::read::{done, read};
+use crate::message::{Goal, NewMessage};
+use crate::{Error, Rest, Secret};
+use json::Value;
+
+impl Rest {
+    /// Sends a message to a lobby, for a user who is in it. It needs `for_user`, and the scope `sdk.social_layer`.
+    ///
+    /// ```rattle
+    /// fn greet(rest: &Rest, token: &UserToken, lobby_id: u64) -> Result<LobbyMessage, Error> {
+    ///     rest.for_user(token).send_lobby_message(lobby_id, &NewMessage::text("Ready?"))
+    /// }
+    /// ```
+    pub fn send_lobby_message(&self, lobby_id: u64, message: &NewMessage) -> Result<LobbyMessage, Error> {
+        message.check(Goal::Channel)?;
+        let path = format!("/lobbies/{lobby_id}/messages");
+        let answer = self.call_with_files("POST", path.as_str(), Some(message.to_value()), message.files())?;
+        read(answer, LobbyMessage::from_json)
+    }
+
+    /// Tells the game what your moderation says about a message in a lobby. The names and texts are your own, and your game
+    /// has to follow them. Up to 5 of them.
+    ///
+    /// ```rattle
+    /// rest.set_lobby_message_moderation(lobby_id, message_id, &[("action", "hide"), ("reason", "spam")])?;
+    /// ```
+    pub fn set_lobby_message_moderation(
+        &self,
+        lobby_id: u64,
+        message_id: u64,
+        fields: &[(&str, &str)],
+    ) -> Result<(), Error> {
+        let path = format!("/lobbies/{lobby_id}/messages/{message_id}/moderation-metadata");
+        done(self.call("PUT", path.as_str(), Some(object(fields))))
+    }
+
+    /// The same for a private message between two players.
+    ///
+    /// ```rattle
+    /// rest.set_direct_message_moderation(user_id, other_id, message_id, &[("action", "hide")])?;
+    /// ```
+    pub fn set_direct_message_moderation(
+        &self,
+        user_id: u64,
+        other_id: u64,
+        message_id: u64,
+        fields: &[(&str, &str)],
+    ) -> Result<(), Error> {
+        let path = format!("/partner-sdk/dms/{user_id}/{other_id}/messages/{message_id}/moderation-metadata");
+        done(self.call("PUT", path.as_str(), Some(object(fields))))
+    }
+
+    /// Signs a player without an account at Discord in to the bot's game, with what another service gave them. The kind is
+    /// Discord's name for that service, such as `OIDC` or `STEAM_SESSION_TICKET`. A public client has no secret.
+    ///
+    /// `UserToken::for_player` makes a token for `for_user` of it. `bot_provisional_token` needs no other service.
+    ///
+    /// ```rattle
+    /// let secret = Secret::from_env("DISCORD_CLIENT_SECRET")?;
+    /// let ticket = Secret::from_env("TICKET")?;
+    /// let token = rest.provisional_token(application_id, Some(&secret), "STEAM_SESSION_TICKET", &ticket)?;
+    /// ```
+    pub fn provisional_token(
+        &self,
+        application_id: u64,
+        secret: Option<&Secret>,
+        kind: &str,
+        player: &Secret,
+    ) -> Result<ProvisionalToken, Error> {
+        let body = credentials(application_id, secret, kind, player);
+        read(self.call("POST", "/partner-sdk/token", Some(body))?, ProvisionalToken::from_json)
+    }
+
+    /// Parts a player's account at Discord from the one in the game. It takes the same as `provisional_token`. All tokens of
+    /// the player end, and the next sign-in gets a new account.
+    ///
+    /// ```rattle
+    /// let secret = Secret::from_env("DISCORD_CLIENT_SECRET")?;
+    /// let ticket = Secret::from_env("TICKET")?;
+    /// rest.unmerge_account(application_id, Some(&secret), "STEAM_SESSION_TICKET", &ticket)?;
+    /// ```
+    pub fn unmerge_account(
+        &self,
+        application_id: u64,
+        secret: Option<&Secret>,
+        kind: &str,
+        player: &Secret,
+    ) -> Result<(), Error> {
+        let body = credentials(application_id, secret, kind, player);
+        done(self.call("POST", "/partner-sdk/provisional-accounts/unmerge", Some(body)))
+    }
+}
+
+fn object(fields: &[(&str, &str)]) -> Value {
+    let mut all = Value::object();
+    for (name, text) in fields.iter() {
+        all = all.with(name, Value::from_text(text));
+    }
+    all
+}
+
+fn credentials(application_id: u64, secret: Option<&Secret>, kind: &str, player: &Secret) -> Value {
+    Value::object()
+        .with("client_id", Value::from_id(application_id))
+        .with_some("client_secret", secret.map(|it| Value::from_text(it.as_str())))
+        .with("external_auth_type", Value::from_text(kind))
+        .with("external_auth_token", Value::from_text(player.as_str()))
+}

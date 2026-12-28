@@ -40,7 +40,7 @@ fn main() -> u8 {
 ## What it does
 
 - **Gateway**: connects, identifies, sends heartbeats, resumes a lost session and reconnects with growing waits.
-- **REST**: messages, files, reactions, channels, servers, members, roles, bans and direct messages. `Rest::call` reaches any other endpoint. It keeps to Discord's rate limits by itself, and tries again after a short failure without sending a message twice.
+- **REST**: messages, files, reactions, channels, servers, members, roles, bans and direct messages. All 250 endpoints have a function, and `Rest::call` reaches new ones. It keeps to Discord's rate limits by itself, and tries again after a short failure without sending a message twice.
 - **Everything else in the bot API**: threads, forums, webhooks, polls, planned events, AutoMod, the audit log, emojis, stickers, sounds, stages, invites, onboarding and more. [docs/API.md](docs/API.md) shows how.
 - **Interactions**: slash commands with translations and limits, entries in menus, autocomplete, buttons, selects and forms.
 - **A framework for commands, and collectors**, for those who want them: typed options, checks, cooldowns and `/help`, and waiting for the next messages or clicks. [docs/FRAMEWORK.md](docs/FRAMEWORK.md) shows how.

@@ -1,11 +1,14 @@
 //! Discord's HTTP API. The folder has one function for each endpoint that bots use most. `Rest::call` reaches the others.
 
+mod applications;
 mod channels;
 mod commands;
 pub(crate) mod compare;
 mod explain;
+mod games;
 mod guilds;
 mod interactions;
+mod invites;
 mod members;
 mod messages;
 mod multipart;
@@ -21,7 +24,7 @@ pub use webhooks::Sender;
 
 use crate::network::link::{Link, Way};
 use crate::random::random;
-use crate::rest::multipart::{form, text_form};
+use crate::rest::multipart::{FilePart, form, text_form};
 use crate::rest::route::encode;
 use crate::rest::send::{Plan, usual};
 use crate::{Error, SharedLimits, Token, Tunnel, UserToken};
@@ -147,7 +150,7 @@ impl Rest {
         Rest { shared: self.shared.clone(), reason: Some(encode(reason)) }
     }
 
-    /// Calls any endpoint, for those that have no function here. The path starts after `/api/v10`.
+    /// Calls any endpoint that takes and gives JSON, such as one that is new. The path starts after `/api/v10`.
     ///
     /// ```rattle
     /// let invites = rest.call("GET", "/channels/42/invites", None)?;
@@ -228,17 +231,31 @@ impl Rest {
         self.deliver(method, path, content, plan)
     }
 
-    /// Sends a file with some texts, for the endpoint that takes no JSON.
+    /// Sends a file with some texts, for the endpoints that take no JSON.
     fn call_with_form(
         &self,
+        method: &str,
         path: &str,
         fields: &[(&str, &str)],
-        file_name: &str,
-        bytes: &[u8],
+        file: &FilePart<'_>,
     ) -> Result<Value, Error> {
         let boundary = boundary()?;
-        let content = (form_kind(boundary.as_str()), text_form(boundary.as_str(), fields, file_name, bytes));
-        self.deliver("POST", path, Some(content), usual("POST", path))
+        let content = (form_kind(boundary.as_str()), text_form(boundary.as_str(), fields, file));
+        self.deliver(method, path, Some(content), usual(method, path))
+    }
+
+    /// Gets what is no JSON, such as a picture.
+    fn call_for_bytes(&self, path: &str) -> Result<Vec<u8>, Error> {
+        let who = self.shared.authorization.as_str();
+        Ok(self.deliver_all(who, "GET", path, None, None, usual("GET", path))?.1)
+    }
+
+    /// The same as `call`, with one more header.
+    fn call_with_header(&self, path: &str, header: (&str, &str), body: &Value) -> Result<(), Error> {
+        let content = ("application/json".to_string(), body.to_json().into_bytes());
+        let who = self.shared.authorization.as_str();
+        self.deliver_all(who, "POST", path, Some(content), Some(header), usual("POST", path))?;
+        Ok(())
     }
 
     /// Asks for a user's token. The bot proves with its secret who it is, and not with its token.

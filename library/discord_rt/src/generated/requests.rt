@@ -4,6 +4,66 @@ use crate::generated::write::*;
 use crate::generated::enums::*;
 use json::Value;
 
+/// What `Rest::add_lobby_member` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct AddLobbyMember {
+    value: Value,
+}
+
+impl AddLobbyMember {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = AddLobbyMember::new();
+    /// ```
+    pub fn new() -> AddLobbyMember {
+        let value = Value::object();
+        AddLobbyMember { value }
+    }
+
+    /// Sets Discord's `metadata`.
+    ///
+    /// ```rattle
+    /// let settings = AddLobbyMember::new().metadata(Value::Null);
+    /// ```
+    pub fn metadata(self, metadata: Value) -> AddLobbyMember {
+        self.set("metadata", metadata)
+    }
+
+    /// Sets Discord's `flags`.
+    ///
+    /// ```rattle
+    /// let settings = AddLobbyMember::new().flags(5);
+    /// ```
+    pub fn flags(self, flags: u64) -> AddLobbyMember {
+        self.set("flags", Value::from_u64(flags))
+    }
+
+    /// Sets Discord's `additional_name`.
+    ///
+    /// ```rattle
+    /// let settings = AddLobbyMember::new().additional_name("additional_name");
+    /// ```
+    pub fn additional_name(self, additional_name: &str) -> AddLobbyMember {
+        self.set("additional_name", Value::from_text(additional_name))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = AddLobbyMember::new().set("new_field", Value::Null);
+    /// ```
+    pub fn set(self, field: &str, value: Value) -> AddLobbyMember {
+        AddLobbyMember { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for AddLobbyMember {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
 /// What `Rest::add_member` sends.
 #[derive(Clone, Debug, Drop)]
 pub struct AddMember {
@@ -268,6 +328,58 @@ impl BansQuery {
 }
 
 impl ToValue for BansQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::bot_provisional_token` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct BotProvisionalToken {
+    value: Value,
+}
+
+impl BotProvisionalToken {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = BotProvisionalToken::new("external_user_id");
+    /// ```
+    pub fn new(external_user_id: &str) -> BotProvisionalToken {
+        let value = Value::object()
+            .with("external_user_id", Value::from_text(external_user_id));
+        BotProvisionalToken { value }
+    }
+
+    /// Sets Discord's `provisional_user_id`.
+    ///
+    /// ```rattle
+    /// let settings = BotProvisionalToken::new("external_user_id").provisional_user_id(provisional_user_id);
+    /// ```
+    pub fn provisional_user_id(self, provisional_user_id: u64) -> BotProvisionalToken {
+        self.set("provisional_user_id", Value::from_id(provisional_user_id))
+    }
+
+    /// Sets Discord's `preferred_global_name`.
+    ///
+    /// ```rattle
+    /// let settings = BotProvisionalToken::new("external_user_id").preferred_global_name("preferred_global_name");
+    /// ```
+    pub fn preferred_global_name(self, preferred_global_name: &str) -> BotProvisionalToken {
+        self.set("preferred_global_name", Value::from_text(preferred_global_name))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = BotProvisionalToken::new("external_user_id").set("new_field", Value::Null);
+    /// ```
+    pub fn set(self, field: &str, value: Value) -> BotProvisionalToken {
+        BotProvisionalToken { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for BotProvisionalToken {
     fn to_value(&self) -> Value {
         self.value.clone()
     }
@@ -926,6 +1038,93 @@ impl CreateInvite {
 }
 
 impl ToValue for CreateInvite {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::create_lobby` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct CreateLobby {
+    value: Value,
+}
+
+impl CreateLobby {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = CreateLobby::new();
+    /// ```
+    pub fn new() -> CreateLobby {
+        let value = Value::object();
+        CreateLobby { value }
+    }
+
+    /// Sets Discord's `idle_timeout_seconds`.
+    ///
+    /// ```rattle
+    /// let settings = CreateLobby::new().idle_timeout_seconds(5);
+    /// ```
+    pub fn idle_timeout_seconds(self, idle_timeout_seconds: u64) -> CreateLobby {
+        self.set("idle_timeout_seconds", Value::from_u64(idle_timeout_seconds))
+    }
+
+    /// Sets Discord's `members`.
+    ///
+    /// ```rattle
+    /// let settings = CreateLobby::new().members(&[NewLobbyMember::new(other_id)]);
+    /// ```
+    pub fn members(self, members: &[NewLobbyMember]) -> CreateLobby {
+        self.set("members", values(members))
+    }
+
+    /// Sets Discord's `metadata`.
+    ///
+    /// ```rattle
+    /// let settings = CreateLobby::new().metadata(Value::Null);
+    /// ```
+    pub fn metadata(self, metadata: Value) -> CreateLobby {
+        self.set("metadata", metadata)
+    }
+
+    /// Sets Discord's `flags`.
+    ///
+    /// ```rattle
+    /// let settings = CreateLobby::new().flags(5);
+    /// ```
+    pub fn flags(self, flags: u64) -> CreateLobby {
+        self.set("flags", Value::from_u64(flags))
+    }
+
+    /// Sets Discord's `override_event_webhooks_url`.
+    ///
+    /// ```rattle
+    /// let settings = CreateLobby::new().override_event_webhooks_url("override_event_webhooks_url");
+    /// ```
+    pub fn override_event_webhooks_url(self, override_event_webhooks_url: &str) -> CreateLobby {
+        self.set("override_event_webhooks_url", Value::from_text(override_event_webhooks_url))
+    }
+
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = CreateLobby::new().name("name");
+    /// ```
+    pub fn name(self, name: &str) -> CreateLobby {
+        self.set("name", Value::from_text(name))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = CreateLobby::new().set("new_field", Value::Null);
+    /// ```
+    pub fn set(self, field: &str, value: Value) -> CreateLobby {
+        CreateLobby { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for CreateLobby {
     fn to_value(&self) -> Value {
         self.value.clone()
     }
@@ -1747,6 +1946,85 @@ impl ToValue for InviteQuery {
     }
 }
 
+/// What `Rest::join_lobby` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct JoinLobby {
+    value: Value,
+}
+
+impl JoinLobby {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = JoinLobby::new("secret");
+    /// ```
+    pub fn new(secret: &str) -> JoinLobby {
+        let value = Value::object()
+            .with("secret", Value::from_text(secret));
+        JoinLobby { value }
+    }
+
+    /// Sets Discord's `idle_timeout_seconds`.
+    ///
+    /// ```rattle
+    /// let settings = JoinLobby::new("secret").idle_timeout_seconds(5);
+    /// ```
+    pub fn idle_timeout_seconds(self, idle_timeout_seconds: u64) -> JoinLobby {
+        self.set("idle_timeout_seconds", Value::from_u64(idle_timeout_seconds))
+    }
+
+    /// Sets Discord's `lobby_metadata`.
+    ///
+    /// ```rattle
+    /// let settings = JoinLobby::new("secret").lobby_metadata(Value::Null);
+    /// ```
+    pub fn lobby_metadata(self, lobby_metadata: Value) -> JoinLobby {
+        self.set("lobby_metadata", lobby_metadata)
+    }
+
+    /// Sets Discord's `member_metadata`.
+    ///
+    /// ```rattle
+    /// let settings = JoinLobby::new("secret").member_metadata(Value::Null);
+    /// ```
+    pub fn member_metadata(self, member_metadata: Value) -> JoinLobby {
+        self.set("member_metadata", member_metadata)
+    }
+
+    /// Sets Discord's `flags`.
+    ///
+    /// ```rattle
+    /// let settings = JoinLobby::new("secret").flags(5);
+    /// ```
+    pub fn flags(self, flags: u64) -> JoinLobby {
+        self.set("flags", Value::from_u64(flags))
+    }
+
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = JoinLobby::new("secret").name("name");
+    /// ```
+    pub fn name(self, name: &str) -> JoinLobby {
+        self.set("name", Value::from_text(name))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = JoinLobby::new("secret").set("new_field", Value::Null);
+    /// ```
+    pub fn set(self, field: &str, value: Value) -> JoinLobby {
+        JoinLobby { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for JoinLobby {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
 /// What `Rest::join_requests` looks for.
 #[derive(Clone, Debug, Drop)]
 pub struct JoinRequestsQuery {
@@ -1816,6 +2094,160 @@ impl ToValue for JoinRequestsQuery {
     }
 }
 
+/// What `Rest::link_lobby` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct LinkLobby {
+    value: Value,
+}
+
+impl LinkLobby {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = LinkLobby::new();
+    /// ```
+    pub fn new() -> LinkLobby {
+        let value = Value::object();
+        LinkLobby { value }
+    }
+
+    /// Sets Discord's `channel_id`.
+    ///
+    /// ```rattle
+    /// let settings = LinkLobby::new().channel_id(channel_id);
+    /// ```
+    pub fn channel_id(self, channel_id: u64) -> LinkLobby {
+        self.set("channel_id", Value::from_id(channel_id))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = LinkLobby::new().set("new_field", Value::Null);
+    /// ```
+    pub fn set(self, field: &str, value: Value) -> LinkLobby {
+        LinkLobby { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for LinkLobby {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `BulkLobbyMemberRequest`.
+#[derive(Clone, Debug, Drop)]
+pub struct LobbyMemberChange {
+    value: Value,
+}
+
+impl LobbyMemberChange {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = LobbyMemberChange::new(other_id);
+    /// ```
+    pub fn new(id: u64) -> LobbyMemberChange {
+        let value = Value::object()
+            .with("id", Value::from_id(id));
+        LobbyMemberChange { value }
+    }
+
+    /// Sets Discord's `metadata`.
+    ///
+    /// ```rattle
+    /// let settings = LobbyMemberChange::new(other_id).metadata(Value::Null);
+    /// ```
+    pub fn metadata(self, metadata: Value) -> LobbyMemberChange {
+        self.set("metadata", metadata)
+    }
+
+    /// Sets Discord's `flags`.
+    ///
+    /// ```rattle
+    /// let settings = LobbyMemberChange::new(other_id).flags(5);
+    /// ```
+    pub fn flags(self, flags: u64) -> LobbyMemberChange {
+        self.set("flags", Value::from_u64(flags))
+    }
+
+    /// Sets Discord's `additional_name`.
+    ///
+    /// ```rattle
+    /// let settings = LobbyMemberChange::new(other_id).additional_name("additional_name");
+    /// ```
+    pub fn additional_name(self, additional_name: &str) -> LobbyMemberChange {
+        self.set("additional_name", Value::from_text(additional_name))
+    }
+
+    /// Sets Discord's `remove_member`.
+    ///
+    /// ```rattle
+    /// let settings = LobbyMemberChange::new(other_id).remove_member(true);
+    /// ```
+    pub fn remove_member(self, remove_member: bool) -> LobbyMemberChange {
+        self.set("remove_member", Value::Bool(remove_member))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = LobbyMemberChange::new(other_id).set("new_field", Value::Null);
+    /// ```
+    pub fn set(self, field: &str, value: Value) -> LobbyMemberChange {
+        LobbyMemberChange { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for LobbyMemberChange {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::lobby_messages` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct LobbyMessagesQuery {
+    value: Value,
+}
+
+impl LobbyMessagesQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = LobbyMessagesQuery::new();
+    /// ```
+    pub fn new() -> LobbyMessagesQuery {
+        let value = Value::object();
+        LobbyMessagesQuery { value }
+    }
+
+    /// Sets Discord's `limit`.
+    ///
+    /// ```rattle
+    /// let settings = LobbyMessagesQuery::new().limit(5);
+    /// ```
+    pub fn limit(self, limit: u64) -> LobbyMessagesQuery {
+        self.set("limit", Value::from_u64(limit))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = LobbyMessagesQuery::new().set("new_field", Value::Null);
+    /// ```
+    pub fn set(self, field: &str, value: Value) -> LobbyMessagesQuery {
+        LobbyMessagesQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for LobbyMessagesQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
 /// What `Rest::members` looks for.
 #[derive(Clone, Debug, Drop)]
 pub struct MembersQuery {
@@ -1862,6 +2294,57 @@ impl MembersQuery {
 }
 
 impl ToValue for MembersQuery {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::my_entitlements` looks for.
+#[derive(Clone, Debug, Drop)]
+pub struct MyEntitlementsQuery {
+    value: Value,
+}
+
+impl MyEntitlementsQuery {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = MyEntitlementsQuery::new();
+    /// ```
+    pub fn new() -> MyEntitlementsQuery {
+        let value = Value::object();
+        MyEntitlementsQuery { value }
+    }
+
+    /// Sets Discord's `sku_ids`.
+    ///
+    /// ```rattle
+    /// let settings = MyEntitlementsQuery::new().sku_ids(&[role_id]);
+    /// ```
+    pub fn sku_ids(self, sku_ids: &[u64]) -> MyEntitlementsQuery {
+        self.set("sku_ids", ids(sku_ids))
+    }
+
+    /// Sets Discord's `exclude_consumed`.
+    ///
+    /// ```rattle
+    /// let settings = MyEntitlementsQuery::new().exclude_consumed(true);
+    /// ```
+    pub fn exclude_consumed(self, exclude_consumed: bool) -> MyEntitlementsQuery {
+        self.set("exclude_consumed", Value::Bool(exclude_consumed))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = MyEntitlementsQuery::new().set("new_field", Value::Null);
+    /// ```
+    pub fn set(self, field: &str, value: Value) -> MyEntitlementsQuery {
+        MyEntitlementsQuery { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for MyEntitlementsQuery {
     fn to_value(&self) -> Value {
         self.value.clone()
     }
@@ -2344,6 +2827,67 @@ impl NewInstallSettings {
 }
 
 impl ToValue for NewInstallSettings {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// Discord's `LobbyMemberRequest`.
+#[derive(Clone, Debug, Drop)]
+pub struct NewLobbyMember {
+    value: Value,
+}
+
+impl NewLobbyMember {
+    /// This is what Discord requires. The functions below set the rest.
+    ///
+    /// ```rattle
+    /// let settings = NewLobbyMember::new(other_id);
+    /// ```
+    pub fn new(id: u64) -> NewLobbyMember {
+        let value = Value::object()
+            .with("id", Value::from_id(id));
+        NewLobbyMember { value }
+    }
+
+    /// Sets Discord's `metadata`.
+    ///
+    /// ```rattle
+    /// let settings = NewLobbyMember::new(other_id).metadata(Value::Null);
+    /// ```
+    pub fn metadata(self, metadata: Value) -> NewLobbyMember {
+        self.set("metadata", metadata)
+    }
+
+    /// Sets Discord's `flags`.
+    ///
+    /// ```rattle
+    /// let settings = NewLobbyMember::new(other_id).flags(5);
+    /// ```
+    pub fn flags(self, flags: u64) -> NewLobbyMember {
+        self.set("flags", Value::from_u64(flags))
+    }
+
+    /// Sets Discord's `additional_name`.
+    ///
+    /// ```rattle
+    /// let settings = NewLobbyMember::new(other_id).additional_name("additional_name");
+    /// ```
+    pub fn additional_name(self, additional_name: &str) -> NewLobbyMember {
+        self.set("additional_name", Value::from_text(additional_name))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = NewLobbyMember::new(other_id).set("new_field", Value::Null);
+    /// ```
+    pub fn set(self, field: &str, value: Value) -> NewLobbyMember {
+        NewLobbyMember { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for NewLobbyMember {
     fn to_value(&self) -> Value {
         self.value.clone()
     }
@@ -5062,6 +5606,93 @@ impl UpdateGuildEmoji {
 }
 
 impl ToValue for UpdateGuildEmoji {
+    fn to_value(&self) -> Value {
+        self.value.clone()
+    }
+}
+
+/// What `Rest::update_lobby` sends.
+#[derive(Clone, Debug, Drop)]
+pub struct UpdateLobby {
+    value: Value,
+}
+
+impl UpdateLobby {
+    /// Nothing is set at first.
+    ///
+    /// ```rattle
+    /// let settings = UpdateLobby::new();
+    /// ```
+    pub fn new() -> UpdateLobby {
+        let value = Value::object();
+        UpdateLobby { value }
+    }
+
+    /// Sets Discord's `idle_timeout_seconds`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateLobby::new().idle_timeout_seconds(5);
+    /// ```
+    pub fn idle_timeout_seconds(self, idle_timeout_seconds: u64) -> UpdateLobby {
+        self.set("idle_timeout_seconds", Value::from_u64(idle_timeout_seconds))
+    }
+
+    /// Sets Discord's `metadata`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateLobby::new().metadata(Value::Null);
+    /// ```
+    pub fn metadata(self, metadata: Value) -> UpdateLobby {
+        self.set("metadata", metadata)
+    }
+
+    /// Sets Discord's `members`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateLobby::new().members(&[NewLobbyMember::new(other_id)]);
+    /// ```
+    pub fn members(self, members: &[NewLobbyMember]) -> UpdateLobby {
+        self.set("members", values(members))
+    }
+
+    /// Sets Discord's `flags`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateLobby::new().flags(5);
+    /// ```
+    pub fn flags(self, flags: u64) -> UpdateLobby {
+        self.set("flags", Value::from_u64(flags))
+    }
+
+    /// Sets Discord's `override_event_webhooks_url`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateLobby::new().override_event_webhooks_url("override_event_webhooks_url");
+    /// ```
+    pub fn override_event_webhooks_url(self, override_event_webhooks_url: &str) -> UpdateLobby {
+        self.set("override_event_webhooks_url", Value::from_text(override_event_webhooks_url))
+    }
+
+    /// Sets Discord's `name`.
+    ///
+    /// ```rattle
+    /// let settings = UpdateLobby::new().name("name");
+    /// ```
+    pub fn name(self, name: &str) -> UpdateLobby {
+        self.set("name", Value::from_text(name))
+    }
+
+    /// Sets any field by Discord's own name for it. `Value::Null` clears what was set on Discord.
+    ///
+    /// ```rattle
+    /// let settings = UpdateLobby::new().set("new_field", Value::Null);
+    /// ```
+    pub fn set(self, field: &str, value: Value) -> UpdateLobby {
+        UpdateLobby { value: self.value.with(field, value) }
+    }
+}
+
+impl ToValue for UpdateLobby {
     fn to_value(&self) -> Value {
         self.value.clone()
     }

@@ -1,0 +1,53 @@
+//! The users whom an invite is for. Discord takes and gives them as a CSV file, so that `codegen` can't write it.
+
+use crate::rest::multipart::FilePart;
+use crate::rest::route::encode;
+use crate::{Error, Rest};
+
+impl Rest {
+    /// Who may use an invite that is only for some. It is empty if it is for everybody.
+    ///
+    /// ```rattle
+    /// let users = rest.invite_targets("code")?;
+    /// ```
+    pub fn invite_targets(&self, code: &str) -> Result<Vec<u64>, Error> {
+        let bytes = self.call_for_bytes(format!("/invites/{}/target-users", encode(code)).as_str())?;
+        let Ok(text) = std::str::from_utf8(bytes.as_slice()) else {
+            return Err(Error::BadAnswer("the list of users is no text".to_string()));
+        };
+        read_ids(text)
+    }
+
+    /// Replaces the users who may use an invite. Discord takes a while for a long list, and `invite_targets_status` says how
+    /// far it is.
+    ///
+    /// ```rattle
+    /// rest.set_invite_targets("code", &[user_id])?;
+    /// ```
+    pub fn set_invite_targets(&self, code: &str, user_ids: &[u64]) -> Result<(), Error> {
+        let mut text = "user_id\n".to_string();
+        for id in user_ids.iter() {
+            text.push_str(format!("{id}\n").as_str());
+        }
+        let path = format!("/invites/{}/target-users", encode(code));
+        let file = FilePart { field: "target_users_file", name: "users.csv", bytes: text.as_bytes() };
+        self.call_with_form("PUT", path.as_str(), &[], &file)?;
+        Ok(())
+    }
+}
+
+/// Reads one id from each line after the first, which has the column's name.
+fn read_ids(text: &str) -> Result<Vec<u64>, Error> {
+    let mut all = Vec::new();
+    for line in text.lines() {
+        let line = line.trim().trim_matches('"');
+        if line.is_empty() || (all.is_empty() && line == "user_id") {
+            continue;
+        }
+        match line.parse::<u64>() {
+            Ok(id) => all.push(id),
+            Err(_) => return Err(Error::BadAnswer("the list of users has something else in it".to_string())),
+        }
+    }
+    Ok(all)
+}

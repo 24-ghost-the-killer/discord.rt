@@ -1,0 +1,238 @@
+//! Endpoints for games, sign-ins, websites and files, which few bots need.
+
+use super::{is_json, rest};
+use crate::types::*;
+use crate::{Command, Error, NewMessage, Secret, UserToken};
+use json::Value;
+
+/// It has what every model here needs.
+const ALL: &str = "{\"id\":\"1\",\"application_id\":\"2\",\"channel_id\":\"3\",\"lobby_id\":\"4\",\"type\":0,\"name\":\"x\",\
+    \"content\":\"hi\",\"author\":{\"id\":\"5\",\"username\":\"ann\"},\"flags\":0,\"metadata\":{\"a\":\"b\"},\
+    \"members\":[{\"id\":\"5\",\"username\":\"ann\",\"metadata\":null,\"flags\":1}],\"code\":\"abc\",\"url\":\"wss://x\",\"shards\":2,\
+    \"session_start_limit\":{\"total\":1000,\"remaining\":7,\"reset_after\":1,\"max_concurrency\":1},\
+    \"location\":{\"id\":\"gc-1\",\"kind\":\"gc\",\"channel_id\":\"3\",\"guild_id\":\"6\"},\"users\":[\"5\"],\"instance_id\":\"i\",\
+    \"application\":{\"id\":\"2\",\"name\":\"bot\",\"type\":null},\"expires\":\"2027\",\"scopes\":[\"identify\"],\"sub\":\"5\",\
+    \"access_token\":\"SECRET\",\"id_token\":\"SECRET\",\"refresh_token\":\"SECRET\",\"token_type\":\"Bearer\",\
+    \"expires_in\":100,\"explicit_content_filter\":0,\"scope\":\"a b\",\"attachment\":{\"id\":\"9\",\"filename\":\"a.png\",\"url\":\"https://x\"}}";
+
+fn answer(_: usize, line: &str) -> (u16, &'static str, &'static str) {
+    let text = if line.contains("/oauth2/keys") {
+        "{\"keys\":[{\"kty\":\"RSA\",\"use\":\"sig\",\"kid\":\"k\",\"n\":\"n\",\"e\":\"e\",\"alg\":\"RS256\"}]}"
+    } else if line.contains("widget.png") {
+        "a picture"
+    } else if line.starts_with("GET") && line.contains("/target-users") {
+        "user_id\r\n5\r\n6\r\n"
+    } else if line.contains("/entitlements") {
+        "[{\"id\":\"1\",\"sku_id\":\"2\",\"application_id\":\"3\",\"type\":8}]"
+    } else if line.contains("/members/bulk") {
+        "[{\"id\":\"5\",\"metadata\":null,\"flags\":1}]"
+    } else if line.starts_with("GET") && (line.contains("/pins") || line.contains("?limit=")) {
+        "[{\"id\":\"1\",\"type\":0,\"content\":\"hi\",\"lobby_id\":\"4\",\"channel_id\":\"3\",\"author\":{\"id\":\"5\",\"username\":\"ann\"}}]"
+    } else {
+        ALL
+    };
+    (200, "", text)
+}
+
+fn player() -> UserToken {
+    UserToken::from_json(&json::parse("{\"access_token\":\"theirs\",\"ends_at\":9,\"scopes\":[]}").unwrap()).unwrap()
+}
+
+#[test]
+fn reaches_lobbies() {
+    let (mock, rest) = rest(answer);
+    let user = rest.for_user(&player());
+    let member = NewLobbyMember::new(5).flags(1);
+    assert!(rest.create_lobby(&CreateLobby::new().members(&[member])).unwrap().members.len() == 1);
+    assert!(user.join_lobby(&JoinLobby::new("word")).unwrap().id == 1);
+    assert!(rest.lobby(4).unwrap().metadata.get("a").as_text() == Some("b"));
+    rest.update_lobby(4, &UpdateLobby::new().idle_timeout_seconds(60)).unwrap();
+    rest.delete_lobby(4).unwrap();
+    user.link_lobby(4, &LinkLobby::new().channel_id(3)).unwrap();
+    user.leave_lobby(4).unwrap();
+    assert!(user.create_my_lobby_invite(4).unwrap().code.as_str() == "abc");
+    assert!(rest.create_lobby_invite(4, 5).unwrap().code.as_str() == "abc");
+    assert!(rest.change_lobby_members(4, &[LobbyMemberChange::new(5).remove_member(true)]).unwrap().len() == 1);
+    assert!(rest.add_lobby_member(4, 5, &AddLobbyMember::new()).unwrap().id == 1);
+    rest.remove_lobby_member(4, 5).unwrap();
+    assert!(user.lobby_messages(4, &LobbyMessagesQuery::new().limit(9)).unwrap().first().unwrap().author.id == 5);
+    assert!(user.send_lobby_message(4, &NewMessage::text("hi")).unwrap().lobby_id == 4);
+    rest.set_lobby_message_moderation(4, 1, &[("action", "hide")]).unwrap();
+    rest.set_direct_message_moderation(5, 6, 1, &[("action", "hide")]).unwrap();
+    let wanted = [
+        "POST /lobbies",
+        "PUT /lobbies",
+        "GET /lobbies/4",
+        "PATCH /lobbies/4",
+        "DELETE /lobbies/4",
+        "PATCH /lobbies/4/channel-linking",
+        "DELETE /lobbies/4/members/@me",
+        "POST /lobbies/4/members/@me/invites",
+        "POST /lobbies/4/members/5/invites",
+        "POST /lobbies/4/members/bulk",
+        "PUT /lobbies/4/members/5",
+        "DELETE /lobbies/4/members/5",
+        "GET /lobbies/4/messages?limit=9",
+        "POST /lobbies/4/messages",
+        "PUT /lobbies/4/messages/1/moderation-metadata",
+        "PUT /partner-sdk/dms/5/6/messages/1/moderation-metadata",
+    ];
+    check_lines(&mock, &wanted);
+    let calls = mock.calls_to("");
+    assert!(calls.first().unwrap().head.contains("Authorization: Bot mock-token\r\n"));
+    assert!(calls.get(1).unwrap().head.contains("Authorization: Bearer theirs\r\n"));
+    assert!(is_json(&calls.first().unwrap().body, "{\"members\":[{\"id\":\"5\",\"flags\":1}]}"));
+    assert!(is_json(&calls.get(9).unwrap().body, "[{\"id\":\"5\",\"remove_member\":true}]"));
+    assert!(is_json(&calls.get(14).unwrap().body, "{\"action\":\"hide\"}"));
+}
+
+/// The calls that came, in their order.
+fn check_lines(mock: &super::mock::Mock, wanted: &[&str]) {
+    let calls = mock.calls_to("");
+    for (call, line) in calls.iter().zip(wanted.iter()) {
+        let (method, path) = line.split_once(' ').unwrap();
+        let full = format!("{method} /api/v10{path} ");
+        assert!(call.line.as_str().starts_with(full.as_str()), "{} instead of {full}", call.line);
+    }
+    assert!(calls.len() == wanted.len(), "{} calls", calls.len());
+}
+
+#[test]
+fn reaches_applications_sign_ins_and_old_pins() {
+    let (mock, rest) = rest(answer);
+    let user = rest.for_user(&player());
+    assert!(rest.application_by_id(2).unwrap().name.as_str() == "x");
+    rest.update_application_by_id(2, &UpdateApplication::new().tags(&["a"])).unwrap();
+    assert!(rest.activity_instance(2, "a/b").unwrap().location.guild_id == Some(6));
+    // Discord sends less of the application here than elsewhere.
+    assert!(user.authorization().unwrap().application.id == 2);
+    assert!(rest.oauth2_application().unwrap().id == 1);
+    assert!(rest.sign_in_keys().unwrap().first().unwrap().alg.as_str() == "RS256");
+    assert!(user.openid_user().unwrap().sub.as_str() == "5");
+    assert!(user.my_entitlements(2, &MyEntitlementsQuery::new().exclude_consumed(true)).unwrap().len() == 1);
+    assert!(rest.gateway().unwrap().url.as_str() == "wss://x");
+    let gateway = rest.bot_gateway().unwrap();
+    assert!(gateway.shards == 2 && gateway.session_start_limit.remaining == 7);
+    assert!(rest.old_pins(3).unwrap().len() == 1);
+    rest.old_pin(3, 1).unwrap();
+    rest.old_unpin(3, 1).unwrap();
+    user.add_group_member(3, 5, &player(), Some("Ann")).unwrap();
+    user.remove_group_member(3, 5).unwrap();
+    assert!(rest.widget(6).unwrap().members.first().unwrap().username.as_str() == "ann");
+    let wanted = [
+        "GET /applications/2",
+        "PATCH /applications/2",
+        "GET /applications/2/activity-instances/a%2Fb",
+        "GET /oauth2/@me",
+        "GET /oauth2/applications/@me",
+        "GET /oauth2/keys",
+        "GET /oauth2/userinfo",
+        "GET /users/@me/applications/2/entitlements?exclude_consumed=true",
+        "GET /gateway",
+        "GET /gateway/bot",
+        "GET /channels/3/pins",
+        "PUT /channels/3/pins/1",
+        "DELETE /channels/3/pins/1",
+        "PUT /channels/3/recipients/5",
+        "DELETE /channels/3/recipients/5",
+        "GET /guilds/6/widget.json",
+    ];
+    check_lines(&mock, &wanted);
+    assert!(is_json(&mock.calls_to("PUT").get(1).unwrap().body, "{\"access_token\":\"theirs\",\"nick\":\"Ann\"}"));
+}
+
+#[test]
+fn edits_a_command_by_its_id() {
+    let (mock, rest) = rest(|_, _| (200, "", "{\"id\":\"7\",\"application_id\":\"2\",\"type\":1,\"name\":\"roll\",\"version\":\"1\"}"));
+    let command = Command::slash("roll", "Rolls a die");
+    assert!(rest.edit_command(2, None, 7, &command).unwrap().name.as_str() == "roll");
+    rest.edit_command(2, Some(6), 7, &command).unwrap();
+    check_lines(&mock, &["PATCH /applications/2/commands/7", "PATCH /applications/2/guilds/6/commands/7"]);
+    // The kind can't change, so Discord takes none here.
+    let calls = mock.calls_to("PATCH");
+    let body = &calls.first().unwrap().body;
+    assert!(body.get("name").as_text() == Some("roll") && body.get("type").is_null());
+    assert!(rest.edit_command(2, None, 7, &Command::slash("Not a name", "x")).is_err() && mock.calls_to("PATCH").len() == 2);
+}
+
+#[test]
+fn takes_and_gives_files() {
+    let (mock, rest) = rest(answer);
+    assert!(rest.widget_picture(6, "banner2").unwrap().as_slice() == b"a picture");
+    assert!(rest.invite_targets("a b").unwrap() == vec![5, 6]);
+    rest.set_invite_targets("code", &[5, 6]).unwrap();
+    assert!(rest.upload_activity_file(2, "a.jpg", b"bytes").unwrap().id == 9);
+    let wanted = [
+        "GET /guilds/6/widget.png?style=banner2",
+        "GET /invites/a%20b/target-users",
+        "PUT /invites/code/target-users",
+        "POST /applications/2/attachment",
+    ];
+    check_lines(&mock, &wanted);
+    let calls = mock.calls_to("");
+    let form = calls.get(2).unwrap().body.as_text().unwrap();
+    assert!(form.contains(
+        "name=\"target_users_file\"; filename=\"users.csv\"\r\nContent-Type: text/csv\r\n\r\nuser_id\n5\n6\n\r\n--"
+    ));
+    let form = calls.get(3).unwrap().body.as_text().unwrap();
+    assert!(form.contains("name=\"file\"; filename=\"a.jpg\"\r\nContent-Type: image/jpeg\r\n\r\nbytes\r\n--"));
+}
+
+#[test]
+fn refuses_a_broken_list_of_users() {
+    let (_, broken) = rest(|_, _| (200, "", "user_id\n5\nnobody\n"));
+    assert!(matches!(broken.invite_targets("x"), Err(Error::BadAnswer(_))));
+    let (_, empty) = rest(|_, _| (200, "", "user_id\n"));
+    assert!(empty.invite_targets("x").unwrap().is_empty());
+}
+
+#[test]
+fn passes_on_webhooks_of_others() {
+    let (mock, rest) = rest(|_, _| (200, "", "ok"));
+    let body = Value::object().with("text", Value::from_text("hi"));
+    rest.run_slack_webhook(1, "to/k", Some(3), &body).unwrap();
+    rest.run_github_webhook(1, "tok", None, "push", &body).unwrap();
+    check_lines(&mock, &["POST /webhooks/1/to%2Fk/slack?wait=true&thread_id=3", "POST /webhooks/1/tok/github?wait=true"]);
+    let calls = mock.calls_to("");
+    assert!(calls.get(1).unwrap().head.contains("X-GitHub-Event: push\r\n"));
+    assert!(calls.iter().all(|it| is_json(&it.body, "{\"text\":\"hi\"}")));
+    // The event can't add headers of its own.
+    assert!(rest.run_github_webhook(1, "tok", None, "push\r\nX: y", &body).is_err() && mock.calls_to("").len() == 2);
+}
+
+#[test]
+fn signs_players_in() {
+    let (mock, rest) = rest(answer);
+    let (secret, ticket) = (Secret::new("s"), Secret::new("t"));
+    let token = rest.provisional_token(2, Some(&secret), "OIDC", &ticket).unwrap();
+    let user = UserToken::for_player(&token);
+    assert!(user.access.as_str() == "SECRET" && user.scopes.len() == 2 && user.refresh.is_some() && !user.has_ended());
+    assert!(!format!("{token:?}").contains("SECRET"));
+    rest.unmerge_account(2, None, "OIDC", &ticket).unwrap();
+    rest.bot_provisional_token(&BotProvisionalToken::new("p7")).unwrap();
+    rest.bot_unmerge_account("p7").unwrap();
+    let wanted = [
+        "POST /partner-sdk/token",
+        "POST /partner-sdk/provisional-accounts/unmerge",
+        "POST /partner-sdk/token/bot",
+        "POST /partner-sdk/provisional-accounts/unmerge/bot",
+    ];
+    check_lines(&mock, &wanted);
+    let calls = mock.calls_to("");
+    let wanted =
+        "{\"client_id\":\"2\",\"client_secret\":\"s\",\"external_auth_type\":\"OIDC\",\"external_auth_token\":\"t\"}";
+    assert!(is_json(&calls.first().unwrap().body, wanted) && calls.get(1).unwrap().body.get("client_secret").is_null());
+}
+
+#[test]
+fn keeps_working_after_a_wrong_client_secret() {
+    let (mock, rest) = rest(|_, line| if line.contains("partner") { (401, "", "{\"code\":0}") } else { (200, "", ALL) });
+    let ticket = Secret::new("t");
+    assert!(matches!(rest.provisional_token(2, None, "OIDC", &ticket), Err(Error::Discord { status: 401, .. })));
+    assert!(rest.unmerge_account(2, None, "OIDC", &ticket).is_err());
+    // It isn't the bot's token that was refused.
+    assert!(rest.gateway().is_ok());
+    // Here it is.
+    assert!(matches!(rest.bot_unmerge_account("p7"), Err(Error::Unauthorized)));
+    assert!(matches!(rest.gateway(), Err(Error::Unauthorized)) && mock.calls_to("").len() == 4);
+}

@@ -1,6 +1,6 @@
 # Managing servers
 
-Discord's API has some 250 endpoints. The ones that bots use most have functions written by hand, such as `send_message`. 155 more are made from Discord's own description of its API. They all work alike.
+Discord's API has 250 endpoints, and each has a function. The ones that bots use most are written by hand, such as `send_message`. 184 are made from Discord's own description of its API. They all work alike.
 
 ## Settings
 
@@ -74,14 +74,12 @@ rest.create_post(forum_id, "It crashes", &NewMessage::text("How to fix this?"), 
 
 Discord adds things all the time. An enum gives `Other(number)` for a number that it doesn't know, and an event without a type of its own comes as `Event::Other`.
 
-## What has no function
+## Endpoints that Discord adds later
 
-These endpoints are left out. `Rest::call` reaches those that take JSON.
+All 250 endpoints of today have a function. `Rest::call` reaches a new one, if it takes and gives JSON:
 
-- What needs a user's own sign-in, or is for games with the Social SDK
-- Changing the permissions of single commands, which a bot's token can't do. `command_permissions` reads them
-- The widget of a server, for websites
-- Lists of users for an invite as a CSV file. `add_invite_targets` does the same without one
-- Webhooks in the formats of GitHub and Slack
+```rattle
+let answer = rest.call("GET", "/something/new", None)?;
+```
 
-`codegen/names.json` has the reason for each.
+`codegen/names.json` says which function belongs to which endpoint. [PARITY.md](PARITY.md) lists those that need more than the bot's token.

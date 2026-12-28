@@ -159,4 +159,39 @@ impl Rest {
     ) -> Result<(), Error> {
         done(self.call("DELETE", message_path(webhook_id, token, id, thread_id).as_str(), None))
     }
+
+    /// Sends what GitHub sent to a server of yours on to a webhook. The event is what its header `X-GitHub-Event` said, such as
+    /// `push`. Without a server in between, give GitHub the webhook's address with `/github` at its end.
+    ///
+    /// ```rattle
+    /// rest.run_github_webhook(webhook_id, "the webhook's token", None, "push", value)?;
+    /// ```
+    pub fn run_github_webhook(
+        &self,
+        webhook_id: u64,
+        token: &str,
+        thread_id: Option<u64>,
+        event: &str,
+        body: &Value,
+    ) -> Result<(), Error> {
+        let path = in_thread(format!("/webhooks/{webhook_id}/{}/github?wait=true", encode(token)), '&', thread_id);
+        self.call_with_header(path.as_str(), ("X-GitHub-Event", event), body)
+    }
+
+    /// Sends a message that is written for Slack, for programs that only know that format. `run_webhook` can do more.
+    ///
+    /// ```rattle
+    /// let message = Value::object().with("text", Value::from_text("It works again."));
+    /// rest.run_slack_webhook(webhook_id, "the webhook's token", None, &message)?;
+    /// ```
+    pub fn run_slack_webhook(
+        &self,
+        webhook_id: u64,
+        token: &str,
+        thread_id: Option<u64>,
+        body: &Value,
+    ) -> Result<(), Error> {
+        let path = in_thread(format!("/webhooks/{webhook_id}/{}/slack?wait=true", encode(token)), '&', thread_id);
+        done(self.call("POST", path.as_str(), Some(body.clone())))
+    }
 }

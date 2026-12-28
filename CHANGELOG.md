@@ -2,6 +2,22 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## Not released yet
+
+### Added
+
+- **Every endpoint has a function now, all 250.** 44 had none.
+- **Lobbies and players,** for games with the Social SDK: `create_lobby`, `join_lobby`, `send_lobby_message`, `provisional_token`, `UserToken::for_player` and more.
+- **Commands:** `edit_command` changes one by its id, also its name.
+- **Users who signed in:** `authorization`, `openid_user`, `my_entitlements`, `add_group_member` and `remove_group_member`.
+- **Invites for certain users:** `invite_targets` and `set_invite_targets`, for long lists.
+- **Webhooks** that take what GitHub and Slack send: `run_github_webhook` and `run_slack_webhook`.
+- **The rest:** `widget`, `widget_picture`, `activity_instance`, `upload_activity_file`, `application_by_id`, `update_application_by_id`, `oauth2_application`, `sign_in_keys`, `gateway`, `bot_gateway`, and `old_pins`, `old_pin` and `old_unpin`.
+
+### Fixed
+
+- `docs/PARITY.md` said that 213 endpoints had a function, but it was 206. `codegen` now checks that each function exists.
+
 ## 2.1.2, 28 December 2026
 
 The library works as in 2.1.1. New is that bots can be made on Windows.

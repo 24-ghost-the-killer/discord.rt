@@ -2,6 +2,7 @@
 
 use crate::generated::models::Sticker;
 use crate::generated::read::read;
+use crate::rest::multipart::FilePart;
 use crate::{Error, Rest};
 
 impl Rest {
@@ -22,6 +23,7 @@ impl Rest {
     ) -> Result<Sticker, Error> {
         let fields = [("name", name), ("description", description), ("tags", tags)];
         let path = format!("/guilds/{guild_id}/stickers");
-        read(self.call_with_form(path.as_str(), &fields, file_name, bytes)?, Sticker::from_json)
+        let file = FilePart { field: "file", name: file_name, bytes };
+        read(self.call_with_form("POST", path.as_str(), &fields, &file)?, Sticker::from_json)
     }
 }

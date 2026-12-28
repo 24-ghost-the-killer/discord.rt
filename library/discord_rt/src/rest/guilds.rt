@@ -2,6 +2,7 @@
 
 use crate::generated::read::{read, read_list};
 use crate::model::{Channel, Guild, Role};
+use crate::rest::route::encode;
 use crate::{Error, Rest};
 
 impl Rest {
@@ -33,5 +34,15 @@ impl Rest {
     /// ```
     pub fn guild_roles(&self, guild_id: u64) -> Result<Vec<Role>, Error> {
         read_list(self.call("GET", format!("/guilds/{guild_id}/roles").as_str(), None)?, Role::from_json)
+    }
+
+    /// A PNG picture of a server for websites, if `update_widget_settings` allows it. The style is `shield`, or `banner1` to
+    /// `banner4`. Anybody may load it, so a website can also link to its address.
+    ///
+    /// ```rattle
+    /// std::fs::write("widget.png", rest.widget_picture(guild_id, "banner2")?.as_slice()).unwrap();
+    /// ```
+    pub fn widget_picture(&self, guild_id: u64, style: &str) -> Result<Vec<u8>, Error> {
+        self.call_for_bytes(format!("/guilds/{guild_id}/widget.png?style={}", encode(style)).as_str())
     }
 }

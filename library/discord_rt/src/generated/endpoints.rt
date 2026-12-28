@@ -35,6 +35,31 @@ impl Rest {
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Application::from_json)
     }
 
+    /// The bot's own application, by its id. `application` needs no id.
+    ///
+    /// `GET /applications/{application_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.application_by_id(application_id)?;
+    /// ```
+    pub fn application_by_id(&self, application_id: u64) -> Result<Application, Error> {
+        let path = format!("/applications/{application_id}");
+        read(self.call("GET", path.as_str(), None)?, Application::from_json)
+    }
+
+    /// Where one of the bot's activities runs, and who is in it.
+    ///
+    /// `GET /applications/{application_id}/activity-instances/{instance_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.activity_instance(application_id, "instance_id")?;
+    /// ```
+    pub fn activity_instance(&self, application_id: u64, instance_id: &str) -> Result<ActivityInstance, Error> {
+        let instance_id = encode(instance_id);
+        let path = format!("/applications/{application_id}/activity-instances/{instance_id}");
+        read(self.call("GET", path.as_str(), None)?, ActivityInstance::from_json)
+    }
+
     /// The emojis that belong to the bot. It can use them in every server.
     ///
     /// `GET /applications/{application_id}/emojis`
@@ -377,6 +402,42 @@ impl Rest {
         done(self.call("DELETE", path.as_str(), None))
     }
 
+    /// Up to 50 pinned messages of a channel. Discord replaced this endpoint, so use `pins`.
+    ///
+    /// `GET /channels/{channel_id}/pins`
+    ///
+    /// ```rattle
+    /// let answer = rest.old_pins(channel_id)?;
+    /// ```
+    pub fn old_pins(&self, channel_id: u64) -> Result<Vec<Message>, Error> {
+        let path = format!("/channels/{channel_id}/pins");
+        read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
+    }
+
+    /// Pins a message. Discord replaced this endpoint, so use `pin`.
+    ///
+    /// `PUT /channels/{channel_id}/pins/{message_id}`
+    ///
+    /// ```rattle
+    /// rest.old_pin(channel_id, message_id)?;
+    /// ```
+    pub fn old_pin(&self, channel_id: u64, message_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/pins/{message_id}");
+        done(self.call("PUT", path.as_str(), None))
+    }
+
+    /// Unpins a message. Discord replaced this endpoint, so use `unpin`.
+    ///
+    /// `DELETE /channels/{channel_id}/pins/{message_id}`
+    ///
+    /// ```rattle
+    /// rest.old_unpin(channel_id, message_id)?;
+    /// ```
+    pub fn old_unpin(&self, channel_id: u64, message_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/pins/{message_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
     /// Who voted for one of the answers in a poll.
     ///
     /// `GET /channels/{channel_id}/polls/{message_id}/answers/{answer_id}`
@@ -405,6 +466,18 @@ impl Rest {
     pub fn end_poll(&self, channel_id: u64, message_id: u64) -> Result<Message, Error> {
         let path = format!("/channels/{channel_id}/polls/{message_id}/expire");
         read(self.call("POST", path.as_str(), None)?, Message::from_json)
+    }
+
+    /// Takes a user out of a group message. `add_group_member` adds one.
+    ///
+    /// `DELETE /channels/{channel_id}/recipients/{user_id}`
+    ///
+    /// ```rattle
+    /// rest.remove_group_member(channel_id, user_id)?;
+    /// ```
+    pub fn remove_group_member(&self, channel_id: u64, user_id: u64) -> Result<(), Error> {
+        let path = format!("/channels/{channel_id}/recipients/{user_id}");
+        done(self.call("DELETE", path.as_str(), None))
     }
 
     /// Plays a sound in the voice channel that the bot is in.
@@ -597,6 +670,30 @@ impl Rest {
     pub fn create_webhook(&self, channel_id: u64, settings: &CreateWebhook) -> Result<Webhook, Error> {
         let path = format!("/channels/{channel_id}/webhooks");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Webhook::from_json)
+    }
+
+    /// The address of the gateway. A `Client` asks for it by itself.
+    ///
+    /// `GET /gateway`
+    ///
+    /// ```rattle
+    /// let answer = rest.gateway()?;
+    /// ```
+    pub fn gateway(&self) -> Result<Gateway, Error> {
+        let path = format!("/gateway");
+        read(self.call("GET", path.as_str(), None)?, Gateway::from_json)
+    }
+
+    /// The address of the gateway, how many shards Discord wants, and how many logins are left today. A `Client` asks for it by itself.
+    ///
+    /// `GET /gateway/bot`
+    ///
+    /// ```rattle
+    /// let answer = rest.bot_gateway()?;
+    /// ```
+    pub fn bot_gateway(&self) -> Result<BotGateway, Error> {
+        let path = format!("/gateway/bot");
+        read(self.call("GET", path.as_str(), None)?, BotGateway::from_json)
     }
 
     /// A template for servers, by its code.
@@ -1634,6 +1731,18 @@ impl Rest {
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, WidgetSettings::from_json)
     }
 
+    /// What websites can show of a server, if `update_widget_settings` allows it. Anybody may read it.
+    ///
+    /// `GET /guilds/{guild_id}/widget.json`
+    ///
+    /// ```rattle
+    /// let answer = rest.widget(guild_id)?;
+    /// ```
+    pub fn widget(&self, guild_id: u64) -> Result<Widget, Error> {
+        let path = format!("/guilds/{guild_id}/widget.json");
+        read(self.call("GET", path.as_str(), None)?, Widget::from_json)
+    }
+
     /// What an invite leads to.
     ///
     /// `GET /invites/{code}`
@@ -1723,6 +1832,239 @@ impl Rest {
         let code = encode(code);
         let path = format!("/invites/{code}/target-users/{user_id}");
         done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Joins the lobby with this secret, or makes it. It needs `for_user`.
+    ///
+    /// `PUT /lobbies`
+    ///
+    /// ```rattle
+    /// let answer = rest.join_lobby(&JoinLobby::new("secret"))?;
+    /// ```
+    pub fn join_lobby(&self, settings: &JoinLobby) -> Result<Lobby, Error> {
+        let path = format!("/lobbies");
+        read(self.call("PUT", path.as_str(), Some(settings.to_value()))?, Lobby::from_json)
+    }
+
+    /// Makes a lobby for a game with the Social SDK.
+    ///
+    /// `POST /lobbies`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_lobby(&CreateLobby::new())?;
+    /// ```
+    pub fn create_lobby(&self, settings: &CreateLobby) -> Result<Lobby, Error> {
+        let path = format!("/lobbies");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Lobby::from_json)
+    }
+
+    /// One lobby of the bot's game.
+    ///
+    /// `GET /lobbies/{lobby_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.lobby(lobby_id)?;
+    /// ```
+    pub fn lobby(&self, lobby_id: u64) -> Result<Lobby, Error> {
+        let path = format!("/lobbies/{lobby_id}");
+        read(self.call("GET", path.as_str(), None)?, Lobby::from_json)
+    }
+
+    /// Deletes a lobby.
+    ///
+    /// `DELETE /lobbies/{lobby_id}`
+    ///
+    /// ```rattle
+    /// rest.delete_lobby(lobby_id)?;
+    /// ```
+    pub fn delete_lobby(&self, lobby_id: u64) -> Result<(), Error> {
+        let path = format!("/lobbies/{lobby_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// Changes a lobby. A list of members replaces those who are in it.
+    ///
+    /// `PATCH /lobbies/{lobby_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.update_lobby(lobby_id, &UpdateLobby::new())?;
+    /// ```
+    pub fn update_lobby(&self, lobby_id: u64, settings: &UpdateLobby) -> Result<Lobby, Error> {
+        let path = format!("/lobbies/{lobby_id}");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Lobby::from_json)
+    }
+
+    /// Links a lobby to a text channel, or to none if no channel is set. It needs `for_user`.
+    ///
+    /// `PATCH /lobbies/{lobby_id}/channel-linking`
+    ///
+    /// ```rattle
+    /// let answer = rest.link_lobby(lobby_id, &LinkLobby::new())?;
+    /// ```
+    pub fn link_lobby(&self, lobby_id: u64, settings: &LinkLobby) -> Result<Lobby, Error> {
+        let path = format!("/lobbies/{lobby_id}/channel-linking");
+        read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Lobby::from_json)
+    }
+
+    /// Takes the user who signed in out of a lobby. It needs `for_user`.
+    ///
+    /// `DELETE /lobbies/{lobby_id}/members/@me`
+    ///
+    /// ```rattle
+    /// rest.leave_lobby(lobby_id)?;
+    /// ```
+    pub fn leave_lobby(&self, lobby_id: u64) -> Result<(), Error> {
+        let path = format!("/lobbies/{lobby_id}/members/@me");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// An invite to the channel that a lobby is linked to, for the user who signed in. It works once, for an hour, and needs `for_user`.
+    ///
+    /// `POST /lobbies/{lobby_id}/members/@me/invites`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_my_lobby_invite(lobby_id)?;
+    /// ```
+    pub fn create_my_lobby_invite(&self, lobby_id: u64) -> Result<LobbyInvite, Error> {
+        let path = format!("/lobbies/{lobby_id}/members/@me/invites");
+        read(self.call("POST", path.as_str(), None)?, LobbyInvite::from_json)
+    }
+
+    /// Adds, changes and removes up to 25 members of a lobby at once. It gives those who were added or changed.
+    ///
+    /// `POST /lobbies/{lobby_id}/members/bulk`
+    ///
+    /// ```rattle
+    /// let answer = rest.change_lobby_members(lobby_id, &[LobbyMemberChange::new(other_id)])?;
+    /// ```
+    pub fn change_lobby_members(&self, lobby_id: u64, all: &[LobbyMemberChange]) -> Result<Vec<LobbyMember>, Error> {
+        let path = format!("/lobbies/{lobby_id}/members/bulk");
+        read_list(self.call("POST", path.as_str(), Some(values(all)))?, LobbyMember::from_json)
+    }
+
+    /// Adds a user to a lobby, or changes one who is in it.
+    ///
+    /// `PUT /lobbies/{lobby_id}/members/{user_id}`
+    ///
+    /// ```rattle
+    /// let answer = rest.add_lobby_member(lobby_id, user_id, &AddLobbyMember::new())?;
+    /// ```
+    pub fn add_lobby_member(
+        &self,
+        lobby_id: u64,
+        user_id: u64,
+        settings: &AddLobbyMember,
+    ) -> Result<LobbyMember, Error> {
+        let path = format!("/lobbies/{lobby_id}/members/{user_id}");
+        read(self.call("PUT", path.as_str(), Some(settings.to_value()))?, LobbyMember::from_json)
+    }
+
+    /// Takes a user out of a lobby.
+    ///
+    /// `DELETE /lobbies/{lobby_id}/members/{user_id}`
+    ///
+    /// ```rattle
+    /// rest.remove_lobby_member(lobby_id, user_id)?;
+    /// ```
+    pub fn remove_lobby_member(&self, lobby_id: u64, user_id: u64) -> Result<(), Error> {
+        let path = format!("/lobbies/{lobby_id}/members/{user_id}");
+        done(self.call("DELETE", path.as_str(), None))
+    }
+
+    /// An invite to the channel that a lobby is linked to, for one user. It works once, for an hour.
+    ///
+    /// `POST /lobbies/{lobby_id}/members/{user_id}/invites`
+    ///
+    /// ```rattle
+    /// let answer = rest.create_lobby_invite(lobby_id, user_id)?;
+    /// ```
+    pub fn create_lobby_invite(&self, lobby_id: u64, user_id: u64) -> Result<LobbyInvite, Error> {
+        let path = format!("/lobbies/{lobby_id}/members/{user_id}/invites");
+        read(self.call("POST", path.as_str(), None)?, LobbyInvite::from_json)
+    }
+
+    /// The newest messages of a lobby. It needs `for_user`.
+    ///
+    /// `GET /lobbies/{lobby_id}/messages`
+    ///
+    /// ```rattle
+    /// let answer = rest.lobby_messages(lobby_id, &LobbyMessagesQuery::new())?;
+    /// ```
+    pub fn lobby_messages(&self, lobby_id: u64, query: &LobbyMessagesQuery) -> Result<Vec<LobbyMessage>, Error> {
+        let path = format!("/lobbies/{lobby_id}/messages");
+        read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, LobbyMessage::from_json)
+    }
+
+    /// What a user allowed the bot to do, and until when. It needs `for_user`.
+    ///
+    /// `GET /oauth2/@me`
+    ///
+    /// ```rattle
+    /// let answer = rest.authorization()?;
+    /// ```
+    pub fn authorization(&self) -> Result<Authorization, Error> {
+        let path = format!("/oauth2/@me");
+        read(self.call("GET", path.as_str(), None)?, Authorization::from_json)
+    }
+
+    /// The bot's own application, from the older address. `application` gives more.
+    ///
+    /// `GET /oauth2/applications/@me`
+    ///
+    /// ```rattle
+    /// let answer = rest.oauth2_application()?;
+    /// ```
+    pub fn oauth2_application(&self) -> Result<Application, Error> {
+        let path = format!("/oauth2/applications/@me");
+        read(self.call("GET", path.as_str(), None)?, Application::from_json)
+    }
+
+    /// The public keys for checking the `id_token` of a sign-in with OpenID.
+    ///
+    /// `GET /oauth2/keys`
+    ///
+    /// ```rattle
+    /// let answer = rest.sign_in_keys()?;
+    /// ```
+    pub fn sign_in_keys(&self) -> Result<Vec<SignInKey>, Error> {
+        let path = format!("/oauth2/keys");
+        read_list(self.call("GET", path.as_str(), None)?.get("keys").clone(), SignInKey::from_json)
+    }
+
+    /// The user who signed in, in the format of OpenID. It needs `for_user`, and the scope `openid`.
+    ///
+    /// `GET /oauth2/userinfo`
+    ///
+    /// ```rattle
+    /// let answer = rest.openid_user()?;
+    /// ```
+    pub fn openid_user(&self) -> Result<OpenIdUser, Error> {
+        let path = format!("/oauth2/userinfo");
+        read(self.call("GET", path.as_str(), None)?, OpenIdUser::from_json)
+    }
+
+    /// Parts a player's account at Discord from the one in the game, by the id that the game gave them. All their tokens end.
+    ///
+    /// `POST /partner-sdk/provisional-accounts/unmerge/bot`
+    ///
+    /// ```rattle
+    /// rest.bot_unmerge_account("external_user_id")?;
+    /// ```
+    pub fn bot_unmerge_account(&self, external_user_id: &str) -> Result<(), Error> {
+        let path = format!("/partner-sdk/provisional-accounts/unmerge/bot");
+        done(self.call("POST", path.as_str(), Some(Value::object().with("external_user_id", Value::from_text(external_user_id)))))
+    }
+
+    /// Signs a player without an account at Discord in to the bot's game, by the id that the game gave them.
+    ///
+    /// `POST /partner-sdk/token/bot`
+    ///
+    /// ```rattle
+    /// let answer = rest.bot_provisional_token(&BotProvisionalToken::new("external_user_id"))?;
+    /// ```
+    pub fn bot_provisional_token(&self, settings: &BotProvisionalToken) -> Result<ProvisionalToken, Error> {
+        let path = format!("/partner-sdk/token/bot");
+        read(self.call("POST", path.as_str(), Some(settings.to_value()))?, ProvisionalToken::from_json)
     }
 
     /// The subscriptions to one of the bot's products. A user is required.
@@ -1860,6 +2202,22 @@ impl Rest {
     pub fn update_me(&self, settings: &UpdateMe) -> Result<User, Error> {
         let path = format!("/users/@me");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, User::from_json)
+    }
+
+    /// What the user who signed in has bought from the bot. It needs `for_user`, and the scope `applications.entitlements`.
+    ///
+    /// `GET /users/@me/applications/{application_id}/entitlements`
+    ///
+    /// ```rattle
+    /// let answer = rest.my_entitlements(application_id, &MyEntitlementsQuery::new())?;
+    /// ```
+    pub fn my_entitlements(
+        &self,
+        application_id: u64,
+        query: &MyEntitlementsQuery,
+    ) -> Result<Vec<Entitlement>, Error> {
+        let path = format!("/users/@me/applications/{application_id}/entitlements");
+        read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Entitlement::from_json)
     }
 
     /// The user's accounts in other places, such as Steam. It needs `for_user`, and the scope `connections`.
