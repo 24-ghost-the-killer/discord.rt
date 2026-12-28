@@ -1,5 +1,8 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Bash in a container needs these, also in a clone on Windows. cmd needs its own.
+* eol=lf
+*.bat eol=crlf
 codegen/openapi.json linguist-generated=true -diff
 library/discord_rt/src/generated/enums.rt linguist-generated=true
 library/discord_rt/src/generated/models.rt linguist-generated=true
