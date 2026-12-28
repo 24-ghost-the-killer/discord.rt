@@ -2,11 +2,13 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
-## Not released yet
+## 2.2.0, 28 December 2026
+
+Every endpoint of Discord has a function. Bots that work with 2.1 need no change.
 
 ### Added
 
-- **Every endpoint has a function now, all 250.** 44 had none.
+- **Functions for the last 44 endpoints,** so that all 250 have one.
 - **Lobbies and players,** for games with the Social SDK: `create_lobby`, `join_lobby`, `send_lobby_message`, `provisional_token`, `UserToken::for_player` and more.
 - **Commands:** `edit_command` changes one by its id, also its name.
 - **Users who signed in:** `authorization`, `openid_user`, `my_entitlements`, `add_group_member` and `remove_group_member`.
