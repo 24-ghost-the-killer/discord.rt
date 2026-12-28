@@ -4,7 +4,7 @@ From nothing to a bot that answers `/ping`, in a folder of its own. The library 
 
 ## What you need
 
-- A Mac, or x86-64 Linux. Nobody has tried it on Windows.
+- A Mac, x86-64 Linux, or Windows 10 or 11. **On Windows,** do [this](#on-windows) in place of steps 1, 3 and 4.
 - [Docker](https://docs.docker.com/get-started/get-docker/), and it has to run. The compiler and the bot run in it, since Rattle only makes programs for x86-64 Linux.
 - Git, and an account at Discord.
 
@@ -154,6 +154,31 @@ The first build takes some minutes, since it compiles the library and Rattle's o
 
 After that, the bot starts at once if nothing changed, and a change takes some seconds to build. For that, the build tool stays on in the container `my_bot-build`, which takes some memory. `docker stop my_bot-build` stops it, and the next build is slow once. Do that too after you move the folder.
 
+## On Windows
+
+The compiler and the bot run in Docker there too, so you need no Linux of your own. **This is new, and was only tested with Wine so far, and not on a real Windows.** Please [open an issue](https://github.com/24-ghost-the-killer/discord.rt/issues) if something doesn't work.
+
+**First,** install [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) and [Git](https://git-scm.com/download/win), and start Docker Desktop.
+
+**Then** open PowerShell or the command prompt in the folder where the bot's folder should go. This installs the compiler, and makes a project with two commands and a test:
+
+```bat
+git clone --depth 1 https://github.com/24-ghost-the-killer/discord.rt.git
+discord.rt\toolchain\install.bat
+discord.rt\toolchain\new_bot.bat my_bot
+cd my_bot
+```
+
+You can delete the folder `discord.rt` after that. The compiler stays in Docker.
+
+**Now** do [step 2](#2-make-the-bot-at-discord), if you haven't yet, and write the token in the file `.env`, such as with `notepad .env`. Then start the bot. The first time takes some minutes:
+
+```bat
+.\bot.bat run
+```
+
+Ctrl-C stops it, `.\bot.bat test` runs the tests, and `.\bot.bat clean` stops the container that builds. The commands are in `src\lib.rt`, and not in `src\main.rt` as in step 5. Where this page says `bash run.sh`, use `.\bot.bat run`.
+
 ## 5. Add a command
 
 Each `.add(...)` in `src/main.rt` is a command. This one takes a user:
@@ -172,7 +197,7 @@ It needs `CommandOption`, `OptionKind` and `User` in the line with `use discord_
 
 | What you see | What to do |
 |---|---|
-| `Cannot connect to the Docker daemon` | Start Docker |
+| `Cannot connect to the Docker daemon`, or `Docker isn't running` | Start Docker |
 | `Unable to find image 'discord-rt-toolchain:latest'`, or an error about `/rattle/rattle` | Do step 1 |
 | `DISCORD_TOKEN isn't set, or is no token` | Look at `.env`: no quotes, no spaces, and the whole token |
 | The bot runs, but its commands don't show up | Restart Discord with Ctrl-R, or Cmd-R on a Mac. If that doesn't help, open the link from step 2 again, with `applications.commands` ticked |

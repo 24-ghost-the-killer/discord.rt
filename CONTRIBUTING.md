@@ -4,7 +4,7 @@ Thank you! Small changes are welcome right away. For a large one, please open an
 
 ## Setting up
 
-You need Docker and some 20 GB of space. The compiler is made for x86-64 Linux, and also runs on a Mac.
+You need Docker and some 20 GB of space. The compiler is made for x86-64 Linux, and also runs on a Mac. On Windows, work on the library in WSL: only the scripts for bots have a `.bat` file.
 
 ```sh
 toolchain/install.sh                  # gets the compiler

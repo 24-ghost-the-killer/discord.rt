@@ -2,6 +2,10 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## Not released yet
+
+- **Windows:** `toolchain/install.bat` and `toolchain/new_bot.bat` set up a bot with Docker Desktop, and a project that is made on Windows has `bot.bat` in place of `bot.sh`. The skill's projects have `run.bat` there. They were tested with Wine, and not on a real Windows yet. [docs/SETUP.md](docs/SETUP.md#on-windows) has the steps.
+
 ## 2.1.1, 28 December 2026
 
 The library works as in 2.1.0. New are a tutorial and a skill.

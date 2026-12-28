@@ -18,6 +18,8 @@ cd ../my_bot
 ./bot.sh run                      # after you put the token in .env
 ```
 
+On Windows, the same scripts end in `.bat`, and [SETUP.md](SETUP.md#on-windows) has the steps.
+
 [TESTING.md](TESTING.md) says what tests can do. [examples/ping](../examples/ping) is the smallest bot, without a project of its own, and `examples/run.sh ping` starts it.
 
 ### By hand

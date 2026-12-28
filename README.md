@@ -56,7 +56,7 @@ fn main() -> u8 {
 
 ## Use it in your project
 
-[docs/SETUP.md](docs/SETUP.md) explains each step. In short: you need Docker, on a Mac or on Linux. Nobody has tried it on Windows. This makes a project with a bot and a test in it:
+[docs/SETUP.md](docs/SETUP.md) explains each step. In short: you need Docker, on a Mac, Linux or Windows. This makes a project with a bot and a test in it:
 
 ```sh
 git clone https://github.com/24-ghost-the-killer/discord.rt.git
@@ -67,6 +67,8 @@ cd ../my_bot
 ./bot.sh test                     # needs no token. The first time takes some minutes
 ./bot.sh run                      # after you put the token in .env
 ```
+
+On Windows, use `toolchain\install.bat`, `toolchain\new_bot.bat` and `.\bot.bat` in place of the three scripts. [That is new](docs/SETUP.md#on-windows), and nobody has tried it on a real Windows yet.
 
 Rattle has no package manager. A project that you have already gets the library with Bazel, from the tag of a version, and [docs/GUIDE.md](docs/GUIDE.md#by-hand) has the lines for that. Bots run on x86-64 Linux, also in Docker.
 
