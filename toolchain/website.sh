@@ -8,7 +8,7 @@ mkdir -p build
 # Pages of things that are gone have to go too.
 rm -rf build/site
 mkdir build/site
-documents=(README.md docs/{SETUP,GUIDE,FRAMEWORK,COMPONENTS,CACHE,TESTING,HTTP,LARGE_BOTS,HOSTING,TUNNEL,TLS,API,PARITY,STABILITY,PROOFS,UPGRADING_RATTLE,VOICE,VOICE_PLAN}.md
+documents=(README.md docs/{SETUP,GUIDE,FRAMEWORK,COMPONENTS,CACHE,TESTING,HTTP,LARGE_BOTS,HOSTING,TUNNEL,TLS,API,PARITY,STABILITY,STRUCTURE,PROOFS,UPGRADING_RATTLE,VOICE,VOICE_PLAN}.md
   examples/README.md examples/bot/README.md CHANGELOG.md SECURITY.md CONTRIBUTING.md)
 for document in docs/*.md; do
   case " ${documents[*]} " in *" $document "*) ;; *) echo "$document is missing in toolchain/website.sh"; exit 1 ;; esac

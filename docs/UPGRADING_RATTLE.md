@@ -47,7 +47,7 @@ toolchain/run.sh bazel test //tests/...
 `bazel test` leaves the proofs out, so this is quick once Rattle's own library is built. What has changed before, or is likely to:
 
 - **Names and types in `std`.** Rattle's follows Rust's, but isn't the same, and it fills gaps over time. Look into its source and not into Rust's documents.
-- **What a closure or a trait object needs,** such as `Unconditional` and `Drop`. `action.rt`, `endpoint.rt` and `outside.rt` have the hard cases.
+- **What a closure or a trait object needs,** such as `Unconditional` and `Drop`. `framework/action.rt`, `endpoint.rt` and `cache/outside.rt` have the hard cases.
 - **The rules for Bazel,** such as `proved` and `test_deps`.
 
 If something became possible that this library works around, that is a change of its own, for later. The comments with "Rattle has no" show where.

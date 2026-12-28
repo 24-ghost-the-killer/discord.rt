@@ -1,5 +1,7 @@
 # Plan: complete discord.rt, 1.0.1 to 2.0
 
+**The files have a new layout** since 28 December 2026: topics have folders, and nothing else changed. [docs/STRUCTURE.md](docs/STRUCTURE.md) is the map. All later work uses it, whichever version it is for. Versions 1.1 to 2.1 were finished before that, so older names of files below, such as `api.rt` or `build.rt`, are those of then.
+
 **Status:** 1.0.1 is on `main` with the tags `v1.0.0` and `v1.0.1`. The release page on GitHub needs the user's click, since `gh` isn't installed.
 
 **1.1 is done on `version-1.1`, and not released.** 109 library tests, all doctests and the examples pass, and `/testall` passes with 279 checks against the pretend Discord. On the real Discord, `/testall` passed with 207 checks at 230c554; `/datatest`, the 33 new events, old values, signals and compression haven't been tried there. The memory of a message is about 10 KB, half of it `raw`. Pushing and releasing wait for the user.

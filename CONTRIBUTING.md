@@ -24,6 +24,7 @@ The first run takes a while. **No test needs a token or Discord.** A small Disco
 
 ## Code
 
+- [STRUCTURE.md](docs/STRUCTURE.md) is a map of the files, and says where new code goes.
 - Simple English, small functions, and comments that say why.
 - Each public function has a comment with an example. `//doctest:examples_test` compiles it.
 - Each change has a test that fails without it.
