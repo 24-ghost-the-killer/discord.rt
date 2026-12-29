@@ -211,8 +211,8 @@ impl Server {
             return Ok(());
         }
         let mut places = if is_new { vec![Some(user)] } else { self.places.clone() };
-        let (mut added, mut count) = (Vec::new(), 0usize);
-        for (what, _) in self.proposals.iter() {
+        let (mut added, mut names) = (Vec::new(), Vec::new());
+        for (what, signed) in self.proposals.iter() {
             if let What::Remove(index) = what {
                 if places.get(*index as usize) == Some(&Some(user)) {
                     return Ok(());
@@ -220,10 +220,10 @@ impl Server {
                 if let Some(place) = places.get_mut(*index as usize) {
                     *place = None;
                 }
-                count = count.saturating_add(1);
+                names.push(signed.name.clone());
             }
         }
-        for (what, _) in self.proposals.iter() {
+        for (what, signed) in self.proposals.iter() {
             match what {
                 What::Add(it) if *it != user || !is_new => {
                     match places.iter_mut().find(|it| it.is_none()) {
@@ -231,13 +231,16 @@ impl Server {
                         None => places.push(Some(*it)),
                     }
                     added.push(*it);
-                    count = count.saturating_add(1);
+                    names.push(signed.name.clone());
                 }
                 _ => {}
             }
         }
-        // This happens if the commit was made before the last proposal came.
-        if count != sent.count {
+        // This happens if the commit was made before the last proposal came, or before one was taken back.
+        let mut sent_names = sent.names.clone();
+        sent_names.sort();
+        names.sort();
+        if names != sent_names {
             return Ok(());
         }
         let mut stay = if is_new { vec![user] } else { self.members() };

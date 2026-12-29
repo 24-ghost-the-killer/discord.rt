@@ -1,0 +1,485 @@
+//! Calls where half of the users have `library/dave`, and the others have davey, the library behind discord.js.
+//!
+//! This program is the voice server and the users with even ids. It writes to its output what the odd ones should do, a line at a
+//! time, and reads each answer from its input. `toolchain/encryption/davey.mjs` is on the other side.
+
+#![targets("x86_64-linux")]
+
+use dave::{Answer, Order, Outgoing, Server, Session, is_sealed};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, BufRead, Write};
+use std::time::Instant;
+
+const CHANNEL: u64 = 900_100_200_300_400;
+const MOST: usize = 7;
+/// After this many frames in a row that nobody can read, a client asks to be let in again.
+const PATIENCE: u32 = 37;
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::from("x");
+    for byte in bytes.iter() {
+        out.push_str(format!("{byte:02x}").as_str());
+    }
+    out
+}
+
+fn unhex(text: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for pair in text.as_bytes()[1..].chunks(2) {
+        out.push(u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap());
+    }
+    out
+}
+
+/// Asks the other side. An answer that starts with `!` is an error there.
+fn ask(line: String) -> Result<String, String> {
+    println!("{line}");
+    io::stdout().flush().unwrap();
+    let mut answer = String::new();
+    io::stdin().lock().read_line(&mut answer).unwrap();
+    let answer = answer.trim().to_string();
+    match answer.strip_prefix("!") {
+        Some(why) => Err(why.to_string()),
+        None => Ok(answer),
+    }
+}
+
+fn stop(why: &str) -> ! {
+    eprintln!("{why}");
+    panic!("{why}");
+}
+
+#[derive(Drop)]
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, most: usize) -> usize {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((self.0 >> 33) as usize) % most
+    }
+}
+
+fn is_ours(user: u64) -> bool {
+    user % 2 == 0
+}
+
+#[derive(Drop)]
+struct Call {
+    server: Server,
+    random: Random,
+    since: Instant,
+    /// Who is in the call.
+    users: BTreeSet<u64>,
+    sessions: BTreeMap<u64, Session>,
+    outgoing: BTreeMap<u64, Outgoing>,
+    /// Whom each of the others knows to be there.
+    known: BTreeMap<u64, BTreeSet<u64>>,
+    /// How many frames in a row each of the others couldn't read.
+    failures: BTreeMap<u64, u32>,
+    orders: Vec<(u64, Order)>,
+    /// The last change that somebody heard of.
+    change: u16,
+    /// Whether commits and welcomes get lost, come twice or in the wrong order.
+    is_wild: bool,
+    complaints: u32,
+    /// davey only knows the last commit that it made. If a proposal is taken back, an older one can be the right one again. Then
+    /// it says `OwnCommitMismatch`, and asks to be let in again. That isn't a mistake of ours, so these are counted here.
+    forgotten: u32,
+    /// How many were lost, came twice, or came in the wrong order.
+    wild: [u32; 3],
+    commits: [u32; 2],
+    frames: [u32; 4],
+    shut_out: u32,
+    /// How many of our own had to connect again, since they never noticed that a message was lost.
+    stuck: u32,
+    /// How often all had to.
+    all_again: u32,
+}
+
+impl Call {
+    fn now(&self) -> u64 {
+        self.since.elapsed().as_millis() as u64
+    }
+
+    fn answer(&mut self, user: u64, answers: &[Answer]) {
+        for answer in answers.iter() {
+            match answer {
+                Answer::Invalid(_) => self.complaints += 1,
+                Answer::Commit(_) => self.commits[(user % 2) as usize] += 1,
+                _ => {}
+            }
+            self.server.take(user, answer).unwrap();
+        }
+    }
+
+    fn join(&mut self, user: u64) {
+        let package = if is_ours(user) {
+            let mut session = Session::new(user, CHANNEL).unwrap();
+            let answers = session.begin(1).unwrap();
+            let _ = self.sessions.insert(user, session);
+            answers
+        } else {
+            let _ = self.known.insert(user, BTreeSet::new());
+            vec![Answer::KeyPackage(unhex(ask(format!("new {user} {CHANNEL}")).unwrap().as_str()))]
+        };
+        let _ = self.users.insert(user);
+        self.server.connect(user);
+        self.answer(user, package.as_slice());
+    }
+
+    fn give(&mut self, user: u64, order: &Order) {
+        if is_ours(user) {
+            let now = self.now();
+            let Some(session) = self.sessions.get_mut(&user) else { return };
+            let answers = order.give(session, now).unwrap();
+            self.answer(user, answers.as_slice());
+            return;
+        }
+        // The same as discord.js does.
+        let result = match order {
+            Order::Joined(users) => {
+                self.known.get_mut(&user).unwrap().extend(users.iter().copied());
+                return;
+            }
+            Order::Left(it) => {
+                let _ = self.known.get_mut(&user).unwrap().remove(it);
+                return;
+            }
+            Order::Prepare(id, version) => {
+                let _ = ask(format!("prepare {user} {id} {version}"));
+                if *id != 0 {
+                    self.answer(user, &[Answer::Ready(*id)]);
+                }
+                return;
+            }
+            Order::Execute(id) => {
+                let _ = ask(format!("execute {user} {id}"));
+                return;
+            }
+            Order::Epoch(_, _) => return self.restart(user),
+            Order::Sender(body) => {
+                ask(format!("sender {user} {}", hex(body.as_slice()))).unwrap();
+                return;
+            }
+            Order::Proposals(body) => {
+                let line = format!("proposals {user} {} {} {}", body[0], hex(&body[1..]), self.names(user));
+                if let Ok(sent) = ask(line) {
+                    if sent.len() > 1 {
+                        self.answer(user, &[Answer::Commit(unhex(sent.as_str()))]);
+                    }
+                }
+                return;
+            }
+            Order::Commit(body) => {
+                let id = u16::from_be_bytes([body[0], body[1]]);
+                let result = ask(format!("commit {user} {id} {}", hex(&body[2..])));
+                if result.as_ref().is_err_and(|it| it.contains("OwnCommitMismatch")) {
+                    self.forgotten += 1;
+                    self.server.take(user, &Answer::Invalid(id)).unwrap();
+                    return self.restart(user);
+                }
+                result.map(|it| (id, it == "true")).map_err(|_| id)
+            }
+            Order::Welcome(body) => {
+                let id = u16::from_be_bytes([body[0], body[1]]);
+                ask(format!("welcome {user} {id} {} {}", hex(&body[2..]), self.names(user))).map(|it| (id, it == "true")).map_err(|_| id)
+            }
+        };
+        match result {
+            Ok((id, true)) if id != 0 => self.answer(user, &[Answer::Ready(id)]),
+            Ok(_) => {}
+            Err(id) => {
+                self.answer(user, &[Answer::Invalid(id)]);
+                self.restart(user);
+            }
+        }
+    }
+
+    fn restart(&mut self, user: u64) {
+        let _ = self.failures.insert(user, 0);
+        let package = unhex(ask(format!("again {user} {CHANNEL}")).unwrap().as_str());
+        self.answer(user, &[Answer::KeyPackage(package)]);
+    }
+
+    fn names(&self, user: u64) -> String {
+        let mut names = vec![user.to_string()];
+        names.extend(self.known.get(&user).unwrap().iter().map(|it| it.to_string()));
+        names.join(",")
+    }
+
+    /// Lets messages arrive until there are none. Each user gets theirs in order, but who comes first is up to chance.
+    fn run(&mut self, is_wild: bool) {
+        let mut count = 0u32;
+        loop {
+            self.orders.append(&mut self.server.orders());
+            if self.orders.is_empty() {
+                return;
+            }
+            count += 1;
+            if count >= 5000 {
+                stop("messages go back and forth without end");
+            }
+            let any = self.random.below(self.orders.len());
+            let user = self.orders[any].0;
+            let first = self.orders.iter().position(|it| it.0 == user).unwrap();
+            let (_, order) = self.orders.remove(first);
+            if !self.users.contains(&user) {
+                continue;
+            }
+            if is_wild && matches!(order, Order::Commit(_) | Order::Welcome(_)) {
+                match self.random.below(12) {
+                    0 => {
+                        self.wild[0] += 1;
+                        continue;
+                    }
+                    1 => {
+                        self.wild[1] += 1;
+                        self.orders.insert(first, (user, order.clone()));
+                    }
+                    2 => {
+                        // After the next one for this user, if there is one.
+                        if let Some(next) = self.orders.iter().position(|it| it.0 == user) {
+                            self.wild[2] += 1;
+                            self.orders.insert(next + 1, (user, order));
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if let Order::Commit(body) | Order::Welcome(body) = &order {
+                self.change = u16::from_be_bytes([body[0], body[1]]);
+            }
+            self.give(user, &order);
+        }
+    }
+
+    fn seal(&mut self, user: u64, text: &[u8]) -> Option<Vec<u8>> {
+        if is_ours(user) {
+            if let Some(next) = self.sessions.get_mut(&user)?.outgoing() {
+                let _ = self.outgoing.insert(user, next);
+            }
+            return self.outgoing.get_mut(&user)?.seal(text);
+        }
+        ask(format!("seal {user} {}", hex(text))).ok().map(|it| unhex(it.as_str()))
+    }
+
+    fn open(&mut self, user: u64, from: u64, frame: &[u8]) -> Option<Vec<u8>> {
+        if is_ours(user) {
+            let now = self.now();
+            return self.sessions.get_mut(&user)?.open(from, frame, now).ok();
+        }
+        ask(format!("open {user} {from} {}", hex(frame))).ok().map(|it| unhex(it.as_str()))
+    }
+
+    fn code(&self, user: u64) -> String {
+        if is_ours(user) {
+            return self.sessions.get(&user).unwrap().code().unwrap_or_default();
+        }
+        ask(format!("code {user}")).unwrap_or_default().replace(" ", "")
+    }
+
+    /// Everybody says something. It gives how many frames somebody couldn't read, and whether all have the same code.
+    fn talk(&mut self, round: usize) -> (u32, bool) {
+        let users: Vec<u64> = self.users.iter().copied().collect();
+        if users.len() < 2 {
+            return (0, true);
+        }
+        let mut bad = 0u32;
+        for from in users.iter() {
+            let text = format!("this is {from} in round {round}");
+            let frame = self.seal(*from, text.as_bytes());
+            for to in users.iter().filter(|it| *it != from) {
+                let heard = frame.as_ref().and_then(|it| self.open(*to, *from, it.as_slice()));
+                if let Some(frame) = &frame {
+                    if !is_sealed(frame.as_slice()) {
+                        stop(format!("round {round}: what {from} says isn't encrypted").as_str());
+                    }
+                }
+                if heard.as_ref().is_some_and(|it| it.as_slice() == text.as_bytes()) {
+                    self.frames[(from % 2 * 2 + to % 2) as usize] += 1;
+                    let _ = self.failures.insert(*to, 0);
+                } else {
+                    // It must never be something else than what was said.
+                    if heard.is_some() {
+                        stop(format!("round {round}: {to} hears something else than {from} said").as_str());
+                    }
+                    bad += 1;
+                    *self.failures.entry(*to).or_insert(0) += 1;
+                }
+            }
+        }
+        let codes: BTreeSet<String> = users.iter().map(|it| self.code(*it)).collect();
+        let is_same = codes.len() == 1 && codes.iter().all(|it| it.len() == 30);
+        (bad, is_same)
+    }
+
+    /// Those of ours who still can't read somebody start with a new connection, as after an error.
+    fn connect_again(&mut self, round: usize) {
+        for user in self.users.iter().copied().filter(|it| is_ours(*it)).collect::<Vec<u64>>() {
+            if self.failures.get(&user).copied().unwrap_or(0) < PATIENCE {
+                continue;
+            }
+            self.stuck += 1;
+            let session = self.sessions.get(&user).unwrap();
+            eprintln!("round {round}: {user} is stuck. It is ready: {}. It has a code: {}", session.is_ready(), session.code().is_some());
+            self.server.disconnect(user).unwrap();
+            self.run(false);
+            let _ = self.failures.insert(user, 0);
+            self.join(user);
+            self.run(false);
+        }
+    }
+
+    /// If nobody who is left has the right group, nobody can let the others in. Then everybody has to connect again.
+    fn start_again(&mut self, round: usize) {
+        eprintln!("round {round}: nobody can let the others in, so all connect again");
+        self.all_again += 1;
+        let users: Vec<u64> = self.users.iter().copied().collect();
+        for user in users.iter() {
+            self.server.disconnect(*user).unwrap();
+        }
+        self.users.clear();
+        self.orders.clear();
+        let _ = self.server.orders();
+        for user in users.iter() {
+            let _ = self.failures.insert(*user, 0);
+            self.join(*user);
+        }
+        self.run(false);
+    }
+
+    /// Goes on talking until all understand each other again, as clients do after something went wrong.
+    fn recover(&mut self, round: usize) {
+        for attempt in 1..=400 {
+            let (bad, is_same) = self.talk(round);
+            if bad == 0 && is_same {
+                return;
+            }
+            if bad == 0 {
+                // Somebody never said that they are ready, so all still have the old key. The server doesn't wait for ever.
+                let order = Order::Execute(self.change);
+                for user in self.users.iter().copied().collect::<Vec<u64>>() {
+                    self.give(user, &order);
+                }
+            }
+            for user in self.users.iter().copied().collect::<Vec<u64>>() {
+                if is_ours(user) {
+                    let answers = self.sessions.get_mut(&user).unwrap().repair().unwrap();
+                    self.answer(user, answers.as_slice());
+                } else if self.failures.get(&user).copied().unwrap_or(0) >= PATIENCE {
+                    self.answer(user, &[Answer::Invalid(0)]);
+                    self.restart(user);
+                }
+            }
+            self.run(false);
+            match attempt {
+                100 => self.connect_again(round),
+                200 | 300 => self.start_again(round),
+                _ => {}
+            }
+        }
+        stop(format!("round {round}: they never understand each other again").as_str());
+    }
+}
+
+fn main() {
+    let numbers = std::env::args().skip(1).map(|it| it.parse::<u64>().unwrap()).collect::<Vec<u64>>();
+    let (seed, wanted, is_wild) = (numbers[0], numbers[1] as usize, numbers[2] == 1);
+    let mut call = Call {
+        server: Server::new(CHANNEL).unwrap(),
+        random: Random(seed),
+        since: Instant::now(),
+        users: BTreeSet::new(),
+        sessions: BTreeMap::new(),
+        outgoing: BTreeMap::new(),
+        known: BTreeMap::new(),
+        failures: BTreeMap::new(),
+        orders: Vec::new(),
+        change: 0,
+        is_wild,
+        complaints: 0,
+        forgotten: 0,
+        wild: [0; 3],
+        commits: [0; 2],
+        frames: [0; 4],
+        shut_out: 0,
+        stuck: 0,
+        all_again: 0,
+    };
+    let (mut next, mut changes, mut round) = (1u64, 0usize, 0usize);
+    while changes < wanted {
+        round += 1;
+        let before: Vec<u64> = call.users.iter().copied().collect();
+        // What somebody says before the change, for those who aren't there yet.
+        let old = before.first().copied().and_then(|it| call.seal(it, b"before").map(|frame| (it, frame)));
+        let (mut came, mut gone) = (Vec::new(), Vec::new());
+        for _ in 0..call.random.below(3) + 1 {
+            changes += 1;
+            if call.users.len() < 2 || (call.users.len() < MOST && call.random.below(2) == 0) {
+                call.join(next);
+                came.push(next);
+                next += 1;
+            } else {
+                let place = call.random.below(call.users.len());
+                let user = *call.users.iter().nth(place).unwrap();
+                let _ = call.users.remove(&user);
+                call.server.disconnect(user).unwrap();
+                if before.contains(&user) {
+                    gone.push(user);
+                }
+                came.retain(|it| *it != user);
+            }
+            // Now and then, some messages arrive between two changes.
+            if call.random.below(3) == 0 {
+                call.run(is_wild);
+            }
+        }
+        call.run(is_wild);
+        if is_wild {
+            call.recover(round);
+        } else {
+            let (bad, is_same) = call.talk(round);
+            if bad > 0 || !is_same || call.complaints > 0 {
+                let codes = call.users.iter().map(|it| format!("{it}: {}", call.code(*it))).collect::<Vec<String>>();
+                eprintln!("round {round}: {bad} frames can't be read, {} complaints, {codes:?}, {:?} before", call.complaints, before);
+                panic!("something went wrong in a normal call");
+            }
+        }
+
+        // Somebody new can't read what was said before, and somebody who left can't read what is said now.
+        if let Some((from, frame)) = old {
+            for user in came.iter() {
+                if call.open(*user, from, frame.as_slice()).is_some() {
+                    eprintln!("round {round}: {user} is new, and can read what {from} said before. Then there were {before:?}, and now {:?}", call.users);
+                    panic!("it has the old key");
+                }
+                call.shut_out += 1;
+            }
+        }
+        let from = *call.users.iter().next().unwrap();
+        if call.users.len() > 1 && !gone.is_empty() {
+            let frame = call.seal(from, b"after").unwrap();
+            for user in gone.iter() {
+                if call.open(*user, from, frame.as_slice()).is_some() {
+                    eprintln!("round {round}: {user} has left, and can read what {from} says. Then there were {before:?}, and now {:?}", call.users);
+                    panic!("it has the new key");
+                }
+                call.shut_out += 1;
+            }
+        }
+        for user in gone.iter() {
+            if is_ours(*user) {
+                let _ = call.sessions.remove(user);
+            } else {
+                let _ = ask(format!("forget {user}"));
+            }
+        }
+    }
+    let [to_us, to_them, from_them, among_them] = call.frames;
+    let [lost, twice, late] = call.wild;
+    let _ = ask(format!(
+        "done seed {seed}: {changes} changes in {round} rounds, commits by us {} and by davey {}; frames us-us {to_us}, us-davey {to_them}, davey-us {from_them}, davey-davey {among_them}; shut out {}; lost {lost}, twice {twice}, late {late}; complaints {}, forgotten by davey {}, stuck {}, all again {}",
+        call.commits[0], call.commits[1], call.shut_out, call.complaints, call.forgotten, call.stuck, call.all_again
+    ));
+}

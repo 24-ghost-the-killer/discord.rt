@@ -2,7 +2,7 @@
 //! without Discord.
 
 use crate::leaf::put_identity;
-use crate::message::{Content, Message, Sender, frame};
+use crate::message::{Content, Message, Named, Sender, frame};
 use crate::suite::{new_key, sign};
 use crate::wire::{Invalid, Reader, between, put_list};
 use crypto::P256Key;
@@ -25,8 +25,8 @@ pub struct Signed {
 #[derive(Clone, Debug, Drop)]
 pub struct Sent {
     pub epoch: u64,
-    /// How many proposals it brings in.
-    pub count: usize,
+    /// The names of the proposals that it brings in. One that is written out has an empty name.
+    pub names: Vec<Vec<u8>>,
     pub commit: Vec<u8>,
     pub welcome: Vec<u8>,
 }
@@ -82,7 +82,14 @@ impl Outsider {
         let start = reader;
         let message = Message::read(&mut reader)?;
         let Content::Commit(commit) = &message.content else { return Err(Invalid("this isn't a commit")) };
-        Ok(Sent { epoch: message.epoch, count: commit.proposals.len(), commit: between(start, reader).to_vec(), welcome: reader.rest().to_vec() })
+        let mut names: Vec<Vec<u8>> = Vec::new();
+        for named in commit.proposals.iter() {
+            names.push(match named {
+                Named::Reference(name) => name.clone(),
+                Named::Whole(_) => Vec::new(),
+            });
+        }
+        Ok(Sent { epoch: message.epoch, names, commit: between(start, reader).to_vec(), welcome: reader.rest().to_vec() })
     }
 }
 
