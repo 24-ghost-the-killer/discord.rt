@@ -16,7 +16,7 @@ fn nested(depth: usize) -> String {
 #[test]
 fn prints_what_it_reads() {
     assert!(prints_itself("null") && prints_itself("true") && prints_itself("[]") && prints_itself("{}"));
-    assert!(prints_itself("[1,-0.5e+3,\"a\"]"));
+    assert!(prints_itself("[1,-0.5e+3,2e-7,\"a\"]"));
     assert!(prints_itself("{\"a\":{\"b\":[null,false]}}"));
     assert!(prints_itself("18446744073709551616"));
     assert!(prints_itself("\"\\\"\\\\\\n\\r\\t\\u0000\\u001f\u{e9}\u{1f980}\""));

@@ -222,16 +222,20 @@ struct Memory {
     all: Arc<Mutex<BTreeMap<String, String>>>,
     is_broken: Arc<AtomicBool>,
     calls: Arc<AtomicUsize>,
+    is_slow: Arc<AtomicBool>,
 }
 
 impl Memory {
     fn new() -> Memory {
         let all = Arc::new(Mutex::new(BTreeMap::new()));
-        Memory { all, is_broken: Arc::new(AtomicBool::new(false)), calls: Arc::new(AtomicUsize::new(0)) }
+        Memory { all, is_broken: Arc::new(AtomicBool::new(false)), calls: Arc::new(AtomicUsize::new(0)), is_slow: Arc::new(AtomicBool::new(false)) }
     }
 
     fn check(&self) -> Result<(), String> {
         self.calls.fetch_add(1, Ordering::AcqRel);
+        if self.is_slow.load(Ordering::Acquire) {
+            thread::sleep(Duration::from_millis(50));
+        }
         if self.is_broken.load(Ordering::Acquire) { Err("no connection".to_string()) } else { Ok(()) }
     }
 
@@ -390,4 +394,17 @@ fn a_bot_writes_its_cache_outside() {
         })
         .unwrap();
     assert_eq!(memory.keys(), ["guild/1".to_string(), "guild/1/channel/80".to_string()]);
+}
+
+#[test]
+fn waits_for_a_slow_outside_cache() {
+    let memory = Memory::new();
+    memory.is_slow.store(true, Ordering::Release);
+    let (_, outside) = filled(&memory, true, 10);
+    let writer = outside.clone();
+    let _ = thread::spawn(move || writer.write(&Log::usual()));
+    // A bot that stops gives it some time, so everything is there right after that.
+    outside.close(&Log::usual());
+    let count = memory.keys().len();
+    assert!(count == 8);
 }

@@ -126,9 +126,13 @@ fn through(address: SocketAddr, opening: Duration, patience: Duration) -> Result
 
 /// Tries each address of the host in turn.
 fn dial(host: &str, opening: Duration, patience: Duration) -> io::Result<TcpStream> {
+    first_that_answers((host, 443u16).to_socket_addrs()?.collect::<Vec<SocketAddr>>().as_slice(), opening, patience)
+}
+
+pub(crate) fn first_that_answers(addresses: &[SocketAddr], opening: Duration, patience: Duration) -> io::Result<TcpStream> {
     let mut result = Err(ErrorKind::NotFound.into());
-    for address in (host, 443u16).to_socket_addrs()? {
-        result = open(&address, opening, patience);
+    for address in addresses.iter() {
+        result = open(address, opening, patience);
         if result.is_ok() {
             break;
         }

@@ -297,3 +297,18 @@ fn refuses_a_tunnel_elsewhere() {
     tunnel.rest = SocketAddr::new(IpAddr::from([10u8, 0, 0, 1]), 4430);
     assert!(matches!(Rest::through(Token::new("x").unwrap(), tunnel), Err(Error::TunnelNotLocal)));
 }
+
+#[test]
+fn tries_each_address() {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0u16)).unwrap();
+    let good = listener.local_addr().unwrap();
+    // Nobody listens there, as when a computer has no way to the first address of a host.
+    let bad = SocketAddr::new(IpAddr::from([127u8, 0, 0, 1]), 1);
+    let second = Duration::from_secs(1);
+    for all in [vec![bad, good], vec![good, bad], vec![bad, bad, good, bad]] {
+        let stream = crate::network::link::first_that_answers(all.as_slice(), second, second).unwrap();
+        assert!(stream.peer_addr().unwrap() == good);
+    }
+    assert!(crate::network::link::first_that_answers(&[bad], second, second).is_err());
+    assert!(crate::network::link::first_that_answers(&[], second, second).is_err());
+}

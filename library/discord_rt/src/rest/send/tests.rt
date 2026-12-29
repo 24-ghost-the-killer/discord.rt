@@ -1,0 +1,101 @@
+//! What an answer teaches the bot about the limits, and which connections it keeps.
+
+use super::*;
+use crate::tests::{SENT, rest, usual};
+use crate::NewMessage;
+
+fn learn(rest: &Rest, answer: &str) {
+    let mut bytes = answer.as_bytes();
+    let response = read_response(&mut bytes).unwrap();
+    let body = read_body(&response);
+    rest.learn("GET /a", &response, &body, false);
+}
+
+fn answer(status: u16, headers: &str, body: &str) -> String {
+    format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\n{headers}\r\n{body}", body.len())
+}
+
+/// How long the next request on this route has to wait. Answers to interactions wait only for a ban.
+fn wait(rest: &Rest, route: &str, is_for_interaction: bool) -> u64 {
+    let now = rest.now();
+    let limiter = &mut rest.shared.state.lock().limiter;
+    let turn = if is_for_interaction { limiter.take_for_interaction(route, now) } else { limiter.take(route, now) };
+    turn.err().unwrap_or(0)
+}
+
+/// Discord bans an address for a while after 10,000 of these in 10 minutes, so the bot stops before that.
+#[test]
+fn counts_refusals_as_discord_does() {
+    for (text, counts) in [
+        (answer(401, "", "{}"), true),
+        (answer(403, "", "{}"), true),
+        (answer(429, "", "{\"retry_after\":0}"), true),
+        (answer(429, "X-RateLimit-Scope: user\r\n", "{\"retry_after\":0}"), true),
+        (answer(429, "X-RateLimit-Scope: shared\r\n", "{\"retry_after\":0}"), false),
+        (answer(404, "", "{}"), false),
+        (answer(200, "", "{}"), false),
+    ] {
+        let (_, rest) = rest(usual);
+        let one = Report { bucket: None, remaining: None, reset_after: None, is_refused: false, is_global: false, is_ban: false, is_counted: true };
+        for _ in 0..9000 {
+            let now = rest.now();
+            rest.shared.state.lock().limiter.update("GET /z", one.clone(), now);
+        }
+        assert!(wait(&rest, "POST /b", true) == 0);
+        learn(&rest, text.as_str());
+        assert!((wait(&rest, "POST /b", true) > 60000) == counts);
+    }
+}
+
+#[test]
+fn sees_a_ban() {
+    // A page instead of JSON comes from the service in front of Discord. Then nothing goes through.
+    let (_, one) = rest(usual);
+    learn(&one, answer(429, "Retry-After: 50\r\n", "<html>banned</html>").as_str());
+    assert!(wait(&one, "POST /b", true) > 40000 && wait(&one, "GET /b", false) > 40000);
+    // A usual refusal is only about its route.
+    let (_, other) = rest(usual);
+    learn(&other, answer(429, "Retry-After: 50\r\n", "{\"retry_after\":50}").as_str());
+    assert!(wait(&other, "GET /a", false) > 40000 && wait(&other, "GET /b", false) == 0);
+}
+
+#[test]
+fn takes_the_most_exact_time() {
+    let times = "Retry-After: 30\r\nX-RateLimit-Reset-After: 50\r\n";
+    for (text, seconds) in [
+        (answer(429, times, "{\"retry_after\":10.5}"), 10),
+        (answer(429, times, "{}"), 30),
+        (answer(429, "X-RateLimit-Reset-After: 50\r\n", "{}"), 50),
+        // These two are only about refusals.
+        (answer(200, format!("X-RateLimit-Remaining: 0\r\n{times}").as_str(), "{\"retry_after\":10.5}"), 50),
+    ] {
+        let (_, rest) = rest(usual);
+        learn(&rest, text.as_str());
+        let wait = wait(&rest, "GET /a", false);
+        assert!(wait > seconds * 1000 - 5000 && wait <= seconds * 1000 + 1000);
+    }
+}
+
+#[test]
+fn keeps_a_few_connections_for_a_few_seconds() {
+    let spare = |rest: &Rest| rest.shared.state.lock().spare.len();
+    let (_, one) = rest(usual);
+    assert!(one.send_message(80, &NewMessage::text("x")).is_ok() && spare(&one) == 1);
+    // It takes that one for the next request.
+    assert!(one.send_message(80, &NewMessage::text("x")).is_ok() && spare(&one) == 1);
+    for _ in 0..9 {
+        let link = one.shared.way.to_rest(REPLY).unwrap();
+        one.keep(link, Instant::now());
+    }
+    assert!(spare(&one) == SPARE);
+
+    let (_, other) = rest(|_, _| (200, "Connection: close\r\n", SENT));
+    assert!(other.send_message(80, &NewMessage::text("x")).is_ok() && spare(&other) == 0);
+    // The server may close one that rested for too long, just as the bot uses it.
+    let link = other.shared.way.to_rest(REPLY).unwrap();
+    let now = Instant::now();
+    let mut kept = (link, now);
+    assert!(can_go_on(&kept));
+    kept.1 = now.checked_sub(MAX_REST).unwrap();
+    assert!(!can_go_on(&kept));
+}

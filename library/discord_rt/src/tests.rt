@@ -24,9 +24,26 @@ mod unpack;
 use mock::{Peer, start};
 use crate::{Error, Event, NewMessage, Rest, Token};
 
-const SENT: &str = "{\"id\":\"1\",\"channel_id\":\"80\",\"content\":\"\"}";
+pub(crate) const SENT: &str = "{\"id\":\"1\",\"channel_id\":\"80\",\"content\":\"\"}";
 
-fn usual(_: usize, line: &str) -> (u16, &'static str, &'static str) {
+/// A certificate that was made for tests. Its key is gone.
+const ROOT: &str = "-----BEGIN CERTIFICATE-----
+MIIBgDCCAQagAwIBAgIUWPymz1M8crOaSfa6yQPIi9MtVtcwCgYIKoZIzj0EAwMw
+DzENMAsGA1UEAwwEUm9vdDAeFw0yNjA5MjAxNDEzMjBaFw0yNjEyMjAxNDEzMjBa
+MA8xDTALBgNVBAMMBFJvb3QwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAATPufxgvZpW
+qdCGXE/oOezf7qpqmfF/KLwD3nMfUF9YYr9n8ifPz8BxyMNco85cV3L2DKTrU2Cb
+MFK5SxhW0GTD4iwEP2qD/ojErV1ne3/LBlxgqbesqDkhXSbqJzKgbLSjIzAhMA8G
+A1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMDA2gAMGUC
+MEjxe9zs14MjmPwK2NssFz1V/gjjft7pale7w8PHDMiCQGUFAJxZZWeeQW35V/PJ
+UQIxAIRsjRk1zjiD2C93is9WDt0WtatKHnqnIZIcLWYvOBFplch7b33Hu+HxZBGV
+GjL9nQ==
+-----END CERTIFICATE-----";
+
+pub(crate) fn roots() -> tls::Roots {
+    tls::Roots::from_pem(ROOT).unwrap()
+}
+
+pub(crate) fn usual(_: usize, line: &str) -> (u16, &'static str, &'static str) {
     if line.contains("/gateway/bot") {
         (200, "", "{\"url\":\"wss://x\",\"session_start_limit\":{\"remaining\":5}}")
     } else {
@@ -57,7 +74,7 @@ fn identify(peer: &mut Peer) {
 
 fn nobody(_: usize, _: &mut Peer) {}
 
-fn rest(answer: fn(usize, &str) -> (u16, &'static str, &'static str)) -> (mock::Mock, Rest) {
+pub(crate) fn rest(answer: fn(usize, &str) -> (u16, &'static str, &'static str)) -> (mock::Mock, Rest) {
     let mock = start(answer, nobody);
     let rest = Rest::through(Token::new("mock-token").unwrap(), mock.tunnel).unwrap();
     (mock, rest)

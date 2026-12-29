@@ -77,6 +77,13 @@ impl Cache {
         Cache(self.0, outside)
     }
 
+    /// How many channels have a place, and how many members count.
+    #[cfg(test)]
+    pub(crate) fn sizes(&self) -> (usize, usize) {
+        let state = self.0.lock();
+        (state.places.len(), state.members)
+    }
+
     /// The bot itself.
     ///
     /// ```rattle

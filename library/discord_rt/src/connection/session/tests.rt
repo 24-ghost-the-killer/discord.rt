@@ -1,0 +1,173 @@
+//! The state between two steps of a session, which nobody sees from outside. No connection is opened here.
+
+use super::*;
+use crate::tests::roots;
+use crate::Tunnel;
+
+fn session(way: Way, longest_wait: u64) -> Session {
+    let token = Token::new("mock-token").unwrap();
+    // Nobody listens there.
+    let rest = Rest::through(token.clone(), Tunnel::on_ports(1, 1)).unwrap();
+    Session::new(token, way, rest, 1, 0, Arc::new(Shards::new(0, 1, 1, 1, None)), longest_wait)
+}
+
+fn direct() -> Way {
+    Way::Direct(Arc::new(roots()))
+}
+
+/// As if the server had answered so far.
+fn greeted(session: &mut Session) {
+    assert!(session.advance(Step::Dial) && session.advance(Step::Opened));
+    session.greet_by = Some(Instant::now() + GREETING);
+    session.take_hello(&json::parse("{\"heartbeat_interval\":40000}").unwrap());
+}
+
+const READY: &str = "{\"session_id\":\"abc\",\"resume_gateway_url\":\"wss://gateway-us-east1-b.discord.gg\"}";
+
+fn online(session: &mut Session) {
+    greeted(session);
+    session.sequence = Some(1);
+    session.take_event("READY", &json::parse(READY).unwrap());
+    assert!(session.phase == Phase::Online);
+}
+
+fn lose(session: &mut Session) {
+    if session.phase == Phase::Offline {
+        assert!(session.advance(Step::Dial));
+    }
+    session.lose();
+}
+
+#[test]
+fn goes_back_to_the_server_that_keeps_the_session() {
+    let mut it = session(direct(), u64::MAX);
+    online(&mut it);
+    for _ in 0..3 {
+        lose(&mut it);
+        assert!(it.resume_host.as_deref() == Some("gateway-us-east1-b.discord.gg"));
+    }
+    // If that server doesn't answer, Discord's main address knows the session too.
+    lose(&mut it);
+    assert!(it.resume_host.is_none() && it.id.is_some());
+    // A tunnel leads to one place only.
+    let mut it = session(Way::Through(Tunnel::on_ports(1, 1)), u64::MAX);
+    online(&mut it);
+    assert!(it.resume_host.is_none());
+}
+
+#[test]
+fn waits_longer_after_each_failure() {
+    let mut it = session(direct(), u64::MAX);
+    for _ in 0..2 {
+        // Being online ends the count.
+        online(&mut it);
+        for wait in [1000, 2000, 4000, 8000, 16000, 32000, 64000, 64000] {
+            let before = Instant::now();
+            lose(&mut it);
+            let left = it.dial_at.duration_since(before).as_millis() as u64;
+            // The random part is up to a second, and a busy computer may take a moment here.
+            assert!(left >= wait && left < wait + 1900);
+        }
+    }
+}
+
+#[test]
+fn forgets_a_session_that_is_over() {
+    for (code, is_over) in [
+        (Some(1000), true), (Some(1001), true), (Some(4003), true), (Some(4007), true), (Some(4009), true), (None, false),
+        (Some(1006), false), (Some(4000), false), (Some(4008), false),
+    ] {
+        let mut it = session(direct(), u64::MAX);
+        online(&mut it);
+        assert!(it.take_close(code).is_ok());
+        assert!(it.id.is_none() == is_over && it.sequence.is_none() == is_over && it.resume_host.is_none() == is_over);
+    }
+}
+
+#[test]
+fn waits_for_no_greeting_when_it_is_online() {
+    let mut it = session(direct(), u64::MAX);
+    greeted(&mut it);
+    assert!(it.greet_by.is_some());
+    it.take_event("READY", &json::parse(READY).unwrap());
+    assert!(it.greet_by.is_none());
+    // So nothing happens after that time.
+    it.next_heartbeat = None;
+    assert!(it.keep_time(Instant::now() + GREETING * 2).is_ok() && it.phase == Phase::Online);
+}
+
+#[test]
+fn is_online_again_after_what_it_missed() {
+    let mut it = session(direct(), u64::MAX);
+    online(&mut it);
+    lose(&mut it);
+    greeted(&mut it);
+    assert!(it.phase == Phase::Resuming);
+    it.take_event("MESSAGE_CREATE", &Value::Null);
+    assert!(it.phase == Phase::Resuming);
+    it.take_event("RESUMED", &Value::Null);
+    assert!(it.phase == Phase::Online);
+}
+
+#[test]
+fn sends_one_payload_a_second() {
+    let mut it = session(direct(), u64::MAX);
+    online(&mut it);
+    it.next_heartbeat = None;
+    let start = Instant::now();
+    for number in 0..3 {
+        assert!(it.shards.ask(0, 31, Value::from_u64(number), start));
+    }
+    let shards = it.shards.clone();
+    // It takes one out for each that it sends. Here it looks four times a second.
+    let mut left = Vec::new();
+    for quarter in 0..9 {
+        assert!(it.keep_time(start + Duration::from_millis(quarter * 250)).is_ok());
+        left.push(shards.waiting(0));
+    }
+    assert!(left == vec![2, 2, 2, 2, 1, 1, 1, 1, 0]);
+}
+
+#[test]
+fn waits_for_its_turn_to_connect_and_to_identify() {
+    // Another shard of the group identified just now.
+    let mut it = session(direct(), u64::MAX);
+    let now = Instant::now();
+    let _ = it.shards.take_turn(0, now);
+    it.dial_at = now;
+    assert!(it.keep_time(now).is_ok());
+    assert!(it.phase == Phase::Offline && it.dial_at == now + Duration::from_secs(5));
+    greeted(&mut it);
+    assert!(it.phase == Phase::Identifying && it.identify_at == Some(now + Duration::from_secs(5)));
+    // The first of them may go at once.
+    let mut it = session(direct(), u64::MAX);
+    greeted(&mut it);
+    assert!(it.phase == Phase::Identifying && it.identify_at.is_none());
+}
+
+#[test]
+fn sleeps_until_something_is_due() {
+    let mut it = session(direct(), u64::MAX);
+    let now = Instant::now();
+    it.dial_at = now + Duration::from_millis(300);
+    assert!(it.time_to_wait(now) == Duration::from_millis(300));
+    // Once it is online, the time to connect is long over. It must not keep the processor busy.
+    online(&mut it);
+    it.next_heartbeat = None;
+    assert!(it.time_to_wait(now + Duration::from_secs(2)) == Duration::from_secs(1));
+}
+
+#[test]
+fn asks_again_only_what_is_new_enough() {
+    let mut it = session(direct(), u64::MAX);
+    let shards = it.shards.clone();
+    let numbers: Vec<u64> = (0..1001).map(|_| shards.ask_for_some(1, Value::object()).unwrap()).collect();
+    assert!(shards.waiting(0) == 1001);
+    let mut refuse = |number: u64| {
+        let text = format!("{{\"opcode\":8,\"retry_after\":1,\"meta\":{{\"guild_id\":\"1\",\"nonce\":\"{number}\"}}}}");
+        it.ask_again(&json::parse(text.as_str()).unwrap());
+        shards.waiting(0)
+    };
+    // It remembers the last thousand questions.
+    assert!(refuse(numbers[0]) == 1001 && refuse(numbers[1]) == 1002 && refuse(numbers[1000]) == 1003);
+}

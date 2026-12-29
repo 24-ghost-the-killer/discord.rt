@@ -114,7 +114,7 @@ fn lacks(who: &str, needed: u64, have: u64) -> Error {
     Error::Say(format!("{who} the {word} {}.", missing.join(", ")))
 }
 
-fn in_words(wait: Duration) -> String {
+pub(crate) fn in_words(wait: Duration) -> String {
     // It rounds up, so that the time is really over then.
     let seconds = wait.as_secs().saturating_add(if wait.subsec_nanos() > 0 { 1 } else { 0 });
     let (count, word) = match seconds {

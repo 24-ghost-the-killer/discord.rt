@@ -2,7 +2,7 @@
 
 mod action;
 mod call;
-mod check;
+pub(crate) mod check;
 pub(crate) mod cooldown;
 mod help;
 mod register;

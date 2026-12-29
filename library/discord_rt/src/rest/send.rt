@@ -370,3 +370,6 @@ fn pause(tries: u32) {
     };
     thread::sleep(Duration::from_millis(random_thousandths().saturating_add(base)));
 }
+
+#[cfg(test)]
+mod tests;

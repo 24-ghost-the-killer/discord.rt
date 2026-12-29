@@ -509,3 +509,6 @@ fn is_due(timer: Option<Instant>, now: Instant) -> bool {
         None => false,
     }
 }
+
+#[cfg(test)]
+mod tests;

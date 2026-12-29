@@ -301,3 +301,36 @@ fn keeps_presences_up_to_a_limit() {
     hear(&cache, "PRESENCE_UPDATE", r#"{"guild_id":"1","user":{"id":"5"},"status":"online"}"#);
     assert!(cache.presences(1).is_empty());
 }
+
+#[test]
+fn forgets_all_of_what_is_gone() {
+    let cache = filled(true, 10);
+    assert!(cache.sizes() == (3, 2) && cache.voice(1, 6).unwrap().guild_id == Some(1));
+    hear(&cache, "THREAD_DELETE", r#"{"id":"90","guild_id":"1","parent_id":"80","type":11}"#);
+    assert!(cache.channel(90).is_none() && cache.sizes() == (2, 2));
+    hear(&cache, "THREAD_CREATE", r#"{"id":"91","type":11,"guild_id":"1","parent_id":"80"}"#);
+    // A thread goes with its channel, also from the list that says where each channel is.
+    hear(&cache, "CHANNEL_DELETE", r#"{"id":"80","type":0,"guild_id":"1"}"#);
+    assert!(cache.channel(91).is_none() && cache.sizes() == (1, 2));
+    // Who leaves the server also leaves the call.
+    hear(&cache, "GUILD_MEMBER_REMOVE", r#"{"guild_id":"1","user":{"id":"6"}}"#);
+    assert!(cache.voice(1, 6).is_none() && cache.sizes() == (1, 1));
+
+    // A server that comes back has other channels, and the bot still knows the members that Discord doesn't repeat.
+    hear(&cache, "GUILD_MEMBER_ADD", r#"{"guild_id":"1","user":{"id":"7"},"roles":["20"]}"#);
+    hear(&cache, "GUILD_CREATE", r#"{"id":"1","name":"Home","roles":[],"channels":[{"id":"83","type":0}]}"#);
+    assert!(cache.channel(81).is_none() && cache.channel(83).is_some());
+    assert!(cache.member(1, 7).is_some() && cache.sizes() == (1, 2));
+    hear(&cache, "GUILD_DELETE", r#"{"id":"1"}"#);
+    assert!(cache.sizes() == (0, 0));
+}
+
+#[test]
+fn puts_the_older_role_higher() {
+    let cache = filled(true, 10);
+    for (user_id, role_id) in [(70, 40), (71, 41)] {
+        hear(&cache, "GUILD_ROLE_CREATE", format!(r#"{{"guild_id":"1","role":{{"id":"{role_id}","name":"a","position":5}}}}"#).as_str());
+        hear(&cache, "GUILD_MEMBER_ADD", format!(r#"{{"guild_id":"1","user":{{"id":"{user_id}"}},"roles":["{role_id}"]}}"#).as_str());
+    }
+    assert!(cache.is_above(1, 70, 71) == Some(true) && cache.is_above(1, 71, 70) == Some(false));
+}

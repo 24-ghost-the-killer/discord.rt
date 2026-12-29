@@ -103,6 +103,12 @@ impl Decoder {
         Decoder { input: Vec::new(), at: 0, kind: None, parts: Vec::new() }
     }
 
+    /// How many bytes it holds.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> usize {
+        self.input.len()
+    }
+
     pub fn push(&mut self, bytes: &[u8]) {
         if self.at > 0 {
             let rest = match self.input.get(self.at..) {

@@ -51,6 +51,8 @@ fn asks_discord_for_what_the_cache_lacks() {
         |_, line| {
             if line.contains("/gateway/bot") {
                 usual(0, line)
+            } else if line.contains("/channels/81 ") {
+                (200, "", "{\"id\":\"81\",\"type\":0,\"guild_id\":\"1\",\"permission_overwrites\":[]}")
             } else if line.contains("/channels/90 ") {
                 (200, "", "{\"id\":\"90\",\"type\":11,\"guild_id\":\"1\",\"parent_id\":\"80\"}")
             } else if line.contains("/channels/80 ") {
@@ -75,6 +77,13 @@ fn asks_discord_for_what_the_cache_lacks() {
             let have = context.permissions(90, message.author.as_ref().unwrap().id).unwrap();
             assert!(have == VIEW_CHANNEL | ADD_REACTIONS | SEND_MESSAGES_IN_THREADS);
             assert!(matches!(context.permissions(91, 5), Err(Error::Discord { status: 404, .. })));
+            // What the gateway says about a hidden channel is made up, so the bot asks for the true one.
+            let hidden = r#"{"id":"81","type":0,"guild_id":"1","name":"___hidden___","flags":131072,"permission_overwrites":[{"id":"1","type":0,"allow":"0","deny":"1024"}]}"#;
+            let hidden = json::parse(hidden).unwrap();
+            let server = json::parse(r#"{"id":"1","name":"x","owner_id":"3","roles":[{"id":"1","permissions":"1024"}],"channels":[]}"#).unwrap();
+            context.cache.learn(&Event::from_json("GUILD_CREATE", &server), &server, |_| true);
+            context.cache.learn(&Event::from_json("CHANNEL_CREATE", &hidden), &hidden, |_| true);
+            assert!(context.cache.channel(81).is_some() && context.permissions(81, 5).unwrap() == VIEW_CHANNEL);
             // The intent for members is missing, so Discord would end the connection.
             assert!(matches!(context.load_members(1), Err(Error::Invalid(_))));
             context.stopper.stop();

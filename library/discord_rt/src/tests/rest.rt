@@ -203,8 +203,11 @@ fn waits_for_a_search() {
         0 => (202, "", "{\"code\":110000,\"message\":\"Index not yet available\",\"retry_after\":0}"),
         _ => (200, "", "{\"total_results\":1,\"messages\":[[{\"id\":\"5\",\"channel_id\":\"8\"}]]}"),
     });
+    let start = Instant::now();
     let found = rest.search_messages(3, &SearchMessagesQuery::new().content("x")).unwrap();
     assert!(found.total_results == 1 && found.messages.first().unwrap().len() == 1 && mock.calls_to("GET").len() == 2);
+    // It never asks more often than once a second, whatever Discord says.
+    assert!(start.elapsed().as_millis() >= 1000);
 }
 
 #[test]
@@ -246,4 +249,63 @@ fn builds_generated_requests() {
     assert!(is_json(&settings.to_value(), "{\"topic\":null,\"archived\":true}"));
     let settings = SetPermissions::new(OverwriteKind::Member).allow(1 << 40).deny(8);
     assert!(is_json(&settings.to_value(), "{\"type\":1,\"allow\":\"1099511627776\",\"deny\":\"8\"}"));
+}
+
+#[test]
+fn says_when_a_wait_is_too_long() {
+    let (mock, rest) = rest(|_, _| (429, "", "{\"retry_after\":61.5}"));
+    let start = Instant::now();
+    let Err(Error::RateLimited(wait)) = rest.send_message(80, &NewMessage::text("x")) else { panic!() };
+    assert!(wait > 60000 && wait <= 61500 && start.elapsed().as_secs() < 30 && mock.calls_to("POST").len() == 1);
+}
+
+#[test]
+fn names_the_kind_of_each_file() {
+    let (mock, rest) = rest(|_, _| (201, "", "{\"id\":\"5\",\"name\":\"Wave\",\"type\":2,\"format_type\":1,\"channel_id\":\"80\"}"));
+    let all = [
+        ("a.png", "image/png"), ("a.gif", "image/gif"), ("a.json", "application/json"), ("a.csv", "text/csv"), ("a.jpg", "image/jpeg"),
+        ("a.jpeg", "image/jpeg"), ("a.webp", "image/webp"), ("a.mp4", "video/mp4"),
+    ];
+    for (name, _) in all.iter() {
+        assert!(rest.create_sticker(3, "Wave", "A", "wave", name, b"bytes").is_ok());
+    }
+    for (call, (_, kind)) in mock.calls_to("POST").iter().zip(all.iter()) {
+        assert!(call.body.as_text().unwrap().contains(format!("\r\nContent-Type: {kind}\r\n\r\nbytes\r\n").as_str()));
+    }
+    // Discord takes a voice message only if its file says that it is a sound.
+    let message = NewMessage::new().file("a.ogg", b"sound".to_vec()).file("a.txt", b"text".to_vec());
+    assert!(rest.send_message(80, &message).is_ok());
+    let calls = mock.calls_to("POST /api/v10/channels/80/messages ");
+    let form = calls.first().unwrap().body.as_text().unwrap();
+    assert!(form.contains("\r\nContent-Type: audio/ogg\r\n\r\nsound\r\n"));
+    assert!(form.contains("\r\nContent-Type: application/octet-stream\r\n\r\ntext\r\n"));
+}
+
+#[test]
+fn deletes_two_to_a_hundred_messages() {
+    let (mock, rest) = rest(|_, _| (204, "", ""));
+    let ids: Vec<u64> = (1..102).collect();
+    for count in [0, 1, 101] {
+        assert!(matches!(rest.delete_messages(80, &ids[..count]), Err(Error::Invalid(_))));
+    }
+    assert!(mock.calls_to("POST").is_empty());
+    assert!(rest.delete_messages(80, &ids[..2]).is_ok() && rest.delete_messages(80, &ids[..100]).is_ok());
+    let calls = mock.calls_to("POST /api/v10/channels/80/messages/bulk-delete ");
+    assert!(calls.len() == 2 && calls[1].body.get("messages").items().len() == 100);
+}
+
+#[test]
+fn takes_an_empty_answer() {
+    let (_, empty) = rest(|_, _| (204, "", ""));
+    assert!(matches!(empty.add_member(3, 4, &crate::types::AddMember::new("x")), Ok(None)));
+    let (_, full) = rest(|_, _| (201, "", "{\"user\":{\"id\":\"4\"},\"roles\":[]}"));
+    assert!(matches!(full.add_member(3, 4, &crate::types::AddMember::new("x")), Ok(Some(member)) if member.user.is_some()));
+}
+
+#[test]
+fn reads_a_secret_from_the_environment() {
+    // Every system has this one, and a test can't set another.
+    let path = std::env::var("PATH").unwrap();
+    assert!(crate::Secret::from_env("PATH").unwrap().as_str() == path.trim());
+    assert!(matches!(crate::Secret::from_env("DISCORD_RT_TEST_MISSING"), Err(Error::Invalid(_))));
 }

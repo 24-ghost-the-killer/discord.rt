@@ -10,7 +10,7 @@ mod component;
 pub(crate) use command::{command, commands};
 pub(crate) use component::{choices, form};
 
-use crate::limits::component::components;
+pub(crate) use component::components;
 use crate::Error;
 use json::Value;
 

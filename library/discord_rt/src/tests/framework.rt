@@ -368,3 +368,31 @@ fn registers_again_only_after_a_change() {
     assert!(framework("P").register(&rest).unwrap() && !framework("P").register(&rest).unwrap() && framework("Q").register(&rest).unwrap());
     assert!(mock.calls_to("PUT").len() == 2 && mock.calls_to("GET").len() == 6);
 }
+
+#[test]
+fn sorts_subcommands_into_their_groups() {
+    let sub = |name: &str| CommandOption::new(OptionKind::Subcommand, name, "A");
+    let action = Action::group(Command::slash("server", "S"))
+        .sub_in("list", "Lists", sub("roles"), |call| call.say(""))
+        .sub(sub("info"), |call| call.say(""))
+        .sub_in("clear", "Clears", sub("messages"), |call| call.say(""))
+        .sub_in("list", "Lists", sub("channels"), |call| call.say(""));
+    let value = action.to_command().to_value();
+    let mut all = Vec::new();
+    for option in value.get("options").items().iter() {
+        let names: Vec<&str> = option.get("options").items().iter().map(|it| it.get("name").as_text().unwrap()).collect();
+        all.push(format!("{}: {}", option.get("name").as_text().unwrap(), names.join(" ")));
+    }
+    assert_eq!(all.join(", ").as_str(), "list: roles channels, info: , clear: messages");
+}
+
+#[test]
+fn rounds_the_time_up() {
+    let words = |ms: u64| crate::framework::check::in_words(Duration::from_millis(ms));
+    for (ms, text) in [
+        (1, "1 second"), (1000, "1 second"), (1001, "2 seconds"), (99000, "99 seconds"), (99001, "2 minutes"), (120000, "2 minutes"),
+        (120001, "3 minutes"), (5999000, "100 minutes"), (5999001, "2 hours"), (7200000, "2 hours"), (7200001, "3 hours"),
+    ] {
+        assert_eq!(words(ms).as_str(), text);
+    }
+}

@@ -224,6 +224,11 @@ impl Shards {
         shard >= self.first && shard - self.first < self.outboxes.len() as u64
     }
 
+    #[cfg(test)]
+    pub(crate) fn waiting(&self, shard: u64) -> usize {
+        self.outboxes[shard as usize].lock().len()
+    }
+
     /// The next payload that waits to be sent, if its time has come.
     pub(crate) fn next_payload(&self, shard: u64, now: Instant) -> Option<Value> {
         let mut outbox = self.outboxes.get(shard.checked_sub(self.first)? as usize)?.lock();
