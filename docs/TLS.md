@@ -54,6 +54,13 @@ The scripts in `toolchain/encryption` test the finished library against other pr
 - `afl.sh`: AFL++, which changes its input until the program takes a new way, for the parsers of certificates, records and messages, and also those of JSON, HTTP, WebSocket, Opus and MP3
 - `timing.sh`: whether the finished program runs the same instructions and uses the same addresses for 40 different secrets. It does, in each part of `library/crypto` that has a secret. That is a good sign, but no proof
 
+Other scripts there are about the rest of discord.rt:
+
+- `endpoint.sh`: requests from strangers to an `Endpoint`, and what a flood of them costs
+- `proxy.sh`: an `Endpoint` behind nginx and Caddy, with the settings of [HTTP.md](HTTP.md)
+- `opus.sh`: the 12 official files of Opus. Each sample is the same as from the code in the standard
+- `long.sh`: two bots that work for hours, while it measures their memory, threads and connections
+
 By hand, it also connected to a few public websites with the system's roots.
 
 It works with the real Discord too. On 27 December 2026, the example bot ran `/testall` there twice without a tunnel, and all 207 checks passed both times. They use the API and the gateway, for about a minute each time. That shows that it connects and works, and not that it is secure: still, no expert has reviewed it.

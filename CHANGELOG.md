@@ -6,7 +6,8 @@
 
 ### Added
 
-- **Tests of bots:** `Discord::disturb_voice` of `discord_mock` puts a bad network between the voice server and the bot, and `flood_voice` sends many pings.
+- **Tests of bots:** `Discord::disturb_voice` of `discord_mock` puts a bad network between the voice server and the bot, `flood_voice` sends many pings, and `slow_voice` lets the voice server say later who is in the call.
+- **More tests:** the 12 official files of Opus, `Endpoint` behind nginx and Caddy, bots that run for hours, and a check of the generated code against Discord's own description. The code was also broken on purpose in 1,144 places, and most of those that no test noticed have one now.
 
 ### Fixed
 
@@ -14,6 +15,8 @@
 - **Requests:** Discord's answer has a time limit as a whole, so that one that comes byte by byte can't hold a thread. For an answer to an interaction, that is the time that is left for it, and for others two minutes.
 - **Tests of bots:** a bot that leaves a call and joins again can hear those who said something before. The pretend Discord didn't tell it any more whose sound it was.
 - **Guide:** the settings for Caddy make it wait for whole requests. **Please add `request_buffers` if you use Caddy with `Endpoint`**, as [docs/HTTP.md](docs/HTTP.md) shows. Without it, 200 visitors with half a request each can keep Discord's from the bot.
+- **Listening:** `listen_to` works right after `join`. Before, it sometimes said that the user isn't in the call, because the voice server names them a moment later.
+- **Voice:** a bot can leave a call and join again at once. Before, what Discord said about the end of the first call could end the second one.
 - **Requests:** a kept connection that Discord closed isn't used for the next request. Before, calls such as creating a thread could fail because of that, although Discord never got them.
 
 ## 2.2.2, 29 December 2026
