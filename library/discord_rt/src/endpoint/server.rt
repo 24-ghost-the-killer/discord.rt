@@ -44,11 +44,42 @@ pub(crate) struct Open {
     pub(super) server: Arc<Server>,
 }
 
+/// The signatures that came already, and until when their time counts as new.
+#[derive(Drop)]
+pub(crate) struct Seen(Mutex<BTreeMap<Vec<u8>, u64>>);
+
+impl Seen {
+    pub(crate) fn new() -> Seen {
+        Seen(Mutex::new(BTreeMap::new()))
+    }
+
+    /// Remembers a signature until its time is over. A copy of a request has the same one.
+    pub(crate) fn is_new(&self, signature: Vec<u8>, until: u64, now: u64) -> bool {
+        let mut seen = self.0.lock();
+        if seen.contains_key(&signature) {
+            return false;
+        }
+        if seen.len() >= MOST_SEEN {
+            seen.retain(|_, until| *until >= now);
+        }
+        seen.insert(signature, until);
+        true
+    }
+
+    fn forget(&self, signature: &[u8]) {
+        self.0.lock().remove(&signature.to_vec());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn count(&self) -> usize {
+        self.0.lock().len()
+    }
+}
+
 #[derive(Drop)]
 pub(super) struct Server {
     pub(super) endpoint: Endpoint,
-    /// The signatures that came already, and until when their time counts as new.
-    pub(super) seen: Mutex<BTreeMap<Vec<u8>, u64>>,
+    pub(super) seen: Seen,
     pub(super) busy: AtomicUsize,
     /// How many of these are large.
     pub(super) large: AtomicUsize,
@@ -254,31 +285,18 @@ impl Server {
             _ => return plain(400, "Its type is unknown"),
         };
         let Some(signature) = unhex::<64>(signature) else { return empty(400) };
-        if !self.is_new(signature.to_vec(), signed_at.saturating_add(WINDOW), now) {
+        if !self.seen.is_new(signature.to_vec(), signed_at.saturating_add(WINDOW), now) {
             // Discord didn't get the answer the first time, or somebody sends a copy.
             return empty(status);
         }
         let queue = if matches!(event, Event::Interaction(_)) { &queues.interactions } else { &queues.events };
         if !queue.offer(event, Instant::now()) {
             // Discord tries webhook events again later.
-            self.seen.lock().remove(&signature.to_vec());
+            self.seen.forget(signature.as_slice());
             context.log().warning("the handlers are too slow, so the endpoint refused a request from Discord");
             return plain(503, "Too much to do");
         }
         empty(status)
-    }
-
-    /// Remembers a signature until its time is over. A copy of a request has the same one.
-    fn is_new(&self, signature: Vec<u8>, until: u64, now: u64) -> bool {
-        let mut seen = self.seen.lock();
-        if seen.contains_key(&signature) {
-            return false;
-        }
-        if seen.len() >= MOST_SEEN {
-            seen.retain(|_, until| *until >= now);
-        }
-        seen.insert(signature, until);
-        true
     }
 }
 

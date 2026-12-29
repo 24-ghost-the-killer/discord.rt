@@ -1,6 +1,7 @@
 //! What Discord and browsers send to the bot's own server, also when somebody else sends it.
 
 use super::mock::{Peer, start};
+use crate::endpoint::server::Seen as Signatures;
 use crate::{Client, Endpoint, Error, Event, LinkedAccount, Login, Page, PublicKey, Reply, Rest, Secret, Token, UserToken, Visit, escape_html};
 use crypto::sign_for_tests;
 use http::{Request, Response, read_response};
@@ -91,6 +92,7 @@ fn knows_discords_signature() {
     // The end of the time and the start of the body aren't told apart, but no body of Discord starts with a digit.
     assert!(!key.verify(signature, "", body.as_bytes()) && !key.verify("", timestamp, body.as_bytes()));
     assert!(!key.verify(&signature[1..], timestamp, body.as_bytes()));
+    assert!(!key.verify(format!("{signature}00").as_str(), timestamp, body.as_bytes()));
     assert!(!key.verify("zz".repeat(64).as_str(), timestamp, body.as_bytes()));
     assert!(!key.verify("00".repeat(64).as_str(), timestamp, body.as_bytes()));
     // A name with a letter outside of ASCII isn't cut in half.
@@ -276,7 +278,44 @@ fn reads_visits() {
     assert!(visit.query("d") == Some("") && visit.query("b2").is_none() && visit.query("e").is_none());
     assert!(visit.cookie("x") == Some("1") && visit.cookie("y") == Some("a b"));
     assert!(visit.cookie("z").is_none() && visit.cookie("w").is_none());
+    // A broken value isn't there at all, and only a query writes a space as a plus.
+    let visit = Visit::new("/?a+b=1", "x=%zz; y=a+b");
+    assert!(visit.query("a b") == Some("1") && visit.cookie("x").is_none() && visit.cookie("y") == Some("a+b"));
     assert_eq!(escape_html("<a href='x'>\"&").as_str(), "&lt;a href=&#39;x&#39;&gt;&quot;&amp;");
+}
+
+#[test]
+fn remembers_signatures_as_long_as_they_count() {
+    let seen = Signatures::new();
+    let signature = |number: u32| number.to_be_bytes().to_vec();
+    // Half of them count until 100, and the rest until 200.
+    for number in 0..10000u32 {
+        assert!(seen.is_new(signature(number), if number % 2 == 0 { 100 } else { 200 }, 50));
+    }
+    assert!(!seen.is_new(signature(0), 100, 100) && seen.count() == 10000);
+    // With one more, only those go whose time is over.
+    assert!(seen.is_new(signature(10000), 200, 101) && seen.count() == 5001);
+    assert!((0..10000u32).filter(|it| it % 2 == 1).all(|it| !seen.is_new(signature(it), 200, 101)));
+}
+
+/// What a page tells the browser stays the same, whatever it shows.
+#[test]
+fn pages_protect_their_visitors() {
+    for page in [Page::text("x"), Page::html("x"), Page::redirect("/x").status(302)] {
+        for (name, value) in [
+            ("Cache-Control", "no-store"),
+            ("Referrer-Policy", "no-referrer"),
+            ("X-Content-Type-Options", "nosniff"),
+            ("X-Frame-Options", "DENY"),
+        ] {
+            assert_eq!(header(&page, name).as_str(), value);
+        }
+    }
+    // A value can't add anything to its cookie, and comes back as it was.
+    let value = "a; Domain=evil.example\r\nX: y, \u{e9}%";
+    let cookie = header(&Page::text("").cookie("it", value, Duration::from_secs(5)), "Set-Cookie");
+    assert!(cookie.ends_with("; Max-Age=5; Path=/; Secure; HttpOnly; SameSite=Lax") && cookie.matches(';').count() == 5);
+    assert_eq!(Visit::new("/", cookie.split(';').next().unwrap()).cookie("it"), Some(value));
 }
 
 fn header(page: &Page, name: &str) -> String {
@@ -319,6 +358,8 @@ fn signs_users_in() {
     let visit = |query: String, cookie: &str| login.finish(&rest, &Visit::new(format!("/done?{query}").as_str(), cookie));
     // Somebody sends their own answer to another browser, or invents one.
     let (other_state, other_cookie) = came_back(&login.start().unwrap());
+    // Both secrets are new each time.
+    assert!(other_state.as_str() != state && other_cookie.split('.').nth(1).unwrap() != cookie.split('.').nth(1).unwrap());
     for (query, cookie) in [
         (format!("code=c&state={other_state}"), cookie),
         (format!("code=c&state={state}"), other_cookie.as_str()),

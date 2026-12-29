@@ -4,10 +4,11 @@
 
 use crypto::sign_for_tests;
 use discord_mock::Discord;
-use discord_rt::{Endpoint, Event, Page, PublicKey, Stopper};
+use discord_rt::{Client, Endpoint, Event, Page, PublicKey, Stopper};
 use http::{Response, read_response};
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -22,6 +23,10 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
+fn key() -> PublicKey {
+    PublicKey::new(hex(&sign_for_tests(&SECRET, b"").0).as_str()).unwrap()
+}
+
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
@@ -31,6 +36,8 @@ fn now() -> u64 {
 struct Bot {
     port: u16,
     seen: Arc<Mutex<Vec<String>>>,
+    /// Ends the event `WAIT`.
+    goes_on: Arc<AtomicBool>,
     stopper: Stopper,
     thread: JoinHandle<bool>,
     _discord: Discord,
@@ -38,21 +45,27 @@ struct Bot {
 
 impl Bot {
     fn start() -> Bot {
+        bot_with_key(|it| it)
+    }
+
+    fn with(client: impl FnOnce(Client) -> Client, endpoint: impl FnOnce(Endpoint) -> Endpoint) -> Bot {
         let discord = Discord::start();
         let port = TcpListener::bind(("127.0.0.1", 0u16)).unwrap().local_addr().unwrap().port();
-        let key = PublicKey::new(hex(&sign_for_tests(&SECRET, b"").0).as_str()).unwrap();
-        let endpoint = Endpoint::new(format!("127.0.0.1:{port}").as_str())
-            .unwrap()
-            .signed_by(key)
-            .page("/hello", |_, _| Page::text("hi"));
-        let client = discord.client(0).endpoint(endpoint).without_gateway();
+        let bare = Endpoint::new(format!("127.0.0.1:{port}").as_str()).unwrap().page("/hello", |_, _| Page::text("hi"));
+        let client = client(discord.client(0).endpoint(endpoint(bare)).without_gateway());
         let (seen, stopper) = (Arc::new(Mutex::new(Vec::new())), client.stopper());
-        let saw = seen.clone();
+        let goes_on = Arc::new(AtomicBool::new(false));
+        let (saw, may_go) = (seen.clone(), goes_on.clone());
         let thread = thread::spawn(move || {
             client
                 .run(move |_, event| match event {
                     Event::Interaction(it) => saw.lock().push(it.name.clone()),
-                    Event::Other { name, .. } => saw.lock().push(name.clone()),
+                    Event::Other { name, .. } => {
+                        saw.lock().push(name.clone());
+                        while name.as_str() == "WAIT" && !may_go.load(Ordering::Acquire) {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                    }
                     _ => {}
                 })
                 .is_ok()
@@ -60,7 +73,7 @@ impl Bot {
         while TcpStream::connect(("127.0.0.1", port)).is_err() {
             thread::sleep(Duration::from_millis(5));
         }
-        Bot { port, seen, stopper, thread, _discord: discord }
+        Bot { port, seen, goes_on, stopper, thread, _discord: discord }
     }
 
     fn open(&self, bytes: &[u8]) -> TcpStream {
@@ -80,6 +93,14 @@ impl Bot {
         self.send(request(signature.as_str(), timestamp, body).as_bytes()).status
     }
 
+    fn wait_for(&self, name: &str) {
+        let start = Instant::now();
+        while !self.seen.lock().iter().any(|it| it.as_str() == name) {
+            assert!(start.elapsed() < Duration::from_secs(10), "{name} didn't come");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn is_well(&self) -> bool {
         self.send(b"GET /hello HTTP/1.1\r\n\r\n").body.as_slice() == b"hi"
     }
@@ -97,6 +118,60 @@ fn request(signature: &str, timestamp: &str, body: &str) -> String {
 
 fn event(name: &str) -> String {
     format!("{{\"type\":1,\"event\":{{\"type\":\"{name}\",\"data\":{{}}}}}}")
+}
+
+fn bot_with_key(client: impl FnOnce(Client) -> Client) -> Bot {
+    Bot::with(client, |endpoint| endpoint.signed_by(key()))
+}
+
+/// Discord tries an event again if there was no room, and then it has to count.
+#[test]
+fn what_was_refused_may_come_again() {
+    let bot = bot_with_key(|it| it.workers(1).queued_events(1));
+    let interaction = "{\"type\":2,\"id\":\"1\",\"application_id\":\"9\",\"token\":\"t\",\"user\":{\"id\":\"5\",\"username\":\"ann\"},\"data\":{\"id\":\"3\",\"name\":\"ping\",\"type\":1}}";
+    let time = now().to_string();
+    // One is with the handler, which waits, and one in the queue.
+    assert_eq!(bot.deliver(time.as_str(), event("WAIT").as_str()), 204);
+    bot.wait_for("WAIT");
+    assert_eq!(bot.deliver(time.as_str(), event("SECOND").as_str()), 204);
+    for _ in 0..2 {
+        assert_eq!(bot.deliver(time.as_str(), event("THIRD").as_str()), 503);
+    }
+    // Interactions don't wait behind them.
+    assert_eq!(bot.deliver(time.as_str(), interaction), 202);
+    bot.wait_for("ping");
+    bot.goes_on.store(true, Ordering::Release);
+    bot.wait_for("SECOND");
+    assert_eq!(bot.deliver(time.as_str(), event("THIRD").as_str()), 204);
+    bot.wait_for("THIRD");
+    assert_eq!(bot.deliver(time.as_str(), event("THIRD").as_str()), 204);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(bot.seen.lock().len(), 4);
+    bot.end();
+}
+
+/// Without a key, nobody can say what comes from Discord.
+#[test]
+fn takes_nothing_without_a_key() {
+    let bot = Bot::with(|it| it, |it| it);
+    assert_eq!(bot.deliver(now().to_string().as_str(), event("X").as_str()), 404);
+    assert_eq!(bot.deliver(now().to_string().as_str(), "{\"type\":1,\"token\":\"t\"}"), 404);
+    assert!(bot.is_well() && bot.seen.lock().is_empty());
+    bot.end();
+}
+
+/// There are 200 places, and those without one hear so at once.
+#[test]
+fn has_a_limit_for_all() {
+    let bot = Bot::start();
+    let open: Vec<TcpStream> = (0..200).map(|_| bot.open(b"GET")).collect();
+    let start = Instant::now();
+    assert_eq!(bot.send(b"GET /hello HTTP/1.1\r\n\r\n").status, 503);
+    assert!(start.elapsed() < Duration::from_secs(3));
+    drop(open);
+    thread::sleep(Duration::from_secs(1));
+    assert!(bot.is_well());
+    bot.end();
 }
 
 /// Each large request takes memory before anybody can know who sent it. So only a few are read at the same moment.

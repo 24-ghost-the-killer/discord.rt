@@ -8,12 +8,11 @@ pub use page::{Page, Visit, escape_html};
 pub use public_key::PublicKey;
 
 use crate::client::Context;
-use crate::endpoint::server::{Open, Server};
+use crate::endpoint::server::{Open, Seen, Server};
 use crate::Error;
-use std::collections::BTreeMap;
 use std::marker::Unconditional;
 use std::net::{SocketAddr, TcpListener};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 
 type Show = Box<dyn Fn(&Context, &Visit) -> Page + Unconditional + Drop + Send + Sync>;
@@ -85,7 +84,7 @@ impl Endpoint {
             Err(error) => return Err(Error::Connection(format!("can't listen at {address}: {error}"))),
         };
         let address = listener.local_addr().unwrap_or(address);
-        let server = Server { endpoint: self, seen: Mutex::new(BTreeMap::new()), busy: AtomicUsize::new(0), large: AtomicUsize::new(0) };
+        let server = Server { endpoint: self, seen: Seen::new(), busy: AtomicUsize::new(0), large: AtomicUsize::new(0) };
         Ok(Open { listener, address, server: Arc::new(server) })
     }
 }
