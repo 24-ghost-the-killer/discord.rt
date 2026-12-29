@@ -1,0 +1,263 @@
+//! Events as no one should send them, and very many at once, through a whole bot. A mistake in any part that reads them would end
+//! the bot: a panic ends the program in Rattle.
+
+#![targets("x86_64-linux")]
+
+#[cfg(test)]
+mod names;
+
+#[cfg(test)]
+mod tests {
+    use crate::names::{EVENTS, FIELDS};
+    use discord_mock::Discord;
+    use discord_rt::{Context, Event, TimeStyle, created_at, escape, seconds_of, timestamp};
+    use json::Value;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    /// Marsaglia's xorshift. The input is the same in each run, so a failure can be repeated.
+    #[derive(Drop)]
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, limit: usize) -> usize {
+            let mut it = self.0;
+            it = it ^ it << 13;
+            it = it ^ it >> 7;
+            it = it ^ it << 17;
+            self.0 = it;
+            (it % limit.max(1) as u64) as usize
+        }
+
+        fn pick(&mut self, from: &[&'static str]) -> &'static str {
+            from[self.below(from.len())]
+        }
+    }
+
+    /// Few ids, so that the events are about the same servers, channels and users.
+    const IDS: &[&str] = &["1", "2", "3", "4", "5", "6", "9", "4194304", "18446744073709551615"];
+    const TEXTS: &[&str] = &[
+        "", "0", "-1", "00", "1e9", "x", "\u{0}", "\u{1f44d}", "a\u{301}", "<@1>", "a_1", "#", "99999999999999999999999999", "general",
+        "2026-12-29T10:00:00.000000+00:00", "0000-00-00T00:00:00Z", "9999-99-99T99:99:99+99:99", "2026-02-30T24:60:61-23:59", "T", "2026",
+    ];
+    const NUMBERS: &[&str] = &[
+        "0", "1", "2", "3", "5", "10", "11", "13", "15", "255", "65536", "4294967296", "18446744073709551615", "18446744073709551616",
+        "-1", "-9223372036854775808", "0.5", "-0.0", "1e308", "1e-300", "1E400",
+    ];
+
+    /// Without one of these, some kind of event can't be read at all.
+    const NEEDED: &[&str] = &[
+        "id", "guild_id", "channel_id", "user_id", "user", "name", "username", "type", "roles", "permissions", "token", "code", "role",
+        "role_id", "message_id", "application_id", "sku_id", "sound_id", "creator_id", "guild_scheduled_event_id", "entity_type",
+        "event_type", "trigger_type", "action_type", "privacy_level", "status", "retry_after", "opcode", "volume", "chunk_index",
+        "chunk_count", "account", "emoji", "data", "custom_id", "answer_id", "rule_id", "rule_trigger_type", "action",
+        "trigger_metadata",
+    ];
+
+    fn value(random: &mut Random, name: &str, depth: usize) -> Value {
+        // Mostly what belongs there, since else nothing gets past the first check.
+        if random.below(8) > 0 {
+            match name {
+                "answer_id" => return Value::from_u64(random.below(12) as u64),
+                "type" if random.below(6) > 0 => return Value::from_u64(random.below(6) as u64),
+                "id" => return Value::from_text(random.pick(IDS)),
+                name if name.ends_with("_id") => return Value::from_text(random.pick(IDS)),
+                "user" | "author" | "member" | "channel" | "role" | "emoji" | "message" | "data" | "resolved" | "account" | "action" | "trigger_metadata"
+                    if depth > 0 => {
+                    return object(random, depth - 1);
+                }
+                "channels" | "roles" | "members" | "threads" | "options" | "components" | "permission_overwrites" | "voice_states"
+                | "presences" | "attachments" | "embeds" | "mentions"
+                    if depth > 0 =>
+                {
+                    let mut all = Vec::new();
+                    for _ in 0..random.below(4) {
+                        all.push(object(random, depth - 1));
+                    }
+                    return Value::Array(all);
+                }
+                "username" | "name" | "custom_id" | "content" | "token" | "code" | "permissions" | "allow" | "deny" => {
+                    return Value::from_text(random.pick(TEXTS));
+                }
+                "type" | "position" | "opcode" | "retry_after" | "volume" | "chunk_index" | "chunk_count" => return json::parse(random.pick(NUMBERS)).unwrap_or(Value::Null),
+                "entity_type" | "event_type" | "trigger_type" | "rule_trigger_type" | "action_type" | "privacy_level" | "status" => {
+                    return Value::from_u64(random.below(7) as u64);
+                }
+                _ => {}
+            }
+        }
+        match random.below(if depth == 0 { 5 } else { 8 }) {
+            0 => Value::Null,
+            1 => Value::Bool(random.below(2) == 0),
+            2 => json::parse(random.pick(NUMBERS)).unwrap_or(Value::Null),
+            3 => Value::from_text(random.pick(TEXTS)),
+            4 => Value::from_text(random.pick(IDS)),
+            5 => {
+                let mut all = Vec::new();
+                for _ in 0..random.below(4) {
+                    all.push(value(random, "", depth - 1));
+                }
+                Value::Array(all)
+            }
+            _ => object(random, depth - 1),
+        }
+    }
+
+    fn object(random: &mut Random, depth: usize) -> Value {
+        let mut out = Value::object();
+        for name in NEEDED.iter() {
+            if random.below(16) > 0 {
+                out = out.with(name, value(random, name, depth));
+            }
+        }
+        for _ in 0..random.below(14) {
+            let name = random.pick(FIELDS);
+            out = out.with(name, value(random, name, depth));
+        }
+        out
+    }
+
+    /// Does what a bot would do with an event, so that its values are used and not only read.
+    fn use_all(context: &Context, event: &Event) {
+        match event {
+            Event::Message(it) | Event::MessageEdited(it) => {
+                let _ = (it.link(), it.is_from_bot(), escape(it.content.as_str()), it.author.as_ref().map(|it| it.avatar_link(128)));
+                let _ = (context.old_message().is_some(), context.cache.message(it.id).is_some());
+            }
+            Event::Interaction(it) => {
+                let _ = (it.subcommand(), it.focused(), it.attachment("x"), it.files("x"), it.option("x").as_u64());
+                let _ = (it.input("x").is_some(), it.resolved_member(1).is_some(), it.resolved_message(1).is_some());
+            }
+            Event::MemberChanged { guild_id, member } | Event::MemberJoined { guild_id, member } => {
+                let _ = (member.is_in_timeout(), member.avatar_link(*guild_id, 1, 64), context.old_member().is_some());
+            }
+            Event::ChannelChanged(it) | Event::ThreadChanged(it) => {
+                let _ = (it.overwrites().len(), it.mention(), context.cache.threads(it.id).len(), context.old_channel().is_some());
+            }
+            Event::Guild(it) | Event::GuildChanged(it) => {
+                let _ = (it.icon_link(64), it.banner_link(64), context.shard_of(it.id));
+            }
+            _ => {}
+        }
+        for id in [1, 2, 3, 5, 9, 4194304, u64::MAX] {
+            let _ = (context.cache.guild(id).is_some(), context.cache.members(id).len(), context.cache.presences(id).len());
+            let _ = (created_at(id), timestamp(created_at(id), TimeStyle::Relative));
+            for other in [1, 4, 9, u64::MAX] {
+                let _ = (context.cache.permissions(id, other), context.cache.is_above(1, id, other), context.cache.voice(id, other).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn strange_events_end_no_bot() {
+        const COUNT: usize = 12000;
+        let discord = Discord::start();
+        let client = discord.client(u64::MAX >> 11).workers(4).queued_events(100000).cached_messages(500).cached_presences(500);
+        let stopper = client.stopper();
+        let handled = Arc::new(AtomicUsize::new(0));
+        let count = handled.clone();
+        let unread = Arc::new(Mutex::new(BTreeMap::new()));
+        let not_read = unread.clone();
+        let bot = thread::spawn(move || {
+            client
+                .run(move |context: &Context, event: &Event| {
+                    use_all(context, event);
+                    // What the library can't read comes under its name.
+                    if let Event::Other { name, .. } = event {
+                        *not_read.lock().entry(name.clone()).or_insert(0usize) += 1;
+                    }
+                    count.fetch_add(1, Ordering::AcqRel);
+                })
+                .is_ok()
+        });
+        let mut random = Random(0x9e3779b97f4a7c15);
+        for number in 0..COUNT {
+            let data = if random.below(200) == 0 { value(&mut random, "", 2) } else { object(&mut random, 2) };
+            discord.send_event(EVENTS[number % EVENTS.len()], &data);
+        }
+        let start = Instant::now();
+        while handled.load(Ordering::Acquire) < COUNT {
+            assert!(start.elapsed() < Duration::from_secs(120), "only {} were handled", handled.load(Ordering::Acquire));
+            thread::sleep(Duration::from_millis(20));
+        }
+        stopper.stop();
+        assert!(bot.join());
+        // It proves nothing if the library refused most kinds at the first look.
+        let sent = COUNT / EVENTS.len() + 1;
+        for (name, count) in unread.lock().iter() {
+            if *count > sent * 9 / 10 {
+                println!("{name}: {count} of {sent} weren't read");
+            }
+        }
+        assert!(unread.lock().values().all(|it| *it <= sent * 9 / 10));
+    }
+
+    #[test]
+    fn strange_times_are_no_times() {
+        let mut random = Random(77);
+        for _ in 0..50000 {
+            let mut text: Vec<u8> = b"2026-12-29T10:00:00.000000+00:00".to_vec();
+            for _ in 0..random.below(4) + 1 {
+                let at = random.below(text.len());
+                text[at] = b"0123456789-+:.TZ "[random.below(17)];
+            }
+            text.truncate(random.below(40).max(1));
+            let _ = seconds_of(std::str::from_utf8(text.as_slice()).unwrap());
+        }
+    }
+
+    #[test]
+    fn many_shards_lose_nothing_under_load() {
+        const SHARDS: u64 = 8;
+        const COUNT: usize = 1500;
+        let discord = Discord::start();
+        let limits = "{\"url\":\"wss://x\",\"shards\":8,\"session_start_limit\":{\"remaining\":1000,\"max_concurrency\":8}}";
+        discord.answer_with("GET", "/gateway/bot", 200, json::parse(limits).unwrap());
+        let client = discord.client(0).shards(0..SHARDS, SHARDS).workers(16).queued_events(100000);
+        let stopper = client.stopper();
+        let seen = Arc::new(Mutex::new(BTreeMap::new()));
+        let (saw, ready) = (seen.clone(), Arc::new(AtomicUsize::new(0)));
+        let online = ready.clone();
+        let bot = thread::spawn(move || {
+            client
+                .run(move |_: &Context, event: &Event| match event {
+                    Event::Ready(_) => {
+                        ready.fetch_add(1, Ordering::AcqRel);
+                    }
+                    Event::Typing { user_id, .. } => *saw.lock().entry(*user_id).or_insert(0u64) += 1,
+                    _ => {}
+                })
+                .is_ok()
+        });
+        while online.load(Ordering::Acquire) < SHARDS as usize {
+            thread::sleep(Duration::from_millis(10));
+        }
+        for number in 0..COUNT {
+            // All connections break in between, twice.
+            if number == COUNT / 3 || number == COUNT * 2 / 3 {
+                discord.break_connection();
+            }
+            let data = Value::object().with("channel_id", Value::from_id(1)).with("user_id", Value::from_id(number as u64 + 1));
+            discord.send_event("TYPING_START", &data);
+        }
+        let start = Instant::now();
+        let is_done = || {
+            let seen = seen.lock();
+            seen.len() == COUNT && seen.values().all(|it| *it >= SHARDS)
+        };
+        while !is_done() && start.elapsed() < Duration::from_secs(60) {
+            thread::sleep(Duration::from_millis(20));
+        }
+        thread::sleep(Duration::from_millis(300));
+        stopper.stop();
+        assert!(bot.join());
+        let seen = seen.lock();
+        for number in 1..=COUNT as u64 {
+            let times = seen.get(&number).copied().unwrap_or(0);
+            assert!(times == SHARDS, "event {number} came {times} times");
+        }
+    }
+}

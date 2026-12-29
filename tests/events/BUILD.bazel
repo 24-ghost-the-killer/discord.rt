@@ -1,0 +1,24 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "strange",
+    srcs = [
+        "src/names.rt",
+        "src/strange.rt",
+    ],
+    proved = False,
+    root = "src/strange.rt",
+    deps = [
+        "//library/discord_mock",
+        "//library/discord_rt",
+        "//library/json",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "strange_test",
+    size = "medium",
+    crate = ":strange",
+    proved = False,
+)
