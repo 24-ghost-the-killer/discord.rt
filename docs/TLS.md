@@ -18,14 +18,15 @@ AES-128-GCM is the cipher that every TLS 1.3 server has to know, so a second cip
 ## What it checks
 
 - The certificate is for the right server, valid now, meant for servers, and signed by a root that the system trusts. There is no way to turn this off.
-- Every authority on the way there may sign certificates, and none has a rule that this library doesn't know.
+- Every authority on the way there may sign certificates, and none has a rule that this library doesn't know. Limits for names are such a rule, so authorities with them are always refused.
+- The whole handshake has a time limit, and a server can't send messages that mean nothing without end. `Stream` alone has no limit for a server that goes quiet. That is up to the socket below it, and this project always sets one.
 - The server has the certificate's key, and nobody changed the handshake or any record.
 - A connection that ends without the server's word counts as broken.
 
 ## What it doesn't do
 
 - It doesn't ask whether a certificate was revoked, and doesn't look for certificate transparency.
-- It can't promise that secrets don't show in how long something takes. The code has no branch and no index that depends on a secret, but Rattle promises nothing about timing.
+- It can't promise that secrets don't show in how long something takes. The code has no branch and no index that depends on a secret, and a check of the finished program found none either, but Rattle promises nothing about timing.
 - It doesn't wipe keys from memory.
 - It has no session resumption, no early data, no client certificates and no retry with another key exchange.
 
@@ -39,13 +40,20 @@ AES-128-GCM is the cipher that every TLS 1.3 server has to know, so a second cip
 - a server that lies: its encryption is right, but its messages are broken in 1,200 ways, and 3,000 connections that break later on
 - 184,000 broken texts, responses and frames for the parsers of JSON, HTTP and WebSocket, in `tests/fuzz`
 
-These broken inputs look random, but are the same in each run. A fuzzer that learns from the program, such as AFL, would look deeper. There is none for Rattle.
+- servers that break the rules after a right key exchange: certificate chains with one thing wrong each, a changed signature or end of the handshake, and messages that mean nothing and never end, in `tests/tls` and `tests/crypto`
 
-By hand, and so not part of the repository's tests, it also passed:
+These broken inputs are the same in each run.
 
-- random messages compared with OpenSSL
-- connections to `openssl s_server` with good and bad certificates
-- a server that breaks the protocol in more than thirty ways
-- connections to a few public websites with the system's roots
+### With tools from outside
 
-It also works with the real Discord. On 27 December 2026, the example bot ran `/testall` there twice without a tunnel, and all 207 checks passed both times. They use the API and the gateway, for about a minute each time. That shows that it connects and works, and not that it is secure: still, no expert has reviewed it.
+The scripts in `toolchain/encryption` test the finished library against other programs. They run in containers and need Docker, so they aren't part of `bazel test`. All of them last passed on 29 December 2026.
+
+- `openssl.sh`: servers of OpenSSL with 6 good and 15 bad certificates, 4 without what this library speaks, key updates, and random messages
+- `bogo.sh`: the tests of BoringSSL. 213 pass, and none fails without a reason. `bogo.json` gives the reasons, which are mostly things that this library leaves out, or another alert at the end
+- `limbo.sh`: 9,800 certificate chains of [x509-limbo](https://github.com/C2SP/x509-limbo). 8,928 end as they should. Of the bad ones, this library takes 50: 15 that were revoked, 2 that are too long only for the test, and 33 that break a rule about the form. It refuses 822 good ones, nearly all of which have IP addresses or limits for names
+- `afl.sh`: AFL++, which changes its input until the program takes a new way, for the parsers of certificates, records and messages
+- `timing.sh`: whether the finished program runs the same instructions and uses the same addresses for 40 different secrets. It does, in each part of `library/crypto` that has a secret. That is a good sign, but no proof
+
+By hand, it also connected to a few public websites with the system's roots.
+
+It works with the real Discord too. On 27 December 2026, the example bot ran `/testall` there twice without a tunnel, and all 207 checks passed both times. They use the API and the gateway, for about a minute each time. That shows that it connects and works, and not that it is secure: still, no expert has reviewed it.

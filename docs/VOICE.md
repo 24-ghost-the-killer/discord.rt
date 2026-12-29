@@ -2,14 +2,14 @@
 
 The library `discord_voice` joins voice channels, plays files there, and can listen to users who agree to it. It is written in Rattle like the rest, with no other program and no library in C.
 
-**It is new.** On the real Discord it has only been in a few short calls so far, with `/voicetest` and `/listentest` of the example bot. Files, volume, a sound over another, MP3 and listening all passed there. In the first calls, the sound was heard and the privacy code was the same as in Discord's app. Long calls, and many people who come and go, have only been tried with the pretend Discord of its tests.
+**It is new.** On the real Discord it has only been in a few short calls so far, with `/voicetest` and `/listentest` of the example bot. Files, volume, a sound over another, MP3 and listening all passed there. In the first calls, the sound was heard and the privacy code was the same as in Discord's app. Long calls, and many people who come and go, have only been tried on one computer: with the pretend Discord of its tests, and with [davey](https://github.com/Snazzah/davey), the library behind discord.js.
 
 ## Before you use it
 
 Discord wants every call to be encrypted from end to end, with a protocol called DAVE. Each user in the call relies on all others to do that right, and a bot is one of them.
 
-- **No expert has reviewed the encryption here.** It passes the official cases for MLS and Wycheproof's for AES and P-256, and its frames match those of Discord's own `libdave`. Tests like these find mistakes, but not all of them.
-- **It may give away keys through timing.** The code avoids branches and tables that depend on secrets, but Rattle doesn't promise that the finished program does so too. Somebody who can measure very exactly how long the bot takes could learn something.
+- **No expert has reviewed the encryption here.** It passes the official cases for MLS and Wycheproof's for AES and P-256, and its frames match those of Discord's own `libdave`. It also stayed in calls with `davey` over 1,000 changes of who is there, and both could hear each other and showed the same privacy code. Tests like these find mistakes, but not all of them.
+- **It may give away keys through timing.** The code avoids branches and tables that depend on secrets, and a check of the finished program found none, but Rattle doesn't promise that. Somebody who can measure very exactly how long the bot takes could learn something.
 
 If a call has to stay secret, don't bring this bot into it. For music in a server of friends, the risk is small.
 
