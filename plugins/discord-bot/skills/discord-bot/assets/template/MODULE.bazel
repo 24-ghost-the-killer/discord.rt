@@ -4,7 +4,7 @@ bazel_dep(name = "discord_rt")
 git_override(
     module_name = "discord_rt",
     remote = "https://github.com/discord-rt/discord.rt.git",
-    tag = "v2.2.0",
+    tag = "v2.2.1",
 )
 
 # Rattle has no package registry, so this names the place where the container has it.

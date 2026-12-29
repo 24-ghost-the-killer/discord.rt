@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How the library calls itself in its requests.
-pub const AGENT: &str = "DiscordBot (https://github.com/discord-rt/discord.rt, 2.2.0)";
+pub const AGENT: &str = "DiscordBot (https://github.com/discord-rt/discord.rt, 2.2.1)";
 
 /// How many requests may go out in a second, unless Discord gave the bot more.
 pub(crate) const PER_SECOND: u32 = 50;

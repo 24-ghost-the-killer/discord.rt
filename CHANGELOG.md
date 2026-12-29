@@ -2,7 +2,9 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
-## Not released yet
+## 2.2.1, 29 December 2026
+
+This release fixes security problems in voice and TLS. Please update. Bots that work with 2.2.0 need no change.
 
 ### Added
 
