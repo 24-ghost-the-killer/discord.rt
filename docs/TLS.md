@@ -51,7 +51,7 @@ The scripts in `toolchain/encryption` test the finished library against other pr
 - `openssl.sh`: servers of OpenSSL with 6 good and 15 bad certificates, 4 without what this library speaks, key updates, and random messages
 - `bogo.sh`: the tests of BoringSSL. 213 pass, and none fails without a reason. `bogo.json` gives the reasons, which are mostly things that this library leaves out, or another alert at the end
 - `limbo.sh`: 9,800 certificate chains of [x509-limbo](https://github.com/C2SP/x509-limbo). 8,928 end as they should. Of the bad ones, this library takes 50: 15 that were revoked, 2 that are too long only for the test, and 33 that break a rule about the form. It refuses 822 good ones, nearly all of which have IP addresses or limits for names
-- `afl.sh`: AFL++, which changes its input until the program takes a new way, for the parsers of certificates, records and messages
+- `afl.sh`: AFL++, which changes its input until the program takes a new way, for the parsers of certificates, records and messages, and also those of JSON, HTTP, WebSocket, Opus and MP3
 - `timing.sh`: whether the finished program runs the same instructions and uses the same addresses for 40 different secrets. It does, in each part of `library/crypto` that has a secret. That is a good sign, but no proof
 
 By hand, it also connected to a few public websites with the system's roots.
