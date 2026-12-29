@@ -24,12 +24,13 @@ pub const EVENTS: &[&str] = &[
 
 pub const FIELDS: &[&str] = &[
     "0", "1", "accent_color", "access_token", "account", "action", "action_type", "actioned_by_user", "actions",
-    "activities", "activity", "added_members", "additional_name", "afk_channel_id", "afk_timeout", "allow",
+    "activities", "activity", "actor", "added_members", "additional_name", "afk_channel_id", "afk_timeout", "allow",
     "allow_list", "animated", "animation_id", "animation_type", "answer_id", "app_permissions", "application",
     "application_commands", "application_id", "application_status", "approximate_guild_count",
     "approximate_member_count", "approximate_presence_count", "approximate_user_authorization_count",
-    "approximate_user_install_count", "archived", "attachment_size_limit", "attachments", "audit_log_entries", "author",
-    "author_ids", "authorizing_integration_owners", "auto_moderation_rules", "available", "available_tags", "avatar",
+    "approximate_user_install_count", "archived", "attachment_size_limit", "attachments", "audio", "audit_log_entries",
+    "author", "author_ids", "authorizing_integration_owners", "auto_moderation_rules", "available", "available_tags",
+    "avatar",
     "banned_users", "banner", "banner_asset_id", "bitrate", "bot", "bot_id", "bot_public", "bot_require_code_grant",
     "by_month", "by_month_day", "by_n_weekday", "by_weekday", "by_year_day", "canceled_at", "changes", "channel",
     "channel_id", "channel_ids", "channels", "choices", "chunk_count", "chunk_index", "client_status", "code", "color",

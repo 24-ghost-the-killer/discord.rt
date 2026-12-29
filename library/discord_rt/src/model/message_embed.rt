@@ -7,7 +7,7 @@ use json::Value;
 /// An embed of a message that came. `Embed` is for those that the bot sends.
 #[derive(Clone, Debug, Drop)]
 pub struct MessageEmbed {
-    /// `rich` for those of bots. The preview of a link is `link`, `article`, `image`, `video` or `gifv`.
+    /// `rich` for those of bots. The preview of a link is `link`, `article`, `image`, `video`, `gifv` or `audio`.
     pub kind: String,
     pub title: Option<String>,
     pub description: Option<String>,
@@ -17,6 +17,8 @@ pub struct MessageEmbed {
     pub footer: Option<String>,
     pub image: Option<String>,
     pub thumbnail: Option<String>,
+    /// The address of the sound, in the preview of a link to a sound file.
+    pub audio: Option<String>,
     pub timestamp: Option<String>,
     pub fields: Vec<EmbedField>,
     pub raw: Value,
@@ -37,6 +39,7 @@ impl MessageEmbed {
             footer: owned(value.get("footer").get("text")),
             image: owned(value.get("image").get("url")),
             thumbnail: owned(value.get("thumbnail").get("url")),
+            audio: owned(value.get("audio").get("url")),
             timestamp: owned(value.get("timestamp")),
             fields: items(value.get("fields"), EmbedField::from_json),
             raw: value.clone(),

@@ -13,6 +13,8 @@ pub struct Message {
     pub guild_id: Option<u64>,
     /// An edit's event may leave it out.
     pub author: Option<User>,
+    /// Who caused it, if that isn't the author. When a bot joins, this is the user who added it.
+    pub actor: Option<User>,
     /// The author's roles and nickname in the server. It has no `user`.
     pub member: Option<Member>,
     /// It is empty without the intent `MESSAGE_CONTENT`, except in direct messages and mentions of the bot.
@@ -58,6 +60,7 @@ impl Message {
             channel_id: value.get("channel_id").as_id()?,
             guild_id: value.get("guild_id").as_id(),
             author: User::from_json(value.get("author")),
+            actor: User::from_json(value.get("actor")),
             member: Member::from_json(value.get("member")),
             content: text(value, "content"),
             attachments: list(value, "attachments", Attachment::from_json),
