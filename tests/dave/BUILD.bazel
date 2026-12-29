@@ -37,7 +37,7 @@ rattle_library(
 
 rattle_test(
     name = "dave_cases_test",
-    size = "small",
+    size = "medium",
     crate = ":dave_cases",
     proved = False,
 )

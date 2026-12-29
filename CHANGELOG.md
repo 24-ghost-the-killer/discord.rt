@@ -4,6 +4,10 @@
 
 ## Not released yet
 
+### Added
+
+- **Tests of bots:** `Discord::choose_voice_encryption` of `discord_mock` lets voice servers choose an encryption that the bot doesn't have.
+
 ### Fixed
 
 - **Voice:** if a voice server gives the bot the same key again in a new session, the numbers of the packets go on. Before, they started again, so that two packets could be encrypted with the same key and number.

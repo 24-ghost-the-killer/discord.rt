@@ -578,6 +578,17 @@ impl Discord {
         }
     }
 
+    /// From now on, voice servers choose this encryption and this version of DAVE, whatever the bot can do.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// // No bot knows version 99, so it can't join a call.
+    /// discord.choose_voice_encryption("aead_xchacha20_poly1305_rtpsize", 99);
+    /// ```
+    pub fn choose_voice_encryption(&self, mode: &str, version: u64) {
+        self.world.lock().voice.chosen = Some((mode.to_string(), version));
+    }
+
     /// Ends the bot's connection to the voice server, with one of Discord's close codes, or without a word.
     ///
     /// ```rattle

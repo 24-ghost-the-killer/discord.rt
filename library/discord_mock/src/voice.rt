@@ -92,11 +92,13 @@ pub struct Calls {
     pub rooms: BTreeMap<u64, Room>,
     /// Where each user is, by server and user.
     states: BTreeMap<(u64, u64), Value>,
+    /// The encryption and the version of DAVE that voice servers choose, if not the right ones.
+    pub chosen: Option<(String, u64)>,
 }
 
 impl Calls {
     pub fn new() -> Calls {
-        Calls { port: 0, udp_port: 0, socket: None, listening: BTreeSet::new(), rooms: BTreeMap::new(), states: BTreeMap::new() }
+        Calls { port: 0, udp_port: 0, socket: None, listening: BTreeSet::new(), rooms: BTreeMap::new(), states: BTreeMap::new(), chosen: None }
     }
 
     pub fn states_in(&self, guild_id: u64) -> Value {
@@ -567,6 +569,7 @@ fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
                 bot.tell_json(2, ready);
             }
             1 => {
+                let chosen = world.voice.chosen.clone();
                 let room = world.voice.rooms.get_mut(&channel_id?)?;
                 let bot = room.bot.as_mut()?;
                 if data.get("protocol").as_text() != Some("udp") || data.get("data").get("mode").as_text() != Some(MODE) || bot.is_in {
@@ -574,9 +577,10 @@ fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
                     return None;
                 }
                 let key = Value::Array(bot.key.iter().map(|it| Value::from_u64(*it as u64)).collect());
-                let version = if room.is_encrypted { 1 } else { 0 };
+                let usual = (MODE.to_string(), if room.is_encrypted { 1 } else { 0 });
+                let (mode, version) = chosen.unwrap_or(usual);
                 let description = Value::object()
-                    .with("mode", text(MODE))
+                    .with("mode", text(mode.as_str()))
                     .with("secret_key", key)
                     .with("dave_protocol_version", Value::from_u64(version));
                 bot.tell_json(4, description);

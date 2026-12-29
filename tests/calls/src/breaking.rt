@@ -70,3 +70,29 @@ fn tells_no_secret() {
     assert!(bot.lines.lock().iter().any(|it| it.starts_with("voice in server")));
     bot.check_words();
 }
+
+/// The voice server chooses an encryption or a version of DAVE that the bot doesn't have. It may not join as if nothing was wrong.
+#[test]
+fn takes_no_other_encryption() {
+    let mut all = Vec::new();
+    for (mode, version) in [("aead_aes256_gcm_rtpsize", 1u64), ("xsalsa20_poly1305", 1), ("aead_xchacha20_poly1305_rtpsize", 2)] {
+        let bot = Bot::start();
+        let ann = bot.user("ann");
+        bot.discord.enter_voice(bot.channel_id, ann);
+        bot.discord.choose_voice_encryption(mode, version);
+        // The bot tries again for a while, so this would wait.
+        let (voice, context, guild_id, channel_id) = (bot.voice.clone(), bot.context.clone(), bot.guild_id, bot.channel_id);
+        thread::spawn_detached(move || {
+            if let Ok(call) = voice.join(&context, guild_id, channel_id) {
+                let _ = call.play(numbers(20));
+            }
+        });
+        all.push(bot);
+    }
+    thread::sleep(Duration::from_millis(3000));
+    for bot in all.iter() {
+        assert!(bot.discord.is_in_voice(bot.channel_id) || !bot.lines.lock().is_empty());
+        assert!(!bot.has(|it| matches!(it, VoiceEvent::Connected { .. })));
+        assert!(bot.heard().is_empty());
+    }
+}

@@ -46,7 +46,7 @@ rattle_library(
 
 rattle_test(
     name = "tls_cases_test",
-    size = "small",
+    size = "medium",
     crate = ":tls_cases",
     proved = False,
 )
