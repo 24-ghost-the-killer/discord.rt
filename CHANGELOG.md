@@ -2,7 +2,9 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
-## Not released yet
+## 2.2.2, 29 December 2026
+
+This release fixes two ways in which strangers could end a bot that uses `Endpoint` or `LimitServer`. Please update if yours does. Bots that work with 2.2.1 need no change.
 
 ### Fixed
 

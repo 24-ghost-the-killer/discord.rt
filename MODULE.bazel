@@ -2,7 +2,7 @@
 
 module(
     name = "discord_rt",
-    version = "2.2.1",
+    version = "2.2.2",
 )
 
 # Rattle has no package registry, so this names a local checkout with a built compiler.

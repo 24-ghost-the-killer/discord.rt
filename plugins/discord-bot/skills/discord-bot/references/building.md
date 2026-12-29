@@ -45,7 +45,7 @@ docker exec NAME-build bash -c 'cd /root/.cache/bazel/_bazel_root/*/external/dis
 | `examples/moderator/src/main.rt` | A whole bot for moderators |
 | `examples/bot/src/` | Every feature, used once |
 
-Rattle's own documentation is beside it, in `external/rattle+/docs`, and its standard library in `external/rattle+/library/std/src`. Before the first build, the same files are at `https://raw.githubusercontent.com/discord-rt/discord.rt/v2.2.1/docs/FRAMEWORK.md` and so on.
+Rattle's own documentation is beside it, in `external/rattle+/docs`, and its standard library in `external/rattle+/library/std/src`. Before the first build, the same files are at `https://raw.githubusercontent.com/discord-rt/discord.rt/v2.2.2/docs/FRAMEWORK.md` and so on.
 
 ## Rattle isn't Rust
 
