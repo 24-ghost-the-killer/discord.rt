@@ -1,0 +1,84 @@
+//! Frames and the messages of a call, for AFL++.
+
+use crate::frame::{read, write};
+use crate::{Order, Server, Session};
+use std::hint::black_box;
+
+pub fn frame(input: &[u8]) {
+    let Some(parts) = read(input) else { return };
+    let mut tag = [0u8; 16];
+    tag[..8].copy_from_slice(parts.tag);
+    let again = write(parts.text, &tag, parts.counter);
+    // A number may have been written longer than it has to be, but it stays the same.
+    assert!(again.len() <= input.len());
+    assert!(read(&again) == Some(parts));
+}
+
+/// A user alone in a call hears this from the gateway: a kind, a length of 2 bytes and the content, again and again.
+pub fn session(input: &[u8]) {
+    let mut session = Session::new(1, 9).unwrap();
+    let _ = session.begin(1);
+    let mut rest = input;
+    let mut now = 0u64;
+    while let [kind, high, low, more @ ..] = rest {
+        let length = ((*high as usize) << 8 | *low as usize).min(more.len());
+        let (body, after) = more.split_at(length);
+        let number = body.first().copied().unwrap_or(0) as u16;
+        let user = (number & 3) as u64;
+        now += 1000;
+        match kind % 11 {
+            0 => session.joined(&[user]),
+            1 => session.left(user),
+            2 => drop(session.prepare(number >> 1, number & 1, now)),
+            3 => session.execute(number >> 1, now),
+            4 => drop(session.epoch(number as u64, 1)),
+            5 => drop(session.external_sender(body)),
+            6 => drop(session.proposals(body)),
+            7 => drop(session.commit(body, now)),
+            8 => drop(session.welcome(body, now)),
+            9 => drop(session.open(user, body, now)),
+            _ => drop(session.repair()),
+        }
+        rest = after;
+    }
+    let _ = black_box((session.is_ready(), session.is_encrypted(), session.code()));
+}
+
+pub fn seeds() -> Vec<(&'static str, Vec<u8>)> {
+    let mut out = vec![("frame", write(b"sound", &[7; 16], 1)), ("frame", write(&[1; 60], &[7; 16], 1 << 30))];
+    let mut server = Server::new(9).unwrap();
+    let mut sessions = [(1u64, Session::new(1, 9).unwrap()), (2, Session::new(2, 9).unwrap())];
+    let mut heard = Vec::new();
+    for (user, session) in sessions.iter_mut() {
+        server.connect(*user);
+        for answer in session.begin(1).unwrap() {
+            let _ = server.take(*user, &answer);
+        }
+    }
+    for _ in 0..10 {
+        for (user, order) in server.orders() {
+            let Some((_, session)) = sessions.iter_mut().find(|it| it.0 == user) else { continue };
+            if user == 1 {
+                let (kind, body) = match &order {
+                    Order::Joined(users) => (0u8, vec![users[0] as u8]),
+                    Order::Left(user) => (1, vec![*user as u8]),
+                    Order::Prepare(id, version) => (2, vec![(*id * 2 + *version) as u8]),
+                    Order::Execute(id) => (3, vec![(*id * 2) as u8]),
+                    Order::Epoch(epoch, _) => (4, vec![*epoch as u8]),
+                    Order::Sender(body) => (5, body.clone()),
+                    Order::Proposals(body) => (6, body.clone()),
+                    Order::Commit(body) => (7, body.clone()),
+                    Order::Welcome(body) => (8, body.clone()),
+                };
+                heard.push(kind);
+                heard.extend_from_slice(&(body.len() as u16).to_be_bytes());
+                heard.extend_from_slice(&body);
+            }
+            for answer in order.give(session, 0).unwrap_or(Vec::new()) {
+                let _ = server.take(user, &answer);
+            }
+        }
+    }
+    out.push(("session", heard));
+    out
+}

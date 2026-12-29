@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Not a test of its own, since what watches it is outside of this repository. toolchain/encryption/timing.sh runs it.
+rattle_binary(
+    name = "timing",
+    proved = False,
+    deps = [
+        "//library/crypto",
+        "@rattle//library/std",
+    ],
+)

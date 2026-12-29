@@ -1,0 +1,92 @@
+//! Runs one part of `library/crypto` with a secret of 64 bytes from standard input, and with public data that never changes. A tool from
+//! outside writes down every instruction and every address in memory. Two secrets have to give the same list.
+//!
+//! `branch` and `table` give their secret away on purpose. If the tool sees no difference there, it is of no use.
+
+#![targets("x86_64-linux")]
+
+use crypto::{AesKey, Hash, Key, P256Key, extract, hmac, open, public_key, same, seal, shared_secret};
+use std::hint::black_box;
+use std::io::{self, Read};
+
+fn part<const N: usize>(secret: &[u8; 64], start: usize) -> [u8; N] {
+    secret[start..start + N].try_into().unwrap()
+}
+
+fn main() {
+    let what = std::env::args().nth(1).unwrap();
+    let mut secret = [0u8; 64];
+    io::stdin().lock().read_exact(&mut secret).unwrap();
+    let first: [u8; 32] = part(&secret, 0);
+    let text = [0x5au8; 100];
+    match what.as_str() {
+        "x25519" => {
+            let _ = black_box(shared_secret(&first, &[9; 32]));
+        }
+        "x25519-public" => {
+            let _ = black_box(public_key(&first));
+        }
+        "p256-public" => {
+            let _ = black_box(P256Key::new(&first).unwrap().public());
+        }
+        "p256-shared" => {
+            // The point with x = 5.
+            let mut point = [0u8; 65];
+            (point[0], point[32]) = (4, 5);
+            point[33..].copy_from_slice(&[
+                0x45, 0x92, 0x43, 0xb9, 0xaa, 0x58, 0x18, 0x06, 0xfe, 0x91, 0x3b, 0xce, 0x99, 0x81, 0x7a, 0xde, 0x11, 0xca, 0x50, 0x3c, 0x64, 0xd9, 0xa3,
+                0xc5, 0x33, 0x41, 0x5c, 0x08, 0x32, 0x48, 0xfb, 0xcc,
+            ]);
+            let _ = black_box(P256Key::new(&first).unwrap().shared_secret(&point).unwrap());
+        }
+        "p256-sign" => {
+            let _ = black_box(P256Key::new(&first).unwrap().sign(&text));
+        }
+        "aes-seal" => {
+            let _ = black_box(AesKey::new(&part(&secret, 0)).seal(&[3; 12], &[1, 2, 3], &text));
+        }
+        // What is encrypted is secret too, and so is a wrong tag, up to its length.
+        "aes-seal-text" => {
+            let _ = black_box(AesKey::new(&[7; 16]).seal(&[3; 12], &[1, 2, 3], &secret));
+        }
+        "aes-open-wrong" => {
+            let _ = black_box(AesKey::new(&part(&secret, 0)).open(&[3; 12], &[1, 2, 3], &text, &[5; 16]).is_none());
+        }
+        "chacha-seal" => {
+            let key = Key::new(&first).unwrap();
+            let _ = black_box(seal(&key, &[3; 12], &[1, 2, 3], &text));
+        }
+        "chacha-seal-text" => {
+            let key = Key::new(&[7; 32]).unwrap();
+            let _ = black_box(seal(&key, &[3; 12], &[1, 2, 3], &secret));
+        }
+        "chacha-open-wrong" => {
+            let key = Key::new(&first).unwrap();
+            let _ = black_box(open(&key, &[3; 12], &[1, 2, 3], &text).is_none());
+        }
+        "chacha-extended" => {
+            let key = Key::new(&first).unwrap();
+            let _ = black_box(key.extended(&[3; 24]).1);
+        }
+        // Two secrets that differ from the public one at other places, but always do.
+        "same" => {
+            let _ = black_box(same(black_box(&first), black_box(&[0x5au8; 32])));
+        }
+        "hmac" => {
+            let _ = black_box(hmac(Hash::Sha256, &first, &secret));
+        }
+        "hkdf" => {
+            let _ = black_box(extract(Hash::Sha256, &first, &secret));
+        }
+        "branch" => {
+            if secret[0] & 1 == 1 {
+                let _ = black_box(first.iter().map(|it| *it as u32).sum::<u32>());
+            }
+        }
+        "table" => {
+            let table = black_box([1u8; 256]);
+            let _ = black_box(table[secret[1] as usize]);
+        }
+        _ => panic!("unknown"),
+    }
+}

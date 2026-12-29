@@ -1,0 +1,179 @@
+//! What a server says, for AFL++.
+
+use crate::certificate::{Certificate, matches};
+use crate::handshake::{are_extensions_right, client_hello, is_signed, message, read_certificates, read_server_hello};
+use crate::record::{DATA, HANDSHAKE, Protection, Records};
+use crate::roots::decode;
+use crate::{Roots, Stream};
+use std::hint::black_box;
+use std::io::{self, Read, Write};
+
+const ROOT: &str = "-----BEGIN CERTIFICATE-----
+MIIBgDCCAQagAwIBAgIUWPymz1M8crOaSfa6yQPIi9MtVtcwCgYIKoZIzj0EAwMw
+DzENMAsGA1UEAwwEUm9vdDAeFw0yNjA5MjAxNDEzMjBaFw0yNjEyMjAxNDEzMjBa
+MA8xDTALBgNVBAMMBFJvb3QwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAATPufxgvZpW
+qdCGXE/oOezf7qpqmfF/KLwD3nMfUF9YYr9n8ifPz8BxyMNco85cV3L2DKTrU2Cb
+MFK5SxhW0GTD4iwEP2qD/ojErV1ne3/LBlxgqbesqDkhXSbqJzKgbLSjIzAhMA8G
+A1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMDA2gAMGUC
+MEjxe9zs14MjmPwK2NssFz1V/gjjft7pale7w8PHDMiCQGUFAJxZZWeeQW35V/PJ
+UQIxAIRsjRk1zjiD2C93is9WDt0WtatKHnqnIZIcLWYvOBFplch7b33Hu+HxZBGV
+GjL9nQ==
+-----END CERTIFICATE-----";
+
+/// A connection that has all its bytes already.
+#[derive(Drop)]
+struct Played {
+    bytes: Vec<u8>,
+    at: usize,
+    step: usize,
+}
+
+impl Read for Played {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = (self.bytes.len() - self.at).min(self.step).min(buffer.len());
+        buffer[..count].copy_from_slice(&self.bytes[self.at..self.at + count]);
+        self.at += count;
+        Ok(count)
+    }
+}
+
+impl Write for Played {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Drop)]
+struct Kept(Vec<u8>);
+
+impl Read for Kept {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Ok(0)
+    }
+}
+
+impl Write for Kept {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub fn certificate(input: &[u8]) {
+    let Some(it) = Certificate::parse(input) else { return };
+    let _ = black_box((it.is_valid_at(1_790_000_000), it.may_sign(), it.may_serve(), it.is_for("discord.com")));
+    if let Ok(name) = std::str::from_utf8(input) {
+        let _ = black_box(matches(name, "gateway.discord.gg"));
+    }
+}
+
+/// This breaks on purpose, for five bytes that nobody would guess. AFL++ has to find them, or it doesn't see where the program goes.
+pub fn broken(input: &[u8]) {
+    let mut at = 0;
+    for wanted in b"wrong" {
+        if input.get(at) != Some(&wanted) {
+            return;
+        }
+        at += 1;
+    }
+    panic!("found it");
+}
+
+/// The proof of a server with this key, and the signature of a certificate. It has a part of its own, since the check takes long.
+pub fn signature(input: &[u8]) {
+    let root = Certificate::parse(&decode(ROOT.lines().filter(|it| !it.starts_with('-')).collect::<String>().as_str()).unwrap()).unwrap();
+    assert!(is_signed(input, &root.key, &[1; 32]) != Some(true));
+}
+
+/// The first byte says which message it is.
+pub fn handshake(input: &[u8]) {
+    let Some((kind, body)) = input.split_first() else { return };
+    match kind % 4 {
+        0 => {
+            let _ = black_box(read_server_hello(body, &[2; 32]));
+        }
+        1 => {
+            let _ = black_box(are_extensions_right(body));
+        }
+        2 => {
+            for one in read_certificates(body).unwrap_or(Vec::new()).iter() {
+                certificate(one);
+            }
+        }
+        _ => {
+            // Before the encryption, a server can send any bytes.
+            let roots = Roots::from_pem(ROOT).unwrap();
+            let _ = black_box(Stream::connect(Played { bytes: body.to_vec(), at: 0, step: 7 }, "discord.com", &roots).is_ok());
+        }
+    }
+}
+
+/// An open connection. The input has records without their encryption: a kind, a length of 2 bytes and the content. However the bytes are
+/// cut on their way, the client has to read the same.
+pub fn records(input: &[u8]) {
+    let mut server = Records::new(Kept(Vec::new()));
+    server.writing = Protection::new(vec![1; 32]);
+    let mut rest = input;
+    while let [kind, high, low, more @ ..] = rest {
+        let length = ((*high as usize) << 8 | *low as usize).min(more.len()).min(16384);
+        let (content, after) = more.split_at(length);
+        let kind = match kind % 4 {
+            0 => DATA,
+            1 => HANDSHAKE,
+            2 => 21,
+            _ => *kind,
+        };
+        let _ = server.write(kind, content);
+        rest = after;
+    }
+    let bytes = server.inner.0.clone();
+    let read = |step: usize| {
+        let mut stream = Stream::already_open(Played { bytes: bytes.clone(), at: 0, step }, vec![1; 32], vec![2; 32]);
+        let mut out = Vec::new();
+        let is_good = stream.read_to_end(&mut out).is_ok();
+        (is_good, out)
+    };
+    assert!(read(1 << 20) == read(5));
+}
+
+pub fn seeds() -> Vec<(&'static str, Vec<u8>)> {
+    let mut hello = vec![0u8, 3, 3];
+    hello.extend_from_slice(&[9; 32]);
+    hello.push(32);
+    hello.extend_from_slice(&[2; 32]);
+    hello.extend_from_slice(&[0x13, 3, 0, 0, 46, 0, 43, 0, 2, 3, 4, 0, 51, 0, 36, 0, 0x1d, 0, 32]);
+    hello.extend_from_slice(&[7; 32]);
+    let mut first = vec![3u8, 22, 3, 3, 0, 122];
+    first.extend_from_slice(&message(2, &hello[1..]));
+    let mut open = vec![0u8, 0, 3, 1, 2, 3, 1, 0, 5];
+    open.extend_from_slice(&message(24, &[1]));
+    open.extend_from_slice(&[1, 0, 6]);
+    open.extend_from_slice(&message(4, &[1, 2]));
+    open.extend_from_slice(&[2, 0, 2, 1, 0]);
+    let own = decode(ROOT.lines().filter(|it| !it.starts_with('-')).collect::<String>().as_str()).unwrap();
+    let mut list = vec![2u8, 0, 0, (own.len() >> 8) as u8, 0, 0, 0, 0];
+    let whole = own.len() + 5;
+    (list[2], list[3], list[4]) = (0, (whole >> 8) as u8, whole as u8);
+    (list[5], list[6], list[7]) = (0, (own.len() >> 8) as u8, own.len() as u8);
+    list.extend_from_slice(&own);
+    list.extend_from_slice(&[0, 0]);
+    vec![
+        ("handshake", hello),
+        ("handshake", vec![1, 0, 13, 0, 0, 0, 0, 0, 16, 0, 11, 0, 9, 8, 104, 116, 116, 112, 47, 49, 46, 49]),
+        ("handshake", list),
+        ("handshake", first),
+        ("handshake", client_hello("a", &[1; 32], &[2; 32], &[3; 32])),
+        ("records", open),
+        ("certificate", own),
+        ("broken", vec![0; 5]),
+        ("signature", vec![5, 3, 0, 8, 0x30, 6, 2, 1, 5, 2, 1, 7]),
+    ]
+}

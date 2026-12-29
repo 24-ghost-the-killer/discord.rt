@@ -1,0 +1,82 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library")
+
+# Programs for AFL++, which changes their input until they take a new way. toolchain/encryption/afl.sh runs them. No test needs them:
+# what it finds belongs in the tests of its topic.
+
+_MODULES = {
+    "dave": ["frame", "keys", "pretend", "session"],
+    "mls": ["group", "leaf", "message", "outsider", "schedule", "suite", "tree", "wire"],
+    "tls": ["certificate", "chain", "der", "handshake", "record", "roots", "stream", "timed"],
+}
+
+# The modules of each library again, with one more that hands input to what is private there.
+[
+    genrule(
+        name = "write_%s" % name,
+        srcs = [
+            "src/%s.rt" % name,
+            "//library/%s:%s_files" % (name, name),
+        ],
+        outs = ["%s/%s.rt" % (name, it) for it in ["lib", "afl"] + modules],
+        cmd = """
+for path in $(SRCS); do
+  case $$path in
+    library/%s/src/lib.rt) grep -v 'mod tests;\\|^#.cfg(test)' $$path > $(RULEDIR)/%s/lib.rt; echo 'pub mod afl;' >> $(RULEDIR)/%s/lib.rt ;;
+    library/%s/src/tests* | library/%s/proofs/*) ;;
+    tests/afl/*) cp $$path $(RULEDIR)/%s/afl.rt ;;
+    *) sed '/^    #.cfg(test).$$/d; s/^fn decode/pub(crate) fn decode/; s/^    tree: Tree,/    pub(crate) tree: Tree,/' $$path > $(RULEDIR)/%s/$$(basename $$path) ;;
+  esac
+done
+""" % (name, name, name, name, name, name, name),
+    )
+    for name, modules in _MODULES.items()
+]
+
+rattle_library(
+    name = "tls",
+    srcs = [":write_tls"],
+    proved = False,
+    root = "tls/lib.rt",
+    deps = [
+        "//library/crypto",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_library(
+    name = "mls",
+    srcs = [":write_mls"],
+    proved = False,
+    root = "mls/lib.rt",
+    deps = [
+        "//library/crypto",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_library(
+    name = "dave",
+    srcs = [":write_dave"],
+    proved = False,
+    root = "dave/lib.rt",
+    deps = [
+        ":mls",
+        "//library/crypto",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_binary(
+    name = "afl",
+    srcs = ["src/main.rt"],
+    proved = False,
+    root = "src/main.rt",
+    deps = [
+        ":dave",
+        ":mls",
+        ":tls",
+        "//library/crypto",
+        "//library/voice",
+        "@rattle//library/std",
+    ],
+)

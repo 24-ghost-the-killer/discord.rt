@@ -1,0 +1,75 @@
+//! Messages for groups, for AFL++.
+
+use crate::leaf::KeyPackage;
+use crate::message::Message;
+use crate::tree::Tree;
+use crate::wire::Reader;
+use crate::{Application, Group, Member, Outsider};
+use std::hint::black_box;
+
+/// The first byte says what it is.
+pub fn message(input: &[u8]) {
+    let Some((kind, body)) = input.split_first() else { return };
+    match kind % 3 {
+        0 => {
+            if let Ok(it) = Message::read(&mut Reader::new(body)) {
+                let _ = black_box((it.name(), it.transcript()));
+            }
+        }
+        1 => {
+            if let Ok(it) = KeyPackage::read(&mut Reader::new(body)) {
+                assert!(body.starts_with(&it.bytes));
+                let _ = black_box(it.name());
+            }
+        }
+        _ => {
+            let _ = black_box(Outsider::read(body).is_ok());
+        }
+    }
+}
+
+/// The tree of a group. A new member has to believe it before it can check who signed it.
+pub fn tree(input: &[u8]) {
+    let mut reader = Reader::new(input);
+    let Ok(tree) = Tree::read(&mut reader) else { return };
+    let used = &input[..input.len() - reader.rest().len()];
+    let mut again: Vec<u8> = Vec::new();
+    tree.write(&mut again);
+    assert!(again == used);
+    let _ = black_box((tree.hash(), tree.check(b"group").is_ok(), tree.check_unique().is_ok(), tree.resolve(tree.root())));
+    for (index, _) in tree.members() {
+        let _ = black_box((tree.path(index), tree.short_path(index)));
+        let mut other = tree.clone();
+        let _ = black_box(other.remove(index).is_ok());
+        let _ = black_box(other.hash());
+    }
+}
+
+pub fn seeds() -> Vec<(&'static str, Vec<u8>)> {
+    let outsider = Outsider::new().unwrap();
+    let people: Vec<Application> = [b"a", b"b", b"c", b"d"].iter().map(|it| Application::new(&Member::new(*it).unwrap()).unwrap()).collect();
+    let mut group = Group::new(&people[0], b"group", outsider.sender()).unwrap();
+    let mut out = Vec::new();
+    let with = |kind: u8, bytes: &[u8]| {
+        let mut all = vec![kind];
+        all.extend_from_slice(bytes);
+        all
+    };
+    for one in people.iter().skip(1) {
+        out.push(("message", with(1, &one.bytes())));
+        let signed = outsider.add(group.id(), group.epoch(), &one.bytes()).unwrap();
+        out.push(("message", with(0, &signed.message)));
+        let _ = group.propose(&signed.message).unwrap();
+        let made = group.commit().unwrap();
+        out.push(("message", with(0, &made.commit)));
+        let welcome = made.welcome.clone().unwrap();
+        let mut both = made.commit.clone();
+        both.extend_from_slice(&welcome);
+        out.push(("message", with(2, &both)));
+        group = made.group.clone();
+        let mut tree = Vec::new();
+        group.tree.write(&mut tree);
+        out.push(("tree", tree));
+    }
+    out
+}

@@ -1,0 +1,100 @@
+//! Gives a file to one of the parsers that take data from strangers. A panic ends it with a signal, which AFL++ takes as a crash.
+//!
+//! `afl seeds FOLDER` writes good inputs to start from.
+
+#![targets("x86_64-linux")]
+
+use std::hint::black_box;
+use std::io::{Read, Write};
+
+/// Packets of a voice server. The seal is right, so that what is inside gets read as well: the first byte says how much is in the clear.
+fn packet(input: &[u8]) {
+    let _ = black_box(voice::split_binary(input));
+    let _ = black_box(voice::discovered(input, 1));
+    let key = [7u8; 32];
+    let transport = voice::Transport::new(&key).unwrap();
+    let _ = black_box(transport.open(input));
+    let Some((clear, rest)) = input.split_first() else { return };
+    let clear = 12 + (*clear & 31) as usize * 4;
+    if rest.len() < clear {
+        return;
+    }
+    let (head, text) = rest.split_at(clear);
+    let mut nonce = [0u8; 24];
+    nonce[3] = 1;
+    let (one, short) = crypto::Key::new(&key).unwrap().extended(&nonce);
+    let mut whole = head.to_vec();
+    whole.extend_from_slice(&crypto::seal(&one, &short, head, text));
+    whole.extend_from_slice(&[0, 0, 0, 1]);
+    if let Some(heard) = transport.open(&whole) {
+        assert!(heard.frame.len() <= text.len());
+    }
+}
+
+/// Files that a bot plays, in pieces.
+fn ogg(input: &[u8]) {
+    let mut ogg = voice::Ogg::new();
+    for part in input.chunks(97) {
+        ogg.push(part);
+        while let Ok(Some(packet)) = ogg.next() {
+            let _ = black_box(voice::samples(&packet));
+        }
+    }
+}
+
+fn main() {
+    let what = std::env::args().nth(1).unwrap();
+    let path = std::env::args().nth(2).unwrap();
+    if what == "seeds" {
+        let mut all = tls::afl::seeds();
+        all.extend(mls::afl::seeds());
+        all.extend(dave::afl::seeds());
+        let mut heard = vec![0u8];
+        heard.extend_from_slice(&voice::header(1, 960, 5));
+        heard.extend_from_slice(&[0xf8, 0xff, 0xfe]);
+        all.push(("packet", heard));
+        // An extension of 4 bytes, and padding of 2.
+        all.push(("packet", vec![1, 0xb0, 0x78, 0, 1, 0, 0, 0, 1, 0, 0, 0, 5, 0xbe, 0xde, 0, 1, 9, 9, 9, 9, 1, 2, 3, 0, 2]));
+        let mut page = b"OggS\x00\x02".to_vec();
+        page.extend_from_slice(&[0; 20]);
+        page.extend_from_slice(&[1, 19]);
+        page.extend_from_slice(b"OpusHead\x01\x02\x00\x00\x80\xbb\x00\x00\x00\x00\x00");
+        all.push(("ogg", page));
+        for (at, (what, seed)) in all.iter().enumerate() {
+            std::fs::create_dir_all(format!("{path}/{what}")).unwrap();
+            std::fs::write(format!("{path}/{what}/{at}"), seed).unwrap();
+        }
+        return;
+    }
+    if path != "-" {
+        run(what.as_str(), std::fs::read(&path).unwrap().as_slice());
+        return;
+    }
+    // One input after the other, each with its length in front. toolchain/encryption/qemu/server.c sends them.
+    let (mut stdin, mut stdout) = (std::io::stdin().lock(), std::io::stdout().lock());
+    let mut length = [0u8; 4];
+    while stdin.read_exact(&mut length).is_ok() {
+        let mut input = vec![0u8; u32::from_le_bytes(length) as usize];
+        stdin.read_exact(&mut input).unwrap();
+        run(what.as_str(), input.as_slice());
+        stdout.write_all(b".").unwrap();
+        stdout.flush().unwrap();
+    }
+}
+
+fn run(what: &str, input: &[u8]) {
+    match what {
+        "certificate" => tls::afl::certificate(input),
+        "broken" => tls::afl::broken(input),
+        "signature" => tls::afl::signature(input),
+        "handshake" => tls::afl::handshake(input),
+        "records" => tls::afl::records(input),
+        "message" => mls::afl::message(input),
+        "tree" => mls::afl::tree(input),
+        "frame" => dave::afl::frame(input),
+        "session" => dave::afl::session(input),
+        "packet" => packet(input),
+        "ogg" => ogg(input),
+        _ => panic!("unknown"),
+    }
+}
