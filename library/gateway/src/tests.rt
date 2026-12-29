@@ -19,7 +19,7 @@ fn connects_and_resumes() {
     assert!(run(again.as_slice()) == Some(Phase::Online));
 }
 
-// The table in specs allows both after Hello, so the proof doesn't tell them apart.
+// The table in specs allows both after Hello. The contracts `fresh` and `again` of `step` tell them apart too.
 #[test]
 fn resumes_only_a_known_session() {
     assert!(run([Event::Dial, Event::Opened, Event::HelloFresh].as_slice()) == Some(Phase::Identifying));

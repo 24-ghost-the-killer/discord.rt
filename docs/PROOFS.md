@@ -4,9 +4,9 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 
 | Part | What is proved |
 |---|---|
-| `gateway` | `step` only ever makes a transition that the table in `specs/Lib.antt` allows, and always returns |
+| `gateway` | `step` only ever makes a transition that the table in `specs/Lib.antt` allows, and always returns. It identifies only after `HelloFresh`, and resumes only after `HelloAgain` |
 | `rate_limit` | `count` never grants a request over the limit, and only refuses at the limit. `Window` never counts more than its limit, and always returns |
-| `voice` | `step` for the connection to a voice server only makes transitions that its table allows. Reading packets and Ogg files has no undefined behavior |
+| `voice` | `step` for the connection to a voice server only makes transitions that its table allows, and tells those two events apart too. Reading packets and Ogg files has no undefined behavior |
 | `permissions` | Owners and administrators may do everything. A denied permission is gone unless something allows it, for each single bit. It never panics and always returns |
 | `json` | Reading and printing never panic, on any text or value |
 | `http`, `websocket` | No undefined behavior, whatever bytes come in. A panic isn't ruled out |
@@ -25,7 +25,7 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 - That `in_channel` and `usable` follow all of Discord's rules. That is only tested, also against a second calculator.
 - That the queue of events keeps to its limit, and tells of each loss. That is only tested.
 - That shards keep to one Identify in 5 seconds. That is only tested.
-- That `Session` does what each phase asks for. The proof is about which phase may follow which.
+- That `Session` does what each phase asks for, or that it reports the right event. The proof is about which phase may follow which, and after which `Hello`.
 - That the encryption is secure, that certificates are judged rightly, or that timing gives nothing away. [TLS.md](TLS.md) says how it is tested.
 - That the encryption of voice is secure or right, that sound never goes out unencrypted, or that packets go out in time. All of that is tested. [VOICE.md](VOICE.md) says what the risks are.
 - That a forged request never reaches a bot. The check of the signature has no undefined behavior, and that is the proof. That it takes the right signatures and refuses others is tested, with Wycheproof's and Discord's cases.

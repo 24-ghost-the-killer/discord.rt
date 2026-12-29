@@ -1,7 +1,8 @@
 //! The life of a gateway connection, as a pure state machine.
 //!
 //! It does no IO and reads no clock. The client tells it what happened, and does what the new phase asks for.
-//! `specs/Lib.antt` has the table of allowed transitions, and `step` is proved to make no other.
+//! `specs/Lib.antt` has the table of allowed transitions, and `step` is proved to make no other. The table allows a new
+//! session and an old one after Hello, so `step` also promises which event leads to which.
 
 #![targets("x86_64-linux")]
 
@@ -52,7 +53,9 @@ pub enum Event {
 /// ```
 #[total]
 pub fn step(phase: Phase, event: Event) -> Option<Phase>
-    ensures { (next : types.Phase) → result ≡ Some next → specs.allowed phase next ≡ true }
+    ensures table { (next : types.Phase) → result ≡ Some next → specs.allowed phase next ≡ true }
+    ensures fresh { result ≡ Some types.Identifying → event ≡ types.HelloFresh }
+    ensures again { result ≡ Some types.Resuming → event ≡ types.HelloAgain }
 {
     match (phase, event) {
         (Phase::Stopped, _) => None,

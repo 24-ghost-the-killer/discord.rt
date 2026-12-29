@@ -53,7 +53,9 @@ pub enum Event {
 /// ```
 #[total]
 pub fn step(phase: Phase, event: Event) -> Option<Phase>
-    ensures { (next : types.step-Phase) → result ≡ Some next → specs.allowed phase next ≡ true }
+    ensures table { (next : types.step-Phase) → result ≡ Some next → specs.allowed phase next ≡ true }
+    ensures fresh { result ≡ Some types.Identifying → event ≡ types.HelloFresh }
+    ensures again { result ≡ Some types.Resuming → event ≡ types.HelloAgain }
 {
     match (phase, event) {
         (Phase::Stopped, _) => None,

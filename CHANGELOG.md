@@ -8,6 +8,7 @@
 
 - **Messages:** `actor` is the user who added a bot, in the message that says that it joined.
 - **Embeds:** `audio` is the address of the sound, in the preview of a link to a sound file.
+- **Proofs:** `gateway` and `voice` are also proved to identify only after the event `HelloFresh`, and to resume only after `HelloAgain`. Before, the proof allowed the two to be swapped, and only a test would have noticed.
 
 ## 2.2.3, 29 December 2026
 
