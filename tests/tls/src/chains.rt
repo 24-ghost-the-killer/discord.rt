@@ -1,0 +1,151 @@
+//! Chains of real signatures, each with one thing wrong.
+
+use crate::server::{Draft, NOW, der, extension, key, name, sequence, trust};
+use crate::{Error, verify};
+
+const ROOT: u8 = 1;
+const OWN: u8 = 2;
+const MIDDLE: u8 = 3;
+
+/// Whether a server gets in with this certificate, signed by the root.
+fn takes(own: &Draft) -> bool {
+    climbs(&[own.sign(&key(OWN), &key(ROOT))])
+}
+
+fn climbs(sent: &[Vec<u8>]) -> bool {
+    let roots = trust(Draft::authority("Root", "Root").sign(&key(ROOT), &key(ROOT)).as_slice());
+    match verify(&roots, sent, "discord.com", NOW) {
+        Ok(_) => true,
+        Err(Error::Certificate(_)) => false,
+        Err(_) => panic!("another error"),
+    }
+}
+
+/// Whether a server gets in through this authority, which the root has signed.
+fn takes_through(middle: &Draft) -> bool {
+    climbs(&[Draft::server("Middle").sign(&key(OWN), &key(MIDDLE)), middle.sign(&key(MIDDLE), &key(ROOT))])
+}
+
+fn middle() -> Draft {
+    Draft::authority("Root", "Middle")
+}
+
+#[test]
+fn good_chains_are_taken() {
+    assert!(takes(&Draft::server("Root")));
+    assert!(takes_through(&middle()));
+}
+
+/// An authority that may only sign for example.org. The standard wants this rule to be critical, but some authorities leave that
+/// out. Whoever has the key of such a one must not get in as discord.com.
+#[test]
+fn an_authority_for_other_names() {
+    let names = der(0xa0, sequence(&[der(0x82, b"example.org")]).as_slice());
+    for critical in [Some(0xffu8), Some(0), None] {
+        let mut draft = middle();
+        draft.extensions.push(extension(30, critical, sequence(&[names.clone()]).as_slice()));
+        assert!(!takes_through(&draft), "critical: {critical:?}");
+    }
+}
+
+/// Only 0 and 255 are right. Anything else must not turn a rule that has to be followed into one that hasn't.
+#[test]
+fn a_rule_is_critical_or_not() {
+    for (byte, is_fine) in [(0u8, true), (0xff, false), (1, false), (0x7f, false)] {
+        let mut draft = Draft::server("Root");
+        draft.extensions.push(extension(99, Some(byte), &[5, 0]));
+        assert_eq!(takes(&draft), is_fine, "server: {byte}");
+        let mut draft = middle();
+        draft.extensions.push(extension(99, Some(byte), &[5, 0]));
+        assert_eq!(takes_through(&draft), is_fine, "authority: {byte}");
+    }
+}
+
+#[test]
+fn an_authority_for_other_purposes() {
+    let purpose = |last: u8| sequence(&[der(6, &[0x2b, 6, 1, 5, 5, 7, 3, last])]);
+    // Servers, clients and e-mail.
+    for (last, is_fine) in [(1u8, true), (2, false), (4, false)] {
+        let mut draft = middle();
+        draft.extensions.push(extension(37, None, purpose(last).as_slice()));
+        assert_eq!(takes_through(&draft), is_fine);
+        let mut draft = Draft::server("Root");
+        draft.extensions.push(extension(37, None, purpose(last).as_slice()));
+        assert_eq!(takes(&draft), is_fine);
+    }
+}
+
+#[test]
+fn certificates_have_one_form() {
+    let mut twice = Draft::server("Root");
+    twice.extensions.push(twice.extensions[0].clone());
+    assert!(!takes(&twice));
+    for version in [0u8, 1, 3] {
+        let mut draft = Draft::server("Root");
+        draft.version = version;
+        assert!(!takes(&draft));
+    }
+    // What is signed says SHA-384, and what isn't says SHA-256, which is true.
+    let mut draft = Draft::server("Root");
+    draft.kinds = [3, 2];
+    assert!(!takes(&draft));
+}
+
+/// A chain with this many authorities between the server and the root.
+fn long_chain(between: usize) -> Vec<Vec<u8>> {
+    let label = |place: usize| if place == between { "Root".to_string() } else { format!("Authority {place}") };
+    let secret = |place: usize| if place == between { key(ROOT) } else { key(10 + place as u8) };
+    let mut sent = vec![Draft::server(label(0).as_str()).sign(&key(OWN), &secret(0))];
+    for place in 0..between {
+        let draft = Draft::authority(label(place + 1).as_str(), label(place).as_str());
+        sent.push(draft.sign(&secret(place), &secret(place + 1)));
+    }
+    sent
+}
+
+#[test]
+fn a_chain_has_a_largest_length() {
+    for between in [0usize, 1, 6] {
+        assert!(climbs(long_chain(between).as_slice()));
+    }
+    for between in [7usize, 9] {
+        assert!(!climbs(long_chain(between).as_slice()));
+    }
+}
+
+/// A server can send many authorities of the same name. Each costs the client the check of a signature.
+#[test]
+fn signatures_have_a_largest_count() {
+    let good = middle().sign(&key(MIDDLE), &key(ROOT));
+    let bad = middle().sign(&key(4), &key(ROOT));
+    for (count, is_fine) in [(20usize, true), (45, false)] {
+        let mut sent = vec![Draft::server("Middle").sign(&key(OWN), &key(MIDDLE))];
+        for _ in 0..count {
+            sent.push(bad.clone());
+        }
+        sent.push(good.clone());
+        assert_eq!(climbs(sent.as_slice()), is_fine);
+    }
+}
+
+#[test]
+fn others_are_refused() {
+    let mut draft = Draft::server("Root");
+    draft.until = "260601000000Z";
+    assert!(!takes(&draft));
+    draft = Draft::server("Root");
+    draft.from = "260801000000Z";
+    assert!(!takes(&draft));
+    draft = Draft::server("Root");
+    draft.issuer = name("Another");
+    assert!(!takes(&draft));
+    draft = Draft::server("Root");
+    draft.extensions = vec![extension(17, None, sequence(&[der(0x82, b"discord.org")]).as_slice())];
+    assert!(!takes(&draft));
+    // Signed by somebody else under the root's name.
+    assert!(!climbs(&[Draft::server("Root").sign(&key(OWN), &key(4))]));
+    // An ordinary server, which signs for another one.
+    let mut server = Draft::server("Root");
+    server.subject = name("Middle");
+    assert!(!takes_through(&server));
+}

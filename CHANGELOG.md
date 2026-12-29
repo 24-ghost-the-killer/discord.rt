@@ -8,6 +8,7 @@
 
 - **Voice:** if a voice server gives the bot the same key again in a new session, the numbers of the packets go on. Before, they started again, so that two packets could be encrypted with the same key and number.
 - **TLS:** a server can't keep the client busy without end any more, with messages that mean nothing. The handshake as a whole has a time limit too.
+- **TLS:** authorities with limits for names are always refused. Before, a limit that wasn't marked as critical was ignored, so such an authority could sign for any host. A mark that is neither yes nor no is refused as well.
 
 ## 2.2.0, 28 December 2026
 

@@ -16,14 +16,16 @@ genrule(
     name = "write_crate",
     srcs = [
         "src/endless.rt",
+        "src/chains.rt",
+        "src/server.rt",
         "src/slow.rt",
         "//library/tls:tls_files",
     ],
-    outs = ["crate/%s.rt" % name for name in ["lib", "endless", "slow"] + _MODULES],
+    outs = ["crate/%s.rt" % name for name in ["lib", "chains", "endless", "server", "slow"] + _MODULES],
     cmd = """
 for path in $(SRCS); do
   case $$path in
-    library/tls/src/lib.rt) sed 's/^mod tests;/mod endless; #[cfg(test)] mod slow;/' $$path > $(RULEDIR)/crate/lib.rt ;;
+    library/tls/src/lib.rt) sed 's/^mod tests;/mod chains; #[cfg(test)] mod endless; #[cfg(test)] mod server; #[cfg(test)] mod slow;/' $$path > $(RULEDIR)/crate/lib.rt ;;
     library/tls/src/tests* | library/tls/proofs/*) ;;
     *) cp $$path $(RULEDIR)/crate/ ;;
   esac

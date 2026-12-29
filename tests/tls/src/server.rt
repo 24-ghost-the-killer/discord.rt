@@ -1,0 +1,561 @@
+//! A server that has a real certificate and its key, so that a client gets to the end of the handshake. It does one thing wrong at
+//! a time.
+
+use crate::endless::ROOT;
+use crate::handshake::{self, CERTIFICATE, EXTENSIONS, FINISHED, KEY_UPDATE, REQUEST, SERVER_HELLO, TICKET, VERIFY};
+use crate::record::{ALERT, DATA, HANDSHAKE, Protection, Records, derive};
+use crate::stream::Secrets;
+use crate::{Error, Roots, Stream};
+use crypto::{Hash, Key, P256Key, extract, hmac, public_key, seal, shared_secret};
+use std::io::{self, Read, Write};
+
+/// The first of July 2026.
+pub(crate) const NOW: u64 = 1782864000;
+
+/// Keeps what the server writes, and plays it to the client.
+#[derive(Drop)]
+pub(crate) struct Tape(pub(crate) Vec<u8>);
+
+impl Read for Tape {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let count = self.0.len().min(buffer.len());
+        buffer[..count].copy_from_slice(&self.0[..count]);
+        self.0 = self.0[count..].to_vec();
+        Ok(count)
+    }
+}
+
+impl Write for Tape {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        Ok(0)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The same, for the side that writes.
+#[derive(Drop)]
+pub(crate) struct Sink(pub(crate) Vec<u8>);
+
+impl Read for Sink {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Ok(0)
+    }
+}
+
+impl Write for Sink {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+// ---- Certificates
+
+/// An item of DER.
+pub(crate) fn der(tag: u8, content: &[u8]) -> Vec<u8> {
+    let mut out = vec![tag];
+    match content.len() {
+        length @ 0..=127 => out.push(length as u8),
+        length @ 128..=255 => out.extend_from_slice(&[0x81, length as u8]),
+        length => out.extend_from_slice(&[0x82, (length >> 8) as u8, length as u8]),
+    }
+    out.extend_from_slice(content);
+    out
+}
+
+pub(crate) fn sequence(parts: &[Vec<u8>]) -> Vec<u8> {
+    der(0x30, parts.concat().as_slice())
+}
+
+fn signature(key: &P256Key, message: &[u8]) -> Vec<u8> {
+    let (r, s) = key.sign(message);
+    let number = |bytes: [u8; 32]| {
+        let start = bytes.iter().position(|it| *it != 0).unwrap_or(31);
+        let mut plain = bytes[start..].to_vec();
+        if plain[0] >= 0x80 {
+            plain.insert(0, 0);
+        }
+        der(2, plain.as_slice())
+    };
+    sequence(&[number(r), number(s)])
+}
+
+pub(crate) fn name(text: &str) -> Vec<u8> {
+    let part = sequence(&[der(6, &[0x55, 4, 3]), der(12, text.as_bytes())]);
+    sequence(&[der(0x31, part.as_slice())])
+}
+
+/// An extension: the last byte of its id below 2.5.29, what stands for critical, and its content.
+pub(crate) fn extension(id: u8, critical: Option<u8>, content: &[u8]) -> Vec<u8> {
+    let mut parts = vec![der(6, &[0x55, 0x1d, id])];
+    if let Some(byte) = critical {
+        parts.push(der(1, &[byte]));
+    }
+    parts.push(der(4, content));
+    sequence(parts.as_slice())
+}
+
+/// What goes into a certificate. A test changes one part of a good one.
+#[derive(Clone, Drop)]
+pub(crate) struct Draft {
+    pub(crate) version: u8,
+    pub(crate) issuer: Vec<u8>,
+    pub(crate) subject: Vec<u8>,
+    pub(crate) from: &'static str,
+    pub(crate) until: &'static str,
+    pub(crate) extensions: Vec<Vec<u8>>,
+    /// The end of the id of the signature's kind, inside and outside. 2 is ECDSA with SHA-256.
+    pub(crate) kinds: [u8; 2],
+}
+
+impl Draft {
+    /// A good one for discord.com.
+    pub(crate) fn server(issuer: &str) -> Draft {
+        let names = sequence(&[der(0x82, b"discord.com")]);
+        Draft {
+            version: 2,
+            issuer: name(issuer),
+            subject: name("discord.com"),
+            from: "260101000000Z",
+            until: "270101000000Z",
+            extensions: vec![extension(17, None, names.as_slice())],
+            kinds: [2, 2],
+        }
+    }
+
+    /// A good authority.
+    pub(crate) fn authority(issuer: &str, subject: &str) -> Draft {
+        let mut draft = Draft::server(issuer);
+        draft.subject = name(subject);
+        draft.extensions = vec![extension(19, Some(0xff), sequence(&[der(1, &[0xff])]).as_slice())];
+        draft
+    }
+
+    pub(crate) fn sign(&self, own: &P256Key, by: &P256Key) -> Vec<u8> {
+        let kind = |end: u8| sequence(&[der(6, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, end])]);
+        let mut point = vec![0u8];
+        point.extend_from_slice(&own.public());
+        let algorithm = sequence(&[der(6, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 2, 1]), der(6, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7])]);
+        let body = sequence(&[
+            der(0xa0, der(2, &[self.version]).as_slice()),
+            der(2, &[7]),
+            kind(self.kinds[0]),
+            self.issuer.clone(),
+            sequence(&[der(0x17, self.from.as_bytes()), der(0x17, self.until.as_bytes())]),
+            self.subject.clone(),
+            sequence(&[algorithm, der(3, point.as_slice())]),
+            der(0xa3, sequence(self.extensions.as_slice()).as_slice()),
+        ]);
+        let mut bits = vec![0u8];
+        bits.extend_from_slice(signature(by, body.as_slice()).as_slice());
+        sequence(&[body, kind(self.kinds[1]), der(3, bits.as_slice())])
+    }
+}
+
+pub(crate) fn key(number: u8) -> P256Key {
+    P256Key::new(&[number; 32]).unwrap()
+}
+
+/// The list of trusted roots with just this one.
+pub(crate) fn trust(root: &[u8]) -> Roots {
+    const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::from("-----BEGIN CERTIFICATE-----\n");
+    for part in root.chunks(3) {
+        let mut group = 0u32;
+        for place in 0..3 {
+            group = group << 8 | part.get(place).copied().unwrap_or(0) as u32;
+        }
+        for place in 0..4u32 {
+            let digit = DIGITS[(group >> (18 - 6 * place) & 63) as usize];
+            text.push(if place as usize <= part.len() { digit as char } else { '=' });
+        }
+    }
+    text.push_str("\n-----END CERTIFICATE-----\n");
+    Roots::from_pem(text.as_str()).unwrap()
+}
+
+// ---- The handshake
+
+/// What this server does, in the order of the handshake.
+#[derive(Clone, Drop)]
+struct Plan {
+    version: [u8; 2],
+    random: [u8; 32],
+    session: Vec<u8>,
+    cipher: [u8; 2],
+    compression: u8,
+    /// The extensions of the first message. `None` stands for the server's share.
+    hello: Vec<(u8, Option<Vec<u8>>)>,
+    extensions: Vec<u8>,
+    context: Vec<u8>,
+    /// What each byte of the signature and of the last message is changed by.
+    verify: [u8; 1],
+    scheme: [u8; 2],
+    finish: [u8; 32],
+    /// This is in the first record too, before anything is encrypted.
+    early: Vec<u8>,
+    /// The messages between are sent without encryption.
+    is_bare: bool,
+    /// This is in the last record of the handshake.
+    late: Vec<u8>,
+    /// This asks for a certificate of the client.
+    asks: bool,
+}
+
+fn field(bytes: usize, content: &[u8]) -> Vec<u8> {
+    let mut out = (content.len() as u32).to_be_bytes()[4 - bytes..].to_vec();
+    out.extend_from_slice(content);
+    out
+}
+
+fn good() -> Plan {
+    Plan {
+        version: [3, 3],
+        random: [7; 32],
+        session: vec![3; 32],
+        cipher: [0x13, 3],
+        compression: 0,
+        hello: vec![(43, Some(vec![3, 4])), (51, None)],
+        extensions: vec![0, 0],
+        context: Vec::new(),
+        verify: [0],
+        scheme: [4, 3],
+        finish: [0; 32],
+        early: Vec::new(),
+        is_bare: false,
+        late: Vec::new(),
+        asks: false,
+    }
+}
+
+/// Everything that a server with this plan says, and then "hi".
+fn serve(plan: &Plan) -> Vec<u8> {
+    let (root, own) = (key(1), key(2));
+    let certificate = Draft::server("Root").sign(&own, &root);
+    let mut body = plan.version.to_vec();
+    body.extend_from_slice(&plan.random);
+    body.extend_from_slice(field(1, plan.session.as_slice()).as_slice());
+    body.extend_from_slice(&plan.cipher);
+    body.push(plan.compression);
+    let mut extensions: Vec<u8> = Vec::new();
+    for (kind, content) in plan.hello.iter() {
+        let content = match content {
+            Some(content) => content.clone(),
+            None => [vec![0, 0x1d], field(2, &public_key(&[9; 32]))].concat(),
+        };
+        extensions.extend_from_slice(&[0, *kind]);
+        extensions.extend_from_slice(field(2, content.as_slice()).as_slice());
+    }
+    body.extend_from_slice(field(2, extensions.as_slice()).as_slice());
+
+    let mut server = Records::new(Sink(Vec::new()));
+    let hello = handshake::message(SERVER_HELLO, body.as_slice());
+    server.write(HANDSHAKE, [hello.clone(), plan.early.clone()].concat().as_slice()).unwrap();
+    let mut said = handshake::client_hello("discord.com", &[2; 32], &[3; 32], &public_key(&[1; 32]));
+    said.extend_from_slice(hello.as_slice());
+
+    let digest = |said: &Vec<u8>| Hash::Sha256.digest(said.as_slice());
+    let nothing = Hash::Sha256.digest(&[]);
+    let next = derive(extract(Hash::Sha256, &[], &[0; 32]).as_slice(), "derived", nothing.as_slice(), 32);
+    let middle = extract(Hash::Sha256, next.as_slice(), &shared_secret(&[9; 32], &public_key(&[1; 32])).unwrap());
+    let secret = derive(middle.as_slice(), "s hs traffic", digest(&said).as_slice(), 32);
+    if !plan.is_bare {
+        server.writing = Protection::new(secret.clone());
+    }
+
+    let mut all: Vec<u8> = Vec::new();
+    let mut say = |said: &mut Vec<u8>, kind: u8, body: &[u8]| {
+        let message = handshake::message(kind, body);
+        said.extend_from_slice(message.as_slice());
+        all.extend_from_slice(message.as_slice());
+    };
+    say(&mut said, EXTENSIONS, field(2, &plan.extensions[2..]).as_slice());
+    if plan.asks {
+        say(&mut said, REQUEST, &[0, 0, 0]);
+    }
+    let list = [field(3, certificate.as_slice()), vec![0, 0]].concat();
+    say(&mut said, CERTIFICATE, [field(1, plan.context.as_slice()), field(3, list.as_slice())].concat().as_slice());
+    let mut signed = vec![0x20u8; 64];
+    signed.extend_from_slice(b"TLS 1.3, server CertificateVerify\x00");
+    signed.extend_from_slice(digest(&said).as_slice());
+    signed[70] ^= plan.verify[0];
+    say(&mut said, VERIFY, [plan.scheme.to_vec(), field(2, signature(&own, signed.as_slice()).as_slice())].concat().as_slice());
+    let mut finish = hmac(Hash::Sha256, derive(secret.as_slice(), "finished", &[], 32).as_slice(), digest(&said).as_slice());
+    for (byte, change) in finish.iter_mut().zip(plan.finish.iter()) {
+        *byte ^= *change;
+    }
+    say(&mut said, FINISHED, finish.as_slice());
+    drop(say);
+    all.extend_from_slice(plan.late.as_slice());
+    server.write(HANDSHAKE, all.as_slice()).unwrap();
+
+    let next = derive(middle.as_slice(), "derived", nothing.as_slice(), 32);
+    let master = extract(Hash::Sha256, next.as_slice(), &[0; 32]);
+    server.writing = Protection::new(derive(master.as_slice(), "s ap traffic", digest(&said).as_slice(), 32));
+    server.write(DATA, b"hi").unwrap();
+    server.write(ALERT, &[1, 0]).unwrap();
+    server.inner.0.clone()
+}
+
+/// What a client gets from this server.
+fn meet(plan: &Plan) -> Result<Vec<u8>, Error> {
+    let root = key(1);
+    let roots = trust(Draft::authority("Root", "Root").sign(&root, &root).as_slice());
+    let secrets = Secrets { key: [1; 32], random: [2; 32], session: [3; 32] };
+    let mut stream = Stream::connect_with(Quiet(Tape(serve(plan))), "discord.com", &roots, NOW, secrets)?;
+    let mut got: Vec<u8> = Vec::new();
+    stream.read_to_end(&mut got)?;
+    Ok(got)
+}
+
+/// Takes what the client says, and doesn't look at it.
+#[derive(Drop)]
+pub(crate) struct Quiet(pub(crate) Tape);
+
+impl Read for Quiet {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buffer)
+    }
+}
+
+impl Write for Quiet {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// It has to fail before the handshake is over, for this reason.
+fn refused(what: &str, plan: &Plan, wanted: &str) {
+    let why = match meet(plan) {
+        Err(Error::Protocol(why) | Error::Certificate(why)) => why,
+        Err(_) => "another error",
+        Ok(_) => "it was taken",
+    };
+    if why != wanted {
+        eprintln!("{what}: {why}");
+        panic!("{what}");
+    }
+}
+
+#[test]
+fn a_good_server_is_taken() {
+    assert_eq!(meet(&good()).unwrap(), b"hi".to_vec());
+    // Extensions that the client asked for.
+    let mut plan = good();
+    plan.extensions = vec![0, 0, 0, 0, 0, 0, 0, 16, 0, 11, 0, 9, 8, b'h', b't', b't', b'p', b'/', b'1', b'.', b'1'];
+    assert_eq!(meet(&plan).unwrap(), b"hi".to_vec());
+}
+
+/// Whoever made it has all other keys. So nothing before it notices, and it says that nobody changed the greeting.
+#[test]
+fn the_last_message_has_to_fit() {
+    for at in 0..32 {
+        let mut plan = good();
+        plan.finish[at] = 1;
+        refused("finish", &plan, "the handshake was changed on its way");
+    }
+}
+
+#[test]
+fn the_signature_has_to_fit() {
+    let mut plan = good();
+    plan.verify = [1];
+    refused("another text", &plan, "the server doesn't have its key");
+    for scheme in [[5u8, 3], [8, 4], [4, 1], [2, 3], [0, 0]] {
+        let mut plan = good();
+        plan.scheme = scheme;
+        refused("another kind", &plan, "the server doesn't have its key");
+    }
+}
+
+#[test]
+fn the_greeting_has_to_fit() {
+    let wanted = "the server doesn't take TLS 1.3 with ChaCha20-Poly1305 and X25519";
+    let check = |what: &str, change: fn(&mut Plan)| {
+        let mut plan = good();
+        change(&mut plan);
+        refused(what, &plan, wanted);
+    };
+    check("old version", |it| it.version = [3, 4]);
+    check("another session", |it| it.session = vec![4; 32]);
+    check("no session", |it| it.session = Vec::new());
+    check("shorter session", |it| it.session = vec![3; 31]);
+    check("AES-128", |it| it.cipher = [0x13, 1]);
+    check("AES-256", |it| it.cipher = [0x13, 2]);
+    check("compression", |it| it.compression = 1);
+    check("no version", |it| it.hello = vec![(51, None)]);
+    check("TLS 1.2", |it| it.hello = vec![(43, Some(vec![3, 3])), (51, None)]);
+    check("TLS 1.4", |it| it.hello = vec![(43, Some(vec![3, 5])), (51, None)]);
+    check("two versions", |it| it.hello = vec![(43, Some(vec![3, 4])), (43, Some(vec![3, 4])), (51, None)]);
+    check("two shares", |it| it.hello = vec![(43, Some(vec![3, 4])), (51, None), (51, None)]);
+    check("no share", |it| it.hello = vec![(43, Some(vec![3, 4]))]);
+    check("another group", |it| it.hello = vec![(43, Some(vec![3, 4])), (51, Some([vec![0, 0x17], field(2, &[9; 32])].concat()))]);
+    check("a shared key that nobody offered", |it| it.hello.push((41, Some(vec![0, 0]))));
+    // The SHA-256 of "HelloRetryRequest".
+    check("asks again", |it| it.random = Hash::Sha256.digest(b"HelloRetryRequest").as_slice().try_into().unwrap());
+}
+
+#[test]
+fn unasked_extensions_are_refused() {
+    let wanted = "the server uses an extension that nobody asked for";
+    for extensions in [
+        // HTTP/2, a name of no kind, early data, and one that nobody knows.
+        vec![0u8, 0, 0, 16, 0, 5, 0, 3, 2, b'h', b'2'],
+        vec![0, 0, 0, 16, 0, 2, 0, 0],
+        vec![0, 0, 0, 42, 0, 0],
+        vec![0, 0, 0x99, 0x99, 0, 0],
+        // Those of the first message have no place here.
+        vec![0, 0, 0, 43, 0, 2, 3, 4],
+        vec![0, 0, 0, 13, 0, 0],
+    ] {
+        let mut plan = good();
+        plan.extensions = extensions;
+        refused("extension", &plan, wanted);
+    }
+}
+
+/// What comes before a key changes has to be encrypted with the old one, and what comes after it with the new one.
+#[test]
+fn keys_change_between_records() {
+    let ticket = handshake::message(TICKET, &[7; 40]);
+    for early in [ticket.clone(), handshake::message(EXTENSIONS, &[0, 0]), vec![EXTENSIONS], vec![EXTENSIONS, 0, 0]] {
+        let mut plan = good();
+        plan.early = early;
+        refused("early", &plan, "a key changes within a record");
+    }
+    for late in [ticket.clone(), vec![TICKET], handshake::message(KEY_UPDATE, &[0])] {
+        let mut plan = good();
+        plan.late = late;
+        refused("late", &plan, "a key changes within a record");
+    }
+}
+
+#[test]
+fn nothing_comes_bare() {
+    let mut plan = good();
+    plan.is_bare = true;
+    refused("bare", &plan, "a record isn't encrypted");
+}
+
+#[test]
+fn certificates_are_only_for_us() {
+    let mut plan = good();
+    plan.context = vec![1];
+    refused("context", &plan, "the server's list of them can't be read");
+    let mut plan = good();
+    plan.asks = true;
+    refused("asks", &plan, "the server wants a certificate from the client");
+}
+
+// ---- After the handshake
+
+const SECRET: [u8; 32] = [8; 32];
+
+/// Reads to the end of what this server says after the handshake. It gives the data, and whether it ended well.
+fn listen(said: Vec<u8>) -> (Vec<u8>, bool) {
+    let mut stream = Stream::already_open(Quiet(Tape(said)), SECRET.to_vec(), vec![9; 32]);
+    let mut got: Vec<u8> = Vec::new();
+    let is_good = stream.read_to_end(&mut got).is_ok();
+    // Once something went wrong, nothing works any more.
+    if !is_good {
+        assert!(stream.read(&mut [0; 9]).is_err() && stream.write(b"more").is_err());
+    }
+    (got, is_good)
+}
+
+/// Lets a server say this between "one" and "two".
+fn between(say: impl Fn(&mut Records<Sink>) + Drop) -> (Vec<u8>, bool) {
+    let mut server = Records::new(Sink(Vec::new()));
+    server.writing = Protection::new(SECRET.to_vec());
+    server.write(DATA, b"one").unwrap();
+    say(&mut server);
+    server.write(DATA, b"two").unwrap();
+    server.write(ALERT, &[1, 0]).unwrap();
+    listen(server.inner.0.clone())
+}
+
+/// Encrypts the first record by hand, with any content.
+fn first(plain: &[u8]) -> Vec<u8> {
+    let key = Key::new(derive(&SECRET, "key", &[], 32).as_slice()).unwrap();
+    let nonce: [u8; 12] = derive(&SECRET, "iv", &[], 12).as_slice().try_into().unwrap();
+    let length = ((plain.len() + 16) as u16).to_be_bytes();
+    let head = [DATA, 3, 3, length[0], length[1]];
+    let mut out = head.to_vec();
+    out.extend_from_slice(seal(&key, &nonce, &head, plain).as_slice());
+    out
+}
+
+#[test]
+fn wrong_things_after_the_handshake() {
+    let whole = (b"onetwo".to_vec(), true);
+    let cut = (b"one".to_vec(), false);
+    assert_eq!(between(|_| {}), whole);
+    assert_eq!(between(|it| it.write(HANDSHAKE, handshake::message(TICKET, &[7; 9]).as_slice()).unwrap()), whole);
+    assert_eq!(between(|it| it.write_change().unwrap()), cut);
+    // Messages of the handshake, a whole one that nobody knows, and data within one.
+    for kind in [0u8, 1, SERVER_HELLO, EXTENSIONS, CERTIFICATE, REQUEST, VERIFY, FINISHED, 99] {
+        assert_eq!(between(move |it| it.write(HANDSHAKE, handshake::message(kind, &[0, 0]).as_slice()).unwrap()), cut);
+    }
+    assert_eq!(between(|it| it.write(HANDSHAKE, &[TICKET, 0, 0, 9, 1]).unwrap()), cut);
+    // A key update with something after it, and one that says nothing known.
+    let update = handshake::message(KEY_UPDATE, &[0]);
+    let more = [update.clone(), handshake::message(TICKET, &[])].concat();
+    assert_eq!(
+        between(move |it| {
+            it.write(HANDSHAKE, more.as_slice()).unwrap();
+            it.writing = it.writing.as_ref().unwrap().next();
+        }),
+        cut
+    );
+    assert_eq!(between(|it| it.write(HANDSHAKE, handshake::message(KEY_UPDATE, &[2]).as_slice()).unwrap()), cut);
+    assert_eq!(between(|it| it.write(HANDSHAKE, handshake::message(KEY_UPDATE, &[]).as_slice()).unwrap()), cut);
+    // Without its content, without encryption, and of an unknown kind.
+    assert_eq!(between(|it| it.write(0, &[HANDSHAKE]).unwrap()), cut);
+    assert_eq!(between(|it| it.write(0, &[ALERT]).unwrap()), cut);
+    assert_eq!(between(|it| it.inner.0.extend_from_slice(&[ALERT, 3, 3, 0, 2, 1, 0])), cut);
+    assert_eq!(between(|it| it.inner.0.extend_from_slice(&[DATA, 3, 3, 0, 2, 1, 0])), cut);
+    assert_eq!(between(|it| it.write(99, b"x").unwrap()), cut);
+}
+
+/// A record holds 16384 bytes and its kind. Zeros after that are fine, as long as all of it fits.
+#[test]
+fn records_have_a_largest_size() {
+    let mut largest = vec![7u8; 16384];
+    largest.push(DATA);
+    assert_eq!(listen(first(largest.as_slice())).0.len(), 16384);
+    let mut longer = vec![7u8; 16385];
+    longer.push(DATA);
+    assert_eq!(listen(first(longer.as_slice())), (Vec::new(), false));
+    // There is nothing but zeros in it.
+    assert_eq!(listen(first(&[0; 20])), (Vec::new(), false));
+}
+
+/// Numbers never start again, whatever the side. A key that is used up ends the connection.
+#[test]
+fn a_key_is_used_up() {
+    let mut server = Records::new(Sink(Vec::new()));
+    server.writing = Protection::new(SECRET.to_vec());
+    server.writing.as_mut().unwrap().skip_to(u64::MAX - 1);
+    server.write(DATA, b"last").unwrap();
+    assert!(server.write(DATA, b"over").is_err());
+}
+
+/// The server's certificate isn't checked twice, so this makes sure that the test's own root is what counts.
+#[test]
+fn another_root_is_no_use() {
+    let roots = Roots::from_pem(ROOT).unwrap();
+    let secrets = Secrets { key: [1; 32], random: [2; 32], session: [3; 32] };
+    let result = Stream::connect_with(Quiet(Tape(serve(&good()))), "discord.com", &roots, NOW, secrets);
+    assert!(matches!(result, Err(Error::Certificate(_))));
+}

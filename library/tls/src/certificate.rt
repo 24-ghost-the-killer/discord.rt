@@ -17,6 +17,7 @@ const EC_SHA512: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 4];
 const KEY_USAGE: &[u8] = &[0x55, 0x1d, 15];
 const NAMES: &[u8] = &[0x55, 0x1d, 17];
 const CONSTRAINTS: &[u8] = &[0x55, 0x1d, 19];
+const NAME_LIMITS: &[u8] = &[0x55, 0x1d, 30];
 const POLICIES: &[u8] = &[0x55, 0x1d, 32];
 const PURPOSES: &[u8] = &[0x55, 0x1d, 37];
 const ANY_PURPOSE: &[u8] = &[0x55, 0x1d, 37, 0];
@@ -137,7 +138,7 @@ impl Certificate {
                 seen.push(id.to_vec());
                 let mut is_critical = false;
                 if extension.peek() == Some(BOOLEAN) {
-                    is_critical = extension.expect(BOOLEAN)? == &[0xffu8];
+                    is_critical = read_boolean(extension.expect(BOOLEAN)?)?;
                 }
                 let content = extension.expect(BYTES)?;
                 extension.finish()?;
@@ -151,7 +152,7 @@ impl Certificate {
         if id == CONSTRAINTS {
             let mut fields = content.enter(SEQUENCE)?;
             if fields.peek() == Some(BOOLEAN) {
-                self.is_authority = fields.expect(BOOLEAN)? == &[0xffu8];
+                self.is_authority = read_boolean(fields.expect(BOOLEAN)?)?;
             }
             if !fields.is_empty() {
                 let digits = fields.number()?;
@@ -182,7 +183,9 @@ impl Certificate {
                     self.names.push(std::str::from_utf8(name).ok()?.to_string());
                 }
             }
-        } else if id != POLICIES && is_critical {
+        } else if id == NAME_LIMITS || (id != POLICIES && is_critical) {
+            // Limits for the names below an authority have to be critical, but some leave that out. This code can't check
+            // them, so it never trusts such an authority.
             self.has_unknown_rule = true;
             return Some(());
         } else {
@@ -324,6 +327,15 @@ fn read_key(mut reader: Reader<'_>) -> Option<PublicKey> {
         return None;
     }
     Some(PublicKey::Ec(curve, point.get(..size)?.to_vec(), point.get(size..)?.to_vec()))
+}
+
+/// Only 0 and 255 are right. Anything else could hide a rule that has to be followed.
+fn read_boolean(content: &[u8]) -> Option<bool> {
+    match content {
+        [0] => Some(false),
+        [0xff] => Some(true),
+        _ => None,
+    }
 }
 
 /// Reads a time as seconds since 1970.
