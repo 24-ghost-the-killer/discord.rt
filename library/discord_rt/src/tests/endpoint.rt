@@ -288,14 +288,14 @@ fn reads_visits() {
 fn remembers_signatures_as_long_as_they_count() {
     let seen = Signatures::new();
     let signature = |number: u32| number.to_be_bytes().to_vec();
-    // Half of them count until 100, and the rest until 200.
+    // Each counts for 600 seconds. Half of them were signed at 1000, and the rest at 1100.
     for number in 0..10000u32 {
-        assert!(seen.is_new(signature(number), if number % 2 == 0 { 100 } else { 200 }, 50));
+        assert!(seen.is_new(signature(number), if number % 2 == 0 { 1000 } else { 1100 }, 1100));
     }
-    assert!(!seen.is_new(signature(0), 100, 100) && seen.count() == 10000);
+    assert!(!seen.is_new(signature(0), 1000, 1600) && seen.count() == 10000);
     // With one more, only those go whose time is over.
-    assert!(seen.is_new(signature(10000), 200, 101) && seen.count() == 5001);
-    assert!((0..10000u32).filter(|it| it % 2 == 1).all(|it| !seen.is_new(signature(it), 200, 101)));
+    assert!(seen.is_new(signature(10000), 1100, 1601) && seen.count() == 5001);
+    assert!((0..10000u32).filter(|it| it % 2 == 1).all(|it| !seen.is_new(signature(it), 1100, 1601)));
 }
 
 /// What a page tells the browser stays the same, whatever it shows.

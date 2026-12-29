@@ -54,7 +54,7 @@ impl Seen {
     }
 
     /// Remembers a signature until its time is over. A copy of a request has the same one.
-    pub(crate) fn is_new(&self, signature: Vec<u8>, until: u64, now: u64) -> bool {
+    pub(crate) fn is_new(&self, signature: Vec<u8>, signed_at: u64, now: u64) -> bool {
         let mut seen = self.0.lock();
         if seen.contains_key(&signature) {
             return false;
@@ -62,7 +62,7 @@ impl Seen {
         if seen.len() >= MOST_SEEN {
             seen.retain(|_, until| *until >= now);
         }
-        seen.insert(signature, until);
+        seen.insert(signature, signed_at.saturating_add(WINDOW));
         true
     }
 
@@ -285,7 +285,7 @@ impl Server {
             _ => return plain(400, "Its type is unknown"),
         };
         let Some(signature) = unhex::<64>(signature) else { return empty(400) };
-        if !self.seen.is_new(signature.to_vec(), signed_at.saturating_add(WINDOW), now) {
+        if !self.seen.is_new(signature.to_vec(), signed_at, now) {
             // Discord didn't get the answer the first time, or somebody sends a copy.
             return empty(status);
         }
