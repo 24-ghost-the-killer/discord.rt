@@ -44,7 +44,7 @@ pub fn read_response<R: Read>(stream: &mut R) -> Result<Response, Error> {
         None => None,
     };
     if is_chunked {
-        response.body = read_chunks(stream, MAX_BODY)?;
+        response.body = read_chunks(stream, MAX_BODY, false)?;
     } else if let Some(length) = length {
         read_exactly(stream, length, &mut response.body, MAX_BODY)?;
     } else {
@@ -124,16 +124,23 @@ pub(crate) fn read_line<R: Read>(stream: &mut R, limit: usize) -> Result<(String
     }
 }
 
-/// Reads chunks of up to `most` bytes together.
-pub(crate) fn read_chunks<R: Read>(stream: &mut R, most: usize) -> Result<Vec<u8>, Error> {
+/// Reads chunks of up to `most` bytes together. If it is strict, it takes nothing that another program could read in
+/// another way: bare line breaks, or anything around a size.
+pub(crate) fn read_chunks<R: Read>(stream: &mut R, most: usize, is_strict: bool) -> Result<Vec<u8>, Error> {
     let mut body = Vec::new();
     loop {
-        let (line, _) = read_line(stream, 1024)?;
+        let (line, is_whole) = read_line(stream, 1024)?;
+        if is_strict && (!is_whole || line.contains('\r')) {
+            return Err(Error::BadResponse("a line of its chunks is broken"));
+        }
         // A chunk's size may have extensions after a `;`.
         let digits = match line.split_once(';') {
             Some((digits, _)) => digits,
             None => line.as_str(),
         };
+        if is_strict && !digits.as_bytes().iter().all(|it| it.is_ascii_hexdigit()) {
+            return Err(Error::BadResponse("a chunk's size isn't a number"));
+        }
         let Ok(size) = usize::from_str_radix(digits.trim(), 16) else {
             return Err(Error::BadResponse("a chunk's size isn't a number"));
         };
@@ -141,14 +148,18 @@ pub(crate) fn read_chunks<R: Read>(stream: &mut R, most: usize) -> Result<Vec<u8
             break;
         }
         read_exactly(stream, size, &mut body, most)?;
-        if !read_line(stream, 2)?.0.is_empty() {
+        let (rest, is_whole) = read_line(stream, 2)?;
+        if !rest.is_empty() || is_strict && !is_whole {
             return Err(Error::BadResponse("a chunk is longer than it says"));
         }
     }
     // Trailers may follow, up to an empty line.
     let mut room = MAX_HEAD;
     loop {
-        let (line, _) = read_line(stream, room)?;
+        let (line, is_whole) = read_line(stream, room)?;
+        if is_strict && !is_whole {
+            return Err(Error::BadResponse("a line of its chunks is broken"));
+        }
         if line.is_empty() {
             return Ok(body);
         }

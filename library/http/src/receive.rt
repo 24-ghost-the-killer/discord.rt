@@ -72,7 +72,7 @@ pub fn read_request<R: Read>(stream: &mut R, most: usize) -> Result<Received, Er
         if !is_chunked || request.has("Content-Length") || version != "HTTP/1.1" {
             return Err(Error::BadRequest("its length is told in a way that isn't clear"));
         }
-        request.body = read_chunks(stream, most)?;
+        request.body = read_chunks(stream, most, true)?;
     } else if request.has("Content-Length") {
         let length = match request.header("Content-Length") {
             Some(text) if text.as_bytes().iter().all(|it| it.is_ascii_digit()) => text.parse::<usize>().ok(),
