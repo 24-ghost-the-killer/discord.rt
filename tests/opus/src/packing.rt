@@ -22,38 +22,101 @@ fn made() -> Vec<i16> {
     all
 }
 
+/// Drums that fade away, with a hum on the right for a while, and then nothing at all.
+fn drums() -> Vec<i16> {
+    let mut x = 12345u32;
+    let mut all = Vec::new();
+    for i in 0..48000 {
+        x = x.wrapping_mul(1103515245).wrapping_add(12345) & 0x7fffffff;
+        let noise = (x >> 16) as i32 % 4001 - 2000;
+        let beat = i % 6000;
+        let loud = if beat < 3000 { 12000 >> (beat / 300) } else { 0 };
+        let mut left = noise * loud / 2000;
+        let mut right = if i / 12000 % 2 == 1 { -left / 3 } else { 0 };
+        if i / 12000 == 2 {
+            right += if i / 40 % 2 == 1 { 3000 } else { -3000 };
+        }
+        if i >= 36000 && i < 42000 {
+            (left, right) = (0, 0);
+        }
+        all.push(left as i16);
+        all.push(right as i16);
+    }
+    all
+}
+
 /// The length of a frame, the size of its packet, and the sum of all packets from the reference.
-const SUMS: [(i32, usize, u64); 12] = [
+const SUMS: [(i32, usize, u64); 20] = [
+    (0, 15, 0x96104b9b43fdd879),
     (0, 28, 0xde3aaee5823e5156),
+    (0, 60, 0x226d567c720a41b3),
     (0, 160, 0x69bb165047eaf13b),
     (0, 900, 0xd55bc092f43a6936),
+    (1, 15, 0xd5d8cbe2337ba08c),
     (1, 28, 0x84edaa13ba23f4ae),
+    (1, 60, 0x80e3ff5bcdacebd0),
     (1, 160, 0x39fec6d43768c680),
     (1, 900, 0x85e88c5824c7dfe3),
+    (2, 15, 0x6d604db2187f61dc),
     (2, 28, 0x3669b1a55f551217),
+    (2, 60, 0xc71ba9cc6ce4afd5),
     (2, 160, 0x6721fdf1a15f38f0),
     (2, 900, 0x77b92bb616dae6d8),
+    (3, 15, 0x4834f20c5c23d9ab),
     (3, 28, 0x585f62569967c653),
+    (3, 60, 0xc8cd57aed89e8acb),
     (3, 160, 0x3453e37be6e2ce40),
     (3, 900, 0x70553f8168a6e6be),
 ];
 
-#[test]
-fn as_the_reference() {
-    let sound = made();
-    for (length, size, wanted) in SUMS {
+/// The same for the drums.
+const DRUMS: [(i32, usize, u64); 20] = [
+    (0, 15, 0x3fb8998aaadfc446),
+    (0, 28, 0x783a452e92727d41),
+    (0, 60, 0xb605e1a7445e62ed),
+    (0, 160, 0x1feafb7c675d714a),
+    (0, 900, 0x09e28c6ed3663c76),
+    (1, 15, 0xfad146b18f03e056),
+    (1, 28, 0x479f015ad01b415a),
+    (1, 60, 0xc1f13cb050372176),
+    (1, 160, 0x7902a34e7d7eb120),
+    (1, 900, 0xf0b054bb20845e81),
+    (2, 15, 0x9a52eac9e5d71baa),
+    (2, 28, 0x85ea75a717cf5664),
+    (2, 60, 0x9550076d213bcc61),
+    (2, 160, 0xe61d87a380106338),
+    (2, 900, 0xf203fc4fbf47f568),
+    (3, 15, 0xeb4e1b1ce442f091),
+    (3, 28, 0x3217e38ab67998c3),
+    (3, 60, 0xc32200ad77be8ee0),
+    (3, 160, 0x47d1564c03de26a8),
+    (3, 900, 0xc786c22da991aae8),
+];
+
+fn check(sound: &[i16], sums: &[(i32, usize, u64)]) {
+    for (length, size, wanted) in sums.iter() {
         let mut encoder = Encoder::new(64000);
         let mut sum = 0xcbf29ce484222325u64;
-        for part in sound.chunks_exact(240usize << length) {
-            for byte in encoder.frame(part, Int(length), size).unwrap().iter() {
+        for part in sound.chunks_exact(240usize << *length) {
+            for byte in encoder.frame(part, Int(*length), *size).unwrap().iter() {
                 sum = (sum ^ *byte as u64).wrapping_mul(0x100000001b3);
             }
         }
-        if sum != wanted {
+        if sum != *wanted {
             eprintln!("length {length}, size {size}: the sum is {sum:016x}, not {wanted:016x}");
             panic!("not as the reference");
         }
     }
+}
+
+#[test]
+fn as_the_reference() {
+    check(made().as_slice(), &SUMS);
+}
+
+#[test]
+fn drums_as_the_reference() {
+    check(drums().as_slice(), &DRUMS);
 }
 
 /// Two tones, the second only on the right.

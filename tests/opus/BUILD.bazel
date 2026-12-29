@@ -14,11 +14,18 @@ rattle_binary(
 # The files as constants. src/files has streams of made up sounds, packed by the reference.
 _FILES = [
     "both",
+    "both_40",
     "jumping",
     "music",
     "narrow",
     "short",
+    "slow_20",
+    "slow_5",
     "speech",
+    "speech_40",
+    "twice_10",
+    "twice_20",
+    "twice_40",
 ]
 
 genrule(

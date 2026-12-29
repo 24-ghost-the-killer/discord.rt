@@ -3,7 +3,7 @@
 #![targets("x86_64-linux")]
 
 use opus::Decoder;
-use streams::{BOTH, JUMPING, MUSIC, NARROW, SHORT, SPEECH};
+use streams::{BOTH, BOTH_40, JUMPING, MUSIC, NARROW, SHORT, SLOW_20, SLOW_5, SPEECH, SPEECH_40, TWICE_10, TWICE_20, TWICE_40};
 
 /// The sums are those of the reference: nothing is lost, some packets are lost, the same with the copy in the next one, and
 /// many in a row are lost.
@@ -91,4 +91,109 @@ fn speech_as_on_a_phone() {
 #[test]
 fn from_one_kind_to_another() {
     check(&Case { name: "jumping", file: JUMPING, sums: [0x3273c06914b5d05f, 0xacb92c16269cd332, 0xbb4ac6b615d39b75, 0x6d52e330dbae0cd5] });
+}
+
+/// Each packet also has a second copy of the speech before it, for when that gets lost. The encoder also changes between speech and music.
+#[test]
+fn speech_that_comes_twice() {
+    check(&Case { name: "twice_10", file: TWICE_10, sums: [0x336c32c0c6a2d689, 0x1d140c666bcf6dc6, 0xb09662f7efed4d79, 0x27493f699e4e31cc] });
+    check(&Case { name: "twice_20", file: TWICE_20, sums: [0x0c9814c96ae831f1, 0x216f2b8a781326ad, 0x0d9e1cb0c826f880, 0x6a5c170a90f854f7] });
+    check(&Case { name: "twice_40", file: TWICE_40, sums: [0x0703c98bc278b193, 0xc04e51fb260257fb, 0x0d1febfb29eed37d, 0x0703c98bc278b193] });
+}
+
+/// With so few bits that much is left out.
+#[test]
+fn few_bits() {
+    check(&Case { name: "slow_5", file: SLOW_5, sums: [0x17f79fce86f47f0d, 0x7df574511c4f4b7d, 0x7df574511c4f4b7d, 0x2011372357031b5c] });
+    check(&Case { name: "slow_20", file: SLOW_20, sums: [0x88076b93790c6b79, 0xf97f2a1203d19189, 0xf97f2a1203d19189, 0x05a882daca9d5ae1] });
+}
+
+#[test]
+fn long_packets() {
+    check(&Case { name: "speech_40", file: SPEECH_40, sums: [0x8a681f0627bc476c, 0x1088fb0f7259282b, 0x67baa058725115d9, 0x8a681f0627bc476c] });
+    check(&Case { name: "both_40", file: BOTH_40, sums: [0x5d3087a33b1726a1, 0xbeed04de93d7f689, 0xbeed04de93d7f689, 0x5d3087a33b1726a1] });
+}
+
+/// How a packet says the size of a frame.
+fn size_of(frame: &[u8]) -> Vec<u8> {
+    let size = frame.len();
+    if size < 252 { vec![size as u8] } else { vec![(252 + size % 4) as u8, ((size - 252 - size % 4) / 4) as u8] }
+}
+
+/// These frames in one packet of the kind that has any number of them. Its second byte says more: 128 for frames of different sizes,
+/// and 64 for padding at the end, whose size is here as the bytes that say it.
+fn together(first: u8, frames: &[Vec<u8>], padding: Option<(&[u8], usize)>) -> Vec<u8> {
+    let is_mixed = frames.iter().any(|it| it.len() != frames[0].len());
+    let how = frames.len() as u8 + if is_mixed { 128 } else { 0 } + if padding.is_some() { 64 } else { 0 };
+    let mut out = vec![first | 3, how];
+    if let Some((bytes, _)) = padding {
+        out.extend_from_slice(bytes);
+    }
+    if is_mixed {
+        for frame in frames[..frames.len() - 1].iter() {
+            out.extend(size_of(frame));
+        }
+    }
+    for frame in frames.iter() {
+        out.extend_from_slice(frame);
+    }
+    if let Some((_, count)) = padding {
+        out.extend(vec![0u8; count]);
+    }
+    out
+}
+
+#[test]
+fn many_frames_in_one_packet() {
+    // All of these have one frame each, first with sizes under 252 and then with larger ones.
+    let mut count = 0usize;
+    for file in [MUSIC, SHORT, BOTH] {
+        let all = packets(file);
+        for some in all.chunks_exact(3) {
+            let first = some[0].0[0];
+            if first & 3 != 0 || some.iter().any(|it| it.0[0] != first) {
+                continue;
+            }
+            count += 1;
+            let mut frames: Vec<Vec<u8>> = some.iter().map(|it| it.0[1..].to_vec()).collect();
+            for is_equal in [false, true] {
+                if is_equal {
+                    // Music can end with bytes that nobody needs, so the sound is another one here, but the same in each packet.
+                    let most = frames.iter().map(|it| it.len()).max().unwrap();
+                    for frame in frames.iter_mut() {
+                        frame.resize(most, 0);
+                    }
+                }
+                let mut one = Decoder::new();
+                let mut wanted = Vec::new();
+                for frame in frames.iter() {
+                    let mut packet = vec![first];
+                    packet.extend_from_slice(frame);
+                    wanted.extend(one.decode(packet.as_slice()).unwrap());
+                }
+                for padding in [None, Some(([0u8].as_slice(), 0)), Some(([7u8].as_slice(), 7)), Some(([255u8, 0].as_slice(), 254)), Some(([255u8, 255, 9].as_slice(), 517))] {
+                    let packet = together(first, frames.as_slice(), padding);
+                    assert!(Decoder::new().decode(packet.as_slice()).unwrap() == wanted);
+                }
+                // One byte too much, and more padding than there are bytes.
+                let mut broken = together(first, frames.as_slice(), None);
+                if is_equal {
+                    broken.push(0);
+                    assert!(Decoder::new().decode(broken.as_slice()).is_none());
+                }
+                assert!(Decoder::new().decode(&[first | 3, 64 + 3, 255, 255, 1, 2, 3]).is_none());
+            }
+            // Two frames have shorter ways, with the size of the first, or of the same size.
+            let mut two = vec![first | 2];
+            two.extend(size_of(&frames[0]));
+            two.extend_from_slice(&frames[0]);
+            two.extend_from_slice(&frames[1]);
+            let mut same = vec![first | 1];
+            same.extend_from_slice(&frames[0]);
+            same.extend_from_slice(&frames[1]);
+            let wanted = Decoder::new().decode(together(first, &frames[..2], None).as_slice()).unwrap();
+            assert!(Decoder::new().decode(two.as_slice()).unwrap() == wanted && Decoder::new().decode(same.as_slice()).unwrap() == wanted);
+        }
+    }
+    assert!(count >= 10);
 }

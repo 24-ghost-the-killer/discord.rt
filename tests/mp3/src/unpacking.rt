@@ -30,7 +30,7 @@ const LATE: usize = 529 * 2;
 
 #[test]
 fn like_another_decoder() {
-    assert_eq!(FILES.len(), 34);
+    assert_eq!(FILES.len(), 36);
     for (name, file, near) in FILES.iter() {
         let (_, all) = unpack(file, file.len());
         let mut worst = 0i32;
@@ -149,4 +149,44 @@ fn only_the_start() {
     let (_, wanted) = unpack(TUNE, 4096);
     assert!(all.len() == 16 * 2304);
     assert!(all[..] == wanted[..all.len()]);
+}
+
+#[test]
+fn a_title_with_music_in_it() {
+    // A picture can be anything, also a whole file with music. It is longer than one piece, and isn't played.
+    let wanted = unpack(TUNE, 5000);
+    let size = TUNE.len();
+    let mut file = b"ID3\x04\x00\x00".to_vec();
+    file.extend_from_slice(&[0, (size >> 14) as u8 & 127, (size >> 7) as u8 & 127, size as u8 & 127]);
+    file.extend_from_slice(TUNE);
+    file.extend_from_slice(TUNE);
+    for piece in [100, 1000, 100_000] {
+        assert!(unpack(file.as_slice(), piece) == wanted);
+    }
+}
+
+#[test]
+fn one_frame_is_enough() {
+    // The first frame has 182 bytes. No other one follows that says that it is one, but the end does.
+    let (rate, all) = unpack(&TUNE[..182], 4096);
+    assert!(rate == 44100 && all.len() == 2304);
+    let mut mp3 = Mp3::new();
+    mp3.push(&TUNE[..181]);
+    mp3.finish();
+    assert!(mp3.next().is_err());
+}
+
+#[test]
+fn starts_anew_after_a_break() {
+    // Most frames take bytes from those before them. After a hole, those are other ones, so such a frame is left silent. This one starts
+    // at the third, which needs 86 of them.
+    let (first, wanted) = (unpack(TUNE, 5000).1, unpack(&TUNE[365..], 5000).1);
+    let mut file = TUNE.to_vec();
+    file.extend_from_slice(&[0u8; 100]);
+    file.extend_from_slice(&TUNE[365..]);
+    let (_, all) = unpack(file.as_slice(), 4096);
+    let second = &all[first.len()..];
+    assert!(all[..first.len()] == first[..] && second.len() == wanted.len());
+    // The old sound fades out over the first frame. From then on, nothing is left of it.
+    assert!(second[2304..] == wanted[2304..] && second[..2304] != wanted[..2304]);
 }

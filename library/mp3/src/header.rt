@@ -66,11 +66,6 @@ impl Header {
         self.is_mpeg1 == other.is_mpeg1 && self.rate == other.rate
     }
 
-    /// How many channels the frame has.
-    pub(crate) fn channels(&self) -> Int {
-        if self.is_mono { Int(1) } else { Int(2) }
-    }
-
     /// Where the sound starts, or what says how it is packed.
     pub(crate) fn about(&self) -> Int {
         if self.has_sum { Int(6) } else { Int(4) }
