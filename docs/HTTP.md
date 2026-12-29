@@ -50,9 +50,13 @@ Discord only calls addresses with HTTPS. The bot's server has none, so another p
 
 ```
 bot.example.com {
-    reverse_proxy 127.0.0.1:8080
+    reverse_proxy 127.0.0.1:8080 {
+        request_buffers 1MB
+    }
 }
 ```
+
+`request_buffers` lets Caddy wait until it has the whole request, as nginx does anyway. Without it, 200 visitors who each send half a request can keep Discord's from the bot.
 
 With nginx, within a `server` that has its certificate:
 
