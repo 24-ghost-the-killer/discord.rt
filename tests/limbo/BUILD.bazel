@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# Not a test of its own, since the cases are 42 MB and aren't in this repository. toolchain/encryption/limbo.sh fetches them.
+rattle_binary(
+    name = "limbo",
+    proved = False,
+    deps = [
+        "//library/tls",
+        "@rattle//library/std",
+    ],
+)

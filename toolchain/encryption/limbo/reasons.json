@@ -1,0 +1,30 @@
+{
+  "accepted": {
+    "pathlen::max-chain-depth-*": "The limit is one that the case asks for, and not one of the certificates.",
+    "*::crl::*": "This library doesn't ask whether a certificate was revoked. docs/TLS.md says so.",
+    "rfc5280::aki::*": "Authorities have to write down which key signed them. Who signed it is checked anyway.",
+    "rfc5280::ski::*": "Authorities have to write down the name of their key. It is only a hint for finding them.",
+    "webpki::aki::root-with-aki-*": "A form rule for roots. The system trusts the root already.",
+    "rfc5280::ca-empty-subject": "A form rule for authorities. The signature is checked anyway.",
+    "rfc5280::leaf-ku-keycertsign": "A form rule. Such a certificate still can't sign another one.",
+    "webpki::ee-basicconstraints-ca": "A form rule. The certificate is for the right server and has its key.",
+    "rfc5280::pc::ica-noncritical-pc": "A form rule about how a limit for policies is marked. Nothing here uses policies.",
+    "rfc5280::root-non-critical-basic-constraints": "A form rule for roots. The system trusts the root already.",
+    "rfc5280::san::*": "Form rules for names. The name still has to be the server's.",
+    "webpki::san::public-suffix-*": "A name for all of a domain such as co.uk. Only an authority that the system trusts could sign it.",
+    "webpki::san::san-critical-*": "A form rule for names. The name still has to be the server's.",
+    "rfc5280::serial::*": "A form rule for authorities. The number isn't used.",
+    "webpki::cn::*": "The old field for a name doesn't fit the new one. This library never reads the old one.",
+    "webpki::eku::*": "A form rule for how a purpose is written. Purposes that leave out servers are refused.",
+    "webpki::forbidden-rsa-*": "A form rule for the length of RSA keys. They still have 2048 bits or more.",
+    "webpki::malformed-aia": "An extension that this library doesn't read."
+  },
+  "refused": {
+    "bettertls::*": "Names that are IP addresses, or authorities with limits for names. This library takes neither.",
+    "*::nc::*": "Authorities with limits for names are always refused. No root of Debian has any.",
+    "rfc5280::ca-as-leaf": "A server with the certificate of an authority, and without the purpose of a server.",
+    "pathlen::*": "The same, or an authority that signed itself in between, which counts here.",
+    "rfc9881::ml-dsa-*": "Keys of a kind that this library doesn't know.",
+    "webpki::san::*": "A name that is an IP address."
+  }
+}
