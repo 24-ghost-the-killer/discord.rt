@@ -2,7 +2,9 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
-## Not released yet
+## 2.2.3, 29 December 2026
+
+This release fixes slow or closed connections that could hold a bot up, and voice calls that a bot joins again. Please update, and add `request_buffers` if you use Caddy with `Endpoint`. Bots that work with 2.2.2 need no change.
 
 ### Added
 
