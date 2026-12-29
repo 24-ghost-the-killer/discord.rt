@@ -15,6 +15,7 @@ rattle_binary(
 _FILES = [
     "both",
     "both_40",
+    "garbage",
     "jumping",
     "music",
     "narrow",

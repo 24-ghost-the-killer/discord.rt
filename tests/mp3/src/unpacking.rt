@@ -30,7 +30,7 @@ const LATE: usize = 529 * 2;
 
 #[test]
 fn like_another_decoder() {
-    assert_eq!(FILES.len(), 36);
+    assert_eq!(FILES.len(), 37);
     for (name, file, near) in FILES.iter() {
         let (_, all) = unpack(file, file.len());
         let mut worst = 0i32;

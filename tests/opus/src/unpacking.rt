@@ -3,7 +3,7 @@
 #![targets("x86_64-linux")]
 
 use opus::Decoder;
-use streams::{BOTH, BOTH_40, JUMPING, MUSIC, NARROW, SHORT, SLOW_20, SLOW_5, SPEECH, SPEECH_40, TWICE_10, TWICE_20, TWICE_40};
+use streams::{BOTH, BOTH_40, GARBAGE, JUMPING, MUSIC, NARROW, SHORT, SLOW_20, SLOW_5, SPEECH, SPEECH_40, TWICE_10, TWICE_20, TWICE_40};
 
 /// The sums are those of the reference: nothing is lost, some packets are lost, the same with the copy in the next one, and
 /// many in a row are lost.
@@ -99,6 +99,12 @@ fn speech_that_comes_twice() {
     check(&Case { name: "twice_10", file: TWICE_10, sums: [0x336c32c0c6a2d689, 0x1d140c666bcf6dc6, 0xb09662f7efed4d79, 0x27493f699e4e31cc] });
     check(&Case { name: "twice_20", file: TWICE_20, sums: [0x0c9814c96ae831f1, 0x216f2b8a781326ad, 0x0d9e1cb0c826f880, 0x6a5c170a90f854f7] });
     check(&Case { name: "twice_40", file: TWICE_40, sums: [0x0703c98bc278b193, 0xc04e51fb260257fb, 0x0d1febfb29eed37d, 0x0703c98bc278b193] });
+}
+
+/// Random bytes behind a good first one. They are still packets, and the standard says how they sound. They reach what no encoder makes.
+#[test]
+fn random_packets() {
+    check(&Case { name: "garbage", file: GARBAGE, sums: [0x61233a8711ce851b, 0xd541392a595e40a6, 0x296415284af51bf0, 0x61233a8711ce851b] });
 }
 
 /// With so few bits that much is left out.
