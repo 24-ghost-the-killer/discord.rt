@@ -2,7 +2,9 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
-## Not released yet
+## 2.3.0, 29 December 2026
+
+This release lets bots read two new fields of Discord's, and proves a little more. Bots that work with 2.2.3 need no change.
 
 ### Added
 
