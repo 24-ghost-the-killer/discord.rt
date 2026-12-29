@@ -176,6 +176,40 @@ fn hears_again_in_the_next_call() {
 }
 
 /// The network doubles packets, swaps them and holds some back. None is lost, so not one sample may be different.
+/// The voice server only says who is there after the bot is in. Whoever pressed the button before that is in the channel all the same.
+#[test]
+fn listens_right_after_joining() {
+    let it = Listening::start();
+    let (ann, bob) = (it.user("ann"), it.discord.add_user("bob"));
+    it.discord.join(it.guild_id, bob);
+    it.discord.slow_voice(Duration::from_millis(500));
+    for _ in 0..3 {
+        let call = it.voice.join(&it.context, it.guild_id, it.channel_id).unwrap();
+        call.listen_to(ann).unwrap();
+        // Bob is in the server, but not in the channel. The bot isn't somebody to listen to.
+        assert!(call.listen_to(bob).is_err() && call.listen_to(it.discord.bot_id()).is_err());
+        assert!(call.listening_to() == vec![ann]);
+        call.leave();
+        wait_for("the bot is out", || call.is_over() && !it.discord.is_in_voice(it.channel_id));
+    }
+}
+
+/// The bot sends one message a second about itself, so it still leaves the earlier call while the next one begins.
+#[test]
+fn joins_again_at_once() {
+    let it = Listening::start();
+    let ann = it.user("ann");
+    for _ in 0..3 {
+        let call = it.join(&[ann]);
+        call.listen_to(ann).unwrap();
+        call.leave();
+        assert!(it.voice.call(it.guild_id).is_none());
+    }
+    let call = it.join(&[ann]);
+    thread::sleep(Duration::from_millis(2500));
+    assert!(!call.is_over() && it.discord.is_in_voice(it.channel_id));
+}
+
 #[test]
 fn a_bad_network_changes_nothing() {
     let bot = Listening::start();

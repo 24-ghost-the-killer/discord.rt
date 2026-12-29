@@ -96,6 +96,8 @@ pub struct Calls {
     pub chosen: Option<(String, u64)>,
     /// What the way to the bot does with each packet.
     pub network: Option<Network>,
+    /// How long voice servers wait before they say who is there.
+    pub pause: Duration,
 }
 
 /// Takes a packet, and gives those that arrive now.
@@ -103,7 +105,7 @@ pub type Network = Box<dyn FnMut(Vec<u8>) -> Vec<Vec<u8>> + Send + Unconditional
 
 impl Calls {
     pub fn new() -> Calls {
-        Calls { port: 0, udp_port: 0, socket: None, listening: BTreeSet::new(), rooms: BTreeMap::new(), states: BTreeMap::new(), chosen: None, network: None }
+        Calls { port: 0, udp_port: 0, socket: None, listening: BTreeSet::new(), rooms: BTreeMap::new(), states: BTreeMap::new(), chosen: None, network: None, pause: Duration::ZERO }
     }
 
     pub fn states_in(&self, guild_id: u64) -> Value {
@@ -564,6 +566,7 @@ fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
     let say = |payload: Value| write_frame(&*line, 1, payload.to_json().as_bytes());
     say(payload(8, Value::object().with("heartbeat_interval", Value::Number("1000.0".to_string())).with("v", Value::from_u64(8))));
     let mut channel_id: Option<u64> = None;
+    let world_of = world;
     loop {
         let (kind, message) = read_frame(&mut stream, 1000000)?;
         if kind == 8 {
@@ -621,7 +624,15 @@ fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
                     .with("secret_key", key)
                     .with("dave_protocol_version", Value::from_u64(version));
                 bot.tell_json(4, description);
-                bot.is_in = true;
+                let (ssrc, pause) = (bot.ssrc, world.voice.pause);
+                if !pause.is_zero() {
+                    drop(world);
+                    thread::sleep(pause);
+                    world = world_of.lock();
+                }
+                let room = world.voice.rooms.get_mut(&channel_id?)?;
+                // It may be gone again, or here with another connection.
+                room.bot.as_mut().filter(|it| it.ssrc == ssrc)?.is_in = true;
                 room.server.connect(BOT);
                 room.settle();
             }

@@ -71,11 +71,20 @@ pub fn calls(seconds: u64, every: u64) -> bool {
         let mut round = 0u64;
         while Instant::now() < until {
             round += 1;
-            let Ok(call) = voice.join(&context, guild, channel) else {
+            let mut stick = |why: String| {
+                println!("round {round}: {why}");
                 let _ = sticks.fetch_add(1, Ordering::AcqRel);
-                continue;
             };
-            let is_agreed = call.listen_to(ann).is_ok();
+            let call = match voice.join(&context, guild, channel) {
+                Ok(call) => call,
+                Err(error) => {
+                    stick(format!("the bot can't join: {error}"));
+                    continue;
+                }
+            };
+            if let Err(error) = call.listen_to(ann) {
+                stick(format!("the bot can't listen: {error}"));
+            }
             // Only with a first packet, Discord says which number their sound has.
             if wait(|| place.is_in_voice(channel)) {
                 place.speak(channel, ann, &[0xf8, 0xff, 0xfe]);
@@ -86,8 +95,10 @@ pub fn calls(seconds: u64, every: u64) -> bool {
                 next += 1;
                 mine.get(next % 100).filter(|_| next < 150).cloned()
             }));
-            if !is_agreed || is_played.is_err() || !wait(|| place.is_listened_to(channel, ann)) {
-                let _ = sticks.fetch_add(1, Ordering::AcqRel);
+            if let Err(error) = is_played {
+                stick(format!("the bot can't play: {error}"));
+            } else if !wait(|| place.is_listened_to(channel, ann)) {
+                stick("the bot doesn't listen".to_string());
             }
             for packet in all[..100].iter() {
                 if place.is_listened_to(channel, ann) {
@@ -104,7 +115,7 @@ pub fn calls(seconds: u64, every: u64) -> bool {
             }
             call.leave();
             if !wait(|| call.is_over() && !place.is_in_voice(channel)) {
-                let _ = sticks.fetch_add(1, Ordering::AcqRel);
+                stick("the bot doesn't leave".to_string());
             }
             let _ = joins.fetch_add(1, Ordering::AcqRel);
         }

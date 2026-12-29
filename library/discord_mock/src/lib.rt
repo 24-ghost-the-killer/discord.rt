@@ -589,6 +589,15 @@ impl Discord {
         self.world.lock().voice.chosen = Some((mode.to_string(), version));
     }
 
+    /// From now on, voice servers wait so long before they say who is in the call, as real ones can.
+    ///
+    /// ```rattle
+    /// discord_mock::Discord::start().slow_voice(std::time::Duration::from_millis(300));
+    /// ```
+    pub fn slow_voice(&self, pause: Duration) {
+        self.world.lock().voice.pause = pause;
+    }
+
     /// Puts a bad network between the voice server and the bot. It gets each packet to the bot, with sound or with the bot's own
     /// address, and gives those that arrive at that moment.
     ///

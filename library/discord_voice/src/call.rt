@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 /// How long `Voice::join` waits. The connection itself gives up sooner.
 const UNTIL_JOINED: Duration = Duration::from_secs(45);
+/// How long the next call waits at most until Discord says that the bot is out of the last one.
+const UNTIL_OUT: Duration = Duration::from_secs(10);
 /// How many sounds may wait in one call.
 const MAX_WAITING: usize = 10000;
 const MAX_OVER: usize = 16;
@@ -148,7 +150,9 @@ impl Voice {
         let mut calls = self.calls.lock();
         let call = calls.get(&guild_id)?.clone();
         if call.is_over() {
-            let _ = calls.remove(&guild_id);
+            if !call.is_going() {
+                let _ = calls.remove(&guild_id);
+            }
             return None;
         }
         Some(call)
@@ -168,9 +172,16 @@ impl Voice {
             return Err(Error::Invalid("voice needs the intent GUILD_VOICE_STATES"));
         }
         let Some(me) = context.cache.me() else { return Err(Error::Invalid("the bot isn't online yet")) };
+        // Otherwise, what Discord says about the end of the last call would end this one.
+        let until = Instant::now() + UNTIL_OUT;
+        while self.calls.lock().get(&guild_id).is_some_and(|it| it.is_going()) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
         let (call, is_new) = {
-            let _ = self.call(guild_id);
             let mut calls = self.calls.lock();
+            if calls.get(&guild_id).is_some_and(|it| it.is_over()) {
+                let _ = calls.remove(&guild_id);
+            }
             match calls.get(&guild_id) {
                 Some(call) => (call.clone(), false),
                 None => {
@@ -258,6 +269,11 @@ impl VoiceCall {
 
     fn with<T>(&self, read: impl FnOnce(&State) -> T + Unconditional + Drop) -> T {
         read(&*self.0.state.lock())
+    }
+
+    /// Whether the bot has left, but Discord hasn't said so yet.
+    fn is_going(&self) -> bool {
+        self.with(|it| it.is_leaving) && self.0.context.cache.voice(self.0.guild_id, self.0.user_id).is_some()
     }
 
     fn is_in(&self, channel_id: u64) -> bool {
@@ -417,16 +433,24 @@ impl VoiceCall {
         if self.is_over() {
             return Err(Error::Refused("the call is over".to_string()));
         }
-        if !self.with(|it| it.others.contains(&user_id)) {
-            return Err(Error::Refused("this user isn't in the call".to_string()));
-        }
         let is_first = {
+            // Whoever leaves is forgotten after that, so nobody stays who leaves at this moment.
             let mut ears = self.0.ears.lock();
+            if !self.is_here(user_id) {
+                return Err(Error::Refused("this user isn't in the call".to_string()));
+            }
             let is_first = ears.agreed.is_empty();
             let _ = ears.agreed.insert(user_id);
             is_first
         };
         if is_first { self.0.enter(self.channel_id()) } else { Ok(()) }
+    }
+
+    /// The voice server says who is there only a moment after the bot joined. The gateway knows it before.
+    fn is_here(&self, user_id: u64) -> bool {
+        let channel_id = self.channel_id();
+        let is_seen = || self.0.context.cache.voice(self.0.guild_id, user_id).is_some_and(|it| it.channel_id == Some(channel_id));
+        user_id != self.0.user_id && (self.with(|it| it.others.contains(&user_id)) || is_seen())
     }
 
     /// Stops listening to this user, at once.
@@ -465,7 +489,7 @@ impl VoiceCall {
         self.with(|it| it.channel_id.unwrap_or(it.wanted))
     }
 
-    /// The other users in the call, as the voice server says.
+    /// The other users in the call, as the voice server says. Right after `Voice::join`, it can take a moment until they are in it.
     ///
     /// ```rattle
     /// if call.users().is_empty() {
