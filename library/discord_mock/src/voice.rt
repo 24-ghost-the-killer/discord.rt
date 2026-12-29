@@ -5,7 +5,7 @@ use crate::world::{BOT, World, fail, text, write_frame};
 use dave::{Answer, Order, Outgoing, Server, Session, is_sealed};
 use discord_rt::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -94,11 +94,16 @@ pub struct Calls {
     states: BTreeMap<(u64, u64), Value>,
     /// The encryption and the version of DAVE that voice servers choose, if not the right ones.
     pub chosen: Option<(String, u64)>,
+    /// What the way to the bot does with each packet.
+    pub network: Option<Network>,
 }
+
+/// Takes a packet, and gives those that arrive now.
+pub type Network = Box<dyn FnMut(Vec<u8>) -> Vec<Vec<u8>> + Send + Unconditional + Drop>;
 
 impl Calls {
     pub fn new() -> Calls {
-        Calls { port: 0, udp_port: 0, socket: None, listening: BTreeSet::new(), rooms: BTreeMap::new(), states: BTreeMap::new(), chosen: None }
+        Calls { port: 0, udp_port: 0, socket: None, listening: BTreeSet::new(), rooms: BTreeMap::new(), states: BTreeMap::new(), chosen: None, network: None }
     }
 
     pub fn states_in(&self, guild_id: u64) -> Value {
@@ -312,7 +317,7 @@ impl Room {
     }
 
     /// A user says a packet of 20 ms. The bot gets it even if it didn't ask for it.
-    fn speak(&mut self, socket: &UdpSocket, user: u64, packet: &[u8]) -> Option<()> {
+    fn speak(&mut self, user: u64, packet: &[u8]) -> Option<Option<(Vec<u8>, SocketAddr)>> {
         let bot = self.bot.as_mut()?;
         let listener = self.users.get_mut(&user)?;
         if !listener.has_spoken {
@@ -328,13 +333,12 @@ impl Room {
         }
         listener.sequence = listener.sequence.wrapping_add(1);
         if packet.is_empty() {
-            return Some(());
+            return Some(None);
         }
         let frame = listener.outgoing.seal(packet)?;
         let head = header(listener.sequence, listener.sequence as u32 * 960, listener.ssrc);
         let whole = bot.back.seal(&head, frame.as_slice())?;
-        let _ = socket.send_to(whole.as_slice(), bot.address?);
-        Some(())
+        Some(Some((whole, bot.address?)))
     }
 
     /// Lets all users hear a packet of the bot.
@@ -382,8 +386,37 @@ impl Room {
 
 impl Calls {
     pub fn speak(&mut self, channel_id: u64, user_id: u64, packet: &[u8]) -> bool {
-        let Some(socket) = &self.socket else { return false };
-        self.rooms.get_mut(&channel_id).and_then(|it| it.speak(socket, user_id, packet)).is_some()
+        let Some(packet) = self.rooms.get_mut(&channel_id).and_then(|it| it.speak(user_id, packet)) else { return false };
+        if let Some((packet, to)) = packet {
+            self.send(packet, to);
+        }
+        true
+    }
+
+    /// Sends a packet to the bot, if the network lets it through.
+    fn send(&mut self, packet: Vec<u8>, to: SocketAddr) {
+        let packets = match &mut self.network {
+            Some(network) => network(packet),
+            None => vec![packet],
+        };
+        if let Some(socket) = &self.socket {
+            for packet in packets.iter() {
+                let _ = socket.send_to(packet.as_slice(), to);
+            }
+        }
+    }
+
+    /// Sends pings without an end to all bots in calls.
+    pub fn flood(&self) {
+        for room in self.rooms.values() {
+            if let Some(line) = room.bot.as_ref().and_then(|it| it.line.clone()) {
+                thread::spawn_detached(move || {
+                    while line.lock().write_all(&[0x89, 0]).is_ok() {
+                        thread::sleep(Duration::from_millis(4));
+                    }
+                });
+            }
+        }
     }
 
     /// Whether the bot asked for this user's sound, and shows that it listens.
@@ -650,7 +683,7 @@ pub fn hear(socket: UdpSocket, world: Arc<Mutex<World>>) {
             let address = from.ip().to_string();
             answer[8..8 + address.len()].copy_from_slice(address.as_bytes());
             answer[72..].copy_from_slice(&from.port().to_be_bytes());
-            let _ = socket.send_to(answer.as_slice(), from);
+            world.lock().voice.send(answer, from);
         } else if count >= 12 {
             let ssrc = u32::from_be_bytes([packet[8], packet[9], packet[10], packet[11]]);
             for room in world.lock().voice.rooms.values_mut() {

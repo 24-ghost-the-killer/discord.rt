@@ -160,6 +160,79 @@ fn fills_in_what_is_lost() {
     assert!(samples(bot.of(ann).as_slice()) == wanted);
 }
 
+/// The network doubles packets, swaps them and holds some back. None is lost, so not one sample may be different.
+#[test]
+fn a_bad_network_changes_nothing() {
+    let bot = Listening::start();
+    let ann = bot.user("ann");
+    let call = bot.join(&[ann]);
+    bot.listen(&call, ann);
+    let (mut held, mut old, mut count): (Vec<Vec<u8>>, Vec<Vec<u8>>, usize) = (Vec::new(), Vec::new(), 0);
+    bot.discord.disturb_voice(move |packet| {
+        count += 1;
+        old.push(packet.clone());
+        // Nobody can know that something came before the first one.
+        if count == 1 {
+            return vec![packet];
+        }
+        match count % 7 {
+            // This one waits for the next two.
+            1 => {
+                held.push(packet);
+                Vec::new()
+            }
+            2 => vec![packet.clone(), packet],
+            3 => {
+                let mut all = vec![packet];
+                all.append(&mut held);
+                all
+            }
+            // One from a moment ago comes again, and one from long ago.
+            5 => vec![old[count.saturating_sub(4)].clone(), packet, old[count.saturating_sub(40)].clone()],
+            _ => vec![packet],
+        }
+    });
+    // The last one of these lets the one go that was held back.
+    let packets = &packets()[..101];
+    bot.say(ann, packets);
+    wait_for("all of it is heard", || bot.of(ann).len() >= 101);
+    thread::sleep(Duration::from_millis(400));
+    let mut decoder = Decoder::new();
+    let wanted: Vec<i16> = packets.iter().flat_map(|it| decoder.decode(it.as_slice()).unwrap()).collect();
+    let got = samples(bot.of(ann).as_slice());
+    assert!(got == wanted);
+}
+
+/// A tenth is lost at random, and all others come. The sound goes on, and takes as long as it should.
+#[test]
+fn much_is_lost() {
+    let bot = Listening::start();
+    let (ann, bob) = (bot.user("ann"), bot.user("bob"));
+    let call = bot.join(&[ann, bob]);
+    bot.listen(&call, ann);
+    bot.listen(&call, bob);
+    let mut random = 88172645463325252u64;
+    bot.discord.disturb_voice(move |packet| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        if random % 10 == 0 { Vec::new() } else { vec![packet] }
+    });
+    let packets = packets();
+    for packet in packets.iter() {
+        bot.say(ann, &[packet.clone()]);
+        bot.say(bob, &[packet.clone()]);
+    }
+    // Only the last few can be missing, since nobody can know that they were sent.
+    let few = packets.len() - 6;
+    wait_for("nearly all is heard", || bot.of(ann).len() > few && bot.of(bob).len() > few);
+    thread::sleep(Duration::from_millis(500));
+    for user in [ann, bob] {
+        let sounds = bot.of(user);
+        assert!(sounds.len() <= packets.len() && sounds.iter().all(|it| it.samples.len() == 1920));
+    }
+}
+
 #[test]
 fn has_to_be_asked_again() {
     let bot = Listening::start();

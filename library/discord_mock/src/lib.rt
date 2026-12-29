@@ -589,6 +589,30 @@ impl Discord {
         self.world.lock().voice.chosen = Some((mode.to_string(), version));
     }
 
+    /// Puts a bad network between the voice server and the bot. It gets each packet to the bot, with sound or with the bot's own
+    /// address, and gives those that arrive at that moment.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// // Each packet comes twice.
+    /// discord.disturb_voice(|packet| vec![packet.clone(), packet]);
+    /// ```
+    pub fn disturb_voice<F>(&self, network: F)
+    where
+        F: FnMut(Vec<u8>) -> Vec<Vec<u8>> + Send + Unconditional + Drop + 'static,
+    {
+        self.world.lock().voice.network = Some(Box::new(network));
+    }
+
+    /// Sends pings without an end to all bots in calls, which must not keep them from anything else.
+    ///
+    /// ```rattle
+    /// discord_mock::Discord::start().flood_voice();
+    /// ```
+    pub fn flood_voice(&self) {
+        self.world.lock().voice.flood();
+    }
+
     /// Ends the bot's connection to the voice server, with one of Discord's close codes, or without a word.
     ///
     /// ```rattle

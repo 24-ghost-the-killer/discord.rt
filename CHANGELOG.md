@@ -4,6 +4,10 @@
 
 ## Not released yet
 
+### Added
+
+- **Tests of bots:** `Discord::disturb_voice` of `discord_mock` puts a bad network between the voice server and the bot, and `flood_voice` sends many pings.
+
 ### Fixed
 
 - **Gateway and voice:** a payload that comes slowly, or many pings, don't hold up the heartbeat or the `Stopper` any more.

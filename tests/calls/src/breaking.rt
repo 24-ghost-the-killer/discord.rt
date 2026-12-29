@@ -42,6 +42,45 @@ fn comes_back() {
     assert_eq!(events.iter().filter(|it| matches!(it, VoiceEvent::Connected { .. })).count(), 4);
 }
 
+/// The first packets on the way to the voice server get lost, by which the bot learns its own address.
+#[test]
+fn finds_its_way_over_a_bad_network() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let mut count = 0;
+    bot.discord.disturb_voice(move |packet| {
+        count += 1;
+        match count {
+            1 | 2 => Vec::new(),
+            // Something else comes first, and half of the answer.
+            3 => vec![b"nonsense".to_vec(), vec![0; 74], packet[..40].to_vec(), packet],
+            _ => vec![packet],
+        }
+    });
+    let call = bot.join();
+    let number = call.play(numbers(60)).unwrap();
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
+    check_all(bot.heard().as_slice(), 60);
+}
+
+/// A voice server that sends pings without an end keeps the bot neither from its sound nor from leaving.
+#[test]
+fn many_pings_hold_nothing_up() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    bot.discord.flood_voice();
+    thread::sleep(Duration::from_millis(300));
+    let number = call.play(numbers(50)).unwrap();
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
+    let start = std::time::Instant::now();
+    call.leave();
+    wait_for("the bot is gone", || !bot.discord.is_in_voice(bot.channel_id) && call.is_over());
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
 /// Whatever happens to a call, no token, key or sound gets into the log, an event or an error.
 #[test]
 fn tells_no_secret() {
