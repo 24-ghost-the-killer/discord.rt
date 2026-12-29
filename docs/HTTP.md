@@ -65,7 +65,7 @@ location / {
 The proxy must not change the body, or the signature is wrong.
 
 - `127.0.0.1` means that only programs on the same machine reach the bot. If it runs in a container of its own, listen at `0.0.0.0:8080`, and don't publish that port to the internet.
-- The bot takes 200 requests at once, gives each 5 seconds to come in, and takes bodies of up to 1 MB. It ends the connection after each. Limits for single visitors are the proxy's work.
+- The bot takes 200 requests at once, gives each 5 seconds to come in, and takes bodies of up to 1 MB. Of requests over 64 KB, it reads 8 at once, and the others get the status 503. It ends the connection after each. Limits for single visitors are the proxy's work.
 
 ## Webhook events
 

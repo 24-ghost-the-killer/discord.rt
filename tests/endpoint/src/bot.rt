@@ -1,0 +1,19 @@
+//! A bot with a server of its own and a pretend Discord, to be attacked from outside. toolchain/encryption/endpoint.sh does that.
+
+#![targets("x86_64-linux")]
+
+use discord_mock::Discord;
+use discord_rt::{Endpoint, Page, PublicKey, escape_html};
+
+fn main() {
+    let address = std::env::args().nth(1).unwrap();
+    let discord = Discord::start();
+    let key = PublicKey::new("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a").unwrap();
+    let endpoint = Endpoint::new(address.as_str())
+        .unwrap()
+        .signed_by(key)
+        .page("/hello", |_, visit| Page::html(escape_html(visit.query("name").unwrap_or("you")).as_str()));
+    println!("starting");
+    let ended = discord.client(0).endpoint(endpoint).without_gateway().run(|_, _| {});
+    println!("the bot ended, all well: {}", ended.is_ok());
+}

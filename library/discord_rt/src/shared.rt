@@ -13,7 +13,7 @@ use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread;
+use std::thread::{self, Builder};
 use std::time::{Duration, Instant};
 
 /// How long a line may be, in bytes.
@@ -145,11 +145,16 @@ impl LimitServer {
                 central.connections.fetch_sub(1, Ordering::AcqRel);
                 continue;
             }
-            let central = central.clone();
-            thread::spawn_detached(move || {
-                let _ = central.serve(Lines::new(stream));
-                central.connections.fetch_sub(1, Ordering::AcqRel);
+            let same = central.clone();
+            let started = Builder::new().spawn(move || {
+                let _ = same.serve(Lines::new(stream));
+                same.connections.fetch_sub(1, Ordering::AcqRel);
             });
+            // Other ways to start a thread end the program if the system has no more of them.
+            if started.is_err() {
+                central.connections.fetch_sub(1, Ordering::AcqRel);
+                thread::sleep(Duration::from_millis(100));
+            }
         }
     }
 }

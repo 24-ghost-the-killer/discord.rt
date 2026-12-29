@@ -2,6 +2,15 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## Not released yet
+
+### Fixed
+
+- **Endpoint:** strangers can't fill the bot's memory any more with many large requests at once. Only 8 requests over 64 KB are read at the same moment, and others get the status 503.
+- **Endpoint and `LimitServer`:** if the system has no more threads, a connection is left out. Before, that ended the bot.
+- **Endpoint:** a request whose signed time isn't a number is refused. Before, it counted as new.
+- **Endpoint:** a request in chunks has to have exact line breaks and sizes, as was already so for the rest of it.
+
 ## 2.2.1, 29 December 2026
 
 This release fixes security problems in voice and TLS. Please update. Bots that work with 2.2.0 need no change.

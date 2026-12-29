@@ -85,7 +85,7 @@ impl Endpoint {
             Err(error) => return Err(Error::Connection(format!("can't listen at {address}: {error}"))),
         };
         let address = listener.local_addr().unwrap_or(address);
-        let server = Server { endpoint: self, seen: Mutex::new(BTreeMap::new()), busy: AtomicUsize::new(0) };
+        let server = Server { endpoint: self, seen: Mutex::new(BTreeMap::new()), busy: AtomicUsize::new(0), large: AtomicUsize::new(0) };
         Ok(Open { listener, address, server: Arc::new(server) })
     }
 }

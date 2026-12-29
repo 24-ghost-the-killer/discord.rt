@@ -1,0 +1,35 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "hostile",
+    srcs = ["src/hostile.rt"],
+    proved = False,
+    root = "src/hostile.rt",
+    deps = [
+        "//library/crypto",
+        "//library/discord_mock",
+        "//library/discord_rt",
+        "//library/http",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "hostile_test",
+    size = "medium",
+    crate = ":hostile",
+    proved = False,
+)
+
+# A bot to be attacked from outside, by toolchain/encryption/endpoint.sh.
+rattle_binary(
+    name = "bot",
+    srcs = ["src/bot.rt"],
+    proved = False,
+    root = "src/bot.rt",
+    deps = [
+        "//library/discord_mock",
+        "//library/discord_rt",
+        "@rattle//library/std",
+    ],
+)

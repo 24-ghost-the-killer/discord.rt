@@ -1,0 +1,186 @@
+//! Strangers at the bot's own server. Anybody can reach its address, and only Discord can sign.
+
+#![targets("x86_64-linux")]
+
+use crypto::sign_for_tests;
+use discord_mock::Discord;
+use discord_rt::{Endpoint, Event, Page, PublicKey, Stopper};
+use http::{Response, read_response};
+use std::io::Write;
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const SECRET: [u8; 32] = [7; 32];
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for byte in bytes.iter() {
+        out.push_str(format!("{byte:02x}").as_str());
+    }
+    out
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()
+}
+
+/// A bot with a server, and the names of the events that its handler saw.
+#[derive(Drop)]
+struct Bot {
+    port: u16,
+    seen: Arc<Mutex<Vec<String>>>,
+    stopper: Stopper,
+    thread: JoinHandle<bool>,
+    _discord: Discord,
+}
+
+impl Bot {
+    fn start() -> Bot {
+        let discord = Discord::start();
+        let port = TcpListener::bind(("127.0.0.1", 0u16)).unwrap().local_addr().unwrap().port();
+        let key = PublicKey::new(hex(&sign_for_tests(&SECRET, b"").0).as_str()).unwrap();
+        let endpoint = Endpoint::new(format!("127.0.0.1:{port}").as_str())
+            .unwrap()
+            .signed_by(key)
+            .page("/hello", |_, _| Page::text("hi"));
+        let client = discord.client(0).endpoint(endpoint).without_gateway();
+        let (seen, stopper) = (Arc::new(Mutex::new(Vec::new())), client.stopper());
+        let saw = seen.clone();
+        let thread = thread::spawn(move || {
+            client
+                .run(move |_, event| match event {
+                    Event::Interaction(it) => saw.lock().push(it.name.clone()),
+                    Event::Other { name, .. } => saw.lock().push(name.clone()),
+                    _ => {}
+                })
+                .is_ok()
+        });
+        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+            thread::sleep(Duration::from_millis(5));
+        }
+        Bot { port, seen, stopper, thread, _discord: discord }
+    }
+
+    fn open(&self, bytes: &[u8]) -> TcpStream {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
+        let _ = stream.write_all(bytes);
+        stream
+    }
+
+    fn send(&self, bytes: &[u8]) -> Response {
+        read_response(&mut self.open(bytes)).unwrap()
+    }
+
+    /// Signed with Discord's key, whatever the time and the body are.
+    fn deliver(&self, timestamp: &str, body: &str) -> u16 {
+        let signature = hex(sign_for_tests(&SECRET, format!("{timestamp}{body}").as_bytes()).1.as_slice());
+        self.send(request(signature.as_str(), timestamp, body).as_bytes()).status
+    }
+
+    fn is_well(&self) -> bool {
+        self.send(b"GET /hello HTTP/1.1\r\n\r\n").body.as_slice() == b"hi"
+    }
+
+    fn end(self) {
+        self.stopper.stop();
+        assert!(self.thread.join());
+    }
+}
+
+fn request(signature: &str, timestamp: &str, body: &str) -> String {
+    let length = body.len();
+    format!("POST / HTTP/1.1\r\nX-Signature-Ed25519: {signature}\r\nX-Signature-Timestamp: {timestamp}\r\nContent-Length: {length}\r\n\r\n{body}")
+}
+
+fn event(name: &str) -> String {
+    format!("{{\"type\":1,\"event\":{{\"type\":\"{name}\",\"data\":{{}}}}}}")
+}
+
+/// Each large request takes memory before anybody can know who sent it. So only a few are read at the same moment.
+#[test]
+fn large_requests_wait_outside() {
+    let bot = Bot::start();
+    let mut head = request("ab".repeat(64).as_str(), now().to_string().as_str(), "").replace("Length: 0", "Length: 1000000");
+    head.push_str("x".repeat(100000).as_str());
+    let start = Instant::now();
+    let mut open: Vec<TcpStream> = (0..40).map(|_| bot.open(head.as_bytes())).collect();
+    // The bot is there for everybody else.
+    assert!(bot.is_well());
+    // Those that it began to read get no answer when their time is over, and all others get one.
+    let refused = open.iter_mut().filter_map(|it| read_response(it).ok()).filter(|it| it.status == 503).count();
+    assert!(refused >= 30, "{refused} were refused");
+    assert!(start.elapsed() < Duration::from_secs(20));
+    // Their places are free again, also for the largest one that there may be.
+    for _ in 0..10 {
+        let body = format!("{{\"type\":0,\"x\":\"{}\"}}", "x".repeat(1048576 - 17));
+        assert_eq!(bot.deliver(now().to_string().as_str(), body.as_str()), 204);
+    }
+    assert!(bot.is_well());
+    bot.end();
+}
+
+/// Without a time, a request would never be too old. Discord always sends one, so anything else isn't from there.
+#[test]
+fn a_time_has_to_be_a_number() {
+    let bot = Bot::start();
+    let time = now();
+    assert_eq!(bot.deliver(time.to_string().as_str(), event("GOOD").as_str()), 204);
+    for (number, wrong) in ["never", "", "-5", "1e9", "99999999999999999999999"].iter().enumerate() {
+        assert_eq!(bot.deliver(wrong, event(format!("WRONG_{number}").as_str()).as_str()), 401);
+    }
+    for wrong in [format!("+{time}"), format!("{time}.5"), format!("{time} ,1")] {
+        assert_eq!(bot.deliver(wrong.as_str(), event("WRONG").as_str()), 401);
+    }
+    thread::sleep(Duration::from_millis(200));
+    assert!(*bot.seen.lock() == vec!["GOOD".to_string()]);
+    bot.end();
+}
+
+/// Some send a request and leave, or say nothing at all. Nobody else has to wait for that.
+#[test]
+fn strangers_who_leave_or_say_nothing() {
+    let bot = Bot::start();
+    let whole = request("ab".repeat(64).as_str(), now().to_string().as_str(), event("X").as_str());
+    for end in 0..whole.len() {
+        drop(bot.open(&whole.as_bytes()[..end]));
+    }
+    let silent: Vec<TcpStream> = (0..100).map(|_| bot.open(b"")).collect();
+    let start = Instant::now();
+    assert!(bot.is_well() && start.elapsed() < Duration::from_secs(3));
+    drop(silent);
+    // One byte now and then doesn't keep a place for longer than 5 seconds.
+    let mut slow = bot.open(b"GET /hello HTTP/1.1\r\nX: ");
+    let start = Instant::now();
+    while slow.write_all(b"x").is_ok() && start.elapsed() < Duration::from_secs(12) {
+        thread::sleep(Duration::from_millis(200));
+    }
+    assert!(start.elapsed() < Duration::from_secs(8));
+    assert!(bot.is_well() && bot.seen.lock().is_empty());
+    bot.end();
+}
+
+/// Only what is signed is read as JSON, and nothing in it ends the bot.
+#[test]
+fn signed_nonsense_changes_nothing() {
+    let bot = Bot::start();
+    let deep = format!("{{\"type\":2,\"token\":\"t\",\"data\":{}{}}}", "[".repeat(100000), "]".repeat(100000));
+    for body in ["null", "1", "\"token\"", "{\"token\":\"t\"}", "{\"token\":\"t\",\"type\":-1}", "{\"type\":1e0}", deep.as_str()] {
+        assert_eq!(bot.deliver(now().to_string().as_str(), body), 400);
+    }
+    // Everything has another type than it should.
+    for wrong in ["null", "[]", "{}", "-1", "\"\"", "18446744073709551616", "[[]]", "{\"id\":[]}"] {
+        for name in ["id", "data", "user", "member", "message", "channel", "guild_id", "entitlements"] {
+            let body = format!("{{\"type\":2,\"token\":\"t\",\"{name}\":{wrong}}}");
+            let status = bot.deliver(now().to_string().as_str(), body.as_str());
+            assert!(status == 202 || status == 400);
+            let body = format!("{{\"type\":1,\"event\":{{\"type\":\"APPLICATION_AUTHORIZED\",\"data\":{{\"{name}\":{wrong}}}}}}}");
+            let status = bot.deliver(now().to_string().as_str(), body.as_str());
+            assert!(status == 204 || status == 400);
+        }
+    }
+    assert!(bot.is_well());
+    bot.end();
+}

@@ -11,7 +11,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
+use std::thread::{self, Builder};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How long a request's body may be, in bytes. Discord's are far shorter.
@@ -19,6 +19,13 @@ const MAX_BODY: usize = 1048576;
 
 /// How many requests are read at the same moment. The reverse proxy keeps slow ones away.
 const AT_ONCE: usize = 200;
+
+/// A request with more bytes than this is large. Discord's are nearly always shorter.
+const SMALL: usize = 65536;
+
+/// How many large requests are read at the same moment. Anybody can send them, and each takes a few times its length in
+/// memory before the signature shows who it was.
+const LARGE_AT_ONCE: usize = 8;
 
 /// How long a request may take to come in. Discord wants its answer in 3 seconds.
 const READING: Duration = Duration::from_secs(5);
@@ -43,6 +50,8 @@ pub(super) struct Server {
     /// The signatures that came already, and until when their time counts as new.
     pub(super) seen: Mutex<BTreeMap<Vec<u8>, u64>>,
     pub(super) busy: AtomicUsize,
+    /// How many of these are large.
+    pub(super) large: AtomicUsize,
 }
 
 /// Wakes the thread that waits for connections, so that it sees that the bot stops.
@@ -72,10 +81,17 @@ impl Open {
                 let _ = say(stream, &Page::text("Too many requests at once").status(503));
                 continue;
             }
-            thread::spawn_detached(move || {
+            let (same, log) = (server.clone(), context.log().clone());
+            let started = Builder::new().spawn(move || {
                 server.serve(stream, &context, &*queues);
                 server.busy.fetch_sub(1, Ordering::AcqRel);
             });
+            // Other ways to start a thread end the bot if the system has no more of them.
+            if started.is_err() {
+                same.busy.fetch_sub(1, Ordering::AcqRel);
+                log.warning("the system gives the endpoint no more threads, so it left out a request");
+                thread::sleep(Duration::from_millis(100));
+            }
         }
     }
 }
@@ -96,6 +112,34 @@ impl Read for Timed<'_> {
         self.stream.set_read_timeout(Some(left))?;
         let mut stream = self.stream;
         stream.read(buffer)
+    }
+}
+
+/// Reads a request, and asks for one of the few places before it goes on with a large one.
+#[derive(Drop)]
+struct Metered<'a> {
+    timed: Timed<'a>,
+    count: usize,
+    large: &'a AtomicUsize,
+    has_place: bool,
+    is_refused: bool,
+}
+
+impl Read for Metered<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.count > SMALL && !self.has_place {
+            if self.is_refused || self.large.fetch_add(1, Ordering::AcqRel) >= LARGE_AT_ONCE {
+                if !self.is_refused {
+                    self.large.fetch_sub(1, Ordering::AcqRel);
+                }
+                self.is_refused = true;
+                return Err(ErrorKind::Other.into());
+            }
+            self.has_place = true;
+        }
+        let count = self.timed.read(buffer)?;
+        self.count = self.count.saturating_add(count);
+        Ok(count)
     }
 }
 
@@ -126,13 +170,20 @@ fn empty(status: u16) -> Page {
 
 impl Server {
     fn serve(&self, stream: TcpStream, context: &Context, queues: &Queues) {
-        let mut timed = Timed { stream: &stream, until: Instant::now() + READING };
-        let page = match read_request(&mut timed, MAX_BODY) {
-            Ok(request) => self.page(&request, context, queues),
-            Err(http::Error::TooLong) => plain(413, "That is too long"),
-            Err(http::Error::Io(_)) => return,
-            Err(_) => plain(400, "That isn't a request"),
+        let timed = Timed { stream: &stream, until: Instant::now() + READING };
+        let mut metered = Metered { timed, count: 0, large: &self.large, has_place: false, is_refused: false };
+        let page = match read_request(&mut metered, MAX_BODY) {
+            Ok(request) => Some(self.page(&request, context, queues)),
+            Err(http::Error::TooLong) => Some(plain(413, "That is too long")),
+            Err(http::Error::Io(_)) if metered.is_refused => Some(plain(503, "Too many large requests at once")),
+            Err(http::Error::Io(_)) => None,
+            Err(_) => Some(plain(400, "That isn't a request")),
         };
+        // The request is gone from memory here.
+        if metered.has_place {
+            self.large.fetch_sub(1, Ordering::AcqRel);
+        }
+        let Some(page) = page else { return };
         if say(stream, &page).is_err() {
             context.log().warning("a page of the endpoint has a header that can't be sent");
         }
@@ -170,7 +221,11 @@ impl Server {
             return plain(401, "The signature is wrong");
         }
         let now = now();
-        let signed_at = timestamp.parse::<u64>().unwrap_or(now);
+        // Without a time, it would never be too old.
+        let is_number = timestamp.as_bytes().iter().all(|it| it.is_ascii_digit());
+        let Some(signed_at) = timestamp.parse::<u64>().ok().filter(|_| is_number) else {
+            return plain(401, "The time of the signature isn't a number");
+        };
         if signed_at.abs_diff(now) > WINDOW {
             context.log().warning(
                 "a request with Discord's signature is older than 10 minutes, or from the future. Is this machine's clock right?",
