@@ -1,0 +1,352 @@
+//! Connections that are slow, that are cut anywhere, and that end without a word. No event may be missing or come twice, no message
+//! may go out twice, and the bot has to come back.
+
+#![targets("x86_64-linux")]
+
+#[cfg(test)]
+mod fake;
+
+#[cfg(test)]
+mod tests {
+    use crate::fake::{START, drip, frame, hello, message, ready, receive, reply, shake_hands, start};
+    use discord_rt::{Client, Context, Event, NewMessage, Reply, Rest, Token, Tunnel, intents};
+    use json::Value;
+    use std::io::Write;
+    use std::net::{Shutdown, TcpStream};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    const SENT: &str = "{\"id\":\"1\",\"channel_id\":\"80\",\"content\":\"x\",\"author\":{\"id\":\"9\",\"username\":\"bot\"}}";
+
+    fn token() -> Token {
+        Token::new("mock-token").unwrap()
+    }
+
+    fn client(tunnel: Tunnel) -> Client {
+        // With one worker, events are handled in their order.
+        Client::new(token(), intents::GUILD_MESSAGES | intents::MESSAGE_CONTENT).tunnel(tunnel).workers(1)
+    }
+
+    fn usual(_: usize, _: &str, stream: &mut TcpStream) -> bool {
+        stream.write_all(reply(200, START).as_bytes()).is_ok()
+    }
+
+    /// Runs the bot until it sees the message "stop", and gives all messages before that.
+    fn messages(tunnel: Tunnel) -> Vec<String> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let saw = seen.clone();
+        let result = client(tunnel).run(move |context: &Context, event: &Event| {
+            if let Event::Message(it) = event {
+                if it.content.as_str() == "stop" {
+                    context.stopper.stop();
+                } else {
+                    saw.lock().push(it.content.clone());
+                }
+            }
+        });
+        assert!(result.is_ok());
+        let all = seen.lock().clone();
+        all
+    }
+
+    #[test]
+    fn a_slow_payload_holds_no_heartbeat_up() {
+        let tunnel = start(usual, |_, mut stream| {
+            shake_hands(&mut stream).unwrap();
+            stream.write_all(hello(2000).as_slice()).unwrap();
+            assert!(receive(&mut stream).unwrap().get("op").as_u64() == Some(2));
+            stream.write_all(ready().as_slice()).unwrap();
+            // The first comes at any moment, and the next one 2 seconds later. Discord ends a connection without them.
+            assert!(receive(&mut stream).unwrap().get("op").as_u64() == Some(1));
+            stream.write_all(frame("{\"op\":11}").as_slice()).unwrap();
+            let heartbeat = Arc::new(AtomicUsize::new(0));
+            let came = heartbeat.clone();
+            let mut other = stream.try_clone().unwrap();
+            thread::spawn_detached(move || {
+                if receive(&mut other).is_some_and(|it| it.get("op").as_u64() == Some(1)) {
+                    came.store(1, Ordering::Release);
+                }
+            });
+            // This takes 3 seconds.
+            let slow = message(2, "x".repeat(200).as_str());
+            let (start, rest) = slow.split_at(slow.len() - 31);
+            let (rest, last) = rest.split_at(30);
+            stream.write_all(start).unwrap();
+            assert!(drip(&mut stream, rest, Duration::from_millis(100)));
+            assert!(heartbeat.load(Ordering::Acquire) == 1, "no heartbeat went out");
+            stream.write_all(last).unwrap();
+            stream.write_all(message(3, "stop").as_slice()).unwrap();
+            thread::sleep(Duration::from_secs(3));
+        });
+        let seen = messages(tunnel);
+        assert!(seen.len() == 1 && seen[0].len() == 200);
+    }
+
+    #[test]
+    fn many_pings_hold_nothing_up() {
+        let tunnel = start(usual, |_, mut stream| {
+            shake_hands(&mut stream).unwrap();
+            stream.write_all(hello(40000).as_slice()).unwrap();
+            let _ = receive(&mut stream);
+            stream.write_all(ready().as_slice()).unwrap();
+            while stream.write_all(&[0x89, 0]).is_ok() {
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let client = client(tunnel);
+        let stopper = client.stopper();
+        let bot = thread::spawn(move || client.run(|_, _| {}).is_ok());
+        thread::sleep(Duration::from_millis(1500));
+        let start = Instant::now();
+        stopper.stop();
+        assert!(bot.join());
+        assert!(start.elapsed() < Duration::from_secs(4), "it took {} ms", start.elapsed().as_millis());
+    }
+
+    #[test]
+    fn stops_although_a_payload_never_ends() {
+        let tunnel = start(usual, |_, mut stream| {
+            shake_hands(&mut stream).unwrap();
+            stream.write_all(hello(40000).as_slice()).unwrap();
+            let _ = receive(&mut stream);
+            stream.write_all(ready().as_slice()).unwrap();
+            let _ = drip(&mut stream, message(2, "x".repeat(1000).as_str()).as_slice(), Duration::from_millis(10));
+        });
+        let client = client(tunnel);
+        let stopper = client.stopper();
+        let bot = thread::spawn(move || client.run(|_, _| {}).is_ok());
+        thread::sleep(Duration::from_millis(1500));
+        let start = Instant::now();
+        stopper.stop();
+        assert!(bot.join());
+        assert!(start.elapsed() < Duration::from_secs(4), "it took {} ms", start.elapsed().as_millis());
+    }
+
+    /// Writes only so many bytes, and then cuts the connection.
+    #[derive(Drop)]
+    struct Short<'a> {
+        stream: &'a mut TcpStream,
+        left: usize,
+    }
+
+    impl Short<'_> {
+        fn write(&mut self, bytes: &[u8]) -> Option<()> {
+            let count = bytes.len().min(self.left);
+            self.left -= count;
+            self.stream.write_all(&bytes[..count]).ok()?;
+            if count < bytes.len() {
+                let _ = self.stream.shutdown(Shutdown::Both);
+                return None;
+            }
+            Some(())
+        }
+    }
+
+    /// Plays one connection of a session whose messages have the numbers from 2 to `last`.
+    fn play(stream: &mut TcpStream, left: usize, last: u64, is_end: bool) -> Option<()> {
+        shake_hands(stream)?;
+        let mut line = Short { stream, left };
+        line.write(hello(40000).as_slice())?;
+        let first = receive(&mut *line.stream)?;
+        let mut from = 2;
+        if first.get("op").as_u64() == Some(6) {
+            from = first.get("d").get("seq").as_u64()? + 1;
+        } else {
+            line.write(ready().as_slice())?;
+        }
+        for number in from..=last {
+            line.write(message(number, number.to_string().as_str()).as_slice())?;
+        }
+        if first.get("op").as_u64() == Some(6) {
+            line.write(frame(format!("{{\"op\":0,\"s\":{last},\"t\":\"RESUMED\",\"d\":{{}}}}").as_str()).as_slice())?;
+        }
+        if is_end {
+            line.write(message(last + 1, "stop").as_slice())?;
+            while receive(&mut *line.stream).is_some() {}
+            return Some(());
+        }
+        // The rest of what may go out is an event that never becomes whole.
+        let more = frame("{\"op\":0,\"t\":\"SOMETHING\",\"d\":{\"text\":\"never whole, whatever is left of the bytes\"}}");
+        loop {
+            line.write(more.as_slice())?;
+        }
+    }
+
+    #[test]
+    fn a_cut_anywhere_loses_nothing() {
+        let mut bots = Vec::new();
+        for bot in 0..12usize {
+            bots.push(thread::spawn(move || {
+                let tunnel = start(usual, move |number, mut stream| {
+                    // Each bot has its connections cut at other bytes: in a frame's head, its text, and between two.
+                    let left = if number == 4 { 1000000 } else { 200 + bot * 11 + number * 173 };
+                    let _ = play(&mut stream, left, 2 + number as u64 * 3, number >= 4);
+                });
+                messages(tunnel)
+            }));
+        }
+        let wanted: Vec<String> = (2..15).map(|it| it.to_string()).collect();
+        for (number, bot) in bots.into_iter().enumerate() {
+            let seen = bot.join();
+            assert!(seen == wanted, "bot {number} saw {seen:?}");
+        }
+    }
+
+    #[test]
+    fn comes_back_after_bad_greetings() {
+        let tunnel = start(usual, |number, mut stream| match number {
+            // Nothing at all, another server's page, half of a handshake, and a frame that breaks the protocol.
+            0 => {}
+            1 => {
+                let _ = stream.write_all(reply(502, "<html>").as_bytes());
+            }
+            2 => {
+                let _ = stream.write_all(b"HTTP/1.1 101 Switching Pro");
+            }
+            3 => {
+                shake_hands(&mut stream).unwrap();
+                let _ = stream.write_all(&[0xff; 40]);
+            }
+            _ => {
+                let _ = play(&mut stream, 1000000, 3, true);
+            }
+        });
+        assert!(messages(tunnel) == vec!["2".to_string(), "3".to_string()]);
+    }
+
+    #[test]
+    fn comes_back_after_the_api_was_down() {
+        // The bot asks where the gateway is before it connects at all.
+        let tunnel = start(
+            |number, _, stream| match number {
+                0 => false,
+                1 => {
+                    let _ = stream.write_all(reply(503, "<html>").as_bytes());
+                    false
+                }
+                2 => {
+                    let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{\"url\":");
+                    false
+                }
+                _ => usual(number, "", stream),
+            },
+            |_, mut stream| {
+                let _ = play(&mut stream, 1000000, 2, true);
+            },
+        );
+        assert!(messages(tunnel) == vec!["2".to_string()]);
+    }
+
+    // ---- Requests
+
+    #[test]
+    fn a_slow_answer_ends_in_time() {
+        // An interaction has 3 seconds. This answer to it would take 20.
+        let tunnel = start(
+            |number, line, stream| {
+                if line.starts_with("GET") {
+                    return usual(number, line, stream);
+                }
+                drip(stream, reply(200, SENT).as_bytes(), Duration::from_millis(100))
+            },
+            |_, mut stream| {
+                shake_hands(&mut stream).unwrap();
+                stream.write_all(hello(40000).as_slice()).unwrap();
+                let _ = receive(&mut stream);
+                stream.write_all(ready().as_slice()).unwrap();
+                let data = "{\"id\":\"1\",\"application_id\":\"2\",\"type\":2,\"token\":\"tok\",\"user\":{\"id\":\"4\"},\"data\":{\"name\":\"x\"}}";
+                let event = format!("{{\"op\":0,\"s\":2,\"t\":\"INTERACTION_CREATE\",\"d\":{data}}}");
+                stream.write_all(frame(event.as_str()).as_slice()).unwrap();
+                while receive(&mut stream).is_some() {}
+            },
+        );
+        let took = Arc::new(Mutex::new(None));
+        let found = took.clone();
+        let result = client(tunnel).run(move |context: &Context, event: &Event| {
+            if let Event::Interaction(it) = event {
+                let start = Instant::now();
+                let _ = context.rest.answer(it, &Reply::text("x"));
+                *found.lock() = Some(start.elapsed());
+                context.stopper.stop();
+            }
+        });
+        assert!(result.is_ok());
+        let took = took.lock().unwrap();
+        assert!(took < Duration::from_secs(9), "it took {} ms", took.as_millis());
+    }
+
+    fn thread_named(name: &str) -> Option<Value> {
+        Some(Value::object().with("name", Value::from_text(name)))
+    }
+
+    #[test]
+    fn requests_go_out_although_the_kept_connection_ended() {
+        let posts = Arc::new(AtomicUsize::new(0));
+        let count = posts.clone();
+        // It says that the connection stays open, and closes it anyway.
+        let tunnel = start(
+            move |_, line, stream| {
+                if line.starts_with("POST") {
+                    count.fetch_add(1, Ordering::AcqRel);
+                }
+                let _ = stream.write_all(reply(200, SENT).as_bytes());
+                false
+            },
+            |_, _| {},
+        );
+        let rest = Rest::through(token(), tunnel).unwrap();
+        for number in 0..3 {
+            rest.send_message(80, &NewMessage::text("x")).unwrap();
+            thread::sleep(Duration::from_millis(300));
+            // Discord never got the first try of this, so nothing speaks against another one.
+            let result = rest.call("POST", "/channels/80/threads", thread_named("x"));
+            assert!(result.is_ok(), "thread {number}: {}", result.err().unwrap());
+            thread::sleep(Duration::from_millis(300));
+        }
+        assert!(posts.load(Ordering::Acquire) == 6);
+    }
+
+    #[test]
+    fn an_answer_cut_anywhere_does_nothing_twice() {
+        let whole = reply(200, SENT);
+        let mut tries = Vec::new();
+        for left in (0..whole.len()).step_by(9) {
+            tries.push(thread::spawn(move || {
+                let calls = Arc::new(Mutex::new(Vec::new()));
+                let all = calls.clone();
+                // The first answer to each of the three is cut.
+                let tunnel = start(
+                    move |_, line, stream| {
+                        let is_first = {
+                            let mut all = all.lock();
+                            let start = line.split('?').next().unwrap().to_string();
+                            let is_first = !all.contains(&start);
+                            all.push(start);
+                            is_first
+                        };
+                        let answer = reply(200, SENT);
+                        let _ = stream.write_all(if is_first { &answer.as_bytes()[..left] } else { answer.as_bytes() });
+                        !is_first
+                    },
+                    |_, _| {},
+                );
+                let rest = Rest::through(token(), tunnel).unwrap();
+                // Nobody knows whether Discord made the thread, so the bot is told, and doesn't ask again.
+                assert!(rest.call("POST", "/channels/80/threads", thread_named("x")).is_err(), "cut after {left}");
+                // Reading does no harm, and a message has a number by which Discord knows it again.
+                assert!(rest.message(80, 1).unwrap().id == 1);
+                assert!(rest.send_message(80, &NewMessage::text("x")).unwrap().id == 1);
+                let calls = calls.lock().clone();
+                assert!(calls.len() == 5, "cut after {left}: {calls:?}");
+                assert!(calls[0].starts_with("POST /api/v10/channels/80/threads "));
+                assert!(calls[1].starts_with("GET ") && calls[1] == calls[2]);
+                assert!(calls[3] == calls[4] && calls[3].contains("\"nonce\":") && calls[3].contains("\"enforce_nonce\":true"));
+            }));
+        }
+        for it in tries.into_iter() {
+            it.join();
+        }
+    }
+}

@@ -50,3 +50,45 @@ fn an_open_connection_has_no_end() {
     timed.relax(Duration::from_millis(50)).unwrap();
     assert!(timed.read(&mut buffer).is_err());
 }
+
+/// Many short waits together have an end too, and a single one has it sooner.
+#[test]
+fn an_answer_has_an_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    thread::spawn_detached(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        for _ in 0..15 {
+            thread::sleep(Duration::from_millis(100));
+            let _ = stream.write_all(&[7]);
+        }
+        thread::sleep(Duration::from_secs(20));
+    });
+    let mut timed = Timed::new(TcpStream::connect(address).unwrap(), Duration::from_secs(20));
+    assert!(timed.is_quiet());
+    timed.limit(Duration::from_millis(600), Duration::from_millis(700));
+    let start = std::time::Instant::now();
+    let mut buffer = [0u8; 15];
+    assert!(timed.read_exact(&mut buffer).is_err());
+    assert!(start.elapsed() < Duration::from_millis(1300));
+    // All 15 bytes are there by now, or were read.
+    thread::sleep(Duration::from_millis(1200));
+    assert!(!timed.is_quiet());
+    timed.limit(Duration::from_millis(200), Duration::from_secs(10));
+    let _ = timed.read(&mut buffer).unwrap();
+    assert!(timed.is_quiet());
+    let start = std::time::Instant::now();
+    assert!(timed.read(&mut buffer).is_err());
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn notices_that_the_other_side_is_gone() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let timed = Timed::new(TcpStream::connect(listener.local_addr().unwrap()).unwrap(), Duration::from_secs(5));
+    let (stream, _) = listener.accept().unwrap();
+    assert!(timed.is_quiet());
+    drop(stream);
+    thread::sleep(Duration::from_millis(200));
+    assert!(!timed.is_quiet());
+}

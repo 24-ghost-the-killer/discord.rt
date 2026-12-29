@@ -19,6 +19,9 @@ const TRIES: u32 = 4;
 /// How long Discord may take for its answer.
 const REPLY: Duration = Duration::from_secs(30);
 
+/// How long it may take as a whole, if it comes in small parts.
+const WHOLE_REPLY: Duration = Duration::from_secs(120);
+
 /// With less time than this, trying to answer again makes no sense, so the last try waits longer for its result.
 const SHORT: Duration = Duration::from_millis(600);
 
@@ -65,6 +68,11 @@ impl Plan {
             Some(_) => LAST_REPLY,
             None => REPLY,
         }
+    }
+
+    /// How long the answer to this try may take from its first byte to its last.
+    fn whole_patience(&self) -> Duration {
+        if self.until.is_some() { self.patience() } else { WHOLE_REPLY }
     }
 
     /// Whether nothing may be tried after this.
@@ -223,9 +231,9 @@ impl Rest {
             if self.shared.state.lock().is_unauthorized {
                 return Err(Error::Unauthorized);
             }
-            let link = match held.take().or_else(|| self.spare()) {
-                Some(link) if link.1.elapsed() < MAX_REST => link,
-                _ => (self.shared.way.to_rest(plan.patience())?, Instant::now()),
+            let link = match held.take().filter(can_go_on).or_else(|| self.spare()) {
+                Some(link) => link,
+                None => (self.shared.way.to_rest(plan.patience())?, Instant::now()),
             };
             let shared = if plan.is_for_interaction { None } else { self.shared.state.lock().shared.clone() };
             let common = match &shared {
@@ -271,7 +279,7 @@ impl Rest {
     fn spare(&self) -> Option<(Link, Instant)> {
         let mut state = self.shared.state.lock();
         while let Some(link) = state.spare.pop() {
-            if link.1.elapsed() < MAX_REST {
+            if can_go_on(&link) {
                 return Some(link);
             }
         }
@@ -332,14 +340,17 @@ pub(super) fn usual(method: &str, path: &str) -> Plan {
     }
 }
 
+/// Whether a connection that was kept is good for another request. If the server closed it, only a new one makes sure that a
+/// request arrives which may not go out twice.
+fn can_go_on(link: &(Link, Instant)) -> bool {
+    link.1.elapsed() < MAX_REST && link.0.is_open()
+}
+
 fn exchange(stream: &mut Link, bytes: &[u8], plan: &Plan) -> Result<Response, Error> {
-    let sent = match stream.write_all(bytes) {
-        Ok(()) => stream.set_read_timeout(plan.patience()),
-        Err(error) => Err(error),
-    };
-    if let Err(error) = sent {
+    if let Err(error) = stream.write_all(bytes) {
         return Err(Error::Connection(error.to_string()));
     }
+    stream.limit(plan.patience(), plan.whole_patience());
     Ok(read_response(stream)?)
 }
 

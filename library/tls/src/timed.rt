@@ -8,35 +8,57 @@ use std::time::{Duration, Instant};
 #[derive(Drop)]
 pub struct Timed {
     stream: TcpStream,
-    until: Mutex<Option<Instant>>,
+    /// When it is too late, if that is set, and how long a single read may take before that.
+    limits: Mutex<(Option<Instant>, Duration)>,
 }
 
 impl Timed {
     /// From now on, all reads together may take this long, until `relax`.
     #[unconfined]
     pub fn new(stream: TcpStream, most: Duration) -> Timed {
-        Timed { stream, until: Mutex::new(Instant::now().checked_add(most)) }
+        Timed { stream, limits: Mutex::new((Instant::now().checked_add(most), most)) }
+    }
+
+    /// From now on, each read may take as long as `each`, and all together as long as `most`.
+    #[unconfined]
+    pub fn limit(&self, each: Duration, most: Duration) {
+        *self.limits.lock() = (Instant::now().checked_add(most), each);
     }
 
     /// The handshake is over. Each read may take this long.
     #[unconfined]
     pub fn relax(&self, wait: Duration) -> io::Result<()> {
-        *self.until.lock() = None;
+        *self.limits.lock() = (None, wait);
         self.stream.set_read_timeout(Some(wait))
+    }
+
+    /// Whether the connection is open and nothing waits to be read. After a whole answer, anything else means that the
+    /// other side ended it.
+    #[unconfined]
+    pub fn is_quiet(&self) -> bool {
+        if self.stream.set_nonblocking(true).is_err() {
+            return false;
+        }
+        let mut byte = [0u8; 1];
+        let is_quiet = match self.stream.peek(&mut byte) {
+            Ok(_) => false,
+            Err(error) => error.kind() == ErrorKind::WouldBlock,
+        };
+        self.stream.set_nonblocking(false).is_ok() && is_quiet
     }
 }
 
 impl Read for Timed {
     #[unconfined]
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let until = *self.until.lock();
+        let (until, each) = *self.limits.lock();
         if let Some(until) = until {
             let left = until.saturating_duration_since(Instant::now());
             // A timeout of zero would mean none.
             if left < Duration::from_millis(1) {
                 return Err(ErrorKind::TimedOut.into());
             }
-            self.stream.set_read_timeout(Some(left))?;
+            self.stream.set_read_timeout(Some(left.min(each)))?;
         }
         self.stream.read(buffer)
     }

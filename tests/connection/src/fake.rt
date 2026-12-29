@@ -1,0 +1,127 @@
+//! A Discord on this machine whose connections break. Its tests write each byte, and say when.
+
+use discord_rt::Tunnel;
+use http::read_request;
+use json::Value;
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::thread;
+use std::time::Duration;
+
+pub const START: &str = "{\"url\":\"wss://x\",\"session_start_limit\":{\"remaining\":1000}}";
+
+fn listen() -> (TcpListener, u16) {
+    let listener = TcpListener::bind(("127.0.0.1", 0u16)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    (listener, port)
+}
+
+/// Starts it. `rest` gets each request with its number, as its method, path and body, and says whether the connection stays open. `gateway` gets each
+/// connection with its number, before anything was read from it.
+pub fn start(
+    rest: impl Fn(usize, &str, &mut TcpStream) -> bool + Send + Sync + Drop + 'static,
+    gateway: impl Fn(usize, TcpStream) + Send + Sync + Drop + 'static,
+) -> Tunnel {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let ((requests, one), (sockets, two)) = (listen(), listen());
+    let (rest, count) = (Arc::new(rest), Arc::new(AtomicUsize::new(0)));
+    thread::spawn_detached(move || loop {
+        let Ok((mut stream, _)) = requests.accept() else { return };
+        let (rest, count) = (rest.clone(), count.clone());
+        thread::spawn_detached(move || {
+            while let Ok(request) = read_request(&mut stream, 1000000) {
+                let body = String::from_utf8_lossy(request.body.as_slice()).to_string();
+                let line = format!("{} {} {body}", request.method, request.path);
+                if !rest(count.fetch_add(1, Ordering::AcqRel), line.as_str(), &mut stream) {
+                    break;
+                }
+            }
+            let _ = stream.shutdown(Shutdown::Both);
+        });
+    });
+    let gateway = Arc::new(gateway);
+    thread::spawn_detached(move || {
+        let mut number = 0;
+        loop {
+            let Ok((stream, _)) = sockets.accept() else { return };
+            let gateway = gateway.clone();
+            thread::spawn_detached(move || gateway(number, stream));
+            number += 1;
+        }
+    });
+    Tunnel::on_ports(one, two)
+}
+
+pub fn reply(status: u16, body: &str) -> String {
+    format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+}
+
+/// Writes one byte after the other with this pause, until the other side is gone.
+pub fn drip(stream: &mut TcpStream, bytes: &[u8], pause: Duration) -> bool {
+    for byte in bytes.iter() {
+        if stream.write_all(&[*byte]).is_err() {
+            return false;
+        }
+        thread::sleep(pause);
+    }
+    true
+}
+
+/// Answers the handshake of the WebSocket.
+pub fn shake_hands(stream: &mut TcpStream) -> Option<()> {
+    let request = read_request(stream, 0).ok()?;
+    let accept = websocket::accept_key(format!("{}258EAFA5-E914-47DA-95CA-C5AB0DC85B11", request.header("Sec-WebSocket-Key")?).as_str());
+    let answer = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+    );
+    stream.write_all(answer.as_bytes()).ok()
+}
+
+pub fn frame(text: &str) -> Vec<u8> {
+    let mut out = vec![0x81u8];
+    if text.len() < 126 {
+        out.push(text.len() as u8);
+    } else {
+        out.push(126);
+        out.extend_from_slice(&(text.len() as u16).to_be_bytes());
+    }
+    out.extend_from_slice(text.as_bytes());
+    out
+}
+
+pub fn hello(interval: u64) -> Vec<u8> {
+    frame(format!("{{\"op\":10,\"d\":{{\"heartbeat_interval\":{interval}}}}}").as_str())
+}
+
+pub fn ready() -> Vec<u8> {
+    frame("{\"op\":0,\"s\":1,\"t\":\"READY\",\"d\":{\"session_id\":\"abc\",\"user\":{\"id\":\"9\",\"username\":\"bot\",\"bot\":true}}}")
+}
+
+pub fn message(sequence: u64, content: &str) -> Vec<u8> {
+    let start = format!("{{\"op\":0,\"s\":{sequence},\"t\":\"MESSAGE_CREATE\",\"d\":{{\"id\":\"{}\"", 1000 + sequence);
+    frame(format!("{start},\"channel_id\":\"80\",\"content\":\"{content}\",\"author\":{{\"id\":\"5\",\"username\":\"ann\"}}}}}}").as_str())
+}
+
+/// The next payload from the bot. It is `None` when the connection ends, or the bot closes it.
+pub fn receive(stream: &mut TcpStream) -> Option<Value> {
+    let mut head = [0u8; 2];
+    stream.read_exact(&mut head).ok()?;
+    if head[0] & 15 == 8 {
+        return None;
+    }
+    let mut length = (head[1] & 127) as usize;
+    if length == 126 {
+        let mut long = [0u8; 2];
+        stream.read_exact(&mut long).ok()?;
+        length = u16::from_be_bytes(long) as usize;
+    }
+    let mut mask = [0u8; 4];
+    stream.read_exact(&mut mask).ok()?;
+    let mut payload = vec![0u8; length];
+    stream.read_exact(payload.as_mut_slice()).ok()?;
+    for (index, byte) in payload.iter_mut().enumerate() {
+        *byte ^= mask[index % 4];
+    }
+    json::parse(std::str::from_utf8(payload.as_slice()).ok()?).ok()
+}

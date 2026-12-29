@@ -2,6 +2,14 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## Not released yet
+
+### Fixed
+
+- **Gateway and voice:** a payload that comes slowly, or many pings, don't hold up the heartbeat or the `Stopper` any more.
+- **Requests:** Discord's answer has a time limit as a whole, so that one that comes byte by byte can't hold a thread. For an answer to an interaction, that is the time that is left for it, and for others two minutes.
+- **Requests:** a kept connection that Discord closed isn't used for the next request. Before, calls such as creating a thread could fail because of that, although Discord never got them.
+
 ## 2.2.2, 29 December 2026
 
 This release fixes two ways in which strangers could end a bot that uses `Endpoint` or `LimitServer`. Please update if yours does. Bots that work with 2.2.1 need no change.

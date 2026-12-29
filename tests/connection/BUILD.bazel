@@ -1,0 +1,25 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "broken",
+    srcs = [
+        "src/broken.rt",
+        "src/fake.rt",
+    ],
+    proved = False,
+    root = "src/broken.rt",
+    deps = [
+        "//library/discord_rt",
+        "//library/http",
+        "//library/json",
+        "//library/websocket",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "broken_test",
+    size = "medium",
+    crate = ":broken",
+    proved = False,
+)

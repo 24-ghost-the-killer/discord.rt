@@ -4,7 +4,7 @@ use discord_rt::{AGENT, Error, Value};
 use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tls::{Roots, Stream, Timed};
 use websocket::{Decoder, Message, accepts, binary_frame, close_frame, handshake, pong_frame, text_frame};
 
@@ -148,7 +148,14 @@ impl VoiceSocket {
     /// Waits this long for the next message.
     pub(crate) fn receive(&mut self, wait: Duration) -> Incoming {
         let mut buffer = [0u8; 16384];
+        // A payload that comes slowly, or many pings, must not hold up the heartbeat.
+        let until = Instant::now() + wait;
+        let mut is_first = true;
         loop {
+            if !is_first && Instant::now() >= until {
+                return Incoming::Nothing;
+            }
+            is_first = false;
             match self.decoder.next() {
                 Err(_) => return Incoming::Closed(None),
                 Ok(Some(message)) => match message {
@@ -173,10 +180,13 @@ impl VoiceSocket {
                 },
                 Ok(None) => {
                     // A timeout of zero would mean none.
-                    let wait = wait.max(Duration::from_millis(1));
+                    let left = until.saturating_duration_since(Instant::now()).max(Duration::from_millis(2));
                     let is_set = match &self.link {
-                        Link::Encrypted(stream) => stream.inner().relax(wait),
-                        Link::Plain(stream) => stream.set_read_timeout(Some(wait)),
+                        Link::Encrypted(stream) => {
+                            stream.inner().limit(left, left);
+                            Ok(())
+                        }
+                        Link::Plain(stream) => stream.set_read_timeout(Some(left)),
                     };
                     if is_set.is_err() {
                         return Incoming::Closed(None);
