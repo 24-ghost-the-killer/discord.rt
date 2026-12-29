@@ -1,0 +1,28 @@
+//! The parsers of JSON, HTTP, WebSocket, Opus and MP3, for AFL++. A program of its own, since `discord_rt` brings the real `tls`.
+
+#![targets("x86_64-linux")]
+
+mod network;
+mod sound;
+
+fn seeds() -> Vec<(&'static str, Vec<u8>)> {
+    let mut all = network::seeds();
+    all.extend(sound::seeds());
+    all
+}
+
+fn main() {
+    feed::feed(seeds, run);
+}
+
+fn run(what: &str, input: &[u8]) {
+    match what {
+        "json" => network::json(input),
+        "response" => network::response(input),
+        "request" => network::request(input),
+        "frames" => network::frames(input),
+        "opus" => sound::opus(input),
+        "mp3" => sound::mp3(input),
+        _ => panic!("unknown"),
+    }
+}

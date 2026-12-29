@@ -5,7 +5,6 @@
 #![targets("x86_64-linux")]
 
 use std::hint::black_box;
-use std::io::{Read, Write};
 
 /// Packets of a voice server. The seal is right, so that what is inside gets read as well: the first byte says how much is in the clear.
 fn packet(input: &[u8]) {
@@ -42,44 +41,26 @@ fn ogg(input: &[u8]) {
     }
 }
 
+fn seeds() -> Vec<(&'static str, Vec<u8>)> {
+    let mut all = tls::afl::seeds();
+    all.extend(mls::afl::seeds());
+    all.extend(dave::afl::seeds());
+    let mut heard = vec![0u8];
+    heard.extend_from_slice(&voice::header(1, 960, 5));
+    heard.extend_from_slice(&[0xf8, 0xff, 0xfe]);
+    all.push(("packet", heard));
+    // An extension of 4 bytes, and padding of 2.
+    all.push(("packet", vec![1, 0xb0, 0x78, 0, 1, 0, 0, 0, 1, 0, 0, 0, 5, 0xbe, 0xde, 0, 1, 9, 9, 9, 9, 1, 2, 3, 0, 2]));
+    let mut page = b"OggS\x00\x02".to_vec();
+    page.extend_from_slice(&[0; 20]);
+    page.extend_from_slice(&[1, 19]);
+    page.extend_from_slice(b"OpusHead\x01\x02\x00\x00\x80\xbb\x00\x00\x00\x00\x00");
+    all.push(("ogg", page));
+    all
+}
+
 fn main() {
-    let what = std::env::args().nth(1).unwrap();
-    let path = std::env::args().nth(2).unwrap();
-    if what == "seeds" {
-        let mut all = tls::afl::seeds();
-        all.extend(mls::afl::seeds());
-        all.extend(dave::afl::seeds());
-        let mut heard = vec![0u8];
-        heard.extend_from_slice(&voice::header(1, 960, 5));
-        heard.extend_from_slice(&[0xf8, 0xff, 0xfe]);
-        all.push(("packet", heard));
-        // An extension of 4 bytes, and padding of 2.
-        all.push(("packet", vec![1, 0xb0, 0x78, 0, 1, 0, 0, 0, 1, 0, 0, 0, 5, 0xbe, 0xde, 0, 1, 9, 9, 9, 9, 1, 2, 3, 0, 2]));
-        let mut page = b"OggS\x00\x02".to_vec();
-        page.extend_from_slice(&[0; 20]);
-        page.extend_from_slice(&[1, 19]);
-        page.extend_from_slice(b"OpusHead\x01\x02\x00\x00\x80\xbb\x00\x00\x00\x00\x00");
-        all.push(("ogg", page));
-        for (at, (what, seed)) in all.iter().enumerate() {
-            std::fs::create_dir_all(format!("{path}/{what}")).unwrap();
-            std::fs::write(format!("{path}/{what}/{at}"), seed).unwrap();
-        }
-        return;
-    }
-    if path != "-" {
-        run(what.as_str(), std::fs::read(&path).unwrap().as_slice());
-        return;
-    }
-    // One input after the other, each with its length in front. toolchain/encryption/qemu/server.c sends them.
-    let (mut stdin, mut stdout) = (std::io::stdin().lock(), std::io::stdout().lock());
-    let mut length = [0u8; 4];
-    while stdin.read_exact(&mut length).is_ok() {
-        let mut input = vec![0u8; u32::from_le_bytes(length) as usize];
-        stdin.read_exact(&mut input).unwrap();
-        run(what.as_str(), input.as_slice());
-        stdout.write_all(b".").unwrap();
-        stdout.flush().unwrap();
-    }
+    feed::feed(seeds, run);
 }
 
 fn run(what: &str, input: &[u8]) {

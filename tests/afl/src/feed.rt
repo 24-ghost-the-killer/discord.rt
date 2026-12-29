@@ -1,0 +1,32 @@
+//! What the programs for AFL++ have in common.
+
+#![targets("x86_64-linux")]
+
+use std::io::{Read, Write};
+
+/// `seeds FOLDER` writes good inputs, `PART FILE` runs one, and `PART -` runs all that come, one after the other.
+pub fn feed(seeds: fn() -> Vec<(&'static str, Vec<u8>)>, run: fn(&str, &[u8])) {
+    let what = std::env::args().nth(1).unwrap();
+    let path = std::env::args().nth(2).unwrap();
+    if what == "seeds" {
+        for (at, (what, seed)) in seeds().iter().enumerate() {
+            std::fs::create_dir_all(format!("{path}/{what}")).unwrap();
+            std::fs::write(format!("{path}/{what}/{at}"), seed).unwrap();
+        }
+        return;
+    }
+    if path != "-" {
+        run(what.as_str(), std::fs::read(&path).unwrap().as_slice());
+        return;
+    }
+    // One input after the other, each with its length in front. toolchain/encryption/qemu/server.c sends them.
+    let (mut stdin, mut stdout) = (std::io::stdin().lock(), std::io::stdout().lock());
+    let mut length = [0u8; 4];
+    while stdin.read_exact(&mut length).is_ok() {
+        let mut input = vec![0u8; u32::from_le_bytes(length) as usize];
+        stdin.read_exact(&mut input).unwrap();
+        run(what.as_str(), input.as_slice());
+        stdout.write_all(b".").unwrap();
+        stdout.flush().unwrap();
+    }
+}

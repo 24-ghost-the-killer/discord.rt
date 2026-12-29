@@ -42,6 +42,7 @@ rattle_library(
     srcs = [":write_streams"],
     proved = False,
     root = ":write_streams",
+    visibility = ["//tests:__subpackages__"],
     deps = ["@rattle//library/std"],
 )
 

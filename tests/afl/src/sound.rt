@@ -1,0 +1,81 @@
+//! Sound of others in a call, and files that a bot plays, for AFL++.
+
+use mp3::{Mp3, Resampler};
+use opus::Decoder;
+
+/// 120 ms of both channels.
+const MOST: usize = 5760 * 2;
+
+/// Packets in a row, since each depends on those before. Two bytes say how long one is. The highest bit says that the one before it
+/// was lost.
+pub fn opus(input: &[u8]) {
+    let mut decoder = Decoder::new();
+    let mut rest = input;
+    // More take too long, and show nothing else.
+    for _ in 0..12 {
+        let Some((head, after)) = rest.split_at_checked(2) else { return };
+        let size = ((head[0] as usize & 7) << 8 | head[1] as usize).min(after.len());
+        let (packet, after) = after.split_at(size);
+        rest = after;
+        if head[0] & 0x80 != 0 {
+            if let Some(sound) = decoder.recover(packet) {
+                assert!(sound.len() <= MOST);
+            }
+        }
+        if head[0] & 0x40 != 0 {
+            assert!(decoder.guess(960).len() <= MOST);
+        }
+        if let Some(sound) = decoder.decode(packet) {
+            assert!(sound.len() <= MOST && sound.len() % 2 == 0);
+        }
+    }
+}
+
+/// A file, in pieces.
+pub fn mp3(input: &[u8]) {
+    let mut mp3 = Mp3::new();
+    let mut resampler: Option<(u32, Resampler)> = None;
+    let mut count = 0usize;
+    for part in input.chunks(601).map(Some).chain([None]) {
+        match part {
+            Some(part) => mp3.push(part),
+            None => mp3.finish(),
+        }
+        while let Ok(Some(sound)) = mp3.next() {
+            count += 1;
+            assert!(sound.samples.len() == 2304 || sound.samples.len() == 1152);
+            assert!(count * 24 <= input.len() && sound.samples.iter().all(|it| it.is_finite()));
+            if resampler.as_ref().map(|it| it.0) != Some(sound.rate) {
+                resampler = Some((sound.rate, Resampler::new(sound.rate).unwrap()));
+            }
+            if let Some((_, resampler)) = &mut resampler {
+                let _ = std::hint::black_box(resampler.push(sound.samples.as_slice()));
+            }
+        }
+    }
+}
+
+pub fn seeds() -> Vec<(&'static str, Vec<u8>)> {
+    let mut all = Vec::new();
+    for (stream, from) in [(streams::SPEECH, 0), (streams::SPEECH, 9), (streams::BOTH, 3), (streams::JUMPING, 0), (streams::MUSIC, 2), (streams::SHORT, 1), (streams::NARROW, 1)] {
+        let (mut at, mut out) = (0usize, Vec::new());
+        for number in 0..from + 3 {
+            let Some(head) = stream.get(at..at + 8) else { break };
+            let size = head[..4].iter().fold(0usize, |all, it| all * 256 + *it as usize);
+            if number >= from {
+                let lost = if number == from + 1 { 0x80 } else { 0 };
+                out.extend_from_slice(&[lost | (size >> 8) as u8 & 7, size as u8]);
+                out.extend_from_slice(&stream[at + 8..at + 8 + size]);
+            }
+            at += 8 + size;
+        }
+        all.push(("opus", out));
+    }
+    for (name, file, _) in files::FILES.iter() {
+        // One of each kind is enough, and its first frames.
+        if ["both-v1-short", "both-v2-long", "low-v1", "middle-v2", "mixed-8000", "mixed-48000"].contains(name) {
+            all.push(("mp3", file[..file.len().min(1500)].to_vec()));
+        }
+    }
+    all
+}

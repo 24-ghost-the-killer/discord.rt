@@ -66,6 +66,14 @@ rattle_library(
     ],
 )
 
+rattle_library(
+    name = "feed",
+    srcs = ["src/feed.rt"],
+    proved = False,
+    root = "src/feed.rt",
+    deps = ["@rattle//library/std"],
+)
+
 rattle_binary(
     name = "afl",
     srcs = ["src/main.rt"],
@@ -73,10 +81,34 @@ rattle_binary(
     root = "src/main.rt",
     deps = [
         ":dave",
+        ":feed",
         ":mls",
         ":tls",
         "//library/crypto",
         "//library/voice",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_binary(
+    name = "input",
+    srcs = [
+        "src/input.rt",
+        "src/network.rt",
+        "src/sound.rt",
+    ],
+    proved = False,
+    root = "src/input.rt",
+    deps = [
+        ":feed",
+        "//library/discord_rt",
+        "//library/http",
+        "//library/json",
+        "//library/mp3",
+        "//library/opus",
+        "//library/websocket",
+        "//tests/mp3:files",
+        "//tests/opus:streams",
         "@rattle//library/std",
     ],
 )

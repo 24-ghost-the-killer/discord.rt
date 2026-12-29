@@ -3,6 +3,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -22,7 +23,10 @@ static void begin(char **argv) {
         int nothing = open("/dev/null", O_WRONLY);
         dup2(nothing, 2);
         close(in[0]), close(in[1]), close(out[0]), close(out[1]), close(FROM_AFL), close(TO_AFL);
-        execlp("setarch", "setarch", "-R", "qemu-x86_64", "-seed", "1", "-plugin", "/cover.so,parts=/tmp/parts", argv[1], argv[2], "-", NULL);
+        // The parts of this program that count are in a file beside it.
+        char plugin[256];
+        snprintf(plugin, sizeof plugin, "/cover.so,parts=%s.parts", argv[1]);
+        execlp("setarch", "setarch", "-R", "qemu-x86_64", "-seed", "1", "-plugin", plugin, argv[1], argv[2], "-", NULL);
         _exit(2);
     }
     close(in[0]), close(out[1]);
