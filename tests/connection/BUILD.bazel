@@ -1,18 +1,29 @@
 load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
-    name = "broken",
-    srcs = [
-        "src/broken.rt",
-        "src/fake.rt",
-    ],
+    name = "fake",
+    srcs = ["src/fake.rt"],
     proved = False,
-    root = "src/broken.rt",
+    root = "src/fake.rt",
+    visibility = ["//tests:__subpackages__"],
     deps = [
         "//library/discord_rt",
         "//library/http",
         "//library/json",
         "//library/websocket",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_library(
+    name = "broken",
+    srcs = ["src/broken.rt"],
+    proved = False,
+    root = "src/broken.rt",
+    deps = [
+        ":fake",
+        "//library/discord_rt",
+        "//library/json",
         "@rattle//library/std",
     ],
 )

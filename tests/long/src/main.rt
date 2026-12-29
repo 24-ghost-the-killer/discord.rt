@@ -1,0 +1,10 @@
+//! `soak texts SECONDS` or `soak calls SECONDS`
+
+#![targets("x86_64-linux")]
+
+fn main() -> u8 {
+    let all: Vec<String> = std::env::args().collect();
+    let seconds = all[2].parse::<u64>().unwrap();
+    let is_well = if all[1].as_str() == "calls" { long::calls(seconds, seconds.div_ceil(120)) } else { long::texts(seconds, seconds.div_ceil(120)) };
+    if is_well { 0 } else { 1 }
+}

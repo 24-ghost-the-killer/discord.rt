@@ -4,11 +4,8 @@
 #![targets("x86_64-linux")]
 
 #[cfg(test)]
-mod fake;
-
-#[cfg(test)]
 mod tests {
-    use crate::fake::{START, drip, frame, hello, message, ready, receive, reply, shake_hands, start};
+    use fake::{START, drip, frame, hello, message, ready, receive, reply, shake_hands, start};
     use discord_rt::{Client, Context, Event, NewMessage, Reply, Rest, Token, Tunnel, intents};
     use json::Value;
     use std::io::Write;

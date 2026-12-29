@@ -513,6 +513,10 @@ pub fn enter(world: &mut World, channel_id: u64, user_id: u64) -> bool {
         .with("endpoint", text(format!("127.0.0.1:{}", world.voice.port).as_str()));
     if let Some(room) = world.voice.rooms.get_mut(&channel_id) {
         room.bot = Some(bot);
+        // It doesn't know yet whose sound has which number.
+        for listener in room.users.values_mut() {
+            listener.has_spoken = false;
+        }
     }
     announce(world, guild_id, BOT, Some(channel_id), session_id.as_str());
     world.emit("VOICE_SERVER_UPDATE", &server, Some(guild_id));

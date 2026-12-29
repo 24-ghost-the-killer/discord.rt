@@ -1,0 +1,50 @@
+//! What this process takes, now and over time.
+
+use std::fs;
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy)]
+struct Sample {
+    /// In KB.
+    memory: u64,
+    threads: u64,
+    /// Files and connections.
+    open: u64,
+}
+
+fn sample() -> Sample {
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    let number = |name: &str| {
+        let line = status.lines().find(|it| it.starts_with(name)).unwrap();
+        line.split_whitespace().nth(1).unwrap().parse::<u64>().unwrap()
+    };
+    Sample { memory: number("VmRSS:"), threads: number("Threads:"), open: fs::read_dir("/proc/self/fd").unwrap().count() as u64 }
+}
+
+fn mean(all: &[Sample], what: fn(&Sample) -> u64) -> u64 {
+    all.iter().map(what).sum::<u64>() / all.len().max(1) as u64
+}
+
+/// Measures for so many seconds, and prints it. It is `false` if the last fourth took clearly more than the second. The first
+/// doesn't count, since the cache fills up then. `spare` is by how many KB the pretend Discord itself may grow in an hour.
+pub fn watch(seconds: u64, every: u64, spare: u64, done: impl Fn() -> String + Drop) -> bool {
+    let start = Instant::now();
+    let mut all = Vec::new();
+    while start.elapsed() < Duration::from_secs(seconds) {
+        thread::sleep(Duration::from_secs(every));
+        let now = sample();
+        println!("{} s: {} KB, {} threads, {} open, {}", start.elapsed().as_secs(), now.memory, now.threads, now.open, done());
+        all.push(now);
+    }
+    let part = all.len() / 4;
+    let (early, late) = (&all[part..part * 2], &all[part * 3..]);
+    let memory = (mean(early, |it| it.memory), mean(late, |it| it.memory));
+    let threads = (mean(early, |it| it.threads), mean(late, |it| it.threads));
+    let open = (mean(early, |it| it.open), mean(late, |it| it.open));
+    println!("second fourth and last fourth: {memory:?} KB, {threads:?} threads, {open:?} open");
+    let most = memory.0 + memory.0 / 10 + 8000 + spare * seconds / 3600;
+    // A run of some seconds is too short to tell, since the cache still fills up.
+    let is_short = seconds < 300;
+    (is_short || memory.1 <= most) && threads.1 <= threads.0 + 12 && open.1 <= open.0 + 12
+}

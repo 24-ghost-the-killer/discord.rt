@@ -12,6 +12,7 @@
 
 - **Gateway and voice:** a payload that comes slowly, or many pings, don't hold up the heartbeat or the `Stopper` any more.
 - **Requests:** Discord's answer has a time limit as a whole, so that one that comes byte by byte can't hold a thread. For an answer to an interaction, that is the time that is left for it, and for others two minutes.
+- **Tests of bots:** a bot that leaves a call and joins again can hear those who said something before. The pretend Discord didn't tell it any more whose sound it was.
 - **Guide:** the settings for Caddy make it wait for whole requests. **Please add `request_buffers` if you use Caddy with `Endpoint`**, as [docs/HTTP.md](docs/HTTP.md) shows. Without it, 200 visitors with half a request each can keep Discord's from the bot.
 - **Requests:** a kept connection that Discord closed isn't used for the next request. Before, calls such as creating a thread could fail because of that, although Discord never got them.
 

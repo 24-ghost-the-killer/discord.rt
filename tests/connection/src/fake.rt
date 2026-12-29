@@ -1,5 +1,7 @@
 //! A Discord on this machine whose connections break. Its tests write each byte, and say when.
 
+#![targets("x86_64-linux")]
+
 use discord_rt::Tunnel;
 use http::read_request;
 use json::Value;

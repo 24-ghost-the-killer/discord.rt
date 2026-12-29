@@ -1,0 +1,43 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+# Bots that run for hours, to see whether they take ever more memory, threads or connections. toolchain/encryption/long.sh starts them.
+rattle_library(
+    name = "long",
+    srcs = [
+        "src/calls.rt",
+        "src/long.rt",
+        "src/measure.rt",
+        "src/texts.rt",
+    ],
+    proved = False,
+    root = "src/long.rt",
+    deps = [
+        "//library/crypto",
+        "//library/discord_mock",
+        "//library/discord_rt",
+        "//library/discord_voice",
+        "//library/voice",
+        "//tests/connection:fake",
+        "//tests/voice:tones",
+        "@rattle//library/std",
+    ],
+)
+
+# Only some seconds of the same, to see that everything in it works.
+rattle_test(
+    name = "long_test",
+    size = "medium",
+    crate = ":long",
+    proved = False,
+)
+
+rattle_binary(
+    name = "soak",
+    srcs = ["src/main.rt"],
+    proved = False,
+    root = "src/main.rt",
+    deps = [
+        ":long",
+        "@rattle//library/std",
+    ],
+)

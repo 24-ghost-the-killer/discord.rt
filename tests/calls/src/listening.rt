@@ -160,6 +160,21 @@ fn fills_in_what_is_lost() {
     assert!(samples(bot.of(ann).as_slice()) == wanted);
 }
 
+/// The bot leaves and comes back at once, and somebody who said something before says more.
+#[test]
+fn hears_again_in_the_next_call() {
+    let bot = Listening::start();
+    let ann = bot.user("ann");
+    for _ in 0..2 {
+        let call = bot.join(&[ann]);
+        bot.listen(&call, ann);
+        bot.say(ann, &packets()[..10]);
+        wait_for("it is heard", || bot.of(ann).len() == 10);
+        call.leave();
+        wait_for("the bot is gone", || call.is_over() && !bot.discord.is_in_voice(bot.channel_id));
+    }
+}
+
 /// The network doubles packets, swaps them and holds some back. None is lost, so not one sample may be different.
 #[test]
 fn a_bad_network_changes_nothing() {

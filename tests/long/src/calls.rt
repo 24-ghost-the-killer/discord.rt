@@ -1,0 +1,120 @@
+//! A bot that goes in and out of voice channels, plays, listens, and loses its connections.
+
+use crate::measure::watch;
+use discord_mock::Discord;
+use discord_rt::{Context, Event, intents};
+use discord_voice::{Track, Voice};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+use tones::TONES;
+use voice::Ogg;
+
+/// What the pretend Discord itself may keep in an hour, in KB: it remembers each request and each packet of a call.
+const KEPT: u64 = 40000;
+
+fn wait(is_true: impl Fn() -> bool + Drop) -> bool {
+    let until = Instant::now() + Duration::from_secs(40);
+    while !is_true() {
+        if Instant::now() > until {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    true
+}
+
+fn packets() -> Vec<Vec<u8>> {
+    let mut ogg = Ogg::new();
+    ogg.push(TONES);
+    let mut all = Vec::new();
+    while let Some(packet) = ogg.next().unwrap() {
+        all.push(packet);
+    }
+    all
+}
+
+/// Runs the bot for so many seconds, measures it at these distances, and says whether all is well.
+pub fn calls(seconds: u64, every: u64) -> bool {
+    let discord = Arc::new(Discord::start());
+    let guild = discord.add_guild("Home");
+    let channel = discord.add_voice_channel(guild, "Music");
+    let ann = discord.add_user("ann");
+    discord.join(guild, ann);
+    discord.enter_voice(channel, ann);
+    let (joined, heard, stuck) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+    let sounds = heard.clone();
+    let voice = Voice::for_tests().on_sound(move |_, _| {
+        let _ = sounds.fetch_add(1, Ordering::AcqRel);
+    });
+    let client = voice.attach(discord.client(intents::GUILDS | intents::GUILD_VOICE_STATES).logger(|_, _| {}));
+    let stopper = client.stopper();
+    let found: Arc<Mutex<Option<Context>>> = Arc::new(Mutex::new(None));
+    let to = found.clone();
+    let bot = thread::spawn(move || {
+        client
+            .run(move |context, event| {
+                if let Event::Guild(_) = event {
+                    *to.lock() = Some(context.clone());
+                }
+            })
+            .is_ok()
+    });
+    assert!(wait(|| found.lock().is_some()));
+    let context = found.lock().clone().unwrap();
+    let (joins, sticks) = (joined.clone(), stuck.clone());
+    let until = Instant::now() + Duration::from_secs(seconds);
+    let place = discord.clone();
+    let work = thread::spawn(move || {
+        let all = packets();
+        let mut round = 0u64;
+        while Instant::now() < until {
+            round += 1;
+            let Ok(call) = voice.join(&context, guild, channel) else {
+                let _ = sticks.fetch_add(1, Ordering::AcqRel);
+                continue;
+            };
+            let is_agreed = call.listen_to(ann).is_ok();
+            // Only with a first packet, Discord says which number their sound has.
+            if wait(|| place.is_in_voice(channel)) {
+                place.speak(channel, ann, &[0xf8, 0xff, 0xfe]);
+            }
+            let mut next = 0;
+            let mine = all.clone();
+            let is_played = call.play(Track::packets(move || {
+                next += 1;
+                mine.get(next % 100).filter(|_| next < 150).cloned()
+            }));
+            if !is_agreed || is_played.is_err() || !wait(|| place.is_listened_to(channel, ann)) {
+                let _ = sticks.fetch_add(1, Ordering::AcqRel);
+            }
+            for packet in all[..100].iter() {
+                if place.is_listened_to(channel, ann) {
+                    place.speak(channel, ann, packet.as_slice());
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            if round % 3 == 0 {
+                place.break_voice(channel, if round % 2 == 0 { None } else { Some(4015) });
+                thread::sleep(Duration::from_millis(1500));
+            }
+            if round % 10 == 0 {
+                place.break_connection();
+            }
+            call.leave();
+            if !wait(|| call.is_over() && !place.is_in_voice(channel)) {
+                let _ = sticks.fetch_add(1, Ordering::AcqRel);
+            }
+            let _ = joins.fetch_add(1, Ordering::AcqRel);
+        }
+    });
+    let get = |it: &AtomicU64| it.load(Ordering::Acquire);
+    let (one, two, three) = (joined.clone(), heard.clone(), stuck.clone());
+    let is_steady = watch(seconds, every, KEPT, move || format!("{} calls, {} sounds heard, {} stuck", get(&one), get(&two), get(&three)));
+    work.join();
+    stopper.stop();
+    let has_ended = bot.join();
+    println!("steady {is_steady}, ended well {has_ended}, {} stuck", get(&stuck));
+    is_steady && has_ended && get(&stuck) == 0 && get(&joined) > 0 && get(&heard) > 0
+}

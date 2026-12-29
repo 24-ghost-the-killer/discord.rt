@@ -1,0 +1,292 @@
+//! A bot with everything but voice: events, a full cache, requests, commands, collectors, and a server of its own. Its connections
+//! break in all ways. This pretend Discord keeps nothing, so what grows is the bot.
+
+use crate::measure::watch;
+use crypto::sign_for_tests;
+use discord_rt::{
+    Action, Client, Collector, Command, Context, Cooldown, Endpoint, Event, Framework, LogLevel, NewMessage, Page, PublicKey, Token, intents,
+};
+use fake::{START, frame, hello, ready, receive, shake_hands, start};
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const SECRET: [u8; 32] = [7; 32];
+const SERVERS: u64 = 20;
+
+#[derive(Drop)]
+struct Counts {
+    events: AtomicU64,
+    handled: AtomicU64,
+    requests: AtomicU64,
+    connections: AtomicU64,
+    commands: AtomicU64,
+    collected: AtomicU64,
+    calls: AtomicU64,
+    lost: AtomicU64,
+}
+
+fn add(to: &AtomicU64) -> u64 {
+    to.fetch_add(1, Ordering::AcqRel)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut out = String::new();
+    for byte in bytes.iter() {
+        out.push_str(format!("{byte:02x}").as_str());
+    }
+    out
+}
+
+fn server(id: u64) -> String {
+    let mut members = Vec::new();
+    for user in 0..40 {
+        members.push(format!("{{\"user\":{{\"id\":\"{}\",\"username\":\"u{user}\"}},\"roles\":[\"{}\"]}}", id * 1000 + user, id + 100));
+    }
+    format!(
+        "{{\"id\":\"{id}\",\"name\":\"Home\",\"owner_id\":\"5\",\"roles\":[{{\"id\":\"{id}\",\"name\":\"@everyone\",\"permissions\":\"1024\",\"position\":0}},{{\"id\":\"{}\",\"name\":\"x\",\"permissions\":\"8\",\"position\":1}}],\"channels\":[{{\"id\":\"{}\",\"type\":0,\"name\":\"general\"}}],\"members\":[{}],\"presences\":[]}}",
+        id + 100, id + 200, members.join(",")
+    )
+}
+
+/// One event of many kinds. What comes also goes again a little later, so that only the bot's own mistakes can pile up.
+fn event(k: u64) -> (&'static str, String) {
+    let guild = 1 + k % SERVERS;
+    let channel = guild + 200;
+    let round = k / 20;
+    let member = |id: u64, nick: &str| {
+        format!("{{\"guild_id\":\"{guild}\",\"nick\":\"{nick}\",\"roles\":[],\"user\":{{\"id\":\"{id}\",\"username\":\"new\"}}}}")
+    };
+    let text = |content: &str, id: u64| {
+        format!("{{\"id\":\"{id}\",\"channel_id\":\"{channel}\",\"guild_id\":\"{guild}\",\"content\":\"{content}\",\"author\":{{\"id\":\"{}\",\"username\":\"ann\"}}}}", 5 + k % 7)
+    };
+    match k % 20 {
+        0 => ("MESSAGE_CREATE", text("ask", 1000000 + k)),
+        1 if round % 5 == 0 => ("MESSAGE_CREATE", text("collect", 1000000 + k)),
+        1..=5 => ("MESSAGE_CREATE", text("just talking, with some words in it", 1000000 + k)),
+        6 => ("MESSAGE_UPDATE", text("changed", 1000000 + k - 4)),
+        7 => ("MESSAGE_DELETE", format!("{{\"id\":\"{}\",\"channel_id\":\"{channel}\",\"guild_id\":\"{guild}\"}}", 1000000 + k - 3)),
+        8 => ("GUILD_MEMBER_ADD", member(5000000 + k, "")),
+        9 => ("GUILD_MEMBER_UPDATE", member(5000000 + k - 1, "changed")),
+        10 => ("GUILD_MEMBER_REMOVE", member(5000000 + k - 2, "")),
+        11 => ("CHANNEL_CREATE", format!("{{\"id\":\"{}\",\"guild_id\":\"{guild}\",\"type\":0,\"name\":\"new\"}}", 7000000 + k)),
+        12 => ("THREAD_CREATE", format!("{{\"id\":\"{}\",\"guild_id\":\"1\",\"parent_id\":\"{}\",\"type\":11,\"name\":\"new\"}}", 7000000 + k, 7000000 + k - 1)),
+        13 => ("CHANNEL_DELETE", format!("{{\"id\":\"{}\",\"guild_id\":\"{guild}\",\"type\":0,\"name\":\"new\"}}", 7000000 + k - 2)),
+        14 => ("GUILD_ROLE_CREATE", format!("{{\"guild_id\":\"{}\",\"role\":{{\"id\":\"{}\",\"name\":\"r\",\"permissions\":\"0\",\"position\":2}}}}", 1 + round % SERVERS, 8000000 + round)),
+        15 => ("GUILD_ROLE_DELETE", format!("{{\"guild_id\":\"{}\",\"role_id\":\"{}\"}}", 1 + round % SERVERS, 8000000 + round)),
+        16 => ("PRESENCE_UPDATE", format!("{{\"guild_id\":\"{guild}\",\"status\":\"{}\",\"activities\":[],\"user\":{{\"id\":\"{}\"}}}}", if round % 2 == 0 { "online" } else { "offline" }, 9000000 + round / 2)),
+        17 => ("VOICE_STATE_UPDATE", format!("{{\"guild_id\":\"{guild}\",\"user_id\":\"{}\",\"session_id\":\"s\",\"channel_id\":{}}}", 6000000 + round / 2, if round % 2 == 0 { "\"300\"" } else { "null" })),
+        18 if round % 100 == 0 => ("GUILD_CREATE", server(guild)),
+        18 if round % 100 == 50 => ("GUILD_DELETE", format!("{{\"id\":\"{guild}\"}}")),
+        // Each has a token of its own, and mostly a user of its own.
+        _ => ("INTERACTION_CREATE", interaction(k)),
+    }
+}
+
+fn interaction(k: u64) -> String {
+    format!(
+        "{{\"type\":2,\"id\":\"{k}\",\"application_id\":\"9\",\"token\":\"token{k}\",\"guild_id\":\"1\",\"channel_id\":\"201\",\"member\":{{\"permissions\":\"8\",\"roles\":[],\"user\":{{\"id\":\"{}\",\"username\":\"ann\"}}}},\"data\":{{\"id\":\"3\",\"name\":\"ping\",\"type\":1}}}}",
+        100 + k % 100000
+    )
+}
+
+fn gateway(number: usize, mut stream: TcpStream, counts: &Arc<Counts>) -> Option<()> {
+    let _ = add(&counts.connections);
+    shake_hands(&mut stream)?;
+    let line = Arc::new(Mutex::new(stream.try_clone().ok()?));
+    line.lock().write_all(hello(2000).as_slice()).ok()?;
+    let is_resumed = receive(&mut stream)?.get("op").as_u64() == Some(6);
+    let is_over = Arc::new(AtomicBool::new(false));
+    let (answers, ended) = (line.clone(), is_over.clone());
+    // Answers the heartbeats.
+    thread::spawn_detached(move || {
+        while let Some(it) = receive(&mut stream) {
+            if it.get("op").as_u64() == Some(1) && answers.lock().write_all(frame("{\"op\":11}").as_slice()).is_err() {
+                break;
+            }
+        }
+        ended.store(true, Ordering::Release);
+    });
+    let send = |name: &str, data: &str| {
+        let k = add(&counts.events) + 2;
+        line.lock().write_all(long_frame(format!("{{\"op\":0,\"s\":{k},\"t\":\"{name}\",\"d\":{data}}}").as_str()).as_slice()).ok()
+    };
+    if is_resumed {
+        send("RESUMED", "{}")?;
+    } else {
+        line.lock().write_all(ready().as_slice()).ok()?;
+        for id in 1..=SERVERS {
+            send("GUILD_CREATE", server(id).as_str())?;
+        }
+    }
+    // From 5 to 24 seconds.
+    for _ in 0..(5 + number as u64 * 7 % 20) * 50 {
+        for _ in 0..5 {
+            let (name, data) = event(counts.events.load(Ordering::Acquire));
+            send(name, data.as_str())?;
+        }
+        if is_over.load(Ordering::Acquire) {
+            return None;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let mut line = line.lock();
+    match number % 5 {
+        0 => {}
+        1 => line.write_all(frame("{\"op\":7,\"d\":null}").as_slice()).ok()?,
+        2 => line.write_all(frame("{\"op\":9,\"d\":false}").as_slice()).ok()?,
+        3 => line.write_all(&[0x88, 2, 0x0f, 0xa0]).ok()?,
+        _ => line.write_all(&[0x81, 100, b'{']).ok()?,
+    }
+    drop(line);
+    if number % 5 != 0 {
+        thread::sleep(Duration::from_millis(300));
+    }
+    None
+}
+
+/// Like `frame`, for a server with all its members.
+fn long_frame(text: &str) -> Vec<u8> {
+    if text.len() < 65536 {
+        return frame(text);
+    }
+    let mut out = vec![0x81u8, 127];
+    out.extend_from_slice(&(text.len() as u64).to_be_bytes());
+    out.extend_from_slice(text.as_bytes());
+    out
+}
+
+/// Answers as Discord does, and sometimes not at all.
+fn rest(number: usize, line: &str, stream: &mut TcpStream) -> bool {
+    let (status, head, body) = if line.contains("/gateway/bot") {
+        (200, String::new(), START)
+    } else if number % 97 == 0 {
+        return false;
+    } else if number % 89 == 0 {
+        (500, String::new(), "")
+    } else if number % 83 == 0 {
+        (429, String::new(), "{\"retry_after\":0.05,\"global\":false}")
+    } else {
+        // Ever new limits, as for a bot in very many channels.
+        let head = format!("X-RateLimit-Bucket: b{number}\r\nX-RateLimit-Remaining: 3\r\nX-RateLimit-Reset-After: 1.5\r\n");
+        (200, head, "{\"id\":\"1\",\"channel_id\":\"80\",\"content\":\"x\",\"author\":{\"id\":\"9\",\"username\":\"bot\"}}")
+    };
+    let answer = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{head}Content-Length: {}\r\n\r\n{body}", body.len());
+    stream.write_all(answer.as_bytes()).is_ok() && number % 50 != 0
+}
+
+/// Discord and strangers at the bot's own server.
+fn visit(port: u16, counts: &Counts) {
+    let mut k = 0u64;
+    loop {
+        k += 1;
+        thread::sleep(Duration::from_millis(40));
+        let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else { continue };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(8)));
+        let body = interaction(1000000000000 + k);
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+        let signature = hex(sign_for_tests(&SECRET, format!("{time}{body}").as_bytes()).1.as_slice());
+        let whole = format!("POST / HTTP/1.1\r\nX-Signature-Ed25519: {signature}\r\nX-Signature-Timestamp: {time}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        match k % 10 {
+            // Leaves in the middle.
+            0 => {
+                let _ = stream.write_all(&whole.as_bytes()[..150]);
+            }
+            1 => {
+                let _ = stream.write_all(whole.replace("ping", "pong").as_bytes());
+                let _ = stream.read(&mut [0u8; 100]);
+            }
+            _ => {
+                let _ = stream.write_all(whole.as_bytes());
+                let mut start = [0u8; 12];
+                if stream.read_exact(&mut start).is_ok() && start.ends_with(b"202") || start.ends_with(b"200") || start.ends_with(b"204") {
+                    let _ = add(&counts.calls);
+                }
+            }
+        }
+        let _ = stream.shutdown(Shutdown::Both);
+    }
+}
+
+fn handle(context: &Context, event: &Event, framework: &Framework, counts: &Arc<Counts>) {
+    let _ = add(&counts.handled);
+    if framework.handle(context, event) {
+        return;
+    }
+    match event {
+        Event::Message(it) if it.content.as_str() == "ask" => {
+            let _ = context.rest.send_message(it.channel_id, &NewMessage::text("answer"));
+        }
+        Event::Message(it) if it.content.as_str() == "collect" => {
+            let counts = counts.clone();
+            let time = Duration::from_millis(500 + it.id % 3000);
+            let _ = context.collect(Collector::messages(it.channel_id, time).most(5), |_, _| {}, move |_, _, _| {
+                let _ = add(&counts.collected);
+            });
+        }
+        Event::Lost { count } => {
+            let _ = counts.lost.fetch_add(*count, Ordering::AcqRel);
+        }
+        _ => {}
+    }
+}
+
+/// Runs the bot for so many seconds, measures it at these distances, and says whether all is well.
+pub fn texts(seconds: u64, every: u64) -> bool {
+    let zero = || AtomicU64::new(0);
+    let counts = Arc::new(Counts {
+        events: zero(), handled: zero(), requests: zero(), connections: zero(), commands: zero(), collected: zero(), calls: zero(), lost: zero(),
+    });
+    let (one, two) = (counts.clone(), counts.clone());
+    let tunnel = start(
+        move |_, line, stream| rest(add(&one.requests) as usize, line, stream),
+        move |number, stream| {
+            let closing = stream.try_clone();
+            let _ = gateway(number, stream, &two);
+            if let Ok(line) = closing {
+                let _ = line.shutdown(Shutdown::Both);
+            }
+        },
+    );
+    let port = TcpListener::bind(("127.0.0.1", 0u16)).unwrap().local_addr().unwrap().port();
+    let key = PublicKey::new(hex(&sign_for_tests(&SECRET, b"").0).as_str()).unwrap();
+    let endpoint = Endpoint::new(format!("127.0.0.1:{port}").as_str()).unwrap().signed_by(key).page("/hello", |_, _| Page::text("hi"));
+    let wanted = intents::GUILDS | intents::GUILD_MEMBERS | intents::GUILD_PRESENCES | intents::GUILD_MESSAGES | intents::MESSAGE_CONTENT | intents::GUILD_VOICE_STATES;
+    let client = Client::new(Token::new("mock-token").unwrap(), wanted)
+        .tunnel(tunnel)
+        .endpoint(endpoint)
+        .cached_members(2000)
+        .cached_messages(1000)
+        .cached_presences(1000)
+        // The usual warnings are part of this, and would fill the terminal.
+        .logger(|_, _| {})
+        .log_level(LogLevel::Debug);
+    let stopper = client.stopper();
+    let commands = counts.clone();
+    let ping = Action::new(Command::slash("ping", "Says pong"), move |call| {
+        let _ = add(&commands.commands);
+        call.say("Pong!")
+    });
+    let framework = Framework::new().registered_by_hand().add(ping.cooldown(Cooldown::user(Duration::from_secs(5))));
+    let mine = counts.clone();
+    let bot = thread::spawn(move || client.run(move |context, event| handle(context, event, &framework, &mine)).is_ok());
+    let theirs = counts.clone();
+    thread::spawn_detached(move || visit(port, &theirs));
+    let get = |it: &AtomicU64| it.load(Ordering::Acquire);
+    let told = counts.clone();
+    let is_steady = watch(seconds, every, 0, move || {
+        let it = &told;
+        format!(
+            "{} events, {} handled, {} lost, {} requests, {} connections, {} commands, {} collected, {} calls from outside",
+            get(&it.events), get(&it.handled), get(&it.lost), get(&it.requests), get(&it.connections), get(&it.commands), get(&it.collected), get(&it.calls)
+        )
+    });
+    stopper.stop();
+    let has_ended = bot.join();
+    let did_all = [&counts.handled, &counts.requests, &counts.commands, &counts.collected, &counts.calls].iter().all(|it| get(it) > 0) && get(&counts.connections) > 1;
+    println!("steady {is_steady}, ended well {has_ended}, did all {did_all}");
+    is_steady && has_ended && did_all
+}

@@ -1,0 +1,23 @@
+//! Bots that work for a long time on a pretend Discord. Each measures itself, and says whether it takes ever more.
+
+#![targets("x86_64-linux")]
+
+mod calls;
+mod measure;
+mod texts;
+
+pub use calls::calls;
+pub use texts::texts;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_bot_with_texts() {
+        assert!(crate::texts(16, 1));
+    }
+
+    #[test]
+    fn a_bot_with_calls() {
+        assert!(crate::calls(20, 1));
+    }
+}
