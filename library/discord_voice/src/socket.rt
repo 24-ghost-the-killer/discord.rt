@@ -5,14 +5,14 @@ use std::fs::File;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::Duration;
-use tls::{Roots, Stream};
+use tls::{Roots, Stream, Timed};
 use websocket::{Decoder, Message, accepts, binary_frame, close_frame, handshake, pong_frame, text_frame};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
 #[derive(Drop)]
 enum Link {
-    Encrypted(Stream<TcpStream>),
+    Encrypted(Stream<Timed>),
     /// Only to this machine, for tests.
     Plain(TcpStream),
 }
@@ -105,7 +105,8 @@ impl VoiceSocket {
             };
             let stream = dial(host.as_str(), port).map_err(|it| lost(host.as_str(), it))?;
             let roots = Roots::from_system().map_err(|it| Error::Connection(it.to_string()))?;
-            let stream = Stream::connect(stream, host.as_str(), &roots).map_err(|it| lost(host.as_str(), it))?;
+            let stream = Stream::connect(Timed::new(stream, PATIENCE), host.as_str(), &roots).map_err(|it| lost(host.as_str(), it))?;
+            stream.inner().relax(PATIENCE).map_err(|it| lost(host.as_str(), it))?;
             let host = if port == 443 { host } else { format!("{host}:{port}") };
             (Link::Encrypted(stream), host)
         };
@@ -172,10 +173,10 @@ impl VoiceSocket {
                 },
                 Ok(None) => {
                     // A timeout of zero would mean none.
-                    let wait = Some(wait.max(Duration::from_millis(1)));
+                    let wait = wait.max(Duration::from_millis(1));
                     let is_set = match &self.link {
-                        Link::Encrypted(stream) => stream.inner().set_read_timeout(wait),
-                        Link::Plain(stream) => stream.set_read_timeout(wait),
+                        Link::Encrypted(stream) => stream.inner().relax(wait),
+                        Link::Plain(stream) => stream.set_read_timeout(Some(wait)),
                     };
                     if is_set.is_err() {
                         return Incoming::Closed(None);

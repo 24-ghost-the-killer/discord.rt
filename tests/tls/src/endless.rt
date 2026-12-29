@@ -1,0 +1,226 @@
+//! Servers that never come to an end. The client has to give up by itself, also if each read of the socket gets something.
+
+use crate::handshake::{self, KEY_UPDATE, SERVER_HELLO, TICKET};
+use crate::record::{DATA, HANDSHAKE, Protection, Records};
+use crate::stream::Secrets;
+use crate::{Error, Roots, Stream};
+use std::io::{self, ErrorKind, Read, Write};
+use std::sync::{Arc, Mutex};
+
+/// As much as no good server sends without any data.
+const TOO_MUCH: usize = 1 << 20;
+
+pub(crate) const ROOT: &str = "-----BEGIN CERTIFICATE-----
+MIIBgDCCAQagAwIBAgIUWPymz1M8crOaSfa6yQPIi9MtVtcwCgYIKoZIzj0EAwMw
+DzENMAsGA1UEAwwEUm9vdDAeFw0yNjA5MjAxNDEzMjBaFw0yNjEyMjAxNDEzMjBa
+MA8xDTALBgNVBAMMBFJvb3QwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAATPufxgvZpW
+qdCGXE/oOezf7qpqmfF/KLwD3nMfUF9YYr9n8ifPz8BxyMNco85cV3L2DKTrU2Cb
+MFK5SxhW0GTD4iwEP2qD/ojErV1ne3/LBlxgqbesqDkhXSbqJzKgbLSjIzAhMA8G
+A1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgEGMAoGCCqGSM49BAMDA2gAMGUC
+MEjxe9zs14MjmPwK2NssFz1V/gjjft7pale7w8PHDMiCQGUFAJxZZWeeQW35V/PJ
+UQIxAIRsjRk1zjiD2C93is9WDt0WtatKHnqnIZIcLWYvOBFplch7b33Hu+HxZBGV
+GjL9nQ==
+-----END CERTIFICATE-----";
+
+/// Makes the server's next bytes. It is asked again and again.
+type Next = Box<dyn FnMut() -> Vec<u8> + Drop + Send>;
+
+#[derive(Drop)]
+struct Endless {
+    next: Next,
+    waiting: Vec<u8>,
+    /// How many bytes one read gives at most.
+    step: usize,
+    /// How much the client took, and how much it sent.
+    taken: Arc<Mutex<usize>>,
+    sent: Arc<Mutex<usize>>,
+    limit: usize,
+}
+
+impl Read for Endless {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if *self.taken.lock() > self.limit {
+            return Err(ErrorKind::OutOfMemory.into());
+        }
+        if self.waiting.is_empty() {
+            self.waiting = (self.next)();
+        }
+        let count = self.waiting.len().min(self.step).min(buffer.len());
+        buffer[..count].copy_from_slice(&self.waiting[..count]);
+        self.waiting = self.waiting[count..].to_vec();
+        *self.taken.lock() += count;
+        Ok(count)
+    }
+}
+
+impl Write for Endless {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        *self.sent.lock() += bytes.len();
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[derive(Drop)]
+struct Sink(Vec<u8>);
+
+impl Read for Sink {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Ok(0)
+    }
+}
+
+impl Write for Sink {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Greets a server that says this. Gives the error, and how much the client took and sent.
+fn greet(step: usize, limit: usize, next: impl FnMut() -> Vec<u8> + Drop + Send + 'static) -> (Error, usize, usize) {
+    let (taken, sent) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(0)));
+    let server = Endless { next: Box::new(next), waiting: Vec::new(), step, taken: taken.clone(), sent: sent.clone(), limit };
+    let roots = Roots::from_pem(ROOT).unwrap();
+    let secrets = Secrets { key: [1; 32], random: [2; 32], session: [3; 32] };
+    match Stream::connect_with(server, "discord.com", &roots, 1790000000, secrets) {
+        Ok(_) => panic!("this server proved nothing"),
+        Err(error) => (error, *taken.lock(), *sent.lock()),
+    }
+}
+
+/// Reads once from an open connection whose server goes on like this. It gives how much the client took and sent.
+fn read(message: impl Fn(&mut Records<Sink>) + Drop + Send + 'static) -> (io::Result<usize>, usize, usize) {
+    let mut server = Records::new(Sink(Vec::new()));
+    server.writing = Protection::new(vec![8; 32]);
+    let next = move || {
+        message(&mut server);
+        std::mem::take(&mut server.inner.0)
+    };
+    let (taken, sent) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(0)));
+    let server = Endless { next: Box::new(next), waiting: Vec::new(), step: 16384, taken: taken.clone(), sent: sent.clone(), limit: TOO_MUCH };
+    let mut stream = Stream::already_open(server, vec![8; 32], vec![9; 32]);
+    let result = stream.read(&mut [0u8; 100]);
+    let (taken, sent) = (*taken.lock(), *sent.lock());
+    (result, taken, sent)
+}
+
+/// Anybody on the way can send these, since they aren't encrypted.
+#[test]
+fn change_cipher_spec_without_end() {
+    let (error, taken, _) = greet(16384, TOO_MUCH, || vec![20, 3, 3, 0, 1, 1]);
+    assert!(matches!(error, Error::Protocol(_)) && taken < 1000);
+}
+
+#[test]
+fn tickets_without_end() {
+    let ticket = handshake::message(TICKET, &[7; 200]);
+    let (result, taken, _) = read(move |server| server.write(HANDSHAKE, ticket.as_slice()).unwrap());
+    assert!(result.is_err() && taken < 100_000);
+}
+
+/// Many in one record cost the server little.
+#[test]
+fn small_tickets_without_end() {
+    let tickets = handshake::message(TICKET, &[]).repeat(4000);
+    let (result, taken, _) = read(move |server| server.write(HANDSHAKE, tickets.as_slice()).unwrap());
+    assert!(result.is_err() && taken < 100_000);
+}
+
+#[test]
+fn empty_records_without_end() {
+    // The last byte that isn't zero is the kind. So this is data without any, and with a zero after it.
+    let (result, taken, _) = read(|server| server.write(0, &[DATA]).unwrap());
+    assert!(result.is_err() && taken < 100_000);
+}
+
+#[test]
+fn key_updates_without_end() {
+    for asks_back in [0u8, 1] {
+        let (result, taken, sent) = read(move |server| {
+            server.write(HANDSHAKE, handshake::message(KEY_UPDATE, &[asks_back]).as_slice()).unwrap();
+            server.writing = server.writing.as_ref().unwrap().next();
+        });
+        assert!(result.is_err() && taken < 100_000 && sent < 100_000);
+    }
+}
+
+/// What a good server does in a long connection: tickets and new keys now and then, with data between them.
+#[test]
+fn a_long_connection_goes_on() {
+    let mut server = Records::new(Sink(Vec::new()));
+    server.writing = Protection::new(vec![8; 32]);
+    let mut round = 0u32;
+    let next = move || {
+        round += 1;
+        for _ in 0..4 {
+            server.write(HANDSHAKE, handshake::message(TICKET, &[7; 200]).as_slice()).unwrap();
+        }
+        server.write(HANDSHAKE, handshake::message(KEY_UPDATE, &[1]).as_slice()).unwrap();
+        server.writing = server.writing.as_ref().unwrap().next();
+        server.write(DATA, &round.to_be_bytes()).unwrap();
+        std::mem::take(&mut server.inner.0)
+    };
+    let (taken, sent) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(0)));
+    let server = Endless { next: Box::new(next), waiting: Vec::new(), step: 16384, taken, sent, limit: usize::MAX };
+    let mut stream = Stream::already_open(server, vec![8; 32], vec![9; 32]);
+    for round in 1..=500u32 {
+        let mut buffer = [0u8; 4];
+        stream.read_exact(&mut buffer).unwrap();
+        assert_eq!(u32::from_be_bytes(buffer), round);
+    }
+}
+
+/// The longest message there may be, a byte at a time and in records of one byte. It ends, and takes no more memory than that.
+#[test]
+fn a_long_message_in_tiny_records() {
+    let mut start = vec![SERVER_HELLO, 2, 0, 0];
+    start.reverse();
+    let next = move || vec![22, 3, 3, 0, 1, start.pop().unwrap_or(0)];
+    let (error, taken, _) = greet(1, usize::MAX, next);
+    assert!(matches!(error, Error::Protocol(_)) && taken == (131072 + 4) * 6);
+
+    // One byte more is refused as soon as the length is there.
+    let mut start = vec![SERVER_HELLO, 2, 0, 1];
+    start.reverse();
+    let (error, taken, _) = greet(1, usize::MAX, move || vec![22, 3, 3, 0, 1, start.pop().unwrap_or(0)]);
+    assert!(matches!(error, Error::Protocol(_)) && taken == 24);
+}
+
+/// A record says how long it is before the rest comes.
+#[test]
+fn a_record_that_is_too_long() {
+    let (error, taken, _) = greet(1, TOO_MUCH, || vec![22, 3, 3, 0xff, 0xff]);
+    assert!(matches!(error, Error::Protocol(_)) && taken == 5);
+}
+
+/// If the socket gives up, so does the handshake.
+#[test]
+fn a_quiet_server() {
+    #[derive(Drop)]
+    struct Quiet;
+    impl Read for Quiet {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(ErrorKind::WouldBlock.into())
+        }
+    }
+    impl Write for Quiet {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let roots = Roots::from_pem(ROOT).unwrap();
+    let secrets = Secrets { key: [1; 32], random: [2; 32], session: [3; 32] };
+    let result = Stream::connect_with(Quiet, "discord.com", &roots, 1790000000, secrets);
+    assert!(matches!(result, Err(Error::Io(_))));
+}

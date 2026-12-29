@@ -159,6 +159,7 @@ impl<S: Read + Write + Drop> Stream<S> {
         self.records.writing = protect(derive(master.as_slice(), "c ap traffic", whole.as_slice(), 32))?;
         self.records.reading = protect(derive(master.as_slice(), "s ap traffic", whole.as_slice(), 32))?;
         self.records.is_open = true;
+        self.records.end_idle();
         Ok(())
     }
 
@@ -233,6 +234,11 @@ impl<S: Read + Write + Drop> Stream<S> {
             if !self.messages.is_empty() {
                 return Err(Error::Protocol("data comes within a message"));
             }
+            if content.is_empty() {
+                self.records.count_idle()?;
+            } else {
+                self.records.end_idle();
+            }
             self.data = content;
             self.at = 0;
             return Ok(());
@@ -246,6 +252,7 @@ impl<S: Read + Write + Drop> Stream<S> {
         }
         self.messages.extend_from_slice(content.as_slice());
         while let Some((kind, body, _)) = self.take_message()? {
+            self.records.count_idle()?;
             if kind == TICKET {
                 // It would make the next handshake shorter, which this client doesn't do.
                 continue;

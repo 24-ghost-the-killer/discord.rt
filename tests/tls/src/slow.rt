@@ -1,0 +1,52 @@
+//! A server on this machine that sends a byte now and then, so that no single read takes long.
+
+use crate::{Error, Roots, Stream, Timed};
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[test]
+fn the_handshake_has_an_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    thread::spawn_detached(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        // The start of a long record, and then its bytes, one at a time.
+        let _ = stream.write_all(&[22, 3, 3, 0x40, 0]);
+        while stream.write_all(&[2]).is_ok() {
+            thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let stream = TcpStream::connect(address).unwrap();
+    // If it doesn't work, the test ends all the same.
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let start = Instant::now();
+    let roots = Roots::from_pem(crate::endless::ROOT).unwrap();
+    let result = Stream::connect(Timed::new(stream, Duration::from_millis(500)), "discord.com", &roots);
+    let Err(Error::Io(error)) = result else { panic!("this server proved nothing") };
+    assert!(matches!(error.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock));
+    assert!(start.elapsed() >= Duration::from_millis(450) && start.elapsed() < Duration::from_secs(5));
+}
+
+/// After the handshake, it is only the time without anything that counts.
+#[test]
+fn an_open_connection_has_no_end() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    thread::spawn_detached(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        for _ in 0..10 {
+            thread::sleep(Duration::from_millis(100));
+            let _ = stream.write_all(&[7]);
+        }
+        thread::sleep(Duration::from_secs(20));
+    });
+    let mut timed = Timed::new(TcpStream::connect(address).unwrap(), Duration::from_millis(300));
+    timed.relax(Duration::from_secs(2)).unwrap();
+    let mut buffer = [0u8; 10];
+    timed.read_exact(&mut buffer).unwrap();
+    assert_eq!(buffer, [7; 10]);
+    timed.relax(Duration::from_millis(50)).unwrap();
+    assert!(timed.read(&mut buffer).is_err());
+}

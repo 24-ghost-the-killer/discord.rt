@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
-use tls::{Roots, Stream};
+use tls::{Roots, Stream, Timed};
 
 /// How long a server has to take a connection.
 const OPENING: Duration = Duration::from_secs(10);
@@ -57,14 +57,14 @@ impl Way {
 /// An open connection.
 #[derive(Drop)]
 pub(crate) enum Link {
-    Encrypted(Stream<TcpStream>),
+    Encrypted(Stream<Timed>),
     Plain(TcpStream),
 }
 
 impl Link {
     pub(crate) fn set_read_timeout(&self, wait: Duration) -> io::Result<()> {
         match self {
-            Link::Encrypted(stream) => stream.inner().set_read_timeout(Some(wait)),
+            Link::Encrypted(stream) => stream.inner().relax(wait),
             Link::Plain(stream) => stream.set_read_timeout(Some(wait)),
         }
     }
@@ -100,7 +100,8 @@ fn encrypted(roots: &Roots, host: &str, opening: Duration, patience: Duration) -
         Ok(stream) => stream,
         Err(error) => return Err(Error::Connection(format!("{host} doesn't answer: {error}"))),
     };
-    match Stream::connect(stream, host, roots) {
+    let result = Stream::connect(Timed::new(stream, opening.max(patience)), host, roots);
+    match result.and_then(|stream| stream.inner().relax(patience).map(|_| stream).map_err(|it| it.into())) {
         Ok(stream) => Ok(Link::Encrypted(stream)),
         Err(error) => Err(Error::Connection(format!("{host}: {error}"))),
     }

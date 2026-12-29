@@ -18,10 +18,12 @@ mod handshake;
 mod record;
 mod roots;
 mod stream;
+mod timed;
 
 pub use chain::verify;
 pub use roots::Roots;
 pub use stream::Stream;
+pub use timed::Timed;
 
 use std::fmt::{self, Display, Formatter};
 use std::io;
