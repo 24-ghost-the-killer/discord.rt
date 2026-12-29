@@ -142,6 +142,19 @@ impl Server {
         self.drop_member(user)
     }
 
+    /// A user leaves the call, but this server lets them stay in the group, as a dishonest one could.
+    pub fn disconnect_with_key(&mut self, user: u64) {
+        self.users.retain(|it| *it != user);
+        let others = self.users.clone();
+        self.tell(others.as_slice(), Order::Left(user));
+        self.done(user);
+    }
+
+    /// Proposes that somebody goes who is only in the group any more.
+    pub fn remove(&mut self, user: u64) -> Result<(), Invalid> {
+        self.drop_member(user)
+    }
+
     /// Takes back the proposal to add somebody, and proposes that they go if they are in the group.
     fn drop_member(&mut self, user: u64) -> Result<(), Invalid> {
         let mut names: Vec<Vec<u8>> = Vec::new();

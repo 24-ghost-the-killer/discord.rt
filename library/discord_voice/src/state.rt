@@ -20,7 +20,8 @@ pub enum VoiceEvent {
     Started { track: u64 },
     /// A sound is over.
     Ended { track: u64, why: TrackEnd },
-    /// Whether the sound is encrypted from end to end. It comes when that changes, as when somebody with an old app joins.
+    /// Whether the call is encrypted from end to end. It comes when Discord changes that. While it isn't, the bot is silent and
+    /// hears nobody, unless it is in a stage channel or `Voice::allow_unencrypted` says otherwise.
     Encryption { is_on: bool },
     /// The call is over, for this reason. It is the last event, and `Voice::join` starts a new call.
     Over { why: String },
@@ -177,6 +178,8 @@ pub(crate) struct Inner {
     pub(crate) ears_changed: Condvar,
     /// Whether the bot said what to do with sound.
     pub(crate) can_listen: bool,
+    /// Whether the bot goes on without end-to-end encryption.
+    pub(crate) may_be_plain: bool,
 }
 
 /// The reason alone, without what `Error` says around it.
@@ -197,6 +200,7 @@ impl Inner {
         keys: Keys,
         has_handler: bool,
         can_listen: bool,
+        may_be_plain: bool,
     ) -> Inner {
         let state = State {
             wanted: channel_id,
@@ -245,6 +249,7 @@ impl Inner {
             ears: Mutex::new(Ears { agreed: BTreeSet::new(), said: VecDeque::new(), is_over: false }),
             ears_changed: Condvar::new(),
             can_listen,
+            may_be_plain,
         }
     }
 

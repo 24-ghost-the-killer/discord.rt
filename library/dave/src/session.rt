@@ -2,6 +2,7 @@
 
 use crate::frame::{SILENCE, read};
 use crate::keys::{GRACE, Opener, Sealer};
+use crypto::wipe;
 use mls::{Application, Group, Invalid, Made, Member};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,6 +11,10 @@ const LABEL: &str = "Discord Secure Frames v0";
 const MAX_MADE: usize = 16;
 /// After this many frames in a row that nobody could decrypt, something is wrong with our keys. As in discord.js.
 const MAX_FAILURES: u32 = 36;
+
+/// How long the keys of the group before go on after a restart, in milliseconds. A new group normally is there in a second or
+/// two, but without an end, somebody who has left could go on with the old keys.
+const REGROUP: u64 = 60_000;
 
 /// What the voice gateway should get, in this order.
 #[derive(Clone, Debug, PartialEq, Eq, Drop)]
@@ -59,6 +64,8 @@ impl Outgoing {
 enum Sending {
     /// Not at all, since there is no key yet.
     Nothing,
+    /// Not at all, since Discord moved the call to unencrypted sound, and we don't take part in that.
+    Barred,
     /// As it is, since Discord moved the call to unencrypted sound.
     Plain,
     /// Encrypted with a key that nobody else has.
@@ -67,12 +74,22 @@ enum Sending {
     Shared,
 }
 
+/// Whether the keys in use are of a group that we have left.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stale {
+    No,
+    /// Since the last look at the time.
+    New,
+    Until(u64),
+}
+
 /// A change that waits until Discord says that everybody is ready.
 #[derive(Drop)]
 struct Change {
     id: u16,
     version: u16,
-    sealer: Option<Sealer>,
+    /// Our new key, and who else knows it.
+    sealer: Option<(Sealer, BTreeSet<u64>)>,
 }
 
 /// The encryption of one voice connection.
@@ -109,6 +126,13 @@ pub struct Session {
     plain_until: u64,
     failures: u32,
     last_change: u16,
+    stale: Stale,
+    /// Whether we go on if Discord moves the call to unencrypted sound.
+    may_be_plain: bool,
+    /// Who else knows the key that we send with.
+    readers: BTreeSet<u64>,
+    /// Those of them who aren't in the call any more, and until when that is fine.
+    gone: BTreeMap<u64, u64>,
 }
 
 fn name_of(user: u64) -> [u8; 8] {
@@ -122,6 +146,14 @@ fn user_of(name: &[u8]) -> Option<u64> {
 /// A member's secret for sound in this epoch. Here the user's ID has its lowest byte first, unlike in the group.
 fn secret_of(group: &Group, user: u64) -> Vec<u8> {
     group.export(LABEL, &user.to_le_bytes(), 16)
+}
+
+/// Our key for sound in this epoch. There may be only one of it.
+fn sealer_of(group: &Group, user: u64) -> Sealer {
+    let mut secret = secret_of(group, user);
+    let sealer = Sealer::new(secret.as_slice());
+    wipe(secret.as_mut_slice());
+    sealer
 }
 
 /// Splits the number of a change from what comes after it.
@@ -153,7 +185,29 @@ impl Session {
             plain_until: 0,
             failures: 0,
             last_change: 0,
+            stale: Stale::No,
+            may_be_plain: true,
+            readers: BTreeSet::new(),
+            gone: BTreeMap::new(),
         })
+    }
+
+    /// From now on, nothing goes out and nothing counts while Discord runs the call without this encryption. Call it before
+    /// `begin`.
+    pub fn refuse_plain(&mut self) {
+        self.may_be_plain = false;
+    }
+
+    /// Discord runs the call without encryption from now on.
+    fn go_plain(&mut self) {
+        self.readers.clear();
+        if self.may_be_plain {
+            self.plain_until = u64::MAX;
+            self.send_as(Sending::Plain, How::Plain);
+        } else {
+            self.plain_until = 0;
+            self.send_as(Sending::Barred, How::Nothing);
+        }
     }
 
     /// The session description (opcode 4) came, with this `dave_protocol_version`.
@@ -161,8 +215,7 @@ impl Session {
     pub fn begin(&mut self, version: u16) -> Result<Vec<Answer>, Invalid> {
         self.version = version;
         if version == 0 {
-            self.send_as(Sending::Plain, How::Plain);
-            self.plain_until = u64::MAX;
+            self.go_plain();
             return Ok(vec![Answer::Note("Discord runs this call without end-to-end encryption")]);
         }
         self.send_as(Sending::Nothing, How::Nothing);
@@ -203,6 +256,10 @@ impl Session {
         self.made.clear();
         self.changes.clear();
         self.failures = 0;
+        // Another restart doesn't give the old keys more time.
+        if self.stale == Stale::No && (self.sending == Sending::Shared || !self.openers.is_empty()) {
+            self.stale = Stale::New;
+        }
         let application = Application::new(&self.member)?;
         // The document says that this is a whole MLS message. But `libdave` and the library behind discord.js, which both
         // work in real calls, send only the key package.
@@ -217,7 +274,7 @@ impl Session {
     fn start_group(&mut self) {
         let (Some(application), Some(sender)) = (&self.application, &self.sender) else { return };
         if let Ok(group) = Group::new(application, &name_of(self.channel), sender.as_slice()) {
-            self.own = Some(Sealer::new(secret_of(&group, self.user).as_slice()));
+            self.own = Some(sealer_of(&group, self.user));
             self.group = Some(group);
             self.is_alone = true;
             self.made.clear();
@@ -231,8 +288,20 @@ impl Session {
     /// Sends with the key of our own group, unless that is in use already.
     fn use_own(&mut self) {
         if let Some(sealer) = self.own.take() {
+            self.readers.clear();
             self.send_as(Sending::Alone, How::Sealed(sealer));
         }
+    }
+
+    /// Sends with a new key that nobody else has, for a bot that is alone while Discord doesn't start its group again.
+    #[unconfined]
+    fn use_fresh(&mut self) {
+        if self.own.is_none() {
+            let (Ok(application), Some(sender)) = (Application::new(&self.member), &self.sender) else { return };
+            let Ok(group) = Group::new(&application, &name_of(self.channel), sender.as_slice()) else { return };
+            self.own = Some(sealer_of(&group, self.user));
+        }
+        self.use_own();
     }
 
     /// Who may add and remove members (opcode 25).
@@ -333,7 +402,11 @@ impl Session {
         let (Some(application), Some(sender)) = (&self.application, &self.sender) else {
             return Err(Invalid("a welcome came that we didn't ask for"));
         };
-        let group = Group::join(application, message, sender.as_slice())?;
+        let mut names: BTreeSet<Vec<u8>> = BTreeSet::new();
+        for user in self.users.iter().chain([self.user].iter()) {
+            let _ = names.insert(name_of(*user).to_vec());
+        }
+        let group = Group::join_among(application, message, sender.as_slice(), &names)?;
         if group.id() != &name_of(self.channel)[..] {
             return Err(Invalid("a welcome is for another call"));
         }
@@ -365,7 +438,8 @@ impl Session {
             }
         }
         self.openers.retain(|_, it| !it.is_empty());
-        let sealer = Sealer::new(secret_of(&group, self.user).as_slice());
+        let sealer = sealer_of(&group, self.user);
+        let _ = members.remove(&self.user);
         self.group = Some(group);
         self.is_alone = false;
         self.own = None;
@@ -373,7 +447,7 @@ impl Session {
         self.application = None;
         self.failures = 0;
         self.changes.retain(|it| it.id != id);
-        self.changes.push(Change { id, version: self.version, sealer: Some(sealer) });
+        self.changes.push(Change { id, version: self.version, sealer: Some((sealer, members)) });
         if id == 0 {
             self.execute(id, now);
             return Ok(Vec::new());
@@ -404,21 +478,29 @@ impl Session {
         self.version = change.version;
         if change.version == 0 {
             // Not before this, since only now the bot hears that the call isn't encrypted any more.
-            self.plain_until = u64::MAX;
-            self.send_as(Sending::Plain, How::Plain);
+            self.go_plain();
             return;
         }
         if self.plain_until == u64::MAX {
             self.plain_until = now.saturating_add(GRACE);
         }
         match change.sealer.take() {
-            Some(sealer) => self.send_as(Sending::Shared, How::Sealed(sealer)),
+            Some((sealer, readers)) => {
+                self.stale = Stale::No;
+                self.readers = readers;
+                // Somebody who left long ago may be in this group too.
+                if self.has_lingerer(now) {
+                    self.send_as(Sending::Nothing, How::Nothing);
+                } else {
+                    self.send_as(Sending::Shared, How::Sealed(sealer));
+                }
+            }
             // Number 0 is for a start, or for when all others have left.
             None if id == 0 && self.is_alone => self.use_own(),
             None => {}
         }
         // Sound may not go out unencrypted any more, even if we have no key.
-        if self.sending == Sending::Plain {
+        if matches!(self.sending, Sending::Plain | Sending::Barred) {
             self.send_as(Sending::Nothing, How::Nothing);
         }
     }
@@ -433,18 +515,85 @@ impl Session {
         Ok(vec![self.restart()?])
     }
 
+    /// Stops using keys that somebody could have who shouldn't. Call it now and then, and take `outgoing` if it gives
+    /// something.
+    #[unconfined]
+    pub fn expire(&mut self, now: u64) -> Vec<Answer> {
+        let mut notes: Vec<Answer> = Vec::new();
+        if self.end_old_keys(now) {
+            notes.push(Answer::Note("no new group came in time, so the old keys end"));
+        }
+        if self.withhold(now) {
+            notes.push(Answer::Note("somebody who has left still knows the call's key, so it isn't used any more"));
+        }
+        notes
+    }
+
+    /// Whether somebody knows our key who has left, and had enough time to be taken out of the group.
+    fn has_lingerer(&self, now: u64) -> bool {
+        self.readers.iter().any(|it| !self.users.contains(it) && self.gone.get(it).is_some_and(|until| now >= *until))
+    }
+
+    /// Only Discord can take somebody out of the group. If it doesn't, we send nothing until there is a new key without them.
+    #[unconfined]
+    fn withhold(&mut self, now: u64) -> bool {
+        let (readers, users) = (&self.readers, &self.users);
+        self.gone.retain(|it, _| readers.contains(it) && !users.contains(it));
+        for user in readers.iter().filter(|it| !users.contains(*it)) {
+            let _ = self.gone.entry(*user).or_insert(now.saturating_add(GRACE));
+        }
+        if self.sending != Sending::Shared || !self.has_lingerer(now) {
+            return false;
+        }
+        // The key is gone with this. It must not come back, since its numbers would start again.
+        self.send_as(Sending::Nothing, How::Nothing);
+        if self.users.is_empty() {
+            self.use_fresh();
+        }
+        true
+    }
+
+    /// Ends the keys of the group before if no new one came in time after a restart.
+    fn end_old_keys(&mut self, now: u64) -> bool {
+        let until = match self.stale {
+            Stale::No => return false,
+            Stale::New => now.saturating_add(REGROUP),
+            Stale::Until(until) => until,
+        };
+        if now < until {
+            self.stale = Stale::Until(until);
+            return false;
+        }
+        self.stale = Stale::No;
+        // With a new group, the old keys of the others have run out already.
+        if self.is_alone || self.group.is_none() {
+            self.openers.clear();
+        }
+        if self.sending != Sending::Shared {
+            return false;
+        }
+        self.send_as(Sending::Nothing, How::Nothing);
+        self.use_own();
+        true
+    }
+
     /// Whether sound that goes out now can be heard. Without anybody else in the call, there is nobody to wait for.
     pub fn is_ready(&self) -> bool {
         match self.sending {
             Sending::Plain | Sending::Shared => true,
             Sending::Alone => self.users.is_empty(),
-            Sending::Nothing => false,
+            Sending::Nothing | Sending::Barred => false,
         }
     }
 
-    /// Whether our sound goes out encrypted from end to end.
+    /// Whether the call is encrypted from end to end.
     pub fn is_encrypted(&self) -> bool {
-        self.sending != Sending::Plain
+        !matches!(self.sending, Sending::Plain | Sending::Barred)
+    }
+
+    /// Whether we are silent because it isn't.
+    pub fn is_barred(&self) -> bool {
+        self.sending == Sending::Barred
     }
 
     /// Decrypts a frame of Opus from this user.

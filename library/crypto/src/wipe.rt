@@ -1,0 +1,11 @@
+//! Secrets shouldn't stay in memory once nobody needs them, where a later mistake could show them.
+
+/// Overwrites a secret before its memory is given back. Copies that the compiler made on the way stay, so this makes a leak
+/// less likely, but not impossible.
+pub fn wipe(bytes: &mut [u8]) {
+    for byte in bytes.iter_mut() {
+        *byte = 0;
+    }
+    // Without this, the compiler could leave the zeros out, since nobody reads them.
+    let _ = std::hint::black_box(bytes);
+}

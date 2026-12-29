@@ -622,3 +622,197 @@ fn an_announcement_lets_nothing_in() {
     first.execute(70, now);
     assert!(!first.is_encrypted() && first.open(2, b"text", now + 1_000_000).is_ok());
 }
+
+/// GHSA-hjc7-gpwg-cgcw in davey: after a restart, the keys of the group before went on for as long as no new group came. Here
+/// they have a minute, so that sound goes on while everybody comes into the new one.
+#[test]
+fn old_keys_end_after_a_restart() {
+    let mut call = three();
+    let now = call.now;
+    let frames = [call.seal(2, b"one").unwrap(), call.seal(2, b"two").unwrap()];
+    let first = call.sessions.get_mut(&1).unwrap();
+    assert!(first.expire(now).is_empty());
+    // Discord starts the group again, but then nothing more comes.
+    let _ = right(first.epoch(1, 1));
+    assert!(first.code().is_none());
+    assert!(first.expire(now).is_empty() && first.expire(now + 59_999).is_empty() && first.is_ready());
+    assert_eq!(first.open(2, frames[0].as_slice(), now + 59_999).ok(), Some(b"one".to_vec()));
+    let before = call.seal(1, b"text").unwrap();
+    assert!(call.sessions.get_mut(&2).unwrap().open(1, before.as_slice(), now).is_ok());
+
+    let first = call.sessions.get_mut(&1).unwrap();
+    assert_eq!(first.expire(now + 60_000).len(), 1);
+    assert!(!first.is_ready() && first.is_encrypted() && first.expire(now + 70_000).is_empty());
+    assert!(first.open(2, frames[1].as_slice(), now + 60_000).is_err());
+    // What still goes out has a key that nobody else knows.
+    let after = call.seal(1, b"text").unwrap();
+    assert!(is_sealed(after.as_slice()));
+    assert!(call.sessions.get_mut(&2).unwrap().open(1, after.as_slice(), now).is_err());
+}
+
+/// A new group in time ends the wait, and nothing of the new group gets lost.
+#[test]
+fn a_new_group_ends_the_wait() {
+    let mut call = three();
+    let answers = right(call.sessions.get_mut(&2).unwrap().commit(&[0, 9, 1, 2, 3], call.now));
+    assert!(call.sessions.get_mut(&2).unwrap().expire(call.now).is_empty());
+    call.answer(2, answers);
+    call.run();
+    call.talk();
+    let later = call.now + 1_000_000;
+    for user in 1..=3u64 {
+        assert!(call.sessions.get_mut(&user).unwrap().expire(later).is_empty());
+    }
+    call.now = later;
+    call.talk();
+}
+
+/// GHSA-p276-g3f3-wwgh in OpenMLS: a message that was refused still used up keys, so that the right ones after it got lost.
+#[test]
+fn refused_frames_use_no_keys() {
+    let (mut sealer, mut opener) = (Sealer::new(&SECRET), Opener::new());
+    opener.add(SECRET.to_vec(), 0);
+    let day = 86_400_000u64;
+    let early = [sealer.seal(b"one"), sealer.seal(b"two")];
+    sealer.skip_to(1 << 24);
+    let mut forged = sealer.seal(b"later");
+    forged[0] ^= 1;
+    for _ in 0..50 {
+        assert!(opener.open(&read(forged.as_slice()).unwrap(), 2 * day).is_err());
+    }
+    for (frame, text) in early.iter().zip([b"one", b"two"]) {
+        assert_eq!(opener.open(&read(frame.as_slice()).unwrap(), 3 * day).ok(), Some(text.to_vec()));
+    }
+}
+
+/// Discord's voice server alone decides whether a call is encrypted. A bot that doesn't take part in unencrypted calls sends
+/// nothing in them, and hears nothing that somebody could have made up.
+#[test]
+fn nothing_goes_out_without_encryption() {
+    // From the start.
+    let mut session = right(Session::new(1, CHANNEL));
+    session.refuse_plain();
+    let _ = right(session.begin(0));
+    assert!(!session.is_encrypted() && !session.is_ready() && session.is_barred());
+    assert!(session.outgoing().unwrap().seal(b"text").is_none());
+    assert!(session.open(2, b"made up", 0).is_err());
+    session.joined(&[2]);
+    assert!(session.expire(1_000_000).is_empty() && !session.is_ready());
+
+    // In the middle of a call, and back.
+    let mut call = Call::new();
+    call.join(1);
+    call.join(2);
+    for user in [1u64, 2] {
+        call.sessions.get_mut(&user).unwrap().refuse_plain();
+    }
+    call.run();
+    call.talk();
+    let now = call.now;
+    for user in [1u64, 2] {
+        // It still agrees, so that nobody else has to wait for it.
+        assert_eq!(call.sessions.get_mut(&user).unwrap().prepare(70, 0, now), vec![Answer::Ready(70)]);
+        assert!(is_sealed(call.seal(user, b"text").unwrap().as_slice()));
+        let session = call.sessions.get_mut(&user).unwrap();
+        session.execute(70, now);
+        assert!(!session.is_encrypted() && !session.is_ready() && session.is_barred());
+        assert!(session.open(3 - user, b"made up", now).is_err());
+        assert!(call.seal(user, b"text").is_none());
+    }
+    let mut server = right(Server::new(CHANNEL));
+    server.connect(1);
+    server.connect(2);
+    call.server = server;
+    for user in [1u64, 2] {
+        let answers = right(call.sessions.get_mut(&user).unwrap().epoch(1, 1));
+        assert!(call.seal(user, b"text").is_none());
+        call.answer(user, answers);
+    }
+    call.run();
+    call.talk();
+    let first = call.sessions.get_mut(&1).unwrap();
+    assert!(!first.is_barred() && first.open(2, b"made up", now).is_err());
+}
+
+/// The voice server says that somebody left, but never takes them out of the group. They could go on listening.
+#[test]
+fn who_has_left_does_not_go_on_listening() {
+    let mut call = three();
+    call.join(4);
+    call.run();
+    call.talk();
+    let mut third = call.sessions.remove(&3).unwrap();
+    call.server.disconnect_with_key(3);
+    call.run();
+    let start = call.now;
+    for user in [1u64, 2, 4] {
+        assert!(call.sessions.get_mut(&user).unwrap().expire(start).is_empty());
+        assert!(call.sessions.get_mut(&user).unwrap().expire(start + 9999).is_empty());
+    }
+    // An honest server needs a moment too, so this still goes out.
+    let frame = call.seal(1, b"text").unwrap();
+    assert_eq!(right(third.open(1, frame.as_slice(), start)), b"text".to_vec());
+    call.now = start + 10_000;
+    for user in [1u64, 2, 4] {
+        let session = call.sessions.get_mut(&user).unwrap();
+        assert_eq!(session.expire(call.now).len(), 1);
+        assert!(!session.is_ready() && session.is_encrypted() && !session.is_barred());
+        assert!(call.seal(user, b"text").is_none());
+        assert!(call.sessions.get_mut(&user).unwrap().expire(call.now + 1).is_empty());
+    }
+    // A new key that they get as well doesn't help.
+    call.leave(4);
+    call.run();
+    for user in [1u64, 2] {
+        assert!(!call.sessions.get(&user).unwrap().is_ready());
+        assert!(call.seal(user, b"text").is_none());
+    }
+    // Once they are out of the group, it goes on.
+    right(call.server.remove(3));
+    call.run();
+    call.talk();
+    let frame = call.seal(1, b"text").unwrap();
+    assert!(third.open(1, frame.as_slice(), call.now).is_err());
+    for user in [1u64, 2] {
+        assert!(call.sessions.get_mut(&user).unwrap().expire(call.now + 1_000_000).is_empty());
+    }
+    assert_eq!(call.complaints, 0);
+}
+
+/// The same with nobody else in the call. The bot goes on with a key that only it has.
+#[test]
+fn the_last_one_gets_a_key_of_their_own() {
+    let mut call = Call::new();
+    call.join(1);
+    call.join(2);
+    call.run();
+    call.talk();
+    let mut second = call.sessions.remove(&2).unwrap();
+    call.server.disconnect_with_key(2);
+    call.run();
+    let now = call.now;
+    let first = call.sessions.get_mut(&1).unwrap();
+    assert!(first.expire(now).is_empty());
+    assert_eq!(first.expire(now + 10_000).len(), 1);
+    assert!(first.is_ready() && first.is_encrypted());
+    let frame = call.seal(1, b"text").unwrap();
+    assert!(is_sealed(frame.as_slice()));
+    assert!(second.open(1, frame.as_slice(), now + 10_000).is_err());
+}
+
+/// Somebody who comes back in time doesn't stop the sound.
+#[test]
+fn who_comes_back_may_listen() {
+    let mut call = three();
+    let now = call.now;
+    let first = call.sessions.get_mut(&1).unwrap();
+    first.left(3);
+    assert!(first.expire(now).is_empty());
+    first.joined(&[3]);
+    assert!(first.expire(now + 5000).is_empty() && first.expire(now + 20_000).is_empty());
+    assert!(first.is_ready());
+    // Leaving again starts a new wait.
+    first.left(3);
+    assert!(first.expire(now + 21_000).is_empty() && first.expire(now + 30_999).is_empty());
+    assert_eq!(first.expire(now + 31_000).len(), 1);
+}

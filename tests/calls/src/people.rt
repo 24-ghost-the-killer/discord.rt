@@ -40,12 +40,17 @@ fn others_come_and_go() {
     for pair in heard.windows(2) {
         assert!(pair[1] > pair[0]);
     }
-    assert_eq!(call.privacy_code(), bot.discord.privacy_code(bot.channel_id));
+    // On a busy computer, the last change of the group may take longer than the sound.
+    let is_same = || call.privacy_code().is_some() && call.privacy_code() == bot.discord.privacy_code(bot.channel_id);
+    wait_for("all have the same code", is_same);
+    assert!(call.users() == vec![ann]);
     // Everybody leaves, and somebody comes back.
     bot.discord.leave_voice(bot.guild_id, ann);
     wait_for("the bot is alone", || call.users().is_empty());
     let before = bot.heard().len();
     bot.discord.enter_voice(bot.channel_id, ann);
+    // As long as the bot doesn't know of her, it plays to nobody.
+    wait_for("the bot knows that ann is back", || call.users() == vec![ann]);
     let number = call.play(numbers(10)).unwrap();
     let _ = bot.wait_for_end(number);
     check_all(&bot.heard()[before..], 10);

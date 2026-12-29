@@ -2,7 +2,16 @@ load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test
 
 rattle_binary(
     name = "doctest",
+    # Bazel builds it anew as a tool, and would prove Rattle's whole library for that. `doctest_proved` has the proof.
     proved = False,
+    deps = ["@rattle//library/std"],
+)
+
+# The same code with its proof. `bazel build //...` checks it.
+rattle_binary(
+    name = "doctest_proved",
+    srcs = glob(["src/**"]),
+    root = "src/main.rt",
     deps = ["@rattle//library/std"],
 )
 

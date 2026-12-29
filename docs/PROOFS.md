@@ -4,9 +4,9 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 
 | Part | What is proved |
 |---|---|
-| `gateway` | `step` only ever makes a transition that the table in `specs/Lib.antt` allows, and always returns. It identifies only after `HelloFresh`, and resumes only after `HelloAgain` |
-| `rate_limit` | `count` never grants a request over the limit, and only refuses at the limit. `Window` never counts more than its limit, and always returns |
-| `voice` | `step` for the connection to a voice server only makes transitions that its table allows, and tells those two events apart too. Reading packets and Ogg files has no undefined behavior |
+| `gateway` | `step` only ever makes a transition that the table in `specs/Lib.antt` allows, and always returns. It does exactly what the second table there says for each event, so it identifies only after `HelloFresh`, and resumes only after `HelloAgain`. After a close code that Discord means for good, it never connects again, and the wait before a new try is exactly 1 s, 2 s, 4 s and so on up to 64 s |
+| `rate_limit` | `count` never grants a request over the limit, and only refuses at the limit. `Window` never counts more than its limit, always lets a request through while there is room, never says to wait 0 ms, and always returns |
+| `voice` | `step` for the connection to a voice server does exactly what its table says for each event. After a close code that means it, the bot stays away. Reading packets and Ogg files has no undefined behavior |
 | `permissions` | Owners and administrators may do everything. A denied permission is gone unless something allows it, for each single bit. It never panics and always returns |
 | `json` | Reading and printing never panic, on any text or value |
 | `http`, `websocket` | No undefined behavior, whatever bytes come in. A panic isn't ruled out |
@@ -15,7 +15,9 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 | `crypto`, `tls`, `mls`, `dave` | The same, also for the check of Discord's Ed25519 signatures and for messages and sound from strangers in a call. This doesn't mean that the encryption or the signatures are secure |
 | Rattle's own `inflate`, for `Client::compressed` | It unpacks exactly what the zlib format says, and never panics. That proof comes with Rattle |
 
-**`discord_rt`, the library that bots use, isn't proved.** Its `BUILD.bazel` says `proved = False`. That includes the parts that take data from outside: `endpoint` and `web`, which answer HTTP, `login`, and `shared` and `outside` for large bots. **`discord_voice` isn't proved either**: it has the threads and connections of a call. `discord_mock`, `codegen`, `doctest`, `website`, the example bots and the programs that run the tests aren't proved.
+**`discord_rt`, the library that bots use, isn't proved.** Its `BUILD.bazel` says `proved = False`. That includes the parts that take data from outside: `endpoint` and `web`, which answer HTTP, `login`, and `shared` and `outside` for large bots. **`discord_voice` isn't proved either**: it has the threads and connections of a call. `discord_mock`, the example bots and the programs that run the tests aren't proved.
+
+The tools `codegen`, `doctest` and `website` have no undefined behavior. `bazel build //...` checks that with `codegen_proved` and the like. The ones that you run are the same code without the proof, since they would have to prove Rattle's whole library first.
 
 ## What the proofs don't say
 

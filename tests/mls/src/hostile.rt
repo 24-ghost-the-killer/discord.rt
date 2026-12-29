@@ -442,3 +442,217 @@ fn a_tree_has_a_largest_size() {
         assert_eq!(Tree::read(&mut Reader::new(whole.as_slice())).is_ok(), is_fine, "{count}");
     }
 }
+
+// ---- Holes that were found in OpenMLS, the library below davey. None of them may be here.
+
+/// GHSA-8x3w-qj7j-gqhf: a tag that was cut off counted, and so did an empty one.
+#[test]
+fn tags_have_to_be_whole() {
+    let discord = right(Outsider::new());
+    let groups = call(&discord);
+    let whole = commit(&groups[0], Wrong::Nothing);
+    let _ = right(groups[1].follow(whole.as_slice()));
+    // The tag of the member stands at the end: 32 bytes, with their length in front.
+    let (rest, tag) = whole.split_at(whole.len() - 33);
+    assert_eq!(tag[0], 32);
+    for length in [0usize, 1, 16, 31] {
+        let mut cut = rest.to_vec();
+        put_list(&mut cut, &tag[1..length + 1]);
+        refused("the member's tag", groups[1].follow(cut.as_slice()), "a message isn't from a member");
+
+        let group = &groups[0];
+        let mut reader = Reader::new(whole.as_slice());
+        let message = right(Message::read(&mut reader));
+        let framed = right(framed_of(whole.as_slice()));
+        let signature = sign(&group.me.signer, "FramedContentTBS", to_sign(framed.as_slice(), group.context().as_slice()).as_slice());
+        let short = &message.confirmation[..length];
+        let membership = group.secrets.membership.as_slice();
+        let cut = write_message(framed.as_slice(), group.context().as_slice(), signature.as_slice(), short, membership);
+        refused("the confirmation", groups[1].follow(cut.as_slice()), "a commit leads to other secrets than it says");
+    }
+}
+
+/// The part of a commit that is signed, from the group's name on.
+fn framed_of(message: &[u8]) -> Result<Vec<u8>, Invalid> {
+    let mut reader = Reader::new(message);
+    let _ = reader.take(4)?;
+    let start = reader;
+    let _ = (reader.list()?, reader.take(8 + 1 + 4)?, reader.list()?, reader.u8()?);
+    let _ = crate::message::Commit::read(&mut reader)?;
+    Ok(between(start, reader).to_vec())
+}
+
+/// What stands in front of the extensions in a leaf.
+fn leaf_start() -> Vec<u8> {
+    let normal = user(7).package.leaf.bytes.clone();
+    let mut reader = Reader::new(normal.as_slice());
+    let start = reader;
+    let _ = (right(reader.list()), right(reader.list()), right(read_identity(&mut reader)));
+    for _ in 0..5 {
+        let _ = right(reader.list());
+    }
+    let _ = right(reader.take(17));
+    between(start, reader).to_vec()
+}
+
+/// A leaf with these extensions. Its signature is wrong.
+fn leaf_with(start: &[u8], extensions: &[u8]) -> Vec<u8> {
+    let mut out = start.to_vec();
+    put_list(&mut out, extensions);
+    put_list(&mut out, &[1; 70]);
+    out
+}
+
+/// GHSA-gc79-23g3-8g52: a leaf had a tree among its extensions, that one had a leaf with a tree, and so on, until the stack
+/// was full.
+#[test]
+fn trees_within_trees() {
+    let start = leaf_start();
+    let mut leaf = leaf_with(start.as_slice(), &[]);
+    for _ in 0..1500 {
+        let mut nodes = vec![1u8, 1];
+        nodes.extend_from_slice(leaf.as_slice());
+        let mut tree: Vec<u8> = Vec::new();
+        put_list(&mut tree, nodes.as_slice());
+        let mut extension = TREE.to_be_bytes().to_vec();
+        put_list(&mut extension, tree.as_slice());
+        leaf = leaf_with(start.as_slice(), extension.as_slice());
+    }
+    let mut nodes = vec![1u8, 1];
+    nodes.extend_from_slice(leaf.as_slice());
+    let mut bytes: Vec<u8> = Vec::new();
+    put_list(&mut bytes, nodes.as_slice());
+    let tree = right(Tree::read(&mut Reader::new(bytes.as_slice())));
+    refused("nested", tree.check(ID), "a signature is wrong");
+}
+
+/// GHSA-w62v-gv48-63rh: 65,000 extensions took seconds, since each was compared with all before it. This reads them 200 times,
+/// so the test would never end.
+#[test]
+fn many_extensions() {
+    let mut extensions: Vec<u8> = Vec::new();
+    for kind in 100..65_100u16 {
+        extensions.extend_from_slice(&kind.to_be_bytes());
+        extensions.push(0);
+    }
+    let leaf = leaf_with(leaf_start().as_slice(), extensions.as_slice());
+    for _ in 0..200 {
+        let _ = right(Leaf::read(&mut Reader::new(leaf.as_slice())));
+        assert!(right(read_extension(extensions.as_slice(), TREE)).is_none());
+    }
+}
+
+/// GHSA-rrmv-c79f-cf5r: a length that is written longer than it has to be led to a panic.
+#[test]
+fn lengths_have_one_form() {
+    let discord = right(Outsider::new());
+    let groups = call(&discord);
+    let whole = commit(&groups[0], Wrong::Nothing);
+    // The group's name comes after 4 bytes, and is 4 bytes long.
+    assert_eq!(whole[4], 4);
+    for longer in [&[0x40u8, 4][..], &[0x80, 0, 0, 4]] {
+        let mut changed = whole[..4].to_vec();
+        changed.extend_from_slice(longer);
+        changed.extend_from_slice(&whole[5..]);
+        refused("longer", groups[1].follow(changed.as_slice()), "a length is written too long");
+    }
+    for length in 0..whole.len() {
+        assert!(groups[1].follow(&whole[..length]).is_err());
+    }
+}
+
+/// GHSA-94v4-rg25-x625: somebody who was removed came back, when the tree got smaller and larger again in the same commit.
+#[test]
+fn who_is_removed_stays_away() {
+    let discord = right(Outsider::new());
+    let mut groups = call(&discord);
+    let (fifth, sixth, seventh) = (user(5), user(6), user(7));
+    let mut signed: Vec<Vec<u8>> = Vec::new();
+    // The last three go, so one member is left, and three others come.
+    for index in 1..4u32 {
+        signed.push(right(discord.remove(ID, 1, index)).message);
+    }
+    for one in [&fifth, &sixth, &seventh] {
+        signed.push(right(discord.add(ID, 1, one.package.bytes.as_slice())).message);
+    }
+    for group in groups.iter_mut() {
+        for message in signed.iter() {
+            let _ = right(group.propose(message.as_slice()));
+        }
+    }
+    let made = right(groups[0].commit());
+    let names: Vec<Vec<u8>> = [1u64, 5, 6, 7].iter().map(|it| it.to_be_bytes().to_vec()).collect();
+    assert_eq!(made.group.members(), names);
+    for (index, leaf) in made.group.tree.members() {
+        // No leaf and no key above it is one from before.
+        assert!(groups[0].tree.members().iter().all(|(_, old)| old.key != leaf.key), "{index}");
+    }
+    for old in groups.iter().skip(1) {
+        refused("removed", old.follow(made.commit.as_slice()), "we aren't in the group any more");
+    }
+    let joined = right(Group::join(&seventh, made.welcome.as_ref().unwrap().as_slice(), discord.sender()));
+    assert_eq!(joined.authenticator(), made.group.authenticator());
+}
+
+// ---- The same kinds of holes, which were here
+
+/// Whoever isn't in the call is noticed before all the signatures are checked, since those take long.
+#[test]
+fn strangers_are_noticed_first() {
+    let (discord, me) = (right(Outsider::new()), user(3));
+    let names = |users: &[u64]| {
+        let mut out: std::collections::BTreeSet<Vec<u8>> = std::collections::BTreeSet::new();
+        for user in users.iter() {
+            let _ = out.insert(user.to_be_bytes().to_vec());
+        }
+        out
+    };
+    let join = |bad: Bad, users: &[u64]| {
+        Group::join_among(&me, welcome(&discord, &me, bad).as_slice(), discord.sender(), &names(users))
+    };
+    assert_eq!(right(join(Bad::Nothing, &[1, 2, 3])).members().len(), 3);
+    assert_eq!(right(join(Bad::Nothing, &[1, 2, 3, 4])).members().len(), 3);
+    let stranger = "somebody would be in the group who isn't in the call";
+    refused("stranger", join(Bad::Nothing, &[1, 3]), stranger);
+    // The stranger's leaf has a wrong signature too, but nobody looks at it.
+    refused("first", join(Bad::Leaf, &[1, 3]), stranger);
+    refused("known", join(Bad::Leaf, &[1, 2, 3]), "a signature is wrong");
+    // The same member twice is noticed as early.
+    let again = user(2);
+    let both = Group::join_among(&again, welcome(&discord, &again, Bad::Leaf).as_slice(), discord.sender(), &names(&[1, 2]));
+    refused("twice", both, "somebody is in the group twice");
+}
+
+/// A commit takes far more memory than its bytes, so it may not have more parts than a group can need.
+#[test]
+fn commits_have_a_largest_size() {
+    let leaf = leaf_with(leaf_start().as_slice(), &[]);
+    let read = |body: &[u8]| crate::message::Commit::read(&mut Reader::new(body));
+    let with = |count: usize, is_path: bool| {
+        let mut inner: Vec<u8> = Vec::new();
+        for _ in 0..count {
+            inner.extend_from_slice(if is_path { &[0, 0] } else { &[2, 0] });
+        }
+        let mut out: Vec<u8> = Vec::new();
+        if is_path {
+            out.extend_from_slice(&[0, 1]);
+            out.extend_from_slice(leaf.as_slice());
+            put_list(&mut out, inner.as_slice());
+        } else {
+            put_list(&mut out, inner.as_slice());
+            out.push(0);
+        }
+        out
+    };
+    assert_eq!(right(read(with(8192, false).as_slice())).proposals.len(), 8192);
+    refused("proposals", read(with(8193, false).as_slice()), "a commit has more proposals than a group has places");
+    let _ = right(read(with(32, true).as_slice()));
+    refused("nodes", read(with(33, true).as_slice()), "a commit has more keys than a path can have");
+
+    let mut path = vec![0u8, 1];
+    path.extend_from_slice(leaf.as_slice());
+    let mut node = vec![0u8];
+    put_list(&mut node, &[0; 2 * 4097]);
+    put_list(&mut path, node.as_slice());
+    refused("secrets", read(path.as_slice()), "a commit has more secrets than a group has members");
+}

@@ -1,5 +1,8 @@
-from RattleGenerated.Prelude use Bool, false, true
+from RattleGenerated.Prelude use Bool, false, true, ℕ, eqb, ◌||◌
+from std.Option use Option, none, some
 from Rattle.voice.types use
+    step-AfterClose, Resume, StartOver, Stop, Wait,
+    step-Event, Described, Dial, Fatal, HelloAgain, HelloFresh, Lost, Opened, Ready, Resumed, Selected,
     step-Phase, Connecting, Discovering, Greeting, Identifying, Offline, Online, Resuming, Selecting, Stopped
 
 -- Which phase may follow which. Every phase but `Stopped` may also lead to `Stopped`.
@@ -28,3 +31,40 @@ allowed Resuming Online = true
 allowed Resuming Offline = true
 allowed Resuming Stopped = true
 allowed _ _ = false
+
+-- What each event does. All that isn't here can't happen, and changes nothing.
+abbrev pub after : step-Phase → step-Event → Option step-Phase
+after Offline Dial = some Connecting
+after Offline Fatal = some Stopped
+after Connecting Opened = some Greeting
+after Connecting Lost = some Offline
+after Connecting Fatal = some Stopped
+after Greeting HelloFresh = some Identifying
+after Greeting HelloAgain = some Resuming
+after Greeting Lost = some Offline
+after Greeting Fatal = some Stopped
+after Identifying Ready = some Discovering
+after Identifying Lost = some Offline
+after Identifying Fatal = some Stopped
+after Discovering Selected = some Selecting
+after Discovering Lost = some Offline
+after Discovering Fatal = some Stopped
+after Selecting Described = some Online
+after Selecting Lost = some Offline
+after Selecting Fatal = some Stopped
+after Online Lost = some Offline
+after Online Fatal = some Stopped
+after Resuming Resumed = some Online
+after Resuming Lost = some Offline
+after Resuming Fatal = some Stopped
+after _ _ = none
+
+-- The codes after which the bot must not come back by itself.
+abbrev pub is_final : Option ℕ → Bool
+is_final none = false
+is_final (some code) = eqb code 4014 || eqb code 4017 || eqb code 4021 || eqb code 4022
+
+abbrev pub stays_away : step-AfterClose → Bool
+stays_away (Wait _) = true
+stays_away (Stop _) = true
+stays_away _ = false

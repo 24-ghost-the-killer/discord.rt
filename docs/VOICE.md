@@ -137,7 +137,11 @@ If the connection breaks, the library comes back by itself, and the track goes o
 ## Encryption
 
 - **Nobody hears a track before they have its key.** A track waits for that, up to 5 seconds.
-- **The bot never sends sound that Discord could hear**, unless Discord itself runs the call without this encryption. Then `call.is_encrypted()` is `false`, and `VoiceEvent::Encryption` says when that changes. A bot that doesn't want it can leave.
+- **The bot never sends sound that Discord could hear**, unless you allow it. If Discord turns the encryption of a call off, the bot is silent at once and hears nobody. It stays in the call, its track waits, and both go on when the encryption is back. `call.is_encrypted()` is `false` meanwhile, and `VoiceEvent::Encryption` says when that changes.
+- **`Voice::new().allow_unencrypted()`** lets the bot go on without the encryption.
+- **Stage channels never have this encryption**, so Discord can hear what is said there. The bot plays in them without `allow_unencrypted`. It needs the intent `GUILDS` to know which channels they are.
+- **Who has left can't go on listening.** Only Discord's server can take somebody out of the group that has the key. If it doesn't within 10 seconds, the bot is silent until there is a key without them.
+- **A made-up user can only be found with the privacy code.** If Discord's server says that somebody is in the call, the bot believes it.
 - **`call.privacy_code()`** has the 30 digits that Discord's apps show for the call. If they are the same there, nobody is in between. On a computer, they are in the Privacy tab of the voice details, at the bottom left. They change whenever somebody comes or goes.
 - The call's keys, the token for the voice server and the sound never get into the log.
 - `Client::tunnel` doesn't lead to voice servers. The bot always connects to those itself, with its own TLS.
@@ -204,7 +208,7 @@ fn plays_something(bot: fn(&Voice, Client)) {
 }
 ```
 
-`heard` has the packets that the users in the channel could decrypt. The test fails if they couldn't, or if a packet wasn't encrypted. `speak` lets a user say something, and `is_listened_to` tells whether the bot asked for it. `break_voice`, `leave_voice` and `stop_encryption` show what your bot does when things go wrong.
+`heard` has the packets that the users in the channel could decrypt. The test fails if they couldn't, or if a packet wasn't encrypted. `speak` lets a user say something, and `is_listened_to` tells whether the bot asked for it. `break_voice`, `leave_voice`, `leave_voice_with_key`, `stop_encryption` and `start_encryption` show what your bot does when things go wrong. `add_stage_channel` makes a channel without the encryption.
 
 On the real Discord, `/voicetest` of [the example bot](../examples/bot) joins your channel and plays a tune. `/listentest` listens to you for 5 seconds, and plays that back.
 

@@ -6,7 +6,7 @@ use crate::suite::hash;
 use crate::wire::{Invalid, Reader, put_list};
 
 /// Far more than a voice channel takes. A larger tree would only be there to use up our memory.
-const MAX_LEAVES: u32 = 4096;
+pub(crate) const MAX_LEAVES: u32 = 4096;
 
 const NO_LEAF: Invalid = Invalid("there is no member with this number");
 
@@ -373,10 +373,7 @@ impl Tree {
 
     /// Checks all that a new member has to check in the tree it gets.
     pub(crate) fn check(&self, group: &[u8]) -> Result<(), Invalid> {
-        let members = self.members();
-        for (index, leaf) in members.iter() {
-            leaf.check(group, *index)?;
-        }
+        // The signatures take by far the longest, so they come last.
         self.check_unique()?;
         for (number, node) in self.nodes.iter().enumerate() {
             let Node::Parent(parent) = node else { continue };
@@ -387,7 +384,11 @@ impl Tree {
                 }
             }
         }
-        self.check_parents()
+        self.check_parents()?;
+        for (index, leaf) in self.members() {
+            leaf.check(group, index)?;
+        }
+        Ok(())
     }
 
     /// Checks that no two nodes have the same key, and no two members the same signature key.

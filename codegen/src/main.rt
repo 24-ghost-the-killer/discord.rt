@@ -13,6 +13,7 @@ use std::fs;
 
 const FILES: [&str; 4] = ["enums.rt", "models.rt", "requests.rt", "endpoints.rt"];
 
+#[unconfined]
 fn main() {
     match run() {
         Ok(text) => println!("{text}"),
@@ -23,22 +24,23 @@ fn main() {
     }
 }
 
+#[unconfined]
 fn run() -> Result<String, String> {
     let mut arguments = Vec::new();
     for argument in std::env::args() {
         arguments.push(argument);
     }
-    if arguments.len() < 4 {
+    let (Some(openapi), Some(names), Some(folder)) = (arguments.get(1), arguments.get(2), arguments.get(3)) else {
         return Err("usage: codegen openapi.json names.json folder [--check]".to_string());
-    }
+    };
     let is_check = arguments.get(4).map(|it| it.as_str() == "--check").unwrap_or(false);
-    let spec = Spec::new(load(arguments[1].as_str())?, load(arguments[2].as_str())?);
-    check_functions(&spec.names, arguments[3].as_str())?;
+    let spec = Spec::new(load(openapi.as_str())?, load(names.as_str())?);
+    check_functions(&spec.names, folder.as_str())?;
     let mut writer = Writer::new(&spec);
     writer.write_all()?;
     let texts = [writer.enums(), writer.models(), writer.requests(), writer.endpoints()];
     for (name, text) in FILES.iter().zip(texts.iter()) {
-        let path = format!("{}/{name}", arguments[3]);
+        let path = format!("{folder}/{name}");
         if is_check {
             let old = fs::read_to_string(path.as_str()).map_err(|error| format!("{path}: {error}"))?;
             if old.as_str() != text.as_str() {
@@ -52,6 +54,7 @@ fn run() -> Result<String, String> {
 }
 
 /// Every endpoint that is written by hand has to name its function, and that function has to exist.
+#[unconfined]
 fn check_functions(names: &json::Value, folder: &str) -> Result<(), String> {
     let mut code = String::new();
     for part in ["rest", "login"] {
@@ -76,6 +79,7 @@ fn check_functions(names: &json::Value, folder: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[unconfined]
 fn load(path: &str) -> Result<json::Value, String> {
     let text = fs::read_to_string(path).map_err(|error| format!("{path}: {error}"))?;
     json::parse(text.as_str()).map_err(|error| format!("{path}: {error:?}"))

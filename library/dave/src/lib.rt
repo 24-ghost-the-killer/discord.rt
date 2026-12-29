@@ -1,7 +1,8 @@
 //! DAVE 1.1, Discord's end-to-end encryption for voice, with no connection of its own.
 //!
 //! [`Session`] takes what the voice gateway says and gives the answers. It holds the keys, seals the bot's sound and opens
-//! that of others. It never gives out unencrypted sound to send, unless Discord moved the call to unencrypted sound.
+//! that of others. It never gives out unencrypted sound to send, unless Discord moved the call to unencrypted sound. After
+//! `refuse_plain`, it doesn't even then.
 //!
 //! No expert has reviewed it. Its tests are in `//tests/dave`. See <https://daveprotocol.com> for the protocol. Where Discord's own `libdave` does something
 //! else than that document says, this does what `libdave` does, and a comment says so.

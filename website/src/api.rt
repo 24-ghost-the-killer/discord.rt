@@ -90,8 +90,9 @@ fn declared(line: &str) -> Option<(&str, &str)> {
 /// The lines of a function up to its body, or of a constant up to its end.
 fn signature(lines: &[&str]) -> String {
     let mut out: Vec<String> = Vec::new();
+    let is_inside = lines.first().is_some_and(|it| it.starts_with(' '));
     for line in lines.iter() {
-        let line = line.strip_prefix("    ").filter(|_| lines[0].starts_with(' ')).unwrap_or(*line);
+        let line = line.strip_prefix("    ").filter(|_| is_inside).unwrap_or(*line);
         if line.trim() == "{" {
             break;
         }
@@ -113,7 +114,7 @@ fn signature(lines: &[&str]) -> String {
 
 /// A type with those of its fields that a program can use.
 fn body(lines: &[&str], is_struct: bool) -> String {
-    let first = lines[0];
+    let Some(first) = lines.first().copied() else { return String::new() };
     if first.ends_with(';') || first.ends_with('}') {
         // Such as `pub struct Cache(Arc<..>);`, whose inside is nobody's business.
         return match first.split_once('(') {
@@ -165,6 +166,7 @@ pub fn read(crate_name: &str, path: &str, text: &str, exports: &Exports, items: 
     let mut inside: Option<String> = None;
     for (at, line) in lines.iter().enumerate() {
         let line = *line;
+        let rest_of = lines.get(at..).unwrap_or(&[]);
         let text = line.trim_start();
         if let Some(words) = text.strip_prefix("///") {
             comment.push(words.strip_prefix(" ").unwrap_or(words));
@@ -186,19 +188,19 @@ pub fn read(crate_name: &str, path: &str, text: &str, exports: &Exports, items: 
         }
         if let Some((kind, name)) = declared(line) {
             if exports.has(path, name) && matches!(kind, "fn" | "const fn" | "const") {
-                let method = Method { name: name.to_string(), code: signature(&lines[at..]), comment: comment.join("\n") };
+                let method = Method { name: name.to_string(), code: signature(rest_of), comment: comment.join("\n") };
                 methods.push((home.to_string(), method));
             } else if exports.has(path, name) {
                 let code = match kind {
-                    "struct" | "enum" => body(&lines[at..], kind == "struct"),
-                    "trait" => body(&lines[at..], false),
-                    _ => signature(&lines[at..]),
+                    "struct" | "enum" => body(rest_of, kind == "struct"),
+                    "trait" => body(rest_of, false),
+                    _ => signature(rest_of),
                 };
                 let (crate_name, name) = (crate_name.to_string(), name.to_string());
                 items.push(Item { crate_name, name, code, comment: comment.join("\n"), methods: Vec::new() });
             }
         } else if let (Some(owner), Some((_, name))) = (&inside, line.strip_prefix("    ").and_then(declared)) {
-            let method = Method { name: name.to_string(), code: signature(&lines[at..]), comment: comment.join("\n") };
+            let method = Method { name: name.to_string(), code: signature(rest_of), comment: comment.join("\n") };
             methods.push((owner.clone(), method));
         }
         comment.clear();

@@ -37,12 +37,16 @@ pub fn wait_for(what: &str, is_true: impl Fn() -> bool + Drop) {
 
 impl Bot {
     pub fn start() -> Bot {
+        Bot::start_with(Voice::for_tests())
+    }
+
+    pub fn start_with(voice: Voice) -> Bot {
         let discord = Discord::start();
         let guild_id = discord.add_guild("Home");
         let channel_id = discord.add_voice_channel(guild_id, "Music");
         let events: Arc<Mutex<Vec<VoiceEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let log = events.clone();
-        let voice = Voice::for_tests().on_event(move |_, event| log.lock().push(event.clone()));
+        let voice = voice.on_event(move |_, event| log.lock().push(event.clone()));
         let lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let written = lines.clone();
         let client = discord.client(intents::GUILDS | intents::GUILD_VOICE_STATES).log_level(LogLevel::Debug);

@@ -1,8 +1,8 @@
 //! The life of a gateway connection, as a pure state machine.
 //!
 //! It does no IO and reads no clock. The client tells it what happened, and does what the new phase asks for.
-//! `specs/Lib.antt` has the table of allowed transitions, and `step` is proved to make no other. The table allows a new
-//! session and an old one after Hello, so `step` also promises which event leads to which.
+//! `specs/Lib.antt` has the table of allowed transitions, and `step` is proved to make no other. The file also
+//! says what each event does, and `step` is proved to do exactly that.
 
 #![targets("x86_64-linux")]
 
@@ -53,6 +53,7 @@ pub enum Event {
 /// ```
 #[total]
 pub fn step(phase: Phase, event: Event) -> Option<Phase>
+    ensures exact { result ≡ specs.after phase event }
     ensures table { (next : types.Phase) → result ≡ Some next → specs.allowed phase next ≡ true }
     ensures fresh { result ≡ Some types.Identifying → event ≡ types.HelloFresh }
     ensures again { result ≡ Some types.Resuming → event ≡ types.HelloAgain }
@@ -89,7 +90,10 @@ pub enum AfterClose {
 
 /// Sorts Discord's close codes. An unknown one, or none, is a lost connection.
 #[total]
-pub fn after_close(code: Option<u16>) -> AfterClose {
+pub fn after_close(code: Option<u16>) -> AfterClose
+    ensures stops { specs.stops result ≡ specs.is_final code }
+    ensures anew { specs.starts_over result ≡ specs.ends_session code }
+{
     match code {
         Some(4004) => AfterClose::Stop("Discord doesn't accept the token"),
         Some(4010) => AfterClose::Stop("the shard is invalid"),
@@ -106,7 +110,9 @@ pub fn after_close(code: Option<u16>) -> AfterClose {
 /// How many milliseconds to wait before the next try, after this many failures in a row: 1 s, 2 s, 4 s and so on,
 /// up to 64 s. The client adds a random part, so that bots don't all return at once.
 #[total]
-pub fn wait_before_retry(failures: u32) -> u64 {
+pub fn wait_before_retry(failures: u32) -> u64
+    ensures { result ≡ 1000 * 2 ^ min failures 6 }
+{
     match failures {
         0 => 1000,
         1 => 2000,

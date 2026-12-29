@@ -84,7 +84,7 @@ fn many_pings_hold_nothing_up() {
 /// Whatever happens to a call, no token, key or sound gets into the log, an event or an error.
 #[test]
 fn tells_no_secret() {
-    let bot = Bot::start();
+    let bot = Bot::start_with(discord_voice::Voice::for_tests().allow_unencrypted());
     let ann = bot.user("ann");
     bot.discord.enter_voice(bot.channel_id, ann);
     let call = bot.join();
@@ -134,4 +134,27 @@ fn takes_no_other_encryption() {
         assert!(!bot.has(|it| matches!(it, VoiceEvent::Connected { .. })));
         assert!(bot.heard().is_empty());
     }
+}
+
+/// The voice server lets somebody keep the key who has left. The bot notices, and waits until there is a key without them.
+#[test]
+fn who_left_can_not_listen_on() {
+    let bot = Bot::start();
+    let (ann, ben) = (bot.user("ann"), bot.user("ben"));
+    bot.discord.enter_voice(bot.channel_id, ann);
+    bot.discord.enter_voice(bot.channel_id, ben);
+    let call = bot.join();
+    let number = call.play(numbers(700)).unwrap();
+    wait_for("it plays", || bot.heard().len() > 10);
+    bot.discord.leave_voice_with_key(bot.guild_id, ben);
+    let told = || bot.lines.lock().iter().any(|it| it.contains("somebody who has left still knows"));
+    wait_for("the bot notices", told);
+    thread::sleep(Duration::from_millis(200));
+    let before = bot.heard().len();
+    assert!(before > 400 && before < 700);
+    thread::sleep(Duration::from_millis(1000));
+    assert!(bot.heard().len() == before && call.is_encrypted() && !call.is_over());
+    // When the last one leaves too, the group starts again, and nobody else is in it.
+    bot.discord.leave_voice(bot.guild_id, ann);
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
 }

@@ -16,6 +16,7 @@ mod number;
 mod p256;
 mod rsa;
 mod sha2;
+mod wipe;
 mod x25519;
 
 pub use aead::{Key, open, same, seal};
@@ -26,6 +27,7 @@ pub use hmac::{expand, extract, hmac};
 pub use p256::P256Key;
 pub use rsa::RsaKey;
 pub use sha2::Hash;
+pub use wipe::wipe;
 pub use x25519::{public_key, shared_secret};
 
 #[cfg(test)]

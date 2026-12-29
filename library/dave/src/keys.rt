@@ -1,7 +1,7 @@
 //! The keys of one member: a new one for every 2^24 frames, each made from the last.
 
 use crate::frame::{Parts, nonce, write};
-use crypto::AesKey;
+use crypto::{AesKey, same, wipe};
 use mls::{Invalid, Ratchet};
 
 /// How long old keys still count, in milliseconds.
@@ -55,7 +55,6 @@ impl Sealer {
 }
 
 /// Decrypts what one member sends in one epoch.
-#[derive(Drop)]
 struct Epoch {
     secret: Vec<u8>,
     ratchet: Ratchet,
@@ -68,6 +67,12 @@ struct Epoch {
     /// The highest frame that came, plus one, and the ones before it. Each has its place, with the same plus one.
     highest: u64,
     seen: Vec<u64>,
+}
+
+impl Drop for Epoch {
+    fn drop(&mut self) {
+        wipe(self.secret.as_mut_slice());
+    }
 }
 
 impl Epoch {
@@ -151,7 +156,7 @@ impl Opener {
     /// Takes the member's new secret. The old one still counts for a while.
     pub(crate) fn add(&mut self, secret: Vec<u8>, now: u64) {
         // The same again would forget which frames came already.
-        if self.epochs.iter().any(|it| it.secret == secret) {
+        if self.epochs.iter().any(|it| same(it.secret.as_slice(), secret.as_slice())) {
             return;
         }
         self.retire(now);

@@ -7,6 +7,7 @@
 
 use std::fs;
 
+#[unconfined]
 fn main() {
     let mut arguments = Vec::new();
     for argument in std::env::args().skip(1) {
@@ -25,9 +26,11 @@ fn main() {
     }
 }
 
+#[unconfined]
 fn write(arguments: &[String]) -> Result<usize, String> {
+    let Some((output, paths)) = arguments.split_first() else { return Err("there is no folder for the pages".to_string()) };
     let mut files = Vec::new();
-    for path in arguments.iter().skip(1) {
+    for path in paths.iter() {
         let text = fs::read_to_string(path.as_str()).map_err(|error| format!("{path}: {error}"))?;
         files.push((path.clone(), text));
     }
@@ -37,7 +40,7 @@ fn write(arguments: &[String]) -> Result<usize, String> {
     };
     let all = pages::make(files.as_slice(), is_there)?;
     for (name, page) in all.iter() {
-        let path = format!("{}/{name}", arguments[0]);
+        let path = format!("{output}/{name}");
         fs::write(path.as_str(), page.as_str()).map_err(|error| format!("{path}: {error}"))?;
     }
     Ok(all.len())

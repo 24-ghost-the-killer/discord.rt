@@ -1,8 +1,15 @@
 //! ChaCha20-Poly1305 (RFC 8439), and what XChaCha20-Poly1305 needs more (draft-irtf-cfrg-xchacha-03).
 
 /// A key, which `{:?}` can't show since it has none.
-#[derive(Clone, Drop)]
+#[derive(Clone)]
 pub struct Key([u32; 8]);
+
+impl Drop for Key {
+    fn drop(&mut self) {
+        self.0 = [0; 8];
+        let _ = std::hint::black_box(self);
+    }
+}
 
 impl Key {
     /// Takes 32 bytes.

@@ -9,11 +9,19 @@ use crate::same;
 const ONES: u128 = 0x01010101010101010101010101010101;
 
 /// The 11 keys of the rounds. `{:?}` can't show them, since it has none.
-#[derive(Clone, Drop)]
+#[derive(Clone)]
 pub struct AesKey {
     rounds: [u128; 11],
     /// What the tag is calculated with.
     hash: u128,
+}
+
+impl Drop for AesKey {
+    fn drop(&mut self) {
+        self.rounds = [0; 11];
+        self.hash = 0;
+        let _ = std::hint::black_box(self);
+    }
 }
 
 impl AesKey {

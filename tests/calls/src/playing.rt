@@ -5,7 +5,8 @@
 
 mod support;
 
-use discord_voice::{Track, TrackEnd, VoiceEvent};
+use discord_voice::{Track, TrackEnd, Voice, VoiceEvent};
+use std::thread;
 use std::time::{Duration, Instant};
 use support::*;
 use tones::TONES;
@@ -63,9 +64,10 @@ fn in_many_servers() {
     }
 }
 
+/// The bot's author allows calls that Discord could hear.
 #[test]
 fn without_encryption() {
-    let bot = Bot::start();
+    let bot = Bot::start_with(Voice::for_tests().allow_unencrypted());
     let ann = bot.user("ann");
     bot.discord.enter_voice(bot.channel_id, ann);
     let call = bot.join();
@@ -77,4 +79,70 @@ fn without_encryption() {
     assert!(!call.is_encrypted());
     assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
     check_all(bot.heard().as_slice(), 60);
+}
+
+/// Discord turns the encryption off, and later on again. In between, not a single packet may go out, and none gets lost.
+#[test]
+fn silent_without_encryption() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    let number = call.play(numbers(100)).unwrap();
+    wait_for("it plays", || bot.heard().len() > 10);
+    bot.discord.stop_encryption(bot.channel_id);
+    wait_for("it is told", || bot.has(|it| matches!(it, VoiceEvent::Encryption { is_on: false })));
+    assert!(!call.is_encrypted() && !call.is_over());
+    // What was on its way still arrives.
+    thread::sleep(Duration::from_millis(200));
+    let before = bot.heard();
+    // Sound waits for others for 5 seconds. After that, it must not go out here either.
+    thread::sleep(Duration::from_millis(6500));
+    assert!(bot.heard() == before && before.len() < 100);
+    assert!(!bot.has(|it| matches!(it, VoiceEvent::Ended { .. })));
+    bot.discord.start_encryption(bot.channel_id);
+    wait_for("it is told again", || bot.has(|it| matches!(it, VoiceEvent::Encryption { is_on: true })));
+    assert!(call.is_encrypted());
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
+    check_all(bot.heard().as_slice(), 100);
+    assert!(call.privacy_code().is_some() && call.privacy_code() == bot.discord.privacy_code(bot.channel_id));
+}
+
+/// The call has no encryption already when the bot comes.
+#[test]
+fn joins_without_a_sound() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    bot.discord.stop_encryption(bot.channel_id);
+    let call = bot.join();
+    let _ = call.play(numbers(20)).unwrap();
+    wait_for("it is told", || bot.has(|it| matches!(it, VoiceEvent::Encryption { is_on: false })));
+    thread::sleep(Duration::from_millis(1500));
+    assert!(!call.is_encrypted() && !call.is_over() && bot.heard().is_empty());
+    assert!(bot.lines.lock().iter().any(|it| it.contains("so the bot is silent")));
+    bot.check_words();
+}
+
+/// Discord never has this encryption in stage channels, so bots play there as before. In a voice channel, the same bot doesn't.
+#[test]
+fn in_a_stage_channel() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    let stage = bot.discord.add_stage_channel(bot.guild_id, "Talks");
+    bot.discord.enter_voice(stage, ann);
+    wait_for("the bot knows the channel", || bot.context.cache.channel(stage).is_some());
+    let call = bot.voice.join(&bot.context, bot.guild_id, stage).unwrap();
+    let number = call.play(numbers(40)).unwrap();
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
+    wait_for("all is heard", || bot.discord.heard(stage).len() == 45);
+    check_all(bot.discord.heard(stage).as_slice(), 40);
+    assert!(!call.is_encrypted());
+
+    bot.discord.enter_voice(bot.channel_id, ann);
+    bot.discord.stop_encryption(bot.channel_id);
+    assert!(bot.join().channel_id() == bot.channel_id);
+    let _ = call.play(numbers(20)).unwrap();
+    thread::sleep(Duration::from_millis(1500));
+    assert!(!call.is_encrypted() && bot.heard().is_empty());
 }

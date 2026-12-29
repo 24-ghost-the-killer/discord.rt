@@ -77,6 +77,10 @@ pub struct Room {
     is_encrypted: bool,
     /// The change to unencrypted sound that the bot has to agree to.
     ending: Option<u16>,
+    /// The call is about to be encrypted again.
+    is_starting: bool,
+    /// Since when it is so.
+    started: Option<Instant>,
     heard: Vec<Vec<u8>>,
     /// The first thing that went wrong. It fails the test as soon as that asks.
     problem: Option<String>,
@@ -177,7 +181,7 @@ impl Bot {
 }
 
 impl Room {
-    fn new(channel_id: u64) -> Room {
+    fn new(channel_id: u64, is_encrypted: bool) -> Room {
         Room {
             server: Server::new(channel_id).unwrap(),
             since: Instant::now(),
@@ -185,8 +189,10 @@ impl Room {
             bot: None,
             key: random::<32>(),
             numbers: BTreeSet::new(),
-            is_encrypted: true,
+            is_encrypted,
             ending: None,
+            is_starting: false,
+            started: None,
             heard: Vec::new(),
             problem: None,
         }
@@ -232,6 +238,11 @@ impl Room {
             }
             let now = self.now();
             for (user, order) in orders.iter() {
+                if self.is_starting && matches!(order, Order::Execute(_)) {
+                    self.is_starting = false;
+                    self.is_encrypted = true;
+                    self.started = Some(Instant::now());
+                }
                 if *user == BOT {
                     if let Some(bot) = &mut self.bot {
                         bot.give(order);
@@ -255,7 +266,7 @@ impl Room {
 
     fn enter(&mut self, user: u64, channel_id: u64) {
         let mut session = Session::new(user, channel_id).unwrap();
-        let answers = session.begin(1).unwrap();
+        let answers = session.begin(if self.is_encrypted || self.is_starting { 1 } else { 0 }).unwrap();
         let _ = self.users.insert(user, Listener {
             session,
             since: Instant::now(),
@@ -268,6 +279,13 @@ impl Room {
         self.server.connect(user);
         self.answers(user, answers.as_slice());
         self.settle();
+    }
+
+    fn exit_with_key(&mut self, user: u64) {
+        if self.users.remove(&user).is_some() {
+            self.server.disconnect_with_key(user);
+            self.settle();
+        }
     }
 
     fn exit(&mut self, user: u64) {
@@ -287,10 +305,32 @@ impl Room {
         for listener in self.users.values_mut() {
             let _ = listener.session.prepare(id, 0, now);
         }
-        if let Some(bot) = &mut self.bot {
-            bot.give(&Order::Prepare(id, 0));
-        }
         self.ending = Some(id);
+        match self.bot.as_mut().filter(|it| it.is_in) {
+            Some(bot) => bot.give(&Order::Prepare(id, 0)),
+            // There is nobody to wait for.
+            None => self.is_ready(id),
+        }
+    }
+
+    /// Everybody goes into a new group.
+    pub fn start_encryption(&mut self, channel_id: u64) {
+        self.server = Server::new(channel_id).unwrap();
+        self.is_starting = true;
+        let users: Vec<u64> = self.users.keys().copied().collect();
+        for user in users.iter() {
+            self.server.connect(*user);
+        }
+        if let Some(bot) = self.bot.as_mut().filter(|it| it.is_in) {
+            self.server.connect(BOT);
+            bot.give(&Order::Epoch(1, 1));
+        }
+        for user in users.iter() {
+            let Some(listener) = self.users.get_mut(user) else { continue };
+            let answers = listener.session.epoch(1, 1).unwrap();
+            self.answers(*user, answers.as_slice());
+        }
+        self.settle();
     }
 
     /// The bot is ready for a change.
@@ -362,7 +402,9 @@ impl Room {
         if bot.next.is_some_and(|(sequence, timestamp)| heard.sequence != sequence || heard.timestamp != timestamp) {
             self.problem = Some("the numbers of the bot's packets are out of order".to_string());
         }
-        if self.is_encrypted && self.ending.is_none() && !is_sealed(heard.frame.as_slice()) {
+        // What the bot sent before it heard of the change may still come.
+        let is_late = self.started.is_some_and(|it| it.elapsed() < ON_ITS_WAY);
+        if self.is_encrypted && self.ending.is_none() && !is_late && !is_sealed(heard.frame.as_slice()) {
             self.problem = Some("the bot sent sound without end-to-end encryption".to_string());
         }
         let mut opus: Option<Vec<u8>> = None;
@@ -475,14 +517,22 @@ pub fn exit(world: &mut World, guild_id: u64, user_id: u64) {
     }
 }
 
+pub fn exit_with_key(world: &mut World, guild_id: u64, user_id: u64) {
+    let Some(old) = world.voice.channel_of(guild_id, user_id) else { return };
+    if let Some(room) = world.voice.rooms.get_mut(&old) {
+        room.exit_with_key(user_id);
+    }
+    announce(world, guild_id, user_id, None, "");
+}
+
 /// It gives `false` if there is no such voice channel.
 pub fn enter(world: &mut World, channel_id: u64, user_id: u64) -> bool {
     let Some(channel) = world.channels.get(&channel_id) else { return false };
     let (kind, guild_id) = (channel.get("type").as_u64(), channel.get("guild_id").as_id());
-    let (Some(2), Some(guild_id)) = (kind, guild_id) else { return false };
+    let (Some(kind @ (2 | 13)), Some(guild_id)) = (kind, guild_id) else { return false };
     let _ = leave_room(world, guild_id, user_id);
     let session_id = format!("voice-{}", world.new_id());
-    let _ = world.voice.rooms.entry(channel_id).or_insert_with(|| Room::new(channel_id));
+    let _ = world.voice.rooms.entry(channel_id).or_insert_with(|| Room::new(channel_id, kind == 2));
     if user_id != BOT {
         if let Some(room) = world.voice.rooms.get_mut(&channel_id) {
             room.enter(user_id, channel_id);

@@ -37,8 +37,8 @@
 //!
 //! Sound is encrypted from end to end with DAVE, as Discord wants it. All of that is written in Rattle, in this
 //! repository. No expert has checked it, and it makes no promise that nobody can learn a key by measuring how long the
-//! processor takes. If the encryption doesn't work out, the bot stays silent. It sends sound that Discord could hear only
-//! if Discord itself runs the call without this encryption, and `VoiceCall::is_encrypted` tells.
+//! processor takes. If the encryption doesn't work out, the bot stays silent. That is also so if Discord turns it off, but for
+//! stage channels, which never have it, and for bots with `Voice::allow_unencrypted`.
 
 #![targets("x86_64-linux")]
 

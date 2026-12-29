@@ -2,8 +2,20 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
     name = "codegen",
-    # A tool for whoever changes the library. No bot runs it.
+    # A tool for whoever changes the library. With its proof, it would first prove Rattle's whole library, which takes over
+    # an hour. `codegen_proved` has it.
     proved = False,
+    deps = [
+        "//library/json",
+        "@rattle//library/std",
+    ],
+)
+
+# The same code with its proof. `bazel build //...` checks it.
+rattle_binary(
+    name = "codegen_proved",
+    srcs = glob(["src/**"]),
+    root = "src/main.rt",
     deps = [
         "//library/json",
         "@rattle//library/std",

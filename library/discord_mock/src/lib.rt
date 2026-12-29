@@ -202,11 +202,15 @@ impl Discord {
     /// let channel_id = discord.add_channel(discord.add_guild("Home"), "general");
     /// ```
     pub fn add_channel(&self, guild_id: u64, name: &str) -> u64 {
+        self.new_channel(guild_id, name, 0)
+    }
+
+    fn new_channel(&self, guild_id: u64, name: &str, kind: u64) -> u64 {
         let mut world = self.world.lock();
         let id = world.new_id();
         let channel = Value::object()
             .with("id", Value::from_id(id))
-            .with("type", Value::from_u64(0))
+            .with("type", Value::from_u64(kind))
             .with("guild_id", Value::from_id(guild_id))
             .with("name", text(name))
             .with("position", Value::from_u64(world.channels.len() as u64))
@@ -457,11 +461,18 @@ impl Discord {
     /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
     /// ```
     pub fn add_voice_channel(&self, guild_id: u64, name: &str) -> u64 {
-        let id = self.add_channel(guild_id, name);
-        if let Some(channel) = self.world.lock().channels.get_mut(&id) {
-            world::set(channel, "type", Value::from_u64(2));
-        }
-        id
+        self.new_channel(guild_id, name, 2)
+    }
+
+    /// Adds a stage channel to a server, and gives its id. It works as a voice channel here, but Discord has no end-to-end
+    /// encryption in it.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let channel_id = discord.add_stage_channel(discord.add_guild("Home"), "Talks");
+    /// ```
+    pub fn add_stage_channel(&self, guild_id: u64, name: &str) -> u64 {
+        self.new_channel(guild_id, name, 13)
     }
 
     /// A user joins a voice channel, or goes there from another one.
@@ -487,6 +498,17 @@ impl Discord {
     /// ```
     pub fn leave_voice(&self, guild_id: u64, user_id: u64) {
         voice::exit(&mut *self.world.lock(), guild_id, user_id);
+    }
+
+    /// A user leaves the voice channels of a server, but the voice server lets them keep the key of the call, as a dishonest one
+    /// could. The bot goes silent after 10 seconds then, until there is a key without them.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// discord.leave_voice_with_key(discord.add_guild("Home"), discord.add_user("ann"));
+    /// ```
+    pub fn leave_voice_with_key(&self, guild_id: u64, user_id: u64) {
+        voice::exit_with_key(&mut *self.world.lock(), guild_id, user_id);
     }
 
     /// Whether the bot is in this voice channel, with a connection that can carry sound.
@@ -565,7 +587,8 @@ impl Discord {
         self.world.lock().voice.rooms.get(&channel_id)?.code()
     }
 
-    /// Discord runs the call without end-to-end encryption from now on, as when somebody with an old app joins.
+    /// Discord runs the call without end-to-end encryption from now on. A bot is silent then, if it doesn't have
+    /// `Voice::allow_unencrypted`.
     ///
     /// ```rattle
     /// let discord = discord_mock::Discord::start();
@@ -575,6 +598,20 @@ impl Discord {
     pub fn stop_encryption(&self, channel_id: u64) {
         if let Some(room) = self.world.lock().voice.rooms.get_mut(&channel_id) {
             room.stop_encryption();
+        }
+    }
+
+    /// Discord runs the call with end-to-end encryption again, after `stop_encryption`.
+    ///
+    /// ```rattle
+    /// let discord = discord_mock::Discord::start();
+    /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
+    /// discord.stop_encryption(channel_id);
+    /// discord.start_encryption(channel_id);
+    /// ```
+    pub fn start_encryption(&self, channel_id: u64) {
+        if let Some(room) = self.world.lock().voice.rooms.get_mut(&channel_id) {
+            room.start_encryption(channel_id);
         }
     }
 

@@ -276,8 +276,15 @@ impl Group {
 }
 
 /// A secret key on the curve P-256. `{:?}` can't show it, since it has none.
-#[derive(Clone, Drop)]
+#[derive(Clone)]
 pub struct P256Key(Four);
+
+impl Drop for P256Key {
+    fn drop(&mut self) {
+        self.0 = [0; 4];
+        let _ = std::hint::black_box(self);
+    }
+}
 
 impl P256Key {
     /// Takes a random number. A few can't be a key, one in 2^32, and then another one is needed.

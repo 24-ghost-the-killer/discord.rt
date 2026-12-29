@@ -3,6 +3,7 @@
 use crate::socket::{Incoming, VoiceSocket, random};
 use crate::state::{Inner, Line, Said, Status, VoiceEvent, reason};
 use dave::{Answer, Outgoing, Session};
+use discord_rt::types::ChannelKind;
 use discord_rt::{Error, LogLevel, Secret, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
@@ -389,6 +390,13 @@ impl<'a> Connection<'a> {
             socket.send(5, data).map_err(End::Broken)?;
             self.call.change_desk(|it| it.may_speak = wants_to_speak);
         }
+        if let Some(held) = self.held.as_mut() {
+            let time = held.since.elapsed().as_millis() as u64;
+            let notes = held.dave.expire(time);
+            if !notes.is_empty() {
+                self.answer(socket, notes)?;
+            }
+        }
         self.listen(socket)?;
         if now >= self.next_ping {
             // Routers forget a connection that nothing goes through.
@@ -508,7 +516,13 @@ impl<'a> Connection<'a> {
         if is_known {
             return socket.send(7, data.with("seq_ack", self.seen())).map_err(End::Broken);
         }
-        let dave = Session::new(self.call.user_id, self.target.channel_id).map_err(broken)?;
+        let mut dave = Session::new(self.call.user_id, self.target.channel_id).map_err(broken)?;
+        // Discord has no end-to-end encryption in stage channels. What kind it is comes from the main gateway, so that a voice
+        // server can't say so itself.
+        let is_stage = self.call.context.cache.channel(self.target.channel_id).is_some_and(|it| it.kind == ChannelKind::GuildStageVoice);
+        if !is_stage && !self.call.may_be_plain {
+            dave.refuse_plain();
+        }
         let is_elsewhere = {
             let mut state = self.call.state.lock();
             state.others.clear();
@@ -699,12 +713,16 @@ impl<'a> Connection<'a> {
             }
             it.is_heard = is_heard;
         });
-        let is_encrypted = held.dave.is_encrypted();
+        let (is_encrypted, is_barred) = (held.dave.is_encrypted(), held.dave.is_barred());
         let mut state = self.call.state.lock();
         state.code = held.dave.code();
         if state.is_encrypted != is_encrypted {
             state.is_encrypted = is_encrypted;
             drop(state);
+            if is_barred {
+                let why = "Discord runs the call without end-to-end encryption, so the bot is silent. With `Voice::allow_unencrypted` it would go on";
+                self.call.log(LogLevel::Warning, why);
+            }
             self.call.tell(VoiceEvent::Encryption { is_on: is_encrypted });
         }
         Ok(())

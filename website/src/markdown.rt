@@ -1,5 +1,7 @@
 //! The part of Markdown that the documents here use: headings, paragraphs, lists, tables, code, bold text and links.
 
+use std::marker::Unconditional;
+
 pub fn escape(text: &str) -> String {
     let mut out = String::new();
     for letter in text.chars() {
@@ -99,7 +101,7 @@ fn without_links(label: &str) -> String {
 /// The number of `#` and the text of a heading.
 fn heading(line: &str) -> Option<(usize, &str)> {
     let text = line.trim_start_matches('#');
-    let level = line.len() - text.len();
+    let level = line.len().saturating_sub(text.len());
     if level == 0 || level > 6 { None } else { Some((level, text.strip_prefix(" ")?)) }
 }
 
@@ -116,7 +118,7 @@ pub fn title(text: &str) -> &str {
 /// How far a line of a list is moved in, and what comes after the sign.
 fn item(line: &str) -> Option<(usize, bool, &str)> {
     let text = line.trim_start();
-    let level = (line.len() - text.len()) / 2;
+    let level = line.len().saturating_sub(text.len()) / 2;
     if let Some(text) = text.strip_prefix("- ") {
         return Some((level, false, text));
     }
@@ -133,46 +135,43 @@ pub fn html<L: Links>(text: &str, lowest: usize, links: &L, problems: &mut Vec<S
     }
     let mut out = String::new();
     let mut at = 0;
-    while at < lines.len() {
-        let line = lines[at];
+    while let Some(line) = lines.get(at).copied() {
         if line.trim().is_empty() {
-            at += 1;
+            at = at.saturating_add(1);
         } else if line.starts_with("```") {
-            at += 1;
-            let start = at;
-            while at < lines.len() && lines[at] != "```" {
-                at += 1;
-            }
-            let code = lines[start..at.min(lines.len())].join("\n");
+            at = at.saturating_add(1);
+            let code = run(lines.as_slice(), &mut at, |it, _| it != "```").join("\n");
             out.push_str(format!("<pre><code>{}</code></pre>\n", escape(code.as_str())).as_str());
-            at += 1;
+            at = at.saturating_add(1);
         } else if let Some((level, text)) = heading(line) {
-            let level = (level + lowest).min(6);
+            let level = level.saturating_add(lowest).min(6);
             let inner = inline(text, links, problems);
             out.push_str(format!("<h{level} id=\"{}\">{inner}</h{level}>\n", anchor(text)).as_str());
-            at += 1;
+            at = at.saturating_add(1);
         } else if line.starts_with('|') {
-            let start = at;
-            while at < lines.len() && lines[at].starts_with('|') {
-                at += 1;
-            }
-            out.push_str(table(&lines[start..at], links, problems).as_str());
+            let rows = run(lines.as_slice(), &mut at, |it, _| it.starts_with('|'));
+            out.push_str(table(rows, links, problems).as_str());
         } else if item(line).is_some() {
-            let start = at;
-            while at < lines.len() && !lines[at].trim().is_empty() {
-                at += 1;
-            }
-            out.push_str(list(&lines[start..at], links, problems).as_str());
+            let items = run(lines.as_slice(), &mut at, |it, _| !it.trim().is_empty());
+            out.push_str(list(items, links, problems).as_str());
         } else {
-            let start = at;
-            while at < lines.len() && !ends_paragraph(lines[at], at > start) {
-                at += 1;
-            }
-            let text = lines[start..at].join(" ");
+            let text = run(lines.as_slice(), &mut at, |it, has_begun| !ends_paragraph(it, has_begun)).join(" ");
             out.push_str(format!("<p>{}</p>\n", inline(text.as_str(), links, problems)).as_str());
         }
     }
     out
+}
+
+/// The lines from `at` on that belong together, and moves `at` behind them. `belongs` also hears whether there was one before.
+fn run<'a, 'b>(lines: &'b [&'a str], at: &mut usize, belongs: impl Fn(&str, bool) -> bool + Unconditional + Drop) -> &'b [&'a str] {
+    let start = *at;
+    while let Some(line) = lines.get(*at) {
+        if !belongs(*line, *at > start) {
+            break;
+        }
+        *at = at.saturating_add(1);
+    }
+    lines.get(start..*at).unwrap_or(&[])
 }
 
 fn ends_paragraph(line: &str, has_begun: bool) -> bool {
@@ -233,12 +232,13 @@ fn list<L: Links>(lines: &[&str], links: &L, problems: &mut Vec<String>) -> Stri
             out.push_str(inline(line.trim(), links, problems).as_str());
             continue;
         };
-        while open.len() > level + 1 {
+        let depth = level.saturating_add(1);
+        while open.len() > depth {
             if let Some(is_numbered) = open.pop() {
                 close(&mut out, is_numbered);
             }
         }
-        if open.len() == level + 1 {
+        if open.len() == depth {
             out.push_str("</li>\n");
         } else {
             open.push(is_numbered);

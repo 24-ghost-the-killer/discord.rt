@@ -28,6 +28,7 @@ pub struct Voice {
     handler: Option<Arc<Handler>>,
     listener: Option<Arc<Listener>>,
     is_pretend: bool,
+    may_be_plain: bool,
     keys: Keys,
 }
 
@@ -37,7 +38,7 @@ impl Voice {
     /// ```
     pub fn new() -> Voice {
         let calls = Arc::new(Mutex::new(BTreeMap::new()));
-        Voice { calls, handler: None, listener: None, is_pretend: false, keys: Keys::new() }
+        Voice { calls, handler: None, listener: None, is_pretend: false, may_be_plain: false, keys: Keys::new() }
     }
 
     /// Only for tests with `discord_mock`: it connects without TLS, and to this machine alone.
@@ -49,6 +50,19 @@ impl Voice {
         let mut voice = Voice::new();
         voice.is_pretend = true;
         voice
+    }
+
+    /// Lets the bot go on if Discord turns the end-to-end encryption of a call off. Discord's servers can hear it then.
+    ///
+    /// Without this, the bot is silent and hears nobody until the encryption is back. Discord wants all calls to have it, but
+    /// those in stage channels. There, bots always go on, if they have the intent `GUILDS` and so know which channel it is.
+    ///
+    /// ```rattle
+    /// let voice = Voice::new().allow_unencrypted();
+    /// ```
+    pub fn allow_unencrypted(mut self) -> Voice {
+        self.may_be_plain = true;
+        self
     }
 
     /// Calls this with what happens to the calls. Each call has a thread for it, so it may take its time.
@@ -187,7 +201,7 @@ impl Voice {
                 None => {
                     let (has_handler, can_listen) = (self.handler.is_some(), self.listener.is_some());
                     let keys = self.keys.clone();
-                    let inner = Inner::new(context, guild_id, me.id, channel_id, self.is_pretend, keys, has_handler, can_listen);
+                    let inner = Inner::new(context, guild_id, me.id, channel_id, self.is_pretend, keys, has_handler, can_listen, self.may_be_plain);
                     let call = VoiceCall(Arc::new(inner));
                     let _ = calls.insert(guild_id, call.clone());
                     (call, true)
@@ -500,7 +514,8 @@ impl VoiceCall {
         self.with(|it| it.others.iter().copied().collect())
     }
 
-    /// Whether the sound is encrypted from end to end. It isn't only if Discord runs the call without that.
+    /// Whether the call is encrypted from end to end. It isn't only if Discord runs the call without that. The bot is silent
+    /// then, unless it is in a stage channel or `Voice::allow_unencrypted` says otherwise.
     ///
     /// ```rattle
     /// if !call.is_encrypted() {

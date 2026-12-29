@@ -2,10 +2,10 @@
 
 use crate::suite::{array, derive, expand_label, hash, join, mac, open_text};
 use crate::wire::Invalid;
-use crypto::AesKey;
+use crypto::{AesKey, wipe};
 
 /// The secrets of an epoch that DAVE needs. The others are for messages that it doesn't have.
-#[derive(Clone, Drop)]
+#[derive(Clone)]
 pub(crate) struct Secrets {
     pub(crate) exporter: Vec<u8>,
     pub(crate) confirmation: Vec<u8>,
@@ -13,6 +13,16 @@ pub(crate) struct Secrets {
     pub(crate) authenticator: Vec<u8>,
     /// The start of the next epoch.
     pub(crate) init: Vec<u8>,
+}
+
+impl Drop for Secrets {
+    fn drop(&mut self) {
+        // The authenticator isn't one, since people compare it.
+        wipe(self.exporter.as_mut_slice());
+        wipe(self.confirmation.as_mut_slice());
+        wipe(self.membership.as_mut_slice());
+        wipe(self.init.as_mut_slice());
+    }
 }
 
 /// The secret that a welcome has for new members. `context` is the new epoch's.
@@ -74,10 +84,16 @@ impl Secrets {
 }
 
 /// Keys that follow each other, so that one that got out doesn't tell the ones before it.
-#[derive(Clone, Drop)]
+#[derive(Clone)]
 pub struct Ratchet {
     secret: Vec<u8>,
     generation: u32,
+}
+
+impl Drop for Ratchet {
+    fn drop(&mut self) {
+        wipe(self.secret.as_mut_slice());
+    }
 }
 
 impl Ratchet {
@@ -90,12 +106,22 @@ impl Ratchet {
         self.generation
     }
 
+    /// Where its secret is in memory.
+    #[cfg(test)]
+    pub(crate) fn place(&self) -> usize {
+        self.secret.as_ptr() as usize
+    }
+
     /// Gives the next key and forgets how to make it.
     pub fn next(&mut self) -> [u8; 16] {
         let context = self.generation.to_be_bytes();
-        let key = expand_label(self.secret.as_slice(), "key", &context, 16);
-        self.secret = expand_label(self.secret.as_slice(), "secret", &context, 32);
+        let mut key = expand_label(self.secret.as_slice(), "key", &context, 16);
+        let next = expand_label(self.secret.as_slice(), "secret", &context, 32);
+        wipe(self.secret.as_mut_slice());
+        self.secret = next;
         self.generation = self.generation.wrapping_add(1);
-        array(key.as_slice())
+        let out = array(key.as_slice());
+        wipe(key.as_mut_slice());
+        out
     }
 }

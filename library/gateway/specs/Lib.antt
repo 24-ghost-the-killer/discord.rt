@@ -1,5 +1,8 @@
-from RattleGenerated.Prelude use Bool, false, true
+from RattleGenerated.Prelude use Bool, false, true, ℕ, eqb, ◌||◌
+from std.Option use Option, none, some
 from Rattle.gateway.types use
+    AfterClose, Resume, StartOver, Stop,
+    Event, Abandon, Accepted, Dial, Fatal, HelloAgain, HelloFresh, Lost, Opened,
     Phase, Connecting, Greeting, Identifying, Leaving, Offline, Online, Resuming, Stopped
 
 -- Which phase may follow which. Every phase but `Stopped` may also lead to `Stopped`.
@@ -28,3 +31,50 @@ allowed Online Stopped = true
 allowed Leaving Offline = true
 allowed Leaving Stopped = true
 allowed _ _ = false
+
+-- What each event does. All that isn't here can't happen, and changes nothing.
+abbrev pub after : Phase → Event → Option Phase
+after Offline Dial = some Connecting
+after Offline Fatal = some Stopped
+after Connecting Opened = some Greeting
+after Connecting Lost = some Offline
+after Connecting Fatal = some Stopped
+after Greeting HelloFresh = some Identifying
+after Greeting HelloAgain = some Resuming
+after Greeting Abandon = some Leaving
+after Greeting Lost = some Offline
+after Greeting Fatal = some Stopped
+after Identifying Accepted = some Online
+after Identifying Abandon = some Leaving
+after Identifying Lost = some Offline
+after Identifying Fatal = some Stopped
+after Resuming Accepted = some Online
+after Resuming Abandon = some Leaving
+after Resuming Lost = some Offline
+after Resuming Fatal = some Stopped
+after Online Abandon = some Leaving
+after Online Lost = some Offline
+after Online Fatal = some Stopped
+after Leaving Lost = some Offline
+after Leaving Fatal = some Stopped
+after _ _ = none
+
+-- The codes after which Discord would refuse the bot each time.
+abbrev pub is_final : Option ℕ → Bool
+is_final none = false
+is_final (some code) =
+    eqb code 4004 || eqb code 4010 || eqb code 4011 || eqb code 4012 || eqb code 4013 || eqb code 4014
+
+-- The codes that end the session, but not the bot.
+abbrev pub ends_session : Option ℕ → Bool
+ends_session none = false
+ends_session (some code) =
+    eqb code 1000 || eqb code 1001 || eqb code 4003 || eqb code 4007 || eqb code 4009
+
+abbrev pub stops : AfterClose → Bool
+stops (Stop _) = true
+stops _ = false
+
+abbrev pub starts_over : AfterClose → Bool
+starts_over StartOver = true
+starts_over _ = false

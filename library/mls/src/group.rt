@@ -7,9 +7,10 @@ use crate::message::{
 };
 use crate::schedule::{Secrets, join_shared, joiner, open_welcome, welcome_key};
 use crate::suite::{SUITE, Sealed, VERSION, check, derive, hash, key_from, new_key, open_with, random, seal_to, sign};
-use crate::tree::{Node, Parent, Tree, is_below};
+use crate::tree::{MAX_LEAVES, Node, Parent, Tree, is_below};
 use crate::wire::{Invalid, Reader, between, put_length, put_list};
 use crypto::P256Key;
+use std::collections::BTreeSet;
 
 /// The kinds of extensions that DAVE has: the tree in a welcome, and who may propose from outside.
 const TREE: u16 = 2;
@@ -111,6 +112,20 @@ fn interim_of(confirmed: &[u8], confirmation: &[u8]) -> Vec<u8> {
     hash(out.as_slice())
 }
 
+/// Checks that only these users are in the tree, and each of them once.
+fn check_users(tree: &Tree, users: &BTreeSet<Vec<u8>>) -> Result<(), Invalid> {
+    let mut seen: BTreeSet<Vec<u8>> = BTreeSet::new();
+    for (_, leaf) in tree.members() {
+        if !users.contains(&leaf.identity) {
+            return Err(Invalid("somebody would be in the group who isn't in the call"));
+        }
+        if !seen.insert(leaf.identity.clone()) {
+            return Err(Invalid("somebody is in the group twice"));
+        }
+    }
+    Ok(())
+}
+
 /// Finds the secrets that somebody names. We can't go on without one of them.
 fn find_shared(all: &[(Vec<u8>, Vec<u8>)], names: &[SharedName]) -> Result<Vec<(Vec<u8>, Vec<u8>)>, Invalid> {
     let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
@@ -185,7 +200,23 @@ impl Group {
     /// Joins a group with the welcome that came for our key package. The group has to have this external sender, and no
     /// other extension.
     pub fn join(application: &Application, welcome: &[u8], sender: &[u8]) -> Result<Group, Invalid> {
-        let mut group = Group::enter(application, welcome, None, &[])?;
+        Group::enter(application, welcome, None, &[])?.with_rules(sender)
+    }
+
+    /// The same, but only users with these names may be in the group. That is checked before the signatures of all members,
+    /// which take long, so that nobody can keep us busy with a large group of people who aren't there.
+    pub fn join_among(
+        application: &Application,
+        welcome: &[u8],
+        sender: &[u8],
+        users: &BTreeSet<Vec<u8>>,
+    ) -> Result<Group, Invalid> {
+        Group::enter_among(application, welcome, None, &[], Some(users))?.with_rules(sender)
+    }
+
+    /// Checks DAVE's own rules, which count from now on.
+    fn with_rules(self, sender: &[u8]) -> Result<Group, Invalid> {
+        let mut group = self;
         if group.extensions != extensions_for(sender) {
             return Err(Invalid("the group takes its proposals from somebody other than Discord"));
         }
@@ -199,6 +230,16 @@ impl Group {
         welcome: &[u8],
         tree: Option<&[u8]>,
         shared: &[(Vec<u8>, Vec<u8>)],
+    ) -> Result<Group, Invalid> {
+        Group::enter_among(application, welcome, tree, shared, None)
+    }
+
+    fn enter_among(
+        application: &Application,
+        welcome: &[u8],
+        tree: Option<&[u8]>,
+        shared: &[(Vec<u8>, Vec<u8>)],
+        users: Option<&BTreeSet<Vec<u8>>>,
     ) -> Result<Group, Invalid> {
         let mut reader = Reader::new(welcome);
         if reader.u16()? != SUITE {
@@ -220,6 +261,9 @@ impl Group {
         let path = if reader.is_some()? { Some(reader.list()?.to_vec()) } else { None };
         let (mut names, mut wanted) = (Vec::new(), reader.inner()?);
         while !wanted.is_empty() {
+            if names.len() >= MAX_LEAVES as usize {
+                return Err(Invalid("a welcome needs too many secrets"));
+            }
             names.push(SharedName::read(&mut wanted)?);
         }
         reader.end()?;
@@ -249,6 +293,9 @@ impl Group {
         let mut reader = Reader::new(bytes);
         let tree = Tree::read(&mut reader)?;
         reader.end()?;
+        if let Some(users) = users {
+            check_users(&tree, users)?;
+        }
         if tree.hash().as_slice() != tree_hash {
             return Err(Invalid("the tree isn't the group's"));
         }

@@ -8,6 +8,7 @@ mod markdown;
 use api::{Exports, Item, Method};
 use markdown::{Links, escape};
 use std::collections::{BTreeMap, BTreeSet};
+use std::marker::Unconditional;
 
 const REPOSITORY: &str = "https://github.com/discord-rt/discord.rt/blob/main/";
 
@@ -69,7 +70,7 @@ fn joined(folder: &str, target: &str) -> Option<String> {
 }
 
 #[derive(Drop)]
-struct Site<'a, F: Fn(&str) -> bool + Drop> {
+struct Site<'a, F: Fn(&str) -> bool + Unconditional + Drop> {
     folder: &'a str,
     documents: &'a [String],
     /// The page of each type, and of each function as `Type::name`.
@@ -77,7 +78,7 @@ struct Site<'a, F: Fn(&str) -> bool + Drop> {
     is_there: &'a F,
 }
 
-impl<F: Fn(&str) -> bool + Drop> Links for Site<'_, F> {
+impl<F: Fn(&str) -> bool + Unconditional + Drop> Links for Site<'_, F> {
     fn address(&self, target: &str) -> Option<String> {
         if target.starts_with("https://") {
             return Some(target.to_string());
@@ -128,7 +129,7 @@ fn summary(comment: &str) -> String {
 
 /// Makes all pages, with their names, out of the paths and texts of the files. `is_there` says whether the repository has
 /// a file or folder. A link that goes nowhere is an error.
-pub fn make(files: &[(String, String)], is_there: impl Fn(&str) -> bool + Drop) -> Result<Vec<(String, String)>, String> {
+pub fn make(files: &[(String, String)], is_there: impl Fn(&str) -> bool + Unconditional + Drop) -> Result<Vec<(String, String)>, String> {
     let mut documents = Vec::new();
     let mut exports: BTreeMap<String, Exports> = BTreeMap::new();
     for (path, text) in files.iter() {

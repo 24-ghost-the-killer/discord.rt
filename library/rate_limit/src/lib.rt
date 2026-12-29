@@ -35,19 +35,27 @@ pub struct Window {
 impl Window {
     /// Allows `limit` requests in any `length` milliseconds.
     #[total]
-    pub fn new(limit: u32, length: u64) -> Window {
+    pub fn new(limit: u32, length: u64) -> Window
+        ensures { (result.limit ≡ limit) × (result.used ≡ 0) }
+    {
         Window { limit, used: 0, length, times: VecDeque::new() }
     }
 
     /// Whether nothing was counted yet.
     #[total]
-    pub fn is_new(&self) -> bool {
+    pub fn is_new(&self) -> bool
+        ensures { result ≡ eqb self.now.used 0 }
+    {
         self.used == 0
     }
 
     /// Counts a request, or says how many milliseconds to wait first.
     #[total]
-    pub fn take(&mut self, now: u64) -> Result<(), u64> {
+    pub fn take(&mut self, now: u64) -> Result<(), u64>
+        ensures same { (self.new.limit ≡ self.old.limit) × (self.new.length ≡ self.old.length) }
+        ensures room { self.old.used < self.old.limit → result ≡ Ok tt }
+        ensures later { (wait : ℕ) → result ≡ Err wait → (1 ≤ wait) × (self.new.used ≡ self.old.used) }
+    {
         let mut used = self.used;
         let mut wait = self.length.max(1);
         if used == self.limit {

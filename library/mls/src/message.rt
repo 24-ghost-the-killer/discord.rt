@@ -3,9 +3,15 @@
 
 use crate::leaf::{KeyPackage, Leaf};
 use crate::suite::{Sealed, VERSION, check, mac, reference};
+use crate::tree::MAX_LEAVES;
 use crate::wire::{Invalid, Reader, between, put_length, put_list};
 
 const PUBLIC: u16 = 1;
+/// The most proposals that a commit can have: everybody goes, and as many come. What we read takes up to 120 times the memory
+/// of its bytes, so there has to be an end to it.
+const MAX_PROPOSALS: usize = 8192;
+/// More nodes than there are above a leaf in the largest tree.
+const MAX_PATH: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Sender {
@@ -90,10 +96,16 @@ impl UpdatePath {
         let mut nodes = Vec::new();
         let mut inner = reader.inner()?;
         while !inner.is_empty() {
+            if nodes.len() >= MAX_PATH {
+                return Err(Invalid("a commit has more keys than a path can have"));
+            }
             let key = inner.list()?.to_vec();
             let mut secrets = Vec::new();
             let mut sealed = inner.inner()?;
             while !sealed.is_empty() {
+                if secrets.len() >= MAX_LEAVES as usize {
+                    return Err(Invalid("a commit has more secrets than a group has members"));
+                }
                 secrets.push(Sealed::read(&mut sealed)?);
             }
             nodes.push((key, secrets));
@@ -127,6 +139,9 @@ impl Commit {
         let mut proposals = Vec::new();
         let mut inner = reader.inner()?;
         while !inner.is_empty() {
+            if proposals.len() >= MAX_PROPOSALS {
+                return Err(Invalid("a commit has more proposals than a group has places"));
+            }
             proposals.push(match inner.u8()? {
                 1 => Named::Whole(Proposal::read(&mut inner)?),
                 2 => Named::Reference(inner.list()?.to_vec()),

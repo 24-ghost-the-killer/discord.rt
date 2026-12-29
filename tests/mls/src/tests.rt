@@ -358,3 +358,37 @@ fn follows_commits() {
     assert_eq!(joined, 13);
     assert!(followed >= 13);
 }
+
+/// GHSA-hjc7-gpwg-cgcw in davey: keys stayed in memory after their end. This looks at the memory that a key had, once it is
+/// given back.
+#[test]
+fn ended_keys_are_overwritten() {
+    use std::io::{Read, Seek, SeekFrom};
+    let look = |place: usize| {
+        let mut memory = std::fs::File::open("/proc/self/mem").unwrap();
+        let _ = memory.seek(SeekFrom::Start(place as u64)).unwrap();
+        let mut bytes = [0u8; 32];
+        memory.read_exact(&mut bytes).unwrap();
+        bytes
+    };
+    let secret: Vec<u8> = (100..132u8).collect();
+    // The allocator writes into the first bytes of what it gets back, so only the second half counts.
+    let is_there = |bytes: [u8; 32]| bytes[16..] == secret[16..];
+
+    let ratchet = crate::schedule::Ratchet::new(secret.as_slice());
+    let place = ratchet.place();
+    assert!(is_there(look(place)));
+    drop(ratchet);
+    assert!(!is_there(look(place)));
+
+    // Without the wiping it would still be there, so the test can see it.
+    let plain = secret.clone();
+    let place = plain.as_ptr() as usize;
+    drop(plain);
+    assert!(is_there(look(place)));
+
+    let mut ratchet = crate::schedule::Ratchet::new(secret.as_slice());
+    let place = ratchet.place();
+    let _ = ratchet.next();
+    assert!(!is_there(look(place)));
+}

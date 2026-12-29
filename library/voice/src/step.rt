@@ -53,6 +53,7 @@ pub enum Event {
 /// ```
 #[total]
 pub fn step(phase: Phase, event: Event) -> Option<Phase>
+    ensures exact { result ≡ specs.after phase event }
     ensures table { (next : types.step-Phase) → result ≡ Some next → specs.allowed phase next ≡ true }
     ensures fresh { result ≡ Some types.Identifying → event ≡ types.HelloFresh }
     ensures again { result ≡ Some types.Resuming → event ≡ types.HelloAgain }
@@ -93,7 +94,9 @@ pub enum AfterClose {
 /// let next = after_close(Some(4015)); // AfterClose::Resume
 /// ```
 #[total]
-pub fn after_close(code: Option<u16>) -> AfterClose {
+pub fn after_close(code: Option<u16>) -> AfterClose
+    ensures { specs.stays_away result ≡ specs.is_final code }
+{
     match code {
         Some(4014) => AfterClose::Wait("Discord disconnected the bot from the channel"),
         Some(4022) => AfterClose::Wait("the call is over"),

@@ -30,7 +30,15 @@ if [ -n "$is_local" ]; then
 else
   mount=
   version=$(sed -n 's/^    version = "\(.*\)",$/\1/p' "$root/MODULE.bazel")
-  source=$'git_override(\n    module_name = "discord_rt",\n    remote = "https://github.com/discord-rt/discord.rt.git",\n    tag = "v'"$version"$'",\n)'
+  remote=https://github.com/discord-rt/discord.rt.git
+  # A tag can be moved to other code later, and a commit can't. Without git or a network, it stays with the tag.
+  commit=$(git ls-remote "$remote" "refs/tags/v$version^{}" 2> /dev/null | cut -f 1) || true
+  if [[ $commit =~ ^[0-9a-f]{40}$ ]]; then
+    pin="commit = \"$commit\",  # v$version"
+  else
+    pin="tag = \"v$version\","
+  fi
+  source=$'git_override(\n    module_name = "discord_rt",\n    remote = "'"$remote"$'",\n    '"$pin"$'\n)'
 fi
 
 script=bot.sh
