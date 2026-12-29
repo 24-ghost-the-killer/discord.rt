@@ -58,6 +58,10 @@ fn check_functions(names: &json::Value, folder: &str) -> Result<(), String> {
         let path = format!("{folder}/../{part}");
         for entry in fs::read_dir(path.as_str()).map_err(|error| format!("{path}: {error}"))? {
             let file = entry.map_err(|error| format!("{path}: {error}"))?.path();
+            // Only tests are in folders of their own.
+            if file.is_dir() {
+                continue;
+            }
             code.push_str(fs::read_to_string(&file).map_err(|error| format!("{path}: {error}"))?.as_str());
         }
     }
