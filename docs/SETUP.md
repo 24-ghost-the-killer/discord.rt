@@ -13,7 +13,7 @@ From nothing to a bot that answers `/ping`, in a folder of its own. The library 
 You do this once on each computer, like `rustup` for Rust:
 
 ```sh
-git clone --depth 1 --branch v2.3.0 https://github.com/discord-rt/discord.rt.git
+git clone --depth 1 --branch v2.4.0 https://github.com/discord-rt/discord.rt.git
 discord.rt/toolchain/install.sh
 ```
 
@@ -48,7 +48,7 @@ bazel_dep(name = "discord_rt")
 git_override(
     module_name = "discord_rt",
     remote = "https://github.com/discord-rt/discord.rt.git",
-    tag = "v2.3.0",
+    tag = "v2.4.0",
 )
 
 bazel_dep(name = "rattle")
@@ -57,6 +57,8 @@ local_path_override(
     path = "/rattle/rattle",
 )
 ```
+
+A tag can be moved to other code later, and a commit can't. To be sure of what you get, run `git ls-remote https://github.com/discord-rt/discord.rt.git 'refs/tags/v2.4.0^{}'`, and write `commit = "..."` with what it shows in place of the `tag`. `toolchain/new_bot.sh` does this by itself.
 
 **`BUILD.bazel`** says how to build it:
 
@@ -163,7 +165,7 @@ The compiler and the bot run in Docker there too, so you need no Linux of your o
 **Then** open PowerShell or the command prompt in the folder where the bot's folder should go. This installs the compiler, and makes a project with two commands and a test:
 
 ```bat
-git clone --depth 1 --branch v2.3.0 https://github.com/discord-rt/discord.rt.git
+git clone --depth 1 --branch v2.4.0 https://github.com/discord-rt/discord.rt.git
 discord.rt\toolchain\install.bat
 discord.rt\toolchain\new_bot.bat my_bot
 cd my_bot
@@ -204,7 +206,7 @@ It needs `CommandOption`, `OptionKind` and `User` in the line with `use discord_
 
 ## A newer version
 
-Change the `tag` in `MODULE.bazel`, and run `bash run.sh`. [The changelog](../CHANGELOG.md) says what is new. If it names a new compiler, run `docker stop my_bot-build`, and do step 1 again with that tag.
+Change the `tag` or the `commit` in `MODULE.bazel`, and run `bash run.sh`. [The changelog](../CHANGELOG.md) says what is new. If it names a new compiler, run `docker stop my_bot-build`, and do step 1 again with that tag.
 
 ## What next
 

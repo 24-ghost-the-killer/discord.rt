@@ -2,6 +2,35 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## 2.4.0, 29 December 2026
+
+This release makes the encryption of voice stricter, and fixes weaknesses in it. Please update if your bot joins calls.
+
+The encryption of voice was checked against the holes that were published for `davey` and OpenMLS, the libraries behind discord.js, discord.py and songbird. The seven of OpenMLS aren't here, and each one that could be has a test now. But the check found weaknesses of the same kind.
+
+**This changes what bots do in calls without end-to-end encryption.** They are silent there now, but for stage channels. A bot that should go on needs `Voice::new().allow_unencrypted()`.
+
+### Added
+
+- **Voice:** `Voice::allow_unencrypted` lets a bot go on if Discord turns the end-to-end encryption of a call off.
+- **`discord_mock`:** `add_stage_channel`, `start_encryption` and `leave_voice_with_key`.
+- **Proofs:** `step` in `gateway` and `voice` is proved to do exactly what a table says for each event. Before, one that never did anything would have passed too. The close codes, the wait before a new try, and `Window` in `rate_limit` have contracts too, and the tools `codegen`, `doctest` and `website` are proved to have no undefined behavior.
+
+### Changed
+
+- **New bots** name the exact commit of the library and not only its tag, which could be moved to other code.
+- **Voice:** if Discord turns the end-to-end encryption of a call off, the bot is silent before any sound goes out without it, and hears nobody. It stays in the call, and its track goes on when the encryption is back. Before, it went on at once, so that Discord could hear it. Stage channels never have this encryption, and bots play there as before, if they have the intent `GUILDS`.
+
+### Fixed
+
+- **Voice:** if Discord's server lets somebody keep the key of a call who has left, the bot stops using that key after 10 seconds. It goes on when there is one without them. Before, they could have listened on.
+- **Voice:** a made-up group with thousands of members can't keep a call busy for seconds any more. Members who aren't in the call are noticed before their signatures are checked.
+- **Voice:** a made-up commit can't fill the memory any more. It may only have as many parts as the largest group needs.
+- **Voice:** after the group of a call starts again, the old keys end after a minute if no new group comes. Before, they went on until one did.
+- **Voice and TLS:** keys are overwritten in memory once nobody needs them. Copies that the compiler makes on the way can stay.
+- **Voice:** two secrets are compared in a time that says nothing about where they differ.
+- **`discord_mock`:** a new voice channel was announced as a text channel to bots that were online already.
+
 ## 2.3.0, 29 December 2026
 
 This release lets bots read two new fields of Discord's, and proves a little more. Bots that work with 2.2.3 need no change.
