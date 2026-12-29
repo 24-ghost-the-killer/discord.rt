@@ -383,9 +383,6 @@ impl Session {
 
     /// The call will change its version, or starts (opcode 21).
     pub fn prepare(&mut self, id: u16, version: u16, now: u64) -> Vec<Answer> {
-        if version == 0 {
-            self.plain_until = u64::MAX;
-        }
         self.changes.retain(|it| it.id != id);
         self.changes.push(Change { id, version, sealer: None });
         if id == 0 {
@@ -406,6 +403,8 @@ impl Session {
         self.last_change = id;
         self.version = change.version;
         if change.version == 0 {
+            // Not before this, since only now the bot hears that the call isn't encrypted any more.
+            self.plain_until = u64::MAX;
             self.send_as(Sending::Plain, How::Plain);
             return;
         }

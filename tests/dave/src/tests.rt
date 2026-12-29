@@ -603,3 +603,22 @@ fn a_new_key_waits_for_everybody() {
     call.run();
     call.talk();
 }
+
+/// Discord announces unencrypted sound, but never says that it counts. The bot isn't told of any change then, so it may not
+/// hear anything that whoever runs the voice server made up.
+#[test]
+fn an_announcement_lets_nothing_in() {
+    let mut call = three();
+    let now = call.now;
+    let first = call.sessions.get_mut(&1).unwrap();
+    let _ = first.prepare(70, 0, now);
+    assert!(first.is_encrypted());
+    assert!(first.open(2, b"made up", now).is_err());
+    assert!(first.open(2, b"made up", now + 1_000_000).is_err());
+    // What is encrypted still counts, and unencrypted sound does once the change is there.
+    let sealed = call.seal(2, b"text").unwrap();
+    let first = call.sessions.get_mut(&1).unwrap();
+    assert_eq!(right(first.open(2, sealed.as_slice(), now)), b"text".to_vec());
+    first.execute(70, now);
+    assert!(!first.is_encrypted() && first.open(2, b"text", now + 1_000_000).is_ok());
+}
