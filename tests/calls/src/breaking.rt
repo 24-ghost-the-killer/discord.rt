@@ -41,3 +41,32 @@ fn comes_back() {
     assert_eq!(events.iter().filter(|it| matches!(it, VoiceEvent::Interrupted)).count(), 3);
     assert_eq!(events.iter().filter(|it| matches!(it, VoiceEvent::Connected { .. })).count(), 4);
 }
+
+/// Whatever happens to a call, no token, key or sound gets into the log, an event or an error.
+#[test]
+fn tells_no_secret() {
+    let bot = Bot::start();
+    let ann = bot.user("ann");
+    bot.discord.enter_voice(bot.channel_id, ann);
+    let call = bot.join();
+    let number = call.play(numbers(100)).unwrap();
+    wait_for("it plays", || bot.heard().len() > 10);
+    let _ = bot.discord.speak(bot.channel_id, ann, &[0xfc, 1, 2, 3, 4, 5, 6, 7, 8]);
+    for code in [None, Some(4015), Some(4006)] {
+        let before = bot.events.lock().len();
+        bot.discord.break_voice(bot.channel_id, code);
+        wait_for("it is back", || bot.events.lock().iter().skip(before).any(|it| matches!(it, VoiceEvent::Connected { .. })));
+    }
+    bot.discord.stop_encryption(bot.channel_id);
+    assert!(matches!(bot.wait_for_end(number), TrackEnd::Finished));
+    let error = call.play(discord_voice::Track::bytes(b"no sound at all, but a mock-token".to_vec()));
+    if let Err(error) = error {
+        let text = format!("{error} {error:?}");
+        assert!(!text.contains("-token"));
+    }
+    // Discord ends the call.
+    bot.discord.break_voice(bot.channel_id, Some(4014));
+    thread::sleep(Duration::from_millis(500));
+    assert!(bot.lines.lock().iter().any(|it| it.starts_with("voice in server")));
+    bot.check_words();
+}

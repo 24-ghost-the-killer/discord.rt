@@ -1,7 +1,7 @@
 //! A bot on the pretend Discord, and sounds with numbers in them.
 
 use discord_mock::Discord;
-use discord_rt::{Context, Event, intents};
+use discord_rt::{Context, Event, LogLevel, intents};
 use discord_voice::{Track, TrackEnd, Voice, VoiceCall, VoiceEvent};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -20,6 +20,8 @@ pub struct Bot {
     pub voice: Voice,
     pub context: Context,
     pub events: Arc<Mutex<Vec<VoiceEvent>>>,
+    /// All that the library wrote into its log.
+    pub lines: Arc<Mutex<Vec<String>>>,
 }
 
 pub fn wait_for(what: &str, is_true: impl Fn() -> bool + Drop) {
@@ -41,7 +43,10 @@ impl Bot {
         let events: Arc<Mutex<Vec<VoiceEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let log = events.clone();
         let voice = Voice::for_tests().on_event(move |_, event| log.lock().push(event.clone()));
-        let client = voice.attach(discord.client(intents::GUILDS | intents::GUILD_VOICE_STATES));
+        let lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let written = lines.clone();
+        let client = discord.client(intents::GUILDS | intents::GUILD_VOICE_STATES).log_level(LogLevel::Debug);
+        let client = voice.attach(client.logger(move |_, text| written.lock().push(text.to_string())));
         let found: Arc<Mutex<Option<Context>>> = Arc::new(Mutex::new(None));
         let to = found.clone();
         thread::spawn_detached(move || {
@@ -53,7 +58,7 @@ impl Bot {
         });
         wait_for("the bot is online", || found.lock().is_some());
         let context = found.lock().clone().unwrap();
-        Bot { discord, guild_id, channel_id, voice, context, events }
+        Bot { discord, guild_id, channel_id, voice, context, events, lines }
     }
 
     pub fn user(&self, name: &str) -> u64 {
@@ -80,6 +85,26 @@ impl Bot {
             }
         }
         panic!("it was there")
+    }
+
+    /// Nothing that the bot wrote or told has a token, a key or sound in it.
+    pub fn check_words(&self) {
+        let mut all = self.lines.lock().clone();
+        all.extend(self.events.lock().iter().map(|it| format!("{it:?}")));
+        for line in all.iter() {
+            // Keys and sound would show as many numbers in a row, or as one long word.
+            let numbers = line.split(',').map(|it| it.trim().trim_matches(|it: char| it == '[' || it == ']'));
+            let (mut row, mut longest) = (0, 0);
+            for one in numbers {
+                row = if one.parse::<u8>().is_ok() { row + 1 } else { 0 };
+                longest = longest.max(row);
+            }
+            let has_long = line.split(|it: char| !it.is_ascii_alphanumeric()).any(|it| it.len() >= 24);
+            if line.contains("-token") || longest >= 4 || has_long {
+                eprintln!("this may be a secret: {line}");
+                panic!("a secret got out");
+            }
+        }
     }
 
     pub fn heard(&self) -> Vec<Vec<u8>> {
