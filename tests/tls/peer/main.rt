@@ -1,0 +1,111 @@
+//! A client for servers on this computer that attack it. It takes the flags of BoGo, BoringSSL's tests for TLS, as far as they fit
+//! this library, and ends with 89 for all others. `toolchain/encryption/bogo.sh` and `openssl.sh` start it.
+
+#![targets("x86_64-linux")]
+
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::process::exit;
+use std::time::Duration;
+use tls::{Roots, Stream, Timed};
+
+const TLS_1_3: u32 = 0x0304;
+
+fn unknown(flag: &str) -> ! {
+    eprintln!("unknown flag {flag}");
+    exit(89)
+}
+
+fn broken(what: impl std::fmt::Display + Drop) -> ! {
+    eprintln!("{what}");
+    exit(1)
+}
+
+fn main() {
+    let mut flags = std::env::args().skip(1);
+    let (mut port, mut id, mut root, mut host) = (0u16, None, String::new(), "test".to_string());
+    let mut address = "127.0.0.1";
+    let (mut writes_first, mut closes, mut checks_close, mut size) = (false, false, false, 512usize);
+    while let Some(flag) = flags.next() {
+        let mut next = || flags.next().unwrap_or_else(|| unknown("without a value"));
+        match flag.as_str() {
+            "-is-handshaker-supported" => {
+                println!("No");
+                return;
+            }
+            "-ipv6" => address = "::1",
+            "-port" => port = next().parse().unwrap(),
+            "-shim-id" => id = Some(next().parse::<u64>().unwrap()),
+            "-trust-cert" => root = next(),
+            "-host-name" => host = next(),
+            "-shim-writes-first" => writes_first = true,
+            "-shim-shuts-down" => closes = true,
+            "-check-close-notify" => checks_close = true,
+            "-read-size" => size = next().parse().unwrap(),
+            // There is no other version, so a range has to have it, and these flags change nothing.
+            "-min-version" => {
+                if next().parse::<u32>().unwrap() > TLS_1_3 {
+                    unknown("-min-version");
+                }
+            }
+            "-max-version" => {
+                if next().parse::<u32>().unwrap() < TLS_1_3 {
+                    unknown("-max-version");
+                }
+            }
+            "-expect-version" => {
+                if next().parse::<u32>().unwrap() != TLS_1_3 {
+                    unknown("-expect-version");
+                }
+            }
+            "-no-tls1" | "-no-tls11" | "-no-tls12" | "-verify-peer" | "-no-ssl3" => {}
+            // How BoringSSL's own client reads, and what it has to know after the handshake. This client can't tell, but whether the
+            // connection works still counts.
+            "-async" | "-implicit-handshake" | "-expect-no-hrr" | "-expect-no-session" => {}
+            "-expect-peer-signature-algorithm" | "-expect-peer-cert-file" => {
+                let _ = next();
+            }
+            // X25519 is the only group.
+            "-curves" | "-expect-curve-id" => {
+                if next() != "29" {
+                    unknown(flag.as_str());
+                }
+            }
+            other => unknown(other),
+        }
+    }
+    let text = std::fs::read_to_string(root.as_str()).unwrap_or_else(|_| unknown("no -trust-cert"));
+    let roots = Roots::from_pem(text.as_str()).unwrap_or_else(|it| broken(it));
+    let mut socket = TcpStream::connect((address, port)).unwrap_or_else(|it| broken(it));
+    socket.set_write_timeout(Some(Duration::from_secs(20))).unwrap();
+    if let Some(id) = id {
+        socket.write_all(&id.to_le_bytes()).unwrap();
+    }
+    // The same as the library does for Discord.
+    let timed = Timed::new(socket, Duration::from_secs(20));
+    let mut stream = Stream::connect(timed, host.as_str(), &roots).unwrap_or_else(|it| broken(it));
+    stream.inner().relax(Duration::from_secs(20)).unwrap();
+    if closes {
+        stream.close();
+        return;
+    }
+    if writes_first {
+        stream.write_all(b"hello").unwrap_or_else(|it| broken(it));
+    }
+    let mut buffer = vec![0u8; size.max(1)];
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(count) => {
+                for byte in buffer[..count].iter_mut() {
+                    *byte ^= 0xff;
+                }
+                stream.write_all(&buffer[..count]).unwrap_or_else(|it| broken(it));
+            }
+            // Without a goodbye, somebody on the way may have cut the end off. Only some tests want to hear about it.
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof && !checks_close => break,
+            Err(error) => broken(error),
+        }
+    }
+    stream.close();
+}

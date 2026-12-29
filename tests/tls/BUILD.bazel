@@ -1,4 +1,4 @@
-load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
 
 _MODULES = [
     "certificate",
@@ -49,4 +49,16 @@ rattle_test(
     size = "small",
     crate = ":tls_cases",
     proved = False,
+)
+
+# A client for the servers in toolchain/encryption. No test needs it.
+rattle_binary(
+    name = "peer",
+    srcs = ["peer/main.rt"],
+    proved = False,
+    root = "peer/main.rt",
+    deps = [
+        "//library/tls",
+        "@rattle//library/std",
+    ],
 )
