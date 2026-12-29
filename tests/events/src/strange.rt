@@ -151,9 +151,24 @@ mod tests {
         }
     }
 
+    /// Each of these is a bot of its own, since a test may take a minute at most.
     #[test]
     fn strange_events_end_no_bot() {
-        const COUNT: usize = 12000;
+        send_strange_events(0x9e3779b97f4a7c15);
+    }
+
+    #[test]
+    fn strange_events_end_no_second_bot() {
+        send_strange_events(0xd1b54a32d192ed03);
+    }
+
+    #[test]
+    fn strange_events_end_no_third_bot() {
+        send_strange_events(0x94d049bb133111eb);
+    }
+
+    fn send_strange_events(seed: u64) {
+        const COUNT: usize = 4000;
         let discord = Discord::start();
         let client = discord.client(u64::MAX >> 11).workers(4).queued_events(100000).cached_messages(500).cached_presences(500);
         let stopper = client.stopper();
@@ -173,14 +188,14 @@ mod tests {
                 })
                 .is_ok()
         });
-        let mut random = Random(0x9e3779b97f4a7c15);
+        let mut random = Random(seed);
         for number in 0..COUNT {
             let data = if random.below(200) == 0 { value(&mut random, "", 2) } else { object(&mut random, 2) };
             discord.send_event(EVENTS[number % EVENTS.len()], &data);
         }
         let start = Instant::now();
         while handled.load(Ordering::Acquire) < COUNT {
-            assert!(start.elapsed() < Duration::from_secs(120), "only {} were handled", handled.load(Ordering::Acquire));
+            assert!(start.elapsed() < Duration::from_secs(50), "only {} were handled", handled.load(Ordering::Acquire));
             thread::sleep(Duration::from_millis(20));
         }
         stopper.stop();
