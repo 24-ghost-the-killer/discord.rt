@@ -1,0 +1,128 @@
+//! Programs that reach a `LimitServer` and mean no good, or know its key and write nonsense. While it doesn't answer, the bot sends
+//! nothing, so all others have to get their answers meanwhile.
+
+#![targets("x86_64-linux")]
+
+#[cfg(test)]
+mod tests {
+    use discord_mock::Discord;
+    use discord_rt::{Error, LimitServer, NewMessage, Rest, Secret, SharedLimits, Token};
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    const KEY: &str = "a long key that nobody knows";
+
+    fn free_address() -> String {
+        format!("127.0.0.1:{}", TcpListener::bind(("127.0.0.1", 0u16)).unwrap().local_addr().unwrap().port())
+    }
+
+    fn serve(address: &str) {
+        let server = LimitServer::new(address, Secret::new(KEY)).unwrap();
+        thread::spawn_detached(move || {
+            let _ = server.run();
+        });
+        while TcpStream::connect(address).is_err() {
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A process of the bot that asks this server before each request.
+    fn process(discord: &Discord, address: &str) -> Rest {
+        let limits = SharedLimits::new(address, Secret::new(KEY)).unwrap();
+        Rest::through(Token::new(discord_mock::TOKEN).unwrap(), discord.tunnel()).unwrap().shared_limits(limits)
+    }
+
+    fn open(address: &str, text: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let _ = stream.write_all(text.as_bytes());
+        stream
+    }
+
+    #[test]
+    fn silent_strangers_hold_nobody_up() {
+        let discord = Discord::start();
+        let channel = discord.add_channel(discord.add_guild("Home"), "general");
+        let address = free_address();
+        serve(address.as_str());
+        let rest = process(&discord, address.as_str());
+        // They say nothing, half of a line, or a wrong key byte for byte.
+        let mut strangers = Vec::new();
+        for number in 0..300 {
+            strangers.push(open(address.as_str(), ["", "{\"key\":", "{\"key\":\"a long key that nobody know"][number % 3]));
+        }
+        let start = Instant::now();
+        for _ in 0..3 {
+            rest.send_message(channel, &NewMessage::text("x")).unwrap();
+        }
+        assert!(start.elapsed() < Duration::from_secs(2), "it took {} ms", start.elapsed().as_millis());
+        // Each of them is gone after 2 seconds, however slowly they go on.
+        thread::sleep(Duration::from_millis(2500));
+        for stranger in strangers.iter_mut() {
+            let mut buffer = [0u8; 100];
+            assert!(!matches!(stranger.read(&mut buffer), Ok(count) if count > 0), "a stranger got an answer");
+        }
+    }
+
+    #[test]
+    fn nonsense_with_the_key_ends_only_its_own_connection() {
+        let discord = Discord::start();
+        let channel = discord.add_channel(discord.add_guild("Home"), "general");
+        let address = free_address();
+        serve(address.as_str());
+        let deep = "[".repeat(4000);
+        let long = format!("{{\"take\":\"{}\"}}", "x".repeat(4000));
+        let most = u64::MAX;
+        for text in [
+            deep.as_str(),
+            long.as_str(),
+            "{\"turn\":\"identify\",\"group\":18446744073709551615}",
+            "{\"turn\":\"identify\",\"group\":-1}",
+            "{\"turn\":7,\"group\":1}",
+            "{\"take\":\"\"}",
+            "{\"take\":\"\\u0000 \\ud800\"}",
+            format!("{{\"report\":\"GET /x 1\",\"bucket\":\"b\",\"remaining\":{most},\"reset_after\":{most},\"is_refused\":true}}").as_str(),
+            format!("{{\"report\":\"GET /x 1\",\"remaining\":0,\"reset_after\":{most}}}").as_str(),
+            "{\"report\":\"GET /x 1\",\"remaining\":-5,\"reset_after\":1e400}",
+            "{\"report\":\"\",\"bucket\":\"\"}",
+        ] {
+            let mut stream = open(address.as_str(), format!("{{\"key\":\"{KEY}\"}}\n{text}\n{{\"take\":\"GET /x 1\"}}\n").as_str());
+            let mut buffer = [0u8; 300];
+            let _ = stream.read(&mut buffer);
+        }
+        process(&discord, address.as_str()).send_message(channel, &NewMessage::text("x")).unwrap();
+    }
+
+    #[test]
+    fn a_new_server_takes_over() {
+        let discord = Discord::start();
+        let channel = discord.add_channel(discord.add_guild("Home"), "general");
+        // This one stands in for a server that ends: it answers two questions, and is gone.
+        let address = free_address();
+        let listener = TcpListener::bind(address.as_str()).unwrap();
+        let first = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut answers = 0;
+            while answers < 2 {
+                let mut buffer = [0u8; 2000];
+                let count = stream.read(&mut buffer).unwrap();
+                if std::str::from_utf8(&buffer[..count]).unwrap().contains("\"take\"") || answers > 0 {
+                    stream.write_all(b"{\"wait\":0}\n").unwrap();
+                    answers += 1;
+                }
+            }
+        });
+        let rest = process(&discord, address.as_str());
+        rest.send_message(channel, &NewMessage::text("one")).unwrap();
+        first.join();
+        let gone = rest.send_message(channel, &NewMessage::text("two"));
+        assert!(matches!(gone, Err(Error::Connection(_))));
+        serve(address.as_str());
+        rest.send_message(channel, &NewMessage::text("three")).unwrap();
+        // The one without a count never went out.
+        let texts: Vec<String> = discord.messages(channel).iter().map(|it| it.content.clone()).collect();
+        assert!(texts == vec!["one".to_string(), "three".to_string()], "{texts:?}");
+    }
+}

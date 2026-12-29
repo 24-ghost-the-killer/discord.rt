@@ -1,0 +1,12 @@
+//! A `LimitServer`, to be attacked from outside. toolchain/encryption/endpoint.sh does that.
+
+#![targets("x86_64-linux")]
+
+use discord_rt::{LimitServer, Secret};
+
+fn main() {
+    let address = std::env::args().nth(1).unwrap();
+    println!("starting");
+    let ended = LimitServer::new(address.as_str(), Secret::new("a long key that nobody knows")).unwrap().run();
+    println!("the server ended, all well: {}", ended.is_ok());
+}

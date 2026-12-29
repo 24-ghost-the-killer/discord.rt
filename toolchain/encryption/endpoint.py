@@ -1,4 +1,4 @@
-"""Attacks the bot of tests/endpoint from outside, and says whether it is still there."""
+"""Attacks the bot of tests/endpoint or the server of tests/limit_server from outside, and says whether it is still there."""
 import socket
 import sys
 import threading
@@ -6,16 +6,22 @@ import time
 from collections import Counter
 
 ADDRESS = ("127.0.0.1", 8080)
+# What somebody asks who may, and how the answer starts.
+QUESTIONS = {
+    "bot": (b"GET /hello?name=ann HTTP/1.1\r\n\r\n", b"HTTP/1.1 200"),
+    "server": (b'{"key":"a long key that nobody knows"}\n{"take":"GET /gateway "}\n', b'{"wait":'),
+}
+PROGRAM = sys.argv[1]
 
 
 def hello():
-    """Whether somebody else gets their page, waiting for their turn if there are too many."""
+    """Whether somebody else gets their answer, waiting for their turn if there are too many."""
     for _ in range(20):
         try:
             with socket.create_connection(ADDRESS, 3) as line:
                 line.settimeout(12)
-                line.sendall(b"GET /hello?name=ann HTTP/1.1\r\n\r\n")
-                if line.recv(100).startswith(b"HTTP/1.1 200"):
+                line.sendall(QUESTIONS[PROGRAM][0])
+                if line.recv(100).startswith(QUESTIONS[PROGRAM][1]):
                     return True
         except ConnectionRefusedError:
             return False
@@ -55,12 +61,19 @@ def large(count):
 
 
 def silent(count):
-    """So many who connect and say nothing."""
-    return len([socket.create_connection(ADDRESS, 3) for _ in range(count)])
+    """So many who connect and say nothing, all at the same time."""
+    lines = []
+    for _ in range(count):
+        try:
+            lines.append(socket.create_connection(ADDRESS, 3))
+        except OSError:
+            break
+    time.sleep(1)
+    return len(lines)
 
 
-assert hello(), "the bot isn't there at the start"
-print({"large": large, "silent": silent}[sys.argv[1]](int(sys.argv[2])))
+assert hello(), f"the {PROGRAM} isn't there at the start"
+print({"large": large, "silent": silent}[sys.argv[2]](int(sys.argv[3])))
 if not hello():
-    sys.exit("the bot is gone")
-print("the bot is still there")
+    sys.exit(f"the {PROGRAM} is gone")
+print(f"the {PROGRAM} is still there")

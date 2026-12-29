@@ -1,0 +1,32 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "strangers",
+    srcs = ["src/strangers.rt"],
+    proved = False,
+    root = "src/strangers.rt",
+    deps = [
+        "//library/discord_mock",
+        "//library/discord_rt",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "strangers_test",
+    size = "medium",
+    crate = ":strangers",
+    proved = False,
+)
+
+# A server to be attacked from outside, by toolchain/encryption/endpoint.sh.
+rattle_binary(
+    name = "server",
+    srcs = ["src/server.rt"],
+    proved = False,
+    root = "src/server.rt",
+    deps = [
+        "//library/discord_rt",
+        "@rattle//library/std",
+    ],
+)
