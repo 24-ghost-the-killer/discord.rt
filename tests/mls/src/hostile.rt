@@ -61,6 +61,8 @@ enum Wrong {
     Signer,
     /// The leaf is signed for another group.
     LeafSignature,
+    /// The leaf names other keys above it than the commit has. New members would refuse such a tree, so the group would fall apart.
+    Above,
     /// The leaf keeps its key.
     OldKey,
     NoKeys,
@@ -87,6 +89,7 @@ fn commit(group: &Group, wrong: Wrong) -> Vec<u8> {
         secret = derive(secret.as_slice(), "path");
     }
     let above = set_path(&mut tree, group.index, keys.as_slice());
+    let above = if wrong == Wrong::Above { vec![1u8; 32] } else { above };
     let ours = &group.known.iter().find(|it| it.node == group.index * 2).unwrap().key;
     let key = if wrong == Wrong::OldKey { ours.clone() } else { right(new_key()) };
     let me = match wrong {
@@ -194,6 +197,7 @@ fn commits_with_one_thing_wrong() {
         (Wrong::Name, "a member changes its name or its signature key"),
         (Wrong::Signer, "a member changes its name or its signature key"),
         (Wrong::LeafSignature, "a signature is wrong"),
+        (Wrong::Above, "a member's new leaf doesn't fit the keys above it"),
         (Wrong::OldKey, "a member commits without a new key"),
         (Wrong::NoKeys, "a commit comes without the new keys that it needs"),
         (Wrong::Secret, "a secret doesn't fit the key in the tree"),
