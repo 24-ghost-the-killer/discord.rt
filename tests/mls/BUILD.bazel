@@ -55,6 +55,7 @@ genrule(
     name = "write_crate",
     srcs = [
         "src/groups.rt",
+        "src/hostile.rt",
         "src/lib.rt",
         "src/tests.rt",
         "//library/mls:mls_files",
@@ -62,8 +63,13 @@ genrule(
     outs = ["crate/%s.rt" % name for name in ["groups", "lib", "tests"] + _MODULES],
     cmd = """
 for path in $(SRCS); do
-  case $$path in library/mls/src/lib.rt | library/mls/src/tests* | library/mls/proofs/*) ;; *) cp $$path $(RULEDIR)/crate/ ;; esac
+  case $$path in library/mls/src/lib.rt | library/mls/src/tests* | library/mls/proofs/* | */hostile.rt) ;; *) cat $$path > $(RULEDIR)/crate/$$(basename $$path) ;; esac
 done
+{
+  echo '#[cfg(test)] mod hostile {'
+  cat $(location src/hostile.rt)
+  echo '}'
+} >> $(RULEDIR)/crate/group.rt
 """,
 )
 

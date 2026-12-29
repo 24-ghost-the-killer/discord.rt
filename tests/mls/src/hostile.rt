@@ -1,0 +1,440 @@
+// A member who has all the right keys, and does one thing wrong at a time. `BUILD.bazel` puts this at the end of the group's
+// module, since it needs what is private there.
+
+use super::*;
+use crate::outsider::Outsider;
+
+const ID: &[u8] = b"call";
+
+fn right<T: Drop>(result: Result<T, Invalid>) -> T {
+    match result {
+        Ok(it) => it,
+        Err(Invalid(why)) => {
+            println!("it was refused: {why}");
+            panic!("refused")
+        }
+    }
+}
+
+/// It has to be refused, and for this reason.
+fn refused<T: Drop>(what: &str, result: Result<T, Invalid>, wanted: &str) {
+    let why = match result {
+        Ok(_) => "it was taken",
+        Err(Invalid(why)) => why,
+    };
+    if why != wanted {
+        println!("{what}: {why}");
+        panic!("{what}");
+    }
+}
+
+fn user(id: u64) -> Application {
+    right(Application::new(&right(Member::new(&id.to_be_bytes()))))
+}
+
+/// Four members, and the first commits.
+fn call(discord: &Outsider) -> Vec<Group> {
+    let mut first = right(Group::new(&user(1), ID, discord.sender()));
+    let others = [user(2), user(3), user(4)];
+    for one in others.iter() {
+        let _ = right(first.propose(right(discord.add(ID, 0, one.package.bytes.as_slice())).message.as_slice()));
+    }
+    let made = right(first.commit());
+    let welcome = made.welcome.as_ref().unwrap();
+    let mut groups = vec![made.group.clone()];
+    for one in others.iter() {
+        groups.push(right(Group::join(one, welcome.as_slice(), discord.sender())));
+    }
+    groups
+}
+
+// ---- Commits
+
+/// What is wrong with a commit. Everything else in it is right, and it is signed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wrong {
+    Nothing,
+    /// A proposal that Discord never sent stands in it.
+    Whole,
+    /// The leaf has another name, or another key for signatures.
+    Name,
+    Signer,
+    /// The leaf is signed for another group.
+    LeafSignature,
+    /// The leaf keeps its key.
+    OldKey,
+    NoKeys,
+    /// The secrets for the others don't make the keys that it shows.
+    Secret,
+    Confirmation,
+    /// Its new key is the one of another member.
+    SameKey,
+}
+
+/// The same as `Group::commit`, without new members, and with this mistake.
+fn commit(group: &Group, wrong: Wrong) -> Vec<u8> {
+    let (mut proposals, mut names) = (Vec::new(), Vec::new());
+    for cached in group.proposals.iter() {
+        proposals.push((cached.proposal.clone(), cached.sender));
+        names.push(cached.name.clone());
+    }
+    let mut tree = right(group.apply(proposals.as_slice(), group.index)).tree;
+    let nodes = tree.short_path(group.index);
+    let (mut secret, mut secrets, mut keys) = (vec![7u8; 32], Vec::new(), Vec::new());
+    for _ in nodes.iter() {
+        keys.push(right(key_from(derive(secret.as_slice(), "node").as_slice())).public().to_vec());
+        secrets.push(if wrong == Wrong::Secret { vec![9u8; 32] } else { secret.clone() });
+        secret = derive(secret.as_slice(), "path");
+    }
+    let above = set_path(&mut tree, group.index, keys.as_slice());
+    let ours = &group.known.iter().find(|it| it.node == group.index * 2).unwrap().key;
+    let key = if wrong == Wrong::OldKey { ours.clone() } else { right(new_key()) };
+    let me = match wrong {
+        Wrong::Name => Member::with_key(b"somebody", group.me.signer.clone()),
+        Wrong::Signer => Member::with_key(group.me.identity.as_slice(), right(new_key())),
+        _ => group.me.clone(),
+    };
+    let place: &[u8] = if wrong == Wrong::LeafSignature { b"another" } else { ID };
+    let mut leaf = Leaf::new(&me, &key, Source::Commit(above.clone()), place, group.index);
+    if wrong == Wrong::SameKey {
+        // Only its public part is known, and that is enough for a leaf.
+        let other = right(group.tree.leaf(if group.index == 3 { 2 } else { 3 })).key.clone();
+        leaf = with_public(&me, other.as_slice(), above.as_slice(), group.index);
+    }
+    tree.set(group.index * 2, Node::Leaf(leaf.clone()));
+
+    let context = group.next_context(&tree);
+    let mut path = UpdatePath { leaf, nodes: Vec::new() };
+    for ((_, other), (key, secret)) in nodes.iter().zip(keys.iter().zip(secrets.iter())) {
+        let mut sealed: Vec<Sealed> = Vec::new();
+        for reader in readers(&tree, *other, &[]) {
+            let receiver = match tree.node(reader) {
+                Node::Leaf(leaf) => leaf.key.clone(),
+                Node::Parent(parent) => parent.key.clone(),
+                Node::Blank => continue,
+            };
+            sealed.push(right(seal_to(receiver.as_slice(), "UpdatePathNode", context.as_slice(), secret.as_slice())));
+        }
+        path.nodes.push((key.clone(), sealed));
+    }
+    let body = match wrong {
+        Wrong::NoKeys => {
+            let mut inner: Vec<u8> = Vec::new();
+            for name in names.iter() {
+                inner.push(2);
+                put_list(&mut inner, name.as_slice());
+            }
+            let mut out: Vec<u8> = Vec::new();
+            put_list(&mut out, inner.as_slice());
+            out.push(0);
+            out
+        }
+        Wrong::Whole => {
+            // It removes the third member, without anything from Discord.
+            let normal = write_commit(&[], &path);
+            let mut out: Vec<u8> = Vec::new();
+            put_list(&mut out, &[1, 0, 3, 0, 0, 0, 2]);
+            out.extend_from_slice(&normal[1..]);
+            out
+        }
+        _ => write_commit(names.as_slice(), &path),
+    };
+    let last = if wrong == Wrong::NoKeys { vec![0u8; 32] } else { secret };
+    finish(group, tree, body.as_slice(), last.as_slice(), wrong)
+}
+
+/// Signs a commit, and works out what else belongs to it.
+fn finish(group: &Group, tree: Tree, body: &[u8], secret: &[u8], wrong: Wrong) -> Vec<u8> {
+    let mut framed = frame(ID, group.epoch, Sender::Member(group.index), 3);
+    framed.extend_from_slice(body);
+    let old = group.context();
+    let signature = sign(&group.me.signer, "FramedContentTBS", to_sign(framed.as_slice(), old.as_slice()).as_slice());
+    let transcript = transcript(framed.as_slice(), signature.as_slice());
+    let mut confirmation = right(group.after(tree, Vec::new(), transcript.as_slice(), secret, &NONE, None)).2;
+    if wrong == Wrong::Confirmation {
+        confirmation[31] ^= 1;
+    }
+    let membership = group.secrets.membership.as_slice();
+    write_message(framed.as_slice(), old.as_slice(), signature.as_slice(), confirmation.as_slice(), membership)
+}
+
+/// A leaf with a key whose secret part isn't known.
+fn with_public(me: &Member, public: &[u8], above: &[u8], index: u32) -> Leaf {
+    let own = right(new_key());
+    let normal = Leaf::new(me, &own, Source::Commit(above.to_vec()), ID, index);
+    // The key comes first, and always has the same length. The signature stands at the end.
+    let mut bytes: Vec<u8> = Vec::new();
+    put_list(&mut bytes, public);
+    let start = bytes.len();
+    let mut reader = Reader::new(normal.bytes.as_slice());
+    let begin = reader;
+    let _ = right(reader.list());
+    let _ = right(reader.list());
+    let _ = right(read_identity(&mut reader));
+    for _ in 0..5 {
+        let _ = right(reader.list());
+    }
+    let _ = right(reader.u8());
+    let _ = right(reader.list());
+    let _ = right(reader.list());
+    bytes.extend_from_slice(&between(begin, reader)[start..]);
+    let mut content = bytes.clone();
+    put_list(&mut content, ID);
+    content.extend_from_slice(&index.to_be_bytes());
+    put_list(&mut bytes, sign(&me.signer, "LeafNodeTBS", content.as_slice()).as_slice());
+    right(Leaf::read(&mut Reader::new(bytes.as_slice())))
+}
+
+#[test]
+fn commits_with_one_thing_wrong() {
+    let discord = right(Outsider::new());
+    let groups = call(&discord);
+    let cases = [
+        (Wrong::Whole, "a commit has a proposal that Discord didn't send"),
+        (Wrong::Name, "a member changes its name or its signature key"),
+        (Wrong::Signer, "a member changes its name or its signature key"),
+        (Wrong::LeafSignature, "a signature is wrong"),
+        (Wrong::OldKey, "a member commits without a new key"),
+        (Wrong::NoKeys, "a commit comes without the new keys that it needs"),
+        (Wrong::Secret, "a secret doesn't fit the key in the tree"),
+        (Wrong::Confirmation, "a commit leads to other secrets than it says"),
+        (Wrong::SameKey, "two places in the group have the same key"),
+    ];
+    // Any of them may be the one, and any of them the one who hears it.
+    for (from, to) in [(0usize, 1usize), (1, 0), (2, 0), (3, 1)] {
+        let good = commit(&groups[from], Wrong::Nothing);
+        let after = right(groups[to].follow(good.as_slice()));
+        assert_eq!(after.epoch(), groups[to].epoch() + 1);
+        for (number, (wrong, wanted)) in cases.iter().enumerate() {
+            let before = (groups[to].authenticator(), groups[to].epoch());
+            let label = format!("case {number} from {from} to {to}");
+            refused(label.as_str(), groups[to].follow(commit(&groups[from], *wrong).as_slice()), wanted);
+            // The group is as it was, and still takes the right one.
+            assert!(before == (groups[to].authenticator(), groups[to].epoch()));
+            let _ = right(groups[to].follow(good.as_slice()));
+        }
+    }
+}
+
+/// Discord wants somebody to go, and they make the commit themself.
+#[test]
+fn nobody_commits_their_own_end() {
+    let discord = right(Outsider::new());
+    let mut groups = call(&discord);
+    let signed = right(discord.remove(ID, 1, 1));
+    let mut without = groups[1].clone();
+    for group in groups.iter_mut() {
+        let _ = right(group.propose(signed.message.as_slice()));
+    }
+    refused("our own", groups[1].commit().map(|it| it.commit), "a commit changes the one who made it, or changes a member twice");
+    // The same commit as without the proposal, but it names it.
+    without.proposals.clear();
+    let mut tree = without.tree.clone();
+    let mut body: Vec<u8> = Vec::new();
+    let mut inner = vec![2u8];
+    put_list(&mut inner, signed.name.as_slice());
+    put_list(&mut body, inner.as_slice());
+    let nodes = tree.short_path(1);
+    let mut keys: Vec<Vec<u8>> = Vec::new();
+    for _ in nodes.iter() {
+        keys.push(right(new_key()).public().to_vec());
+    }
+    let above = set_path(&mut tree, 1, keys.as_slice());
+    let leaf = Leaf::new(&without.me, &right(new_key()), Source::Commit(above), ID, 1);
+    let mut path = UpdatePath { leaf, nodes: Vec::new() };
+    for key in keys.iter() {
+        path.nodes.push((key.clone(), Vec::new()));
+    }
+    body.extend_from_slice(&write_commit(&[], &path)[1..]);
+    let message = finish(&without, tree, body.as_slice(), &[1; 32], Wrong::Nothing);
+    refused("theirs", groups[0].follow(message.as_slice()), "a commit changes the one who made it, or changes a member twice");
+}
+
+// ---- Proposals
+
+#[test]
+fn members_propose_nothing() {
+    let discord = right(Outsider::new());
+    let mut groups = call(&discord);
+    // The second member wants the third one to go.
+    let (sender, old) = (&groups[1], groups[1].context());
+    let mut framed = frame(ID, 1, Sender::Member(1), 2);
+    framed.extend_from_slice(&[0, 3, 0, 0, 0, 2]);
+    let signed = to_sign(framed.as_slice(), old.as_slice());
+    let mut proof: Vec<u8> = Vec::new();
+    put_list(&mut proof, sign(&sender.me.signer, "FramedContentTBS", signed.as_slice()).as_slice());
+    let mut all = signed.clone();
+    all.extend_from_slice(proof.as_slice());
+    // Both say which version and kind of message it is.
+    let mut message = signed[..4].to_vec();
+    message.extend_from_slice(framed.as_slice());
+    message.extend_from_slice(proof.as_slice());
+    put_list(&mut message, crate::suite::mac(sender.secrets.membership.as_slice(), all.as_slice()).as_slice());
+    refused("a member", groups[0].propose(message.as_slice()), "a proposal isn't one that Discord makes");
+    assert!(!groups[0].has_proposals());
+    // Without the rules of DAVE it is a good one, so the test is right.
+    groups[0].is_strict = false;
+    let _ = right(groups[0].propose(message.as_slice()));
+}
+
+#[test]
+fn only_known_proposals_go() {
+    let discord = right(Outsider::new());
+    let mut groups = call(&discord);
+    let signed = right(discord.remove(ID, 1, 2));
+    let _ = right(groups[0].propose(signed.message.as_slice()));
+    let list = |names: &[Vec<u8>]| crate::outsider::write_list(names, true);
+    let unknown = "a proposal should go that never came";
+    refused("unknown", groups[0].revoke_all(list(&[vec![1; 32]]).as_slice()), unknown);
+    let mut cut = signed.name.clone();
+    cut.truncate(31);
+    refused("cut", groups[0].revoke_all(list(&[cut]).as_slice()), unknown);
+    assert!(groups[0].has_proposals());
+    refused("twice", groups[0].clone().revoke_all(list(&[signed.name.clone(), signed.name.clone()]).as_slice()), unknown);
+    right(groups[0].revoke_all(list(&[signed.name.clone()]).as_slice()));
+    assert!(!groups[0].has_proposals());
+}
+
+/// A key package with these keys, signed as told.
+fn package(first: &[u8], leaf: &Leaf, signer: &P256Key) -> Vec<u8> {
+    let mut bytes: Vec<u8> = Vec::new();
+    bytes.extend_from_slice(&VERSION.to_be_bytes());
+    bytes.extend_from_slice(&SUITE.to_be_bytes());
+    put_list(&mut bytes, first);
+    bytes.extend_from_slice(leaf.bytes.as_slice());
+    put_length(&mut bytes, 0);
+    let signature = sign(signer, "KeyPackageTBS", bytes.as_slice());
+    put_list(&mut bytes, signature.as_slice());
+    bytes
+}
+
+#[test]
+fn key_packages_with_one_thing_wrong() {
+    let discord = right(Outsider::new());
+    let groups = call(&discord);
+    let (me, key, first, other) =
+        (right(Member::new(b"new")), right(new_key()), right(new_key()).public(), right(new_key()));
+    let leaf = Leaf::new(&me, &key, Source::KeyPackage, &[], 0);
+    let mut changed = leaf.clone();
+    let end = changed.bytes.len() - 1;
+    changed.bytes[end] ^= 1;
+    let placed = Leaf::new(&me, &key, Source::Update, ID, 4);
+    let propose = |bytes: Vec<u8>| {
+        let mut group = groups[0].clone();
+        group.propose(right(discord.add(ID, 1, bytes.as_slice())).message.as_slice())
+    };
+    assert_eq!(right(propose(package(&first, &leaf, &me.signer))), Some(b"new".to_vec()));
+    refused("signature", propose(package(&first, &leaf, &other)), "a signature is wrong");
+    refused("leaf", propose(package(&first, &changed, &me.signer)), "a signature is wrong");
+    refused("same key", propose(package(&key.public(), &leaf, &me.signer)), "a key package has the same key twice");
+    refused("source", propose(package(&first, &placed, &me.signer)), "a key package has a leaf from a group");
+
+    // Two new members with the same key, which only one of them can have.
+    let mut group = groups[0].clone();
+    for name in [&b"one"[..], b"two"] {
+        let member = right(Member::new(name));
+        let leaf = Leaf::new(&member, &key, Source::KeyPackage, &[], 0);
+        let bytes = package(&right(new_key()).public(), &leaf, &member.signer);
+        let _ = right(group.propose(right(discord.add(ID, 1, bytes.as_slice())).message.as_slice()));
+    }
+    refused("twice", group.commit().map(|it| it.commit), "two places in the group have the same key");
+}
+
+// ---- Welcomes
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bad {
+    Nothing,
+    Signature,
+    /// The group's state has the hash of another tree.
+    Hash,
+    /// The tree has a member whose leaf nobody signed.
+    Leaf,
+    Confirmation,
+}
+
+/// A welcome of the first member for this one, with this mistake. The first member signs it.
+fn welcome(discord: &Outsider, application: &Application, bad: Bad) -> Vec<u8> {
+    let mut group = right(Group::new(&user(1), ID, discord.sender()));
+    let stranger = user(2);
+    let mut tree = group.tree.clone();
+    let mut leaf = stranger.package.leaf.clone();
+    if bad == Bad::Leaf {
+        let end = leaf.bytes.len() - 1;
+        leaf.bytes[end] ^= 1;
+        leaf = right(Leaf::read(&mut Reader::new(leaf.bytes.as_slice())));
+    }
+    let _ = right(tree.add(leaf));
+    let index = right(tree.add(application.package.leaf.clone()));
+    group.tree = tree;
+    group.epoch = 1;
+    group.confirmed = vec![3; 32];
+
+    let mut context = group.context();
+    if bad == Bad::Hash {
+        let mut other = group.clone();
+        other.tree = Tree::new(stranger.package.leaf.clone());
+        context = other.context();
+    }
+    let joiner = [5u8; 32];
+    let secrets = Secrets::new(&joiner, &NONE, context.as_slice());
+    let mut confirmation = secrets.confirm(group.confirmed.as_slice());
+    if bad == Bad::Confirmation {
+        confirmation[0] ^= 1;
+    }
+    let mut bytes: Vec<u8> = Vec::new();
+    group.tree.write(&mut bytes);
+    let mut extension = TREE.to_be_bytes().to_vec();
+    put_list(&mut extension, bytes.as_slice());
+    let mut info = context;
+    put_list(&mut info, extension.as_slice());
+    put_list(&mut info, confirmation.as_slice());
+    info.extend_from_slice(&0u32.to_be_bytes());
+    let signer = if bad == Bad::Signature { right(new_key()) } else { group.me.signer.clone() };
+    let signature = sign(&signer, "GroupInfoTBS", info.as_slice());
+    put_list(&mut info, signature.as_slice());
+    let (key, nonce) = welcome_key(&joiner, &NONE);
+    let (mut text, tag) = key.seal(&nonce, &[], info.as_slice());
+    text.extend_from_slice(&tag);
+
+    assert_eq!(index, 2);
+    let mut secret: Vec<u8> = Vec::new();
+    put_list(&mut secret, &joiner);
+    secret.push(0);
+    put_length(&mut secret, 0);
+    let mut all: Vec<u8> = Vec::new();
+    put_list(&mut all, application.package.name().as_slice());
+    right(seal_to(application.package.first_key.as_slice(), "Welcome", text.as_slice(), secret.as_slice())).write(&mut all);
+    let mut out = SUITE.to_be_bytes().to_vec();
+    put_list(&mut out, all.as_slice());
+    put_list(&mut out, text.as_slice());
+    out
+}
+
+#[test]
+fn welcomes_with_one_thing_wrong() {
+    let (discord, me) = (right(Outsider::new()), user(3));
+    let join = |me: &Application, bad: Bad| Group::join(me, welcome(&discord, me, bad).as_slice(), discord.sender());
+    assert_eq!(right(join(&me, Bad::Nothing)).members().len(), 3);
+    refused("signature", join(&me, Bad::Signature), "a signature is wrong");
+    refused("hash", join(&me, Bad::Hash), "the tree isn't the group's");
+    refused("leaf", join(&me, Bad::Leaf), "a signature is wrong");
+    refused("confirmation", join(&me, Bad::Confirmation), "a welcome has secrets that aren't the group's");
+    // Somebody with the name of one who is there already, and with other keys.
+    refused("twice", join(&user(2), Bad::Nothing), "somebody is in the group twice");
+}
+
+/// A tree says how large it is with a few bytes. It must not get memory for millions of members.
+#[test]
+fn a_tree_has_a_largest_size() {
+    let mut one: Vec<u8> = Vec::new();
+    Tree::new(user(1).package.leaf.clone()).write(&mut one);
+    let leaf = right(Reader::new(one.as_slice()).list()).to_vec();
+    for (count, is_fine) in [(8190usize, true), (8194, false)] {
+        let mut inner = vec![0u8; count];
+        inner.extend_from_slice(leaf.as_slice());
+        let mut whole: Vec<u8> = Vec::new();
+        put_list(&mut whole, inner.as_slice());
+        assert_eq!(Tree::read(&mut Reader::new(whole.as_slice())).is_ok(), is_fine, "{count}");
+    }
+}

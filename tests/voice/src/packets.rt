@@ -1,0 +1,52 @@
+// `BUILD.bazel` puts this at the end of the module for packets, since it needs what is private there.
+
+use super::*;
+
+const KEY: [u8; 32] = [4; 32];
+
+fn at(next: u32) -> Transport {
+    let mut out = Transport::new(&KEY).unwrap();
+    out.next = Some(next);
+    out
+}
+
+/// The numbers never start again. After the last one, nothing goes out any more.
+#[test]
+fn numbers_end() {
+    let mut last = at(u32::MAX - 1);
+    for number in [u32::MAX - 1, u32::MAX] {
+        let packet = last.seal(&header(1, 2, 3), b"text").unwrap();
+        assert_eq!(packet.last_chunk::<4>().copied(), Some(number.to_be_bytes()));
+        assert_eq!(last.open(packet.as_slice()).unwrap().frame, b"text".to_vec());
+    }
+    for _ in 0..3 {
+        assert!(last.seal(&header(1, 2, 3), b"text").is_none());
+    }
+}
+
+/// Every byte of the number counts, so that packets with different numbers are encrypted differently.
+#[test]
+fn the_whole_number_counts() {
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    for number in [5u32, 5 + (1 << 8), 5 + (1 << 16), 5 + (1 << 24), 5 + (1 << 31)] {
+        let packet = at(number).seal(&header(1, 2, 3), &[0; 40]).unwrap();
+        let sealed = packet[12..packet.len() - 4].to_vec();
+        assert!(!seen.contains(&sealed));
+        seen.push(sealed);
+    }
+}
+
+/// What stands in front of a packet can be read by everybody, but only counts if it is part of what was sealed.
+#[test]
+fn the_head_has_to_be_sealed_too() {
+    let transport = at(0);
+    let head = header(1, 2, 3);
+    let number = 9u32.to_be_bytes();
+    let (key, nonce) = transport.key.extended(&long(number));
+    for (sealed_head, is_fine) in [(&head[..], true), (&[][..], false), (&head[..4], false), (&header(1, 2, 4)[..], false)] {
+        let mut packet = head.to_vec();
+        packet.extend_from_slice(seal(&key, &nonce, sealed_head, b"text").as_slice());
+        packet.extend_from_slice(&number);
+        assert_eq!(transport.open(packet.as_slice()).is_some(), is_fine);
+    }
+}

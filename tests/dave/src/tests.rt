@@ -412,3 +412,194 @@ fn survives_rubbish() {
         }
     }
 }
+
+/// Three users who understand each other.
+fn three() -> Call {
+    let mut call = Call::new();
+    for user in 1..=3 {
+        call.join(user);
+    }
+    call.run();
+    call.talk();
+    call
+}
+
+/// Runs the call, but one user never hears who else is there. Gives what they answer.
+fn answers_of(call: &mut Call, deaf: u64) -> Vec<Answer> {
+    let mut all: Vec<Answer> = Vec::new();
+    loop {
+        call.orders.append(&mut call.server.orders());
+        if call.orders.is_empty() {
+            return all;
+        }
+        let (user, order) = call.orders.remove(0);
+        if user == deaf && matches!(order, Order::Joined(_)) {
+            continue;
+        }
+        let Some(session) = call.sessions.get_mut(&user) else { continue };
+        let answers = right(order.give(session, call.now));
+        if user == deaf {
+            all.extend(answers.iter().cloned());
+            if all.iter().any(|it| matches!(it, Answer::Invalid(_))) {
+                return all;
+            }
+        }
+        call.answer(user, answers);
+    }
+}
+
+#[test]
+fn refuses_strangers_in_a_welcome() {
+    let mut call = Call::new();
+    call.join(1);
+    call.join(2);
+    call.run();
+    call.join(3);
+    let answers = answers_of(&mut call, 3);
+    assert!(answers.contains(&Answer::Note("somebody would be in the group who isn't in the call")));
+    // It is only in its own group again.
+    assert!(call.sessions.get(&3).unwrap().code().is_none());
+}
+
+#[test]
+fn refuses_a_welcome_for_another_call() {
+    let mut call = Call::new();
+    call.server = right(Server::new(CHANNEL + 1));
+    for (user, channel) in [(1u64, CHANNEL + 1), (2, CHANNEL)] {
+        let mut session = right(Session::new(user, channel));
+        let answers = right(session.begin(1));
+        let _ = call.sessions.insert(user, session);
+        call.server.connect(user);
+        call.answer(user, answers);
+    }
+    let (mut notes, mut count) = (Vec::new(), 0u32);
+    while !notes.contains(&Answer::Note("a welcome is for another call")) {
+        count += 1;
+        assert!(count < 100);
+        call.orders.append(&mut call.server.orders());
+        let (user, order) = call.orders.remove(0);
+        let answers = right(order.give(call.sessions.get_mut(&user).unwrap(), 0));
+        notes.extend(answers.iter().cloned());
+        call.answer(user, answers);
+    }
+    assert!(call.sessions.get(&2).unwrap().code().is_none());
+}
+
+/// Discord ran the call without encryption, and stops that. Nothing unencrypted counts any more, or goes out.
+#[test]
+fn unencrypted_sound_ends() {
+    let mut session = right(Session::new(1, CHANNEL));
+    let _ = right(session.begin(0));
+    assert!(session.open(2, b"plain", 0).is_ok() && !session.is_encrypted());
+    assert_eq!(session.outgoing().unwrap().seal(b"text"), Some(b"text".to_vec()));
+    let _ = right(session.begin(1));
+    assert!(session.open(2, b"plain", 0).is_err() && session.is_encrypted());
+    assert!(session.outgoing().unwrap().seal(b"text").is_none());
+
+    // The version changes before there is any group.
+    let mut session = right(Session::new(1, CHANNEL));
+    let _ = right(session.begin(0));
+    assert_eq!(session.prepare(5, 1, 0), vec![Answer::Ready(5)]);
+    assert!(!session.is_encrypted());
+    let _ = session.outgoing();
+    session.execute(5, 0);
+    assert!(session.is_encrypted() && !session.is_ready());
+    assert!(session.outgoing().unwrap().seal(b"text").is_none());
+}
+
+/// A change to unencrypted sound that was overtaken by another one doesn't come back.
+#[test]
+fn old_changes_are_forgotten() {
+    let mut call = three();
+    let now = call.now;
+    let first = call.sessions.get_mut(&1).unwrap();
+    let _ = first.prepare(70, 0, now);
+    let _ = first.prepare(71, 1, now);
+    first.execute(71, now);
+    first.execute(70, now);
+    assert!(first.is_encrypted());
+    assert!(is_sealed(call.seal(1, b"text").unwrap().as_slice()));
+}
+
+#[test]
+fn keys_of_those_who_left_end() {
+    let mut call = three();
+    let frames = [call.seal(3, b"one").unwrap(), call.seal(3, b"two").unwrap()];
+    call.leave(3);
+    call.run();
+    call.talk();
+    let now = call.now;
+    let first = call.sessions.get_mut(&1).unwrap();
+    // What was on its way still counts for a moment.
+    assert_eq!(first.open(3, frames[0].as_slice(), now + 9999).ok(), Some(b"one".to_vec()));
+    assert!(first.open(3, frames[1].as_slice(), now + 10_000).is_err());
+}
+
+#[test]
+fn frames_count_only_for_who_sent_them() {
+    let mut call = three();
+    let frame = call.seal(2, b"mine").unwrap();
+    let now = call.now;
+    let first = call.sessions.get_mut(&1).unwrap();
+    for other in [1u64, 3, 4] {
+        assert!(first.open(other, frame.as_slice(), now).is_err());
+    }
+    assert_eq!(first.open(2, frame.as_slice(), now).ok(), Some(b"mine".to_vec()));
+    assert!(first.open(2, frame.as_slice(), now).is_err());
+}
+
+/// The second user isn't in the group yet, and gets the commit that lets them in instead of the welcome.
+#[test]
+fn a_commit_of_a_group_that_we_are_not_in() {
+    let mut call = Call::new();
+    call.join(1);
+    call.join(2);
+    loop {
+        call.orders.append(&mut call.server.orders());
+        let (user, order) = call.orders.remove(0);
+        if let Order::Commit(body) = &order {
+            // It is for the one who made it. The other one made one too, which came too late.
+            let other = call.sessions.get_mut(&(3 - user)).unwrap();
+            let answers = right(other.commit(body.as_slice(), 0));
+            assert_eq!(answers.first(), Some(&Answer::Note("a commit came for a group that we aren't in")));
+            assert!(other.code().is_none());
+            return;
+        }
+        let answers = right(order.give(call.sessions.get_mut(&user).unwrap(), 0));
+        call.answer(user, answers);
+    }
+}
+
+/// Until Discord says that all are ready, sound goes out with the old key, which all have.
+#[test]
+fn a_new_key_waits_for_everybody() {
+    let mut call = three();
+    call.join(4);
+    let mut checks = 0u32;
+    loop {
+        call.orders.append(&mut call.server.orders());
+        let (user, order) = call.orders.remove(0);
+        if matches!(order, Order::Execute(_)) {
+            call.orders.insert(0, (user, order));
+            break;
+        }
+        let answers = right(order.give(call.sessions.get_mut(&user).unwrap(), call.now));
+        call.answer(user, answers);
+        for from in 1..=3u64 {
+            let frame = call.seal(from, b"text").unwrap();
+            assert!(is_sealed(frame.as_slice()));
+            for to in 1..=3u64 {
+                if to != from {
+                    let heard = call.sessions.get_mut(&to).unwrap().open(from, frame.as_slice(), call.now);
+                    assert_eq!(right(heard), b"text".to_vec());
+                    checks += 1;
+                }
+            }
+            // The new one can't hear anything yet.
+            assert!(call.sessions.get_mut(&4).unwrap().open(from, frame.as_slice(), call.now).is_err());
+        }
+    }
+    assert!(checks > 30);
+    call.run();
+    call.talk();
+}

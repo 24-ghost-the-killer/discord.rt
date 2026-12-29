@@ -1,0 +1,6 @@
+//! Keys and signatures that only a careless check in `library/crypto` takes. They fill gaps that Wycheproof leaves.
+
+#![targets("x86_64-linux")]
+
+#[cfg(test)]
+mod tests;

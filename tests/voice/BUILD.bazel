@@ -27,9 +27,49 @@ rattle_library(
     deps = ["@rattle//library/std"],
 )
 
+# The module for packets again, next to tests that need what is private there.
+genrule(
+    name = "write_packet",
+    srcs = [
+        "src/packets.rt",
+        "//library/voice:voice_files",
+    ],
+    outs = ["packet/lib.rt"],
+    cmd = """
+{
+  echo '#![targets("x86_64-linux")]'
+  for path in $(SRCS); do case $$path in */voice/src/packet.rt) grep -v '^//!' $$path ;; esac; done
+  echo '#[cfg(test)] mod packets {'
+  cat $(location src/packets.rt)
+  echo '}'
+} > $@
+""",
+)
+
+rattle_library(
+    name = "packet_cases",
+    srcs = [":write_packet"],
+    proved = False,
+    root = "packet/lib.rt",
+    deps = [
+        "//library/crypto",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_test(
+    name = "packet_cases_test",
+    size = "small",
+    crate = ":packet_cases",
+    proved = False,
+)
+
 rattle_library(
     name = "voice_cases",
-    srcs = glob(["src/*.rt"]),
+    srcs = [
+        "src/lib.rt",
+        "src/tests.rt",
+    ],
     root = "src/lib.rt",
     test_deps = [":tones"],
     proved = False,

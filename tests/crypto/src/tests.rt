@@ -1,0 +1,103 @@
+use crypto::{Curve, Hash, P256Key, RsaKey, SigningKey};
+
+fn unhex(text: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = Vec::new();
+    for pair in text.as_bytes().chunks(2) {
+        out.push(u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap());
+    }
+    out
+}
+
+fn array<const N: usize>(text: &str) -> [u8; N] {
+    unhex(text).as_slice().try_into().unwrap()
+}
+
+/// The x and y of a key, a digest, and the r and s of a signature that fits both. Whoever may choose the digest can make one
+/// for any key, so this says nothing about ECDSA itself. The point has a small x.
+const GOOD: [&str; 5] = [
+    "0000000000000000000000000000000000000000000000000000000000000005",
+    "459243b9aa581806fe913bce99817ade11ca503c64d9a3c533415c083248fbcc",
+    "a54d692a90e29d6a7390bf442fbab30cb5f9af1c5db1adec81cdf7a1991aad65",
+    "e7ee11c5b66b6fdc393371a2cd4b47d85a7989ebb038e0e823905b3a0ac5d435",
+    "eb195d707ced3c244e672429a0f8329acac8abc710af278b010fa81dbb0756ca",
+];
+/// The same point, with its x written as one that is above the prime.
+const ABOVE: [&str; 5] = [
+    "ffffffff00000001000000000000000000000001000000000000000000000004",
+    "459243b9aa581806fe913bce99817ade11ca503c64d9a3c533415c083248fbcc",
+    "a54d692a90e29d6a7390bf442fbab30cb5f9af1c5db1adec81cdf7a1991aad65",
+    "e7ee11c5b66b6fdc393371a2cd4b47d85a7989ebb038e0e823905b3a0ac5d435",
+    "eb195d707ced3c244e672429a0f8329acac8abc710af278b010fa81dbb0756ca",
+];
+/// The same for a point that isn't on the curve. The formula for sums still gives something there.
+const OFF: [&str; 5] = [
+    "0000000000000000000000000000000000000000000000000000000000000005",
+    "0000000000000000000000000000000000000000000000000000000000000007",
+    "93505ea15ac30a9221d7fe89edd00ed22c1e71e50e1b22cee52da0188145b961",
+    "358df01ff30c31f802cf2fe0deee02d989ec2855a361b5f979c8ed6e47caa9d1",
+    "0a5244d6503370ccb80edf82bdde5c05bf41fb4fa3dccb5e4ecde522c0a6e227",
+];
+
+fn is_taken(case: [&str; 5]) -> bool {
+    let [x, y, digest, r, s] = case.map(|it| unhex(it));
+    Curve::P256.verify(x.as_slice(), y.as_slice(), digest.as_slice(), r.as_slice(), s.as_slice())
+}
+
+#[test]
+fn ecdsa_takes_only_real_points() {
+    assert!(is_taken(GOOD));
+    assert!(!is_taken(ABOVE));
+    assert!(!is_taken(OFF));
+}
+
+/// 0 never belongs into a signature. Some implementations took it as one that fits everything.
+#[test]
+fn ecdsa_refuses_zero() {
+    let [x, y, digest, r, s] = GOOD.map(|it| unhex(it));
+    let order = unhex("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551");
+    let zero = vec![0u8; 32];
+    for (r, s) in [(&zero, &s), (&r, &zero), (&zero, &zero), (&order, &s), (&r, &order), (&zero, &order), (&order, &zero)] {
+        for digest in [&digest, &zero] {
+            assert!(!Curve::P256.verify(x.as_slice(), y.as_slice(), digest.as_slice(), r.as_slice(), s.as_slice()));
+        }
+    }
+}
+
+#[test]
+fn ecdh_takes_only_real_points() {
+    let key = P256Key::new(&[7; 32]).unwrap();
+    for (case, is_good) in [(GOOD, true), (ABOVE, false), (OFF, false)] {
+        let point = format!("04{}{}", case[0], case[1]);
+        assert_eq!(key.shared_secret(&array(point.as_str())).is_some(), is_good);
+    }
+}
+
+/// These keys are good points, but their y is written as itself plus the prime. Each key has only one right form.
+#[test]
+fn ed25519_keys_have_one_form() {
+    for y in [3u8, 4, 5, 6, 9, 10, 14, 15, 16, 18] {
+        let mut plain = [0u8; 32];
+        plain[0] = y;
+        assert!(SigningKey::new(&plain).is_some());
+        let mut other = [0xffu8; 32];
+        (other[0], other[31]) = (0xed + y, 0x7f);
+        assert!(SigningKey::new(&other).is_none());
+    }
+}
+
+/// This signature starts with a zero, and has to have it.
+#[test]
+fn rsa_signatures_have_one_length() {
+    let modulus = unhex(
+        "b325fa3d9d1d04c749ac5f2226488489fe447b3648985d443e79ae4304a638c748269d22df33b0819b896bdec748206462b0006aa0d48bfd519781a696930c5da19846ce25dc95560c5dd690c2f113c3016d5b956d18eea9c8631e113a35988d584b9fd370330ad0c30d138b680e7cbb8a62dbfe08b5c2c9961ae744d5f42af270feabfed8e64dc19849b6f6ae94dfe826263816e2f646936c70e96bbf3f5e8dae0edb9e75a28661ee874e6e008212a16875299ed99dfd6b078969c422f516f22a82f2638ff1f6868004128bca7c699e33d595d16478ad3970be05576273c16f9d762e96395304f23a1cd82f50306b2e7eb8bb07139bb94e4cbaa6ef5db3a2df",
+    );
+    let signature = unhex(
+        "004eba14989b6214d95b94181c376c64a209bf3373be4dcf8d30717677088d06b0464c63f24e15cf50cab54a293fdec7cb4878552f16424d02a184ff683bb567d437e0fda1427e4c776abc87936cf5c9809050a4716765c3003fe3ba984441d555e76133b7300e6a7a3356fc898d135eead259eb545c619cd2a1ea871d90a8e6607943fab6e7007f375bc00e04ea848d1532aa8e9254ad89768e35f4256ddcf722956d51defe2a8c4846eea5ac3ca9d1dfaba776367a02e10bca7f6c60251a1d2876a04724077f7ee37f27038d7d81b884542663d337495dd8505be8bae74dcbc28350e999bbdcbbe1d5beef5a563e838f3eecfcefdfdb74990388a2f4d8a5c8",
+    );
+    let key = RsaKey::new(modulus.as_slice(), &[1, 0, 1]).unwrap();
+    assert!(signature[0] == 0 && key.verify_pkcs1(Hash::Sha256, b"message 9", signature.as_slice()));
+    assert!(!key.verify_pkcs1(Hash::Sha256, b"message 9", &signature[1..]));
+    let mut longer = vec![0u8];
+    longer.extend_from_slice(signature.as_slice());
+    assert!(!key.verify_pkcs1(Hash::Sha256, b"message 9", longer.as_slice()));
+}

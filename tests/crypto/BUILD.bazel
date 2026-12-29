@@ -1,0 +1,16 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "crypto_cases",
+    # It only has tests.
+    proved = False,
+    test_deps = ["//library/crypto"],
+    deps = ["@rattle//library/std"],
+)
+
+rattle_test(
+    name = "crypto_cases_test",
+    size = "small",
+    crate = ":crypto_cases",
+    proved = False,
+)
