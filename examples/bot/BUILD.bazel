@@ -2,7 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
     name = "bot",
-    # It uses `discord_rt` and `discord_voice`, which aren't proved.
+    # A proof would take over an hour the first time, since Rattle's own library is proved too.
     proved = False,
     deps = [
         "//library/discord_rt",

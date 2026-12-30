@@ -32,6 +32,7 @@ struct Player<'a> {
 }
 
 /// Runs until the call is over.
+#[unconfined]
 pub(crate) fn run(call: &Inner) {
     let mut player =
         Player { call, due: Instant::now(), main: None, over: Vec::new(), mixer: Mixer::new(), is_loud: false };
@@ -46,6 +47,7 @@ pub(crate) fn run(call: &Inner) {
 
 impl<'a> Player<'a> {
     /// Takes what is new, and waits as long as there is nothing to play. It gives `false` once the call is over.
+    #[unconfined]
     fn look_at_desk(&mut self) -> bool {
         loop {
             let mut desk = self.call.desk.lock();
@@ -77,7 +79,7 @@ impl<'a> Player<'a> {
                 }
             }
             if let Some((number, track)) = desk.over.pop_front() {
-                desk.playing_over += 1;
+                desk.playing_over = desk.playing_over.saturating_add(1);
                 self.over.push(Playing::new(number, track));
                 self.start(desk, number);
                 continue;
@@ -90,6 +92,7 @@ impl<'a> Player<'a> {
         }
     }
 
+    #[unconfined]
     fn start(&mut self, mut desk: std::sync::MutexGuard<'_, Desk>, number: u64) {
         desk.wants_to_speak = true;
         drop(desk);
@@ -104,6 +107,7 @@ impl<'a> Player<'a> {
     }
 
     /// Says that a sound is over. If it was the last, the silence comes first.
+    #[unconfined]
     fn end(&mut self, number: u64, why: TrackEnd) {
         if let TrackEnd::Failed(error) = &why {
             self.call.log(LogLevel::Warning, format!("track {number} can't be played: {error}").as_str());
@@ -119,6 +123,7 @@ impl<'a> Player<'a> {
         self.call.desk_changed.notify_all();
     }
 
+    #[unconfined]
     fn end_main(&mut self, why: TrackEnd) {
         if let Some(main) = self.main.take() {
             self.call.desk.lock().current = None;
@@ -126,14 +131,22 @@ impl<'a> Player<'a> {
         }
     }
 
+    #[unconfined]
+    fn one_less(&self) {
+        let mut desk = self.call.desk.lock();
+        desk.playing_over = desk.playing_over.saturating_sub(1);
+    }
+
+    #[unconfined]
     fn end_over(&mut self, why: TrackEnd) {
         while let Some(it) = self.over.pop() {
-            self.call.desk.lock().playing_over -= 1;
+            self.one_less();
             self.end(it.number, why.clone());
         }
     }
 
     /// Makes the next packet, and sends it.
+    #[unconfined]
     fn step(&mut self) {
         let volume = self.call.desk.lock().volume;
         if self.over.is_empty() {
@@ -167,7 +180,7 @@ impl<'a> Player<'a> {
             match ends(it) {
                 Some(why) => {
                     let it = self.over.remove(i);
-                    self.call.desk.lock().playing_over -= 1;
+                    self.one_less();
                     self.end(it.number, why);
                 }
                 None => i += 1,
@@ -176,6 +189,7 @@ impl<'a> Player<'a> {
     }
 
     /// Sends a packet when it is due. If the sound is to end meanwhile, the packet is left out.
+    #[unconfined]
     fn send_in_time(&mut self, packet: &[u8], count: u32) {
         loop {
             if !self.wait_for_line() {
@@ -194,6 +208,7 @@ impl<'a> Player<'a> {
     }
 
     /// Waits until a packet can go out. It gives `false` if a sound is to end.
+    #[unconfined]
     fn wait_for_line(&mut self) -> bool {
         let mut since = Instant::now();
         let mut has_waited = false;
@@ -230,6 +245,7 @@ impl<'a> Player<'a> {
     }
 
     /// Ends the sound as Discord wants it.
+    #[unconfined]
     fn fall_silent(&mut self) {
         self.mixer.interrupt();
         self.is_loud = false;
@@ -244,6 +260,7 @@ impl<'a> Player<'a> {
     }
 
     /// Sends a packet, and gives `false` if there is no line or no key.
+    #[unconfined]
     fn send(&mut self, packet: &[u8], count: u32) -> bool {
         self.due = self.due + length_of(count);
         let mut desk = self.call.desk.lock();

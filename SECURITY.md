@@ -22,6 +22,6 @@ The newest version. A fix may break a promise of [STABILITY.md](docs/STABILITY.m
 
 - **No expert has reviewed the encryption.** [TLS.md](docs/TLS.md) says what it checks and how it is tested. Until then, we recommend [stunnel](docs/TUNNEL.md).
 - **That is also true for the encryption of voice,** where the other people in the call rely on it. [VOICE.md](docs/VOICE.md) says more. No tunnel helps there.
-- **Proofs cover a part of the code, and not its timing.** [PROOFS.md](docs/PROOFS.md) says which part.
+- **The proofs mostly say that there is no undefined behavior, and nothing about timing.** [PROOFS.md](docs/PROOFS.md) says what is proved about which part.
 - **`{:?}` hides secrets, and `to_json` doesn't.** Don't log `raw.to_json()`.
 - **A token that got out** has to be reset at once, in the [developer portal](https://discord.com/developers/applications) under Bot.

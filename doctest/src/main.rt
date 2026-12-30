@@ -61,15 +61,23 @@ fn write(arguments: &[String]) -> Result<usize, String> {
     let mut count = 0usize;
     for path in files.iter() {
         let text = fs::read_to_string(path.as_str()).map_err(|error| format!("{path}: {error}"))?;
-        for (line, example) in examples(text.as_str(), path.ends_with(".md")).map_err(|line| format!("{path}:{line}: it has no end"))? {
+        // Each file counts for itself, and no line number is here. So a change in one leaves the rest as it was.
+        let mut here = 0usize;
+        for (_, example) in examples(text.as_str(), path.ends_with(".md")).map_err(|line| format!("{path}:{line}: it has no end"))? {
             count = count.saturating_add(1);
-            out.push_str(format!("\n// {path}:{line}\nmod example_{count} {{\n").as_str());
+            here = here.saturating_add(1);
+            out.push_str(format!("\n// {path}, example {here}\nmod {}_{here} {{\n", name_of(path.as_str())).as_str());
             out.push_str(module(example.as_str()).as_str());
             out.push_str("}\n");
         }
     }
     fs::write(output.as_str(), out.as_str()).map_err(|error| format!("{output}: {error}"))?;
     Ok(count)
+}
+
+/// The path as the name of a module, such as `docs_guide_md`.
+fn name_of(path: &str) -> String {
+    path.chars().map(|letter| if letter.is_ascii_alphanumeric() { letter.to_ascii_lowercase() } else { '_' }).collect()
 }
 
 /// Each example with the number of its first line. An error is the line of one that never ends.

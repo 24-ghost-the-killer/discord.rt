@@ -2,8 +2,10 @@ load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test
 
 rattle_binary(
     name = "doctest",
+    srcs = glob(["src/**"]),
     # Bazel builds it anew as a tool, and would prove Rattle's whole library for that. `doctest_proved` has the proof.
     proved = False,
+    root = "src/main.rt",
     deps = ["@rattle//library/std"],
 )
 
@@ -24,18 +26,45 @@ _DOCUMENTED = [
     "//library/permissions:permissions_files",
 ]
 
+# What `examples.rt` has to be. After a change to an example, this puts it there:
+# toolchain/run.sh bash -c 'bazel build //doctest:write_examples && cp -f bazel-bin/doctest/written.txt doctest/examples.rt'
 genrule(
     name = "write_examples",
+    testonly = True,
     srcs = _DOCUMENTED,
-    outs = ["examples.rt"],
+    outs = ["written.txt"],
     cmd = "$(execpath :doctest) $@ $$(printf '%s\\n' $(SRCS) | grep -E '\\.(rt|md)$$' | grep -v /tests)",
     tools = [":doctest"],
 )
 
+# Stops the build if `examples.rt` is out of date.
+genrule(
+    name = "compare_examples",
+    testonly = True,
+    srcs = [
+        "examples.rt",
+        "written.txt",
+    ],
+    outs = ["compared.txt"],
+    cmd = """
+if ! diff $(execpath examples.rt) $(execpath written.txt) > $@; then
+  head -n 20 $@
+  echo 'doctest/examples.rt is out of date. This writes it again:'
+  echo "toolchain/run.sh bash -c 'bazel build //doctest:write_examples && cp -f bazel-bin/doctest/written.txt doctest/examples.rt'"
+  exit 1
+fi
+""",
+)
+
+# Only the test below may use it.
 rattle_library(
     name = "examples",
+    testonly = True,
+    srcs = [
+        "compared.txt",
+        "examples.rt",
+    ],
     proved = False,
-    srcs = ["examples.rt"],
     root = "examples.rt",
     deps = [
         "//library/discord_mock",
@@ -46,10 +75,11 @@ rattle_library(
     ],
 )
 
-# It passes if the examples compile.
+# It passes if the examples compile, and `examples.rt` has all of them as they are now.
 rattle_test(
     name = "examples_test",
     size = "small",
+    testonly = True,
     crate = ":examples",
     proved = False,
 )

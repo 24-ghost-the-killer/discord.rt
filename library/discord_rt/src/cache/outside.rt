@@ -192,6 +192,7 @@ impl Outside {
     }
 
     /// Writes until `close`. One thread does this.
+    #[unconfined]
     pub(crate) fn write(&self, log: &Log) {
         self.waiting.lock().writer = Some(thread::current());
         let mut failures = 0u32;
@@ -264,6 +265,7 @@ impl Outside {
     }
 
     /// Waits a moment for what is left, since the bot stops.
+    #[unconfined]
     pub(crate) fn close(&self, log: &Log) {
         let until = Instant::now() + FAREWELL;
         loop {

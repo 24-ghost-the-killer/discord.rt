@@ -4,6 +4,7 @@ use crate::rest;
 use crate::world::{Asked, BOT, HIDDEN, World, fail, same, text};
 use crate::{Answer, Discord};
 use discord_rt::{Message, Value, permissions};
+use std::marker::Unconditional;
 use std::time::{Duration, Instant};
 
 /// How long a test waits for the bot.
@@ -32,6 +33,7 @@ fn permissions_of(world: &World, guild_id: u64, user_id: u64) -> u64 {
 }
 
 /// An interaction without its `data`.
+#[unconfined]
 fn interaction(world: &mut World, channel_id: u64, user_id: u64, kind: u64, source: Option<u64>) -> (Value, Asked) {
     let _ = world.name_of(user_id);
     let Some(channel) = world.channels.get(&channel_id).cloned() else { fail(format!("there is no channel {channel_id} on this Discord").as_str()) };
@@ -82,6 +84,7 @@ fn interaction(world: &mut World, channel_id: u64, user_id: u64, kind: u64, sour
     (value, asked)
 }
 
+#[unconfined]
 fn send(world: &mut World, value: Value, asked: Asked) {
     let guild_id = value.get("guild_id").as_id();
     world.asked.push(asked);
@@ -102,6 +105,7 @@ fn command(world: &World, guild_id: u64, kind: u64, name: &str) -> Option<Value>
 }
 
 /// Fills in the options as Discord does, and gathers what they are about.
+#[unconfined]
 fn fill(world: &World, guild_id: u64, name: &str, definitions: &[Value], given: &[(&str, Value)], focus: Option<&str>) -> (Value, Value) {
     let mut options = Vec::new();
     let mut resolved = Value::object();
@@ -229,6 +233,7 @@ impl Discord {
     ///     assert!(answer.text() == "Done." && answer.is_hidden);
     /// }
     /// ```
+    #[unconfined]
     pub fn use_command(&self, channel_id: u64, user_id: u64, name: &str, options: &[(&str, Value)]) -> Answer {
         let token = self.start_command(channel_id, user_id, name, options, None);
         self.wait_for_answer(token.as_str(), name)
@@ -245,6 +250,7 @@ impl Discord {
     ///     assert!(found.first().unwrap().0.as_str() == "Yesterday");
     /// }
     /// ```
+    #[unconfined]
     pub fn suggestions(&self, channel_id: u64, user_id: u64, name: &str, option: &str, written: &str) -> Vec<(String, Value)> {
         let token = self.start_command(channel_id, user_id, name, &[(option, Value::from_text(written))], Some(option));
         let answer = self.wait_for_answer(token.as_str(), name);
@@ -255,6 +261,7 @@ impl Discord {
         found
     }
 
+    #[unconfined]
     fn start_command(&self, channel_id: u64, user_id: u64, name: &str, given: &[(&str, Value)], focus: Option<&str>) -> String {
         let mut words = name.split(' ');
         let first = words.next().unwrap_or("");
@@ -293,6 +300,7 @@ impl Discord {
         token
     }
 
+    #[unconfined]
     fn check_permissions(&self, world: &World, command: &Value, value: &Value, name: &str) {
         let needed = command.get("default_member_permissions").as_id().unwrap_or(0);
         let have = value.get("member").get("permissions").as_id().unwrap_or(permissions::ALL);
@@ -311,6 +319,7 @@ impl Discord {
     ///     assert!(discord.use_on_message(message_id, ann, "Report").is_hidden);
     /// }
     /// ```
+    #[unconfined]
     pub fn use_on_message(&self, message_id: u64, user_id: u64, name: &str) -> Answer {
         let message = self.raw_message(message_id);
         let channel_id = message.get("channel_id").as_id().unwrap_or(0);
@@ -327,10 +336,12 @@ impl Discord {
     ///     assert!(discord.use_on_user(channel_id, ann, bob, "Info").text().contains("bob"));
     /// }
     /// ```
+    #[unconfined]
     pub fn use_on_user(&self, channel_id: u64, user_id: u64, target: u64, name: &str) -> Answer {
         self.use_on(channel_id, user_id, 2, name, target, |world, guild_id| resolve(world, guild_id, 6, target, Value::object()))
     }
 
+    #[unconfined]
     fn use_on(
         &self,
         channel_id: u64,
@@ -338,7 +349,7 @@ impl Discord {
         kind: u64,
         name: &str,
         target: u64,
-        resolved: impl Fn(&World, u64) -> Value + Drop,
+        resolved: impl Fn(&World, u64) -> Value + Unconditional + Drop,
     ) -> Answer {
         let known = self.wait_for_command(channel_id, kind, name);
         let token = {
@@ -360,6 +371,7 @@ impl Discord {
     }
 
     /// A bot adds its commands when it starts, so they may take a moment.
+    #[unconfined]
     fn wait_for_command(&self, channel_id: u64, kind: u64, name: &str) -> Value {
         self.wait_until_online();
         let until = Instant::now() + PATIENCE;
@@ -389,6 +401,7 @@ impl Discord {
     ///     assert!(answer.text() == "You said yes.");
     /// }
     /// ```
+    #[unconfined]
     pub fn click(&self, message_id: u64, user_id: u64, custom_id: &str) -> Answer {
         self.choose(message_id, user_id, custom_id, &[])
     }
@@ -403,6 +416,7 @@ impl Discord {
     ///     assert!(answer.text() == "red");
     /// }
     /// ```
+    #[unconfined]
     pub fn choose(&self, message_id: u64, user_id: u64, custom_id: &str, values: &[&str]) -> Answer {
         let message = self.raw_message(message_id);
         let Some(part) = component(&message, custom_id) else { fail(format!("that message has no {custom_id}").as_str()) };
@@ -458,6 +472,7 @@ impl Discord {
     ///     assert!(answer.text() == "Thanks!");
     /// }
     /// ```
+    #[unconfined]
     pub fn submit(&self, form: &Answer, user_id: u64, fields: &[(&str, Value)]) -> Answer {
         let Some(modal) = &form.form else { fail(format!("that answer opened no form").as_str()) };
         for (field, _) in fields.iter() {
@@ -482,6 +497,7 @@ impl Discord {
         self.wait_for_answer(token.as_str(), name.as_str())
     }
 
+    #[unconfined]
     fn wait_for_answer(&self, token: &str, what: &str) -> Answer {
         let until = Instant::now() + PATIENCE;
         loop {
@@ -542,6 +558,7 @@ impl Discord {
     ///     discord.react(message_id, ann, "👍");
     /// }
     /// ```
+    #[unconfined]
     pub fn react(&self, message_id: u64, user_id: u64, emoji: &str) {
         self.wait_until_online();
         if !rest::react(&mut *self.world.lock(), message_id, user_id, emoji, true) {
@@ -549,6 +566,7 @@ impl Discord {
         }
     }
 
+    #[unconfined]
     fn raw_message(&self, id: u64) -> Value {
         self.wait_until_online();
         match self.world.lock().messages.get(&id) {

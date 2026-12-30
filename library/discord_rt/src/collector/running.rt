@@ -38,8 +38,8 @@ impl One {
             return false;
         }
         (self.keep)(event);
-        progress.count += 1;
-        progress.running += 1;
+        progress.count = progress.count.saturating_add(1);
+        progress.running = progress.running.saturating_add(1);
         if progress.count >= self.most {
             progress.reason = Some(EndReason::Enough);
         }
@@ -49,7 +49,7 @@ impl One {
     /// After `each`. It gives a reason if the caller has to end it now.
     fn finish_one(&self) -> Option<EndReason> {
         let mut progress = self.progress.lock();
-        progress.running -= 1;
+        progress.running = progress.running.saturating_sub(1);
         progress.may_end()
     }
 
@@ -119,6 +119,7 @@ impl Collectors {
         Collectors { state: Mutex::new(Running { all: Vec::new(), is_closed: false, watcher: None }) }
     }
 
+    #[unconfined]
     pub(super) fn start(&self, context: &Context, one: &Arc<One>) {
         {
             let mut state = self.state.lock();
@@ -174,7 +175,8 @@ impl Collectors {
     }
 
     /// Finds those whose time is over until `close`, and gives each to a worker. One thread does this for all.
-    pub(crate) fn watch(&self, send: impl Fn(Ending) + Drop) {
+    #[unconfined]
+    pub(crate) fn watch(&self, send: impl Fn(Ending) + Unconditional + Drop) {
         self.state.lock().watcher = Some(thread::current());
         loop {
             let mut state = self.state.lock();

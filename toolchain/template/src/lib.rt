@@ -8,6 +8,7 @@ use discord_rt::{Action, Command, CommandOption, Framework, OptionKind, User, in
 pub const INTENTS: u64 = intents::GUILDS;
 
 /// The bot's commands.
+#[unconfined]
 pub fn framework() -> Framework {
     let whom = CommandOption::new(OptionKind::User, "whom", "Whom to greet");
     Framework::new()

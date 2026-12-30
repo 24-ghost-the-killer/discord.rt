@@ -5,6 +5,7 @@ use crate::random::random_thousandths;
 use crate::rest::{AGENT, millis};
 use crate::rest::explain::explain;
 use crate::rest::route::{has_own_token, route_of};
+use crate::time::whole_millis;
 use crate::{Error, Rest};
 use http::{Request, Response, read_response};
 use json::Value;
@@ -57,11 +58,13 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    #[unconfined]
     fn left(&self) -> Option<Duration> {
         Some(self.until?.saturating_duration_since(Instant::now()))
     }
 
     /// How long this try may take. Half of the time is kept for another one.
+    #[unconfined]
     fn patience(&self) -> Duration {
         match self.left() {
             Some(left) if left >= SHORT => left / 2,
@@ -71,11 +74,13 @@ impl Plan {
     }
 
     /// How long the answer to this try may take from its first byte to its last.
+    #[unconfined]
     fn whole_patience(&self) -> Duration {
         if self.until.is_some() { self.patience() } else { WHOLE_REPLY }
     }
 
     /// Whether nothing may be tried after this.
+    #[unconfined]
     fn is_over(&self, tries: u32) -> bool {
         let is_late = match self.left() {
             Some(left) => left < SHORT,
@@ -85,6 +90,7 @@ impl Plan {
     }
 
     /// Waits before the next try.
+    #[unconfined]
     fn pause(&self, tries: u32) {
         match self.left() {
             // 0.1 seconds, then 0.2, then 0.4 and so on.
@@ -98,6 +104,7 @@ impl Plan {
 }
 
 impl Rest {
+    #[unconfined]
     pub(super) fn deliver(
         &self,
         method: &str,
@@ -108,6 +115,7 @@ impl Rest {
         self.deliver_as(self.shared.authorization.as_str(), method, path, content, plan)
     }
 
+    #[unconfined]
     pub(super) fn deliver_as(
         &self,
         authorization: &str,
@@ -120,6 +128,7 @@ impl Rest {
     }
 
     /// Gives the answer as JSON, which is `Null` if it is something else, and its bytes.
+    #[unconfined]
     pub(super) fn deliver_all(
         &self,
         authorization: &str,
@@ -147,6 +156,7 @@ impl Rest {
         self.send(route_of(method, path).as_str(), bytes.as_slice(), plan)
     }
 
+    #[unconfined]
     fn send(&self, route: &str, bytes: &[u8], plan: Plan) -> Result<(Value, Vec<u8>), Error> {
         let is_repeatable = plan.is_repeatable;
         let mut tries = 0u32;
@@ -218,12 +228,14 @@ impl Rest {
         }
     }
 
+    #[unconfined]
     pub(super) fn now(&self) -> u64 {
-        self.shared.started.elapsed().as_millis() as u64
+        whole_millis(self.shared.started.elapsed())
     }
 
     /// A connection on which the request may go out now. It is open before the request counts. Else requests that waited
     /// for a connection could go out in the same second as later ones.
+    #[unconfined]
     fn link_in_turn(&self, route: &str, plan: &Plan) -> Result<(Link, Instant), Error> {
         let start = self.now();
         let mut held: Option<(Link, Instant)> = None;
@@ -269,6 +281,7 @@ impl Rest {
     }
 
     /// Keeps a connection for the next request, if there aren't enough yet.
+    #[unconfined]
     fn keep(&self, link: Link, since: Instant) {
         let mut state = self.shared.state.lock();
         if state.spare.len() < SPARE {
@@ -276,6 +289,7 @@ impl Rest {
         }
     }
 
+    #[unconfined]
     fn spare(&self) -> Option<(Link, Instant)> {
         let mut state = self.shared.state.lock();
         while let Some(link) = state.spare.pop() {
@@ -286,6 +300,7 @@ impl Rest {
         None
     }
 
+    #[unconfined]
     fn learn(&self, route: &str, response: &Response, body: &Value, is_for_interaction: bool) {
         let is_refused = response.status == 429;
         let mut reset_after = match response.header("X-RateLimit-Reset-After") {
@@ -342,10 +357,12 @@ pub(super) fn usual(method: &str, path: &str) -> Plan {
 
 /// Whether a connection that was kept is good for another request. If the server closed it, only a new one makes sure that a
 /// request arrives which may not go out twice.
+#[unconfined]
 fn can_go_on(link: &(Link, Instant)) -> bool {
     link.1.elapsed() < MAX_REST && link.0.is_open()
 }
 
+#[unconfined]
 fn exchange(stream: &mut Link, bytes: &[u8], plan: &Plan) -> Result<Response, Error> {
     if let Err(error) = stream.write_all(bytes) {
         return Err(Error::Connection(error.to_string()));
@@ -362,6 +379,7 @@ fn read_body(response: &Response) -> Value {
 }
 
 /// Waits about half a second, then one, then two.
+#[unconfined]
 fn pause(tries: u32) {
     let base = match tries {
         1 => 500,

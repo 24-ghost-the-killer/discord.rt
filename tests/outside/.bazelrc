@@ -1,0 +1,2 @@
+# Bazel would put links to all of the library in this folder, and the project above would follow them.
+common --experimental_convenience_symlinks=ignore

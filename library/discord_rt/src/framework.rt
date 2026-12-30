@@ -241,6 +241,7 @@ impl Framework {
     /// ```
     ///
     /// Clicks and forms that a `Collector` took are left to it.
+    #[unconfined]
     pub fn handle(&self, context: &Context, event: &Event) -> bool {
         let interaction = match event {
             Event::Ready(_) => {
@@ -272,6 +273,7 @@ impl Framework {
         None
     }
 
+    #[unconfined]
     fn command(&self, context: &Context, interaction: &Interaction) -> bool {
         let call = Call::new(context, interaction, "");
         let Some((index, action)) = self.action(interaction) else {
@@ -293,6 +295,7 @@ impl Framework {
         true
     }
 
+    #[unconfined]
     fn by_id(&self, context: &Context, interaction: &Interaction, all: &[(String, Handler)]) -> bool {
         if context.is_collected() {
             return false;
@@ -311,6 +314,7 @@ impl Framework {
         false
     }
 
+    #[unconfined]
     fn suggest(&self, context: &Context, interaction: &Interaction) -> bool {
         let (Some((_, action)), Some((option, typed))) = (self.action(interaction), interaction.focused()) else {
             return false;
@@ -340,6 +344,7 @@ impl Client {
     /// let ping = Action::new(Command::slash("ping", "Says pong"), |call| call.say("Pong!"));
     /// client.run_framework(Framework::new().add(ping))?;
     /// ```
+    #[unconfined]
     pub fn run_framework(self, framework: Framework) -> Result<(), Error> {
         self.run(move |context, event| {
             let _ = framework.handle(context, event);

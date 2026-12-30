@@ -18,6 +18,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.application()?;
     /// ```
+    #[unconfined]
     pub fn application(&self) -> Result<Application, Error> {
         let path = format!("/applications/@me");
         read(self.call("GET", path.as_str(), None)?, Application::from_json)
@@ -30,6 +31,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_application(&UpdateApplication::new())?;
     /// ```
+    #[unconfined]
     pub fn update_application(&self, settings: &UpdateApplication) -> Result<Application, Error> {
         let path = format!("/applications/@me");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Application::from_json)
@@ -42,6 +44,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.application_by_id(application_id)?;
     /// ```
+    #[unconfined]
     pub fn application_by_id(&self, application_id: u64) -> Result<Application, Error> {
         let path = format!("/applications/{application_id}");
         read(self.call("GET", path.as_str(), None)?, Application::from_json)
@@ -54,6 +57,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.activity_instance(application_id, "instance_id")?;
     /// ```
+    #[unconfined]
     pub fn activity_instance(&self, application_id: u64, instance_id: &str) -> Result<ActivityInstance, Error> {
         let instance_id = encode(instance_id);
         let path = format!("/applications/{application_id}/activity-instances/{instance_id}");
@@ -67,6 +71,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.application_emojis(application_id)?;
     /// ```
+    #[unconfined]
     pub fn application_emojis(&self, application_id: u64) -> Result<Vec<GuildEmoji>, Error> {
         let path = format!("/applications/{application_id}/emojis");
         read_list(self.call("GET", path.as_str(), None)?.get("items").clone(), GuildEmoji::from_json)
@@ -79,6 +84,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_application_emoji(application_id, "name", "image")?;
     /// ```
+    #[unconfined]
     pub fn create_application_emoji(
         &self,
         application_id: u64,
@@ -96,6 +102,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.application_emoji(application_id, emoji_id)?;
     /// ```
+    #[unconfined]
     pub fn application_emoji(&self, application_id: u64, emoji_id: u64) -> Result<GuildEmoji, Error> {
         let path = format!("/applications/{application_id}/emojis/{emoji_id}");
         read(self.call("GET", path.as_str(), None)?, GuildEmoji::from_json)
@@ -108,6 +115,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_application_emoji(application_id, emoji_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_application_emoji(&self, application_id: u64, emoji_id: u64) -> Result<(), Error> {
         let path = format!("/applications/{application_id}/emojis/{emoji_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -120,6 +128,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_application_emoji(application_id, emoji_id, &UpdateApplicationEmoji::new())?;
     /// ```
+    #[unconfined]
     pub fn update_application_emoji(
         &self,
         application_id: u64,
@@ -137,6 +146,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.entitlements(application_id, &EntitlementsQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn entitlements(&self, application_id: u64, query: &EntitlementsQuery) -> Result<Vec<Entitlement>, Error> {
         let path = format!("/applications/{application_id}/entitlements");
         read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Entitlement::from_json)
@@ -149,6 +159,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_entitlement(application_id, sku_id, owner_id, EntitlementOwner::Guild)?;
     /// ```
+    #[unconfined]
     pub fn create_entitlement(
         &self,
         application_id: u64,
@@ -167,6 +178,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.entitlement(application_id, entitlement_id)?;
     /// ```
+    #[unconfined]
     pub fn entitlement(&self, application_id: u64, entitlement_id: u64) -> Result<Entitlement, Error> {
         let path = format!("/applications/{application_id}/entitlements/{entitlement_id}");
         read(self.call("GET", path.as_str(), None)?, Entitlement::from_json)
@@ -179,6 +191,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_entitlement(application_id, entitlement_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_entitlement(&self, application_id: u64, entitlement_id: u64) -> Result<(), Error> {
         let path = format!("/applications/{application_id}/entitlements/{entitlement_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -191,6 +204,7 @@ impl Rest {
     /// ```rattle
     /// rest.consume_entitlement(application_id, entitlement_id)?;
     /// ```
+    #[unconfined]
     pub fn consume_entitlement(&self, application_id: u64, entitlement_id: u64) -> Result<(), Error> {
         let path = format!("/applications/{application_id}/entitlements/{entitlement_id}/consume");
         done(self.call("POST", path.as_str(), None))
@@ -203,6 +217,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.role_connections(application_id)?;
     /// ```
+    #[unconfined]
     pub fn role_connections(&self, application_id: u64) -> Result<Vec<RoleConnection>, Error> {
         let path = format!("/applications/{application_id}/role-connections/metadata");
         read_list(self.call("GET", path.as_str(), None)?, RoleConnection::from_json)
@@ -215,6 +230,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.set_role_connections(application_id, &[NewRoleConnection::new(RoleConnectionKind::IntegerLessThanEqual, "key", "name", "description")])?;
     /// ```
+    #[unconfined]
     pub fn set_role_connections(
         &self,
         application_id: u64,
@@ -231,6 +247,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_channel(channel_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_channel(&self, channel_id: u64) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -243,6 +260,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_channel(channel_id, &UpdateChannel::new())?;
     /// ```
+    #[unconfined]
     pub fn update_channel(&self, channel_id: u64, settings: &UpdateChannel) -> Result<Channel, Error> {
         let path = format!("/channels/{channel_id}");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Channel::from_json)
@@ -255,6 +273,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.follow_channel(channel_id, webhook_channel_id)?;
     /// ```
+    #[unconfined]
     pub fn follow_channel(&self, channel_id: u64, webhook_channel_id: u64) -> Result<ChannelFollower, Error> {
         let path = format!("/channels/{channel_id}/followers");
         read(self.call("POST", path.as_str(), Some(Value::object().with("webhook_channel_id", Value::from_id(webhook_channel_id))))?, ChannelFollower::from_json)
@@ -267,6 +286,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.channel_invites(channel_id)?;
     /// ```
+    #[unconfined]
     pub fn channel_invites(&self, channel_id: u64) -> Result<Vec<Invite>, Error> {
         let path = format!("/channels/{channel_id}/invites");
         read_list(self.call("GET", path.as_str(), None)?, Invite::from_json)
@@ -279,6 +299,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_invite(channel_id, &CreateInvite::new())?;
     /// ```
+    #[unconfined]
     pub fn create_invite(&self, channel_id: u64, settings: &CreateInvite) -> Result<Invite, Error> {
         let path = format!("/channels/{channel_id}/invites");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Invite::from_json)
@@ -291,6 +312,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.pins(channel_id, &PinsQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn pins(&self, channel_id: u64, query: &PinsQuery) -> Result<Pins, Error> {
         let path = format!("/channels/{channel_id}/messages/pins");
         read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Pins::from_json)
@@ -303,6 +325,7 @@ impl Rest {
     /// ```rattle
     /// rest.pin(channel_id, message_id)?;
     /// ```
+    #[unconfined]
     pub fn pin(&self, channel_id: u64, message_id: u64) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/messages/pins/{message_id}");
         done(self.call("PUT", path.as_str(), None))
@@ -315,6 +338,7 @@ impl Rest {
     /// ```rattle
     /// rest.unpin(channel_id, message_id)?;
     /// ```
+    #[unconfined]
     pub fn unpin(&self, channel_id: u64, message_id: u64) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/messages/pins/{message_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -327,6 +351,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.publish_message(channel_id, message_id)?;
     /// ```
+    #[unconfined]
     pub fn publish_message(&self, channel_id: u64, message_id: u64) -> Result<Message, Error> {
         let path = format!("/channels/{channel_id}/messages/{message_id}/crosspost");
         read(self.call("POST", path.as_str(), None)?, Message::from_json)
@@ -339,6 +364,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_thread_from_message(channel_id, message_id, &CreateThreadFromMessage::new("name"))?;
     /// ```
+    #[unconfined]
     pub fn create_thread_from_message(
         &self,
         channel_id: u64,
@@ -356,6 +382,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.member_permissions_in(channel_id, user_id)?;
     /// ```
+    #[unconfined]
     pub fn member_permissions_in(&self, channel_id: u64, user_id: u64) -> Result<Permissions, Error> {
         let path = format!("/channels/{channel_id}/permissions/member/{user_id}");
         read(self.call("GET", path.as_str(), None)?, Permissions::from_json)
@@ -368,6 +395,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.role_permissions_in(channel_id, role_id)?;
     /// ```
+    #[unconfined]
     pub fn role_permissions_in(&self, channel_id: u64, role_id: u64) -> Result<Permissions, Error> {
         let path = format!("/channels/{channel_id}/permissions/role/{role_id}");
         read(self.call("GET", path.as_str(), None)?, Permissions::from_json)
@@ -380,6 +408,7 @@ impl Rest {
     /// ```rattle
     /// rest.set_permissions(channel_id, overwrite_id, &SetPermissions::new(OverwriteKind::Role))?;
     /// ```
+    #[unconfined]
     pub fn set_permissions(
         &self,
         channel_id: u64,
@@ -397,6 +426,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_permissions(channel_id, overwrite_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_permissions(&self, channel_id: u64, overwrite_id: u64) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/permissions/{overwrite_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -409,6 +439,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.old_pins(channel_id)?;
     /// ```
+    #[unconfined]
     pub fn old_pins(&self, channel_id: u64) -> Result<Vec<Message>, Error> {
         let path = format!("/channels/{channel_id}/pins");
         read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
@@ -421,6 +452,7 @@ impl Rest {
     /// ```rattle
     /// rest.old_pin(channel_id, message_id)?;
     /// ```
+    #[unconfined]
     pub fn old_pin(&self, channel_id: u64, message_id: u64) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/pins/{message_id}");
         done(self.call("PUT", path.as_str(), None))
@@ -433,6 +465,7 @@ impl Rest {
     /// ```rattle
     /// rest.old_unpin(channel_id, message_id)?;
     /// ```
+    #[unconfined]
     pub fn old_unpin(&self, channel_id: u64, message_id: u64) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/pins/{message_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -445,6 +478,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.poll_voters(channel_id, message_id, answer_id, &PollVotersQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn poll_voters(
         &self,
         channel_id: u64,
@@ -463,6 +497,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.end_poll(channel_id, message_id)?;
     /// ```
+    #[unconfined]
     pub fn end_poll(&self, channel_id: u64, message_id: u64) -> Result<Message, Error> {
         let path = format!("/channels/{channel_id}/polls/{message_id}/expire");
         read(self.call("POST", path.as_str(), None)?, Message::from_json)
@@ -475,6 +510,7 @@ impl Rest {
     /// ```rattle
     /// rest.remove_group_member(channel_id, user_id)?;
     /// ```
+    #[unconfined]
     pub fn remove_group_member(&self, channel_id: u64, user_id: u64) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/recipients/{user_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -487,6 +523,7 @@ impl Rest {
     /// ```rattle
     /// rest.play_sound(channel_id, &PlaySound::new(sound_id))?;
     /// ```
+    #[unconfined]
     pub fn play_sound(&self, channel_id: u64, settings: &PlaySound) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/send-soundboard-sound");
         done(self.call("POST", path.as_str(), Some(settings.to_value())))
@@ -499,6 +536,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.thread_members(channel_id, &ThreadMembersQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn thread_members(&self, channel_id: u64, query: &ThreadMembersQuery) -> Result<Vec<ThreadMember>, Error> {
         let path = format!("/channels/{channel_id}/thread-members?with_member=true");
         read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, ThreadMember::from_json)
@@ -511,6 +549,7 @@ impl Rest {
     /// ```rattle
     /// rest.join_thread(channel_id)?;
     /// ```
+    #[unconfined]
     pub fn join_thread(&self, channel_id: u64) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/thread-members/@me");
         done(self.call("PUT", path.as_str(), None))
@@ -523,6 +562,7 @@ impl Rest {
     /// ```rattle
     /// rest.leave_thread(channel_id)?;
     /// ```
+    #[unconfined]
     pub fn leave_thread(&self, channel_id: u64) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/thread-members/@me");
         done(self.call("DELETE", path.as_str(), None))
@@ -535,6 +575,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.thread_member(channel_id, user_id)?;
     /// ```
+    #[unconfined]
     pub fn thread_member(&self, channel_id: u64, user_id: u64) -> Result<ThreadMember, Error> {
         let path = format!("/channels/{channel_id}/thread-members/{user_id}?with_member=true");
         read(self.call("GET", path.as_str(), None)?, ThreadMember::from_json)
@@ -547,6 +588,7 @@ impl Rest {
     /// ```rattle
     /// rest.add_thread_member(channel_id, user_id)?;
     /// ```
+    #[unconfined]
     pub fn add_thread_member(&self, channel_id: u64, user_id: u64) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/thread-members/{user_id}");
         done(self.call("PUT", path.as_str(), None))
@@ -559,6 +601,7 @@ impl Rest {
     /// ```rattle
     /// rest.remove_thread_member(channel_id, user_id)?;
     /// ```
+    #[unconfined]
     pub fn remove_thread_member(&self, channel_id: u64, user_id: u64) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/thread-members/{user_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -571,6 +614,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_thread(channel_id, &CreateThread::new("name"))?;
     /// ```
+    #[unconfined]
     pub fn create_thread(&self, channel_id: u64, settings: &CreateThread) -> Result<Channel, Error> {
         let path = format!("/channels/{channel_id}/threads");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Channel::from_json)
@@ -583,6 +627,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.private_archived_threads(channel_id, &PrivateArchivedThreadsQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn private_archived_threads(
         &self,
         channel_id: u64,
@@ -599,6 +644,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.public_archived_threads(channel_id, &PublicArchivedThreadsQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn public_archived_threads(
         &self,
         channel_id: u64,
@@ -615,6 +661,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.search_threads(channel_id, &SearchThreadsQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn search_threads(&self, channel_id: u64, query: &SearchThreadsQuery) -> Result<ThreadSearch, Error> {
         let path = format!("/channels/{channel_id}/threads/search");
         read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, ThreadSearch::from_json)
@@ -627,6 +674,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.my_private_archived_threads(channel_id, &MyPrivateArchivedThreadsQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn my_private_archived_threads(
         &self,
         channel_id: u64,
@@ -643,6 +691,7 @@ impl Rest {
     /// ```rattle
     /// rest.set_voice_status(channel_id, &SetVoiceStatus::new())?;
     /// ```
+    #[unconfined]
     pub fn set_voice_status(&self, channel_id: u64, settings: &SetVoiceStatus) -> Result<(), Error> {
         let path = format!("/channels/{channel_id}/voice-status");
         done(self.call("PUT", path.as_str(), Some(settings.to_value())))
@@ -655,6 +704,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.channel_webhooks(channel_id)?;
     /// ```
+    #[unconfined]
     pub fn channel_webhooks(&self, channel_id: u64) -> Result<Vec<Webhook>, Error> {
         let path = format!("/channels/{channel_id}/webhooks");
         read_list(self.call("GET", path.as_str(), None)?, Webhook::from_json)
@@ -667,6 +717,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_webhook(channel_id, &CreateWebhook::new("name"))?;
     /// ```
+    #[unconfined]
     pub fn create_webhook(&self, channel_id: u64, settings: &CreateWebhook) -> Result<Webhook, Error> {
         let path = format!("/channels/{channel_id}/webhooks");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Webhook::from_json)
@@ -679,6 +730,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.gateway()?;
     /// ```
+    #[unconfined]
     pub fn gateway(&self) -> Result<Gateway, Error> {
         let path = format!("/gateway");
         read(self.call("GET", path.as_str(), None)?, Gateway::from_json)
@@ -691,6 +743,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.bot_gateway()?;
     /// ```
+    #[unconfined]
     pub fn bot_gateway(&self) -> Result<BotGateway, Error> {
         let path = format!("/gateway/bot");
         read(self.call("GET", path.as_str(), None)?, BotGateway::from_json)
@@ -703,6 +756,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.template("code")?;
     /// ```
+    #[unconfined]
     pub fn template(&self, code: &str) -> Result<Template, Error> {
         let code = encode(code);
         let path = format!("/guilds/templates/{code}");
@@ -716,6 +770,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_guild(guild_id, &UpdateGuild::new())?;
     /// ```
+    #[unconfined]
     pub fn update_guild(&self, guild_id: u64, settings: &UpdateGuild) -> Result<Guild, Error> {
         let path = format!("/guilds/{guild_id}");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Guild::from_json)
@@ -728,6 +783,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.audit_log(guild_id, &AuditLogQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn audit_log(&self, guild_id: u64, query: &AuditLogQuery) -> Result<AuditLog, Error> {
         let path = format!("/guilds/{guild_id}/audit-logs");
         read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, AuditLog::from_json)
@@ -740,6 +796,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.auto_mod_rules(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn auto_mod_rules(&self, guild_id: u64) -> Result<Vec<AutoModRule>, Error> {
         let path = format!("/guilds/{guild_id}/auto-moderation/rules");
         read_list(self.call("GET", path.as_str(), None)?, AutoModRule::from_json)
@@ -752,6 +809,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_auto_mod_rule(guild_id, &CreateAutoModRule::new("name", AutoModEvent::MessageSend, AutoModTriggerKind::Keyword))?;
     /// ```
+    #[unconfined]
     pub fn create_auto_mod_rule(&self, guild_id: u64, settings: &CreateAutoModRule) -> Result<AutoModRule, Error> {
         let path = format!("/guilds/{guild_id}/auto-moderation/rules");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, AutoModRule::from_json)
@@ -764,6 +822,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.auto_mod_rule(guild_id, rule_id)?;
     /// ```
+    #[unconfined]
     pub fn auto_mod_rule(&self, guild_id: u64, rule_id: u64) -> Result<AutoModRule, Error> {
         let path = format!("/guilds/{guild_id}/auto-moderation/rules/{rule_id}");
         read(self.call("GET", path.as_str(), None)?, AutoModRule::from_json)
@@ -776,6 +835,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_auto_mod_rule(guild_id, rule_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_auto_mod_rule(&self, guild_id: u64, rule_id: u64) -> Result<(), Error> {
         let path = format!("/guilds/{guild_id}/auto-moderation/rules/{rule_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -788,6 +848,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_auto_mod_rule(guild_id, rule_id, &UpdateAutoModRule::new())?;
     /// ```
+    #[unconfined]
     pub fn update_auto_mod_rule(
         &self,
         guild_id: u64,
@@ -805,6 +866,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.bans(guild_id, &BansQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn bans(&self, guild_id: u64, query: &BansQuery) -> Result<Vec<Ban>, Error> {
         let path = format!("/guilds/{guild_id}/bans");
         read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Ban::from_json)
@@ -817,6 +879,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.ban_of(guild_id, user_id)?;
     /// ```
+    #[unconfined]
     pub fn ban_of(&self, guild_id: u64, user_id: u64) -> Result<Ban, Error> {
         let path = format!("/guilds/{guild_id}/bans/{user_id}");
         read(self.call("GET", path.as_str(), None)?, Ban::from_json)
@@ -829,6 +892,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.ban_all(guild_id, &BanAll::new(&[user_id]))?;
     /// ```
+    #[unconfined]
     pub fn ban_all(&self, guild_id: u64, settings: &BanAll) -> Result<BanAllResult, Error> {
         let path = format!("/guilds/{guild_id}/bulk-ban");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, BanAllResult::from_json)
@@ -841,6 +905,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_channel(guild_id, &CreateChannel::new("name"))?;
     /// ```
+    #[unconfined]
     pub fn create_channel(&self, guild_id: u64, settings: &CreateChannel) -> Result<Channel, Error> {
         let path = format!("/guilds/{guild_id}/channels");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Channel::from_json)
@@ -853,6 +918,7 @@ impl Rest {
     /// ```rattle
     /// rest.move_channels(guild_id, &[ChannelPlace::new()])?;
     /// ```
+    #[unconfined]
     pub fn move_channels(&self, guild_id: u64, all: &[ChannelPlace]) -> Result<(), Error> {
         let path = format!("/guilds/{guild_id}/channels");
         done(self.call("PATCH", path.as_str(), Some(values(all))))
@@ -865,6 +931,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.guild_emojis(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn guild_emojis(&self, guild_id: u64) -> Result<Vec<GuildEmoji>, Error> {
         let path = format!("/guilds/{guild_id}/emojis");
         read_list(self.call("GET", path.as_str(), None)?, GuildEmoji::from_json)
@@ -877,6 +944,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_guild_emoji(guild_id, &CreateGuildEmoji::new("name", "image"))?;
     /// ```
+    #[unconfined]
     pub fn create_guild_emoji(&self, guild_id: u64, settings: &CreateGuildEmoji) -> Result<GuildEmoji, Error> {
         let path = format!("/guilds/{guild_id}/emojis");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, GuildEmoji::from_json)
@@ -889,6 +957,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.guild_emoji(guild_id, emoji_id)?;
     /// ```
+    #[unconfined]
     pub fn guild_emoji(&self, guild_id: u64, emoji_id: u64) -> Result<GuildEmoji, Error> {
         let path = format!("/guilds/{guild_id}/emojis/{emoji_id}");
         read(self.call("GET", path.as_str(), None)?, GuildEmoji::from_json)
@@ -901,6 +970,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_guild_emoji(guild_id, emoji_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_guild_emoji(&self, guild_id: u64, emoji_id: u64) -> Result<(), Error> {
         let path = format!("/guilds/{guild_id}/emojis/{emoji_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -913,6 +983,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_guild_emoji(guild_id, emoji_id, &UpdateGuildEmoji::new())?;
     /// ```
+    #[unconfined]
     pub fn update_guild_emoji(
         &self,
         guild_id: u64,
@@ -930,6 +1001,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.set_incident_actions(guild_id, &SetIncidentActions::new())?;
     /// ```
+    #[unconfined]
     pub fn set_incident_actions(&self, guild_id: u64, settings: &SetIncidentActions) -> Result<Incidents, Error> {
         let path = format!("/guilds/{guild_id}/incident-actions");
         read(self.call("PUT", path.as_str(), Some(settings.to_value()))?, Incidents::from_json)
@@ -942,6 +1014,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.integrations(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn integrations(&self, guild_id: u64) -> Result<Vec<Integration>, Error> {
         let path = format!("/guilds/{guild_id}/integrations");
         read_list(self.call("GET", path.as_str(), None)?, Integration::from_json)
@@ -954,6 +1027,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_integration(guild_id, integration_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_integration(&self, guild_id: u64, integration_id: u64) -> Result<(), Error> {
         let path = format!("/guilds/{guild_id}/integrations/{integration_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -966,6 +1040,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.guild_invites(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn guild_invites(&self, guild_id: u64) -> Result<Vec<Invite>, Error> {
         let path = format!("/guilds/{guild_id}/invites");
         read_list(self.call("GET", path.as_str(), None)?, Invite::from_json)
@@ -978,6 +1053,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.members(guild_id, &MembersQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn members(&self, guild_id: u64, query: &MembersQuery) -> Result<Vec<Member>, Error> {
         let path = format!("/guilds/{guild_id}/members");
         read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Member::from_json)
@@ -990,6 +1066,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_me_in(guild_id, &UpdateMeIn::new())?;
     /// ```
+    #[unconfined]
     pub fn update_me_in(&self, guild_id: u64, settings: &UpdateMeIn) -> Result<Member, Error> {
         let path = format!("/guilds/{guild_id}/members/@me");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Member::from_json)
@@ -1002,6 +1079,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.search_members(guild_id, &SearchMembersQuery::new("query"))?;
     /// ```
+    #[unconfined]
     pub fn search_members(&self, guild_id: u64, query: &SearchMembersQuery) -> Result<Vec<Member>, Error> {
         let path = format!("/guilds/{guild_id}/members/search");
         read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Member::from_json)
@@ -1014,6 +1092,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.add_member(guild_id, user_id, &AddMember::new("access_token"))?;
     /// ```
+    #[unconfined]
     pub fn add_member(&self, guild_id: u64, user_id: u64, settings: &AddMember) -> Result<Option<Member>, Error> {
         let path = format!("/guilds/{guild_id}/members/{user_id}");
         read_maybe(self.call("PUT", path.as_str(), Some(settings.to_value()))?, Member::from_json)
@@ -1026,6 +1105,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_member(guild_id, user_id, &UpdateMember::new())?;
     /// ```
+    #[unconfined]
     pub fn update_member(&self, guild_id: u64, user_id: u64, settings: &UpdateMember) -> Result<Member, Error> {
         let path = format!("/guilds/{guild_id}/members/{user_id}");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Member::from_json)
@@ -1038,6 +1118,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.search_messages(guild_id, &SearchMessagesQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn search_messages(&self, guild_id: u64, query: &SearchMessagesQuery) -> Result<MessageSearch, Error> {
         let path = format!("/guilds/{guild_id}/messages/search");
         read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, MessageSearch::from_json)
@@ -1050,6 +1131,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.server_guide(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn server_guide(&self, guild_id: u64) -> Result<Option<ServerGuide>, Error> {
         let path = format!("/guilds/{guild_id}/new-member-welcome");
         read_maybe(self.call("GET", path.as_str(), None)?, ServerGuide::from_json)
@@ -1062,6 +1144,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.onboarding(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn onboarding(&self, guild_id: u64) -> Result<Onboarding, Error> {
         let path = format!("/guilds/{guild_id}/onboarding");
         read(self.call("GET", path.as_str(), None)?, Onboarding::from_json)
@@ -1074,6 +1157,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.set_onboarding(guild_id, &SetOnboarding::new())?;
     /// ```
+    #[unconfined]
     pub fn set_onboarding(&self, guild_id: u64, settings: &SetOnboarding) -> Result<Onboarding, Error> {
         let path = format!("/guilds/{guild_id}/onboarding");
         read(self.call("PUT", path.as_str(), Some(settings.to_value()))?, Onboarding::from_json)
@@ -1086,6 +1170,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.member_permissions(guild_id, user_id)?;
     /// ```
+    #[unconfined]
     pub fn member_permissions(&self, guild_id: u64, user_id: u64) -> Result<Permissions, Error> {
         let path = format!("/guilds/{guild_id}/permissions/member/{user_id}");
         read(self.call("GET", path.as_str(), None)?, Permissions::from_json)
@@ -1098,6 +1183,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.role_permissions(guild_id, role_id)?;
     /// ```
+    #[unconfined]
     pub fn role_permissions(&self, guild_id: u64, role_id: u64) -> Result<Permissions, Error> {
         let path = format!("/guilds/{guild_id}/permissions/role/{role_id}");
         read(self.call("GET", path.as_str(), None)?, Permissions::from_json)
@@ -1110,6 +1196,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.guild_preview(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn guild_preview(&self, guild_id: u64) -> Result<GuildPreview, Error> {
         let path = format!("/guilds/{guild_id}/preview");
         read(self.call("GET", path.as_str(), None)?, GuildPreview::from_json)
@@ -1122,6 +1209,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.count_prune(guild_id, &CountPruneQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn count_prune(&self, guild_id: u64, query: &CountPruneQuery) -> Result<PruneCount, Error> {
         let path = format!("/guilds/{guild_id}/prune");
         read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, PruneCount::from_json)
@@ -1134,6 +1222,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.prune(guild_id, &Prune::new())?;
     /// ```
+    #[unconfined]
     pub fn prune(&self, guild_id: u64, settings: &Prune) -> Result<PruneCount, Error> {
         let path = format!("/guilds/{guild_id}/prune");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, PruneCount::from_json)
@@ -1146,6 +1235,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.guild_voice_regions(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn guild_voice_regions(&self, guild_id: u64) -> Result<Vec<VoiceRegion>, Error> {
         let path = format!("/guilds/{guild_id}/regions");
         read_list(self.call("GET", path.as_str(), None)?, VoiceRegion::from_json)
@@ -1158,6 +1248,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.join_requests(guild_id, &JoinRequestsQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn join_requests(&self, guild_id: u64, query: &JoinRequestsQuery) -> Result<JoinRequests, Error> {
         let path = format!("/guilds/{guild_id}/requests");
         read(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, JoinRequests::from_json)
@@ -1170,6 +1261,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.decide_join_request(guild_id, request_id, &DecideJoinRequest::new())?;
     /// ```
+    #[unconfined]
     pub fn decide_join_request(
         &self,
         guild_id: u64,
@@ -1187,6 +1279,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_role(guild_id, &CreateRole::new())?;
     /// ```
+    #[unconfined]
     pub fn create_role(&self, guild_id: u64, settings: &CreateRole) -> Result<Role, Error> {
         let path = format!("/guilds/{guild_id}/roles");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Role::from_json)
@@ -1199,6 +1292,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.move_roles(guild_id, &[RolePlace::new()])?;
     /// ```
+    #[unconfined]
     pub fn move_roles(&self, guild_id: u64, all: &[RolePlace]) -> Result<Vec<Role>, Error> {
         let path = format!("/guilds/{guild_id}/roles");
         read_list(self.call("PATCH", path.as_str(), Some(values(all)))?, Role::from_json)
@@ -1211,6 +1305,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.role_member_counts(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn role_member_counts(&self, guild_id: u64) -> Result<Value, Error> {
         let path = format!("/guilds/{guild_id}/roles/member-counts");
         self.call("GET", path.as_str(), None)
@@ -1223,6 +1318,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.role(guild_id, role_id)?;
     /// ```
+    #[unconfined]
     pub fn role(&self, guild_id: u64, role_id: u64) -> Result<Role, Error> {
         let path = format!("/guilds/{guild_id}/roles/{role_id}");
         read(self.call("GET", path.as_str(), None)?, Role::from_json)
@@ -1235,6 +1331,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_role(guild_id, role_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_role(&self, guild_id: u64, role_id: u64) -> Result<(), Error> {
         let path = format!("/guilds/{guild_id}/roles/{role_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -1247,6 +1344,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_role(guild_id, role_id, &UpdateRole::new())?;
     /// ```
+    #[unconfined]
     pub fn update_role(&self, guild_id: u64, role_id: u64, settings: &UpdateRole) -> Result<Role, Error> {
         let path = format!("/guilds/{guild_id}/roles/{role_id}");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Role::from_json)
@@ -1259,6 +1357,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.scheduled_events(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn scheduled_events(&self, guild_id: u64) -> Result<Vec<ScheduledEvent>, Error> {
         let path = format!("/guilds/{guild_id}/scheduled-events?with_user_count=true");
         read_list(self.call("GET", path.as_str(), None)?, ScheduledEvent::from_json)
@@ -1271,6 +1370,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_scheduled_event(guild_id, &CreateScheduledEvent::new("name", "2027-01-31T12:00:00+00:00", ScheduledEventPrivacy::GuildOnly, ScheduledEventKind::None))?;
     /// ```
+    #[unconfined]
     pub fn create_scheduled_event(
         &self,
         guild_id: u64,
@@ -1287,6 +1387,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.scheduled_event(guild_id, event_id)?;
     /// ```
+    #[unconfined]
     pub fn scheduled_event(&self, guild_id: u64, event_id: u64) -> Result<ScheduledEvent, Error> {
         let path = format!("/guilds/{guild_id}/scheduled-events/{event_id}?with_user_count=true");
         read(self.call("GET", path.as_str(), None)?, ScheduledEvent::from_json)
@@ -1299,6 +1400,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_scheduled_event(guild_id, event_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_scheduled_event(&self, guild_id: u64, event_id: u64) -> Result<(), Error> {
         let path = format!("/guilds/{guild_id}/scheduled-events/{event_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -1311,6 +1413,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_scheduled_event(guild_id, event_id, &UpdateScheduledEvent::new())?;
     /// ```
+    #[unconfined]
     pub fn update_scheduled_event(
         &self,
         guild_id: u64,
@@ -1328,6 +1431,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_event_exception(guild_id, event_id, &CreateEventException::new("2027-01-31T12:00:00+00:00"))?;
     /// ```
+    #[unconfined]
     pub fn create_event_exception(
         &self,
         guild_id: u64,
@@ -1345,6 +1449,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_event_exception(guild_id, event_id, exception_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_event_exception(&self, guild_id: u64, event_id: u64, exception_id: u64) -> Result<(), Error> {
         let path = format!("/guilds/{guild_id}/scheduled-events/{event_id}/exceptions/{exception_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -1357,6 +1462,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_event_exception(guild_id, event_id, exception_id, &UpdateEventException::new())?;
     /// ```
+    #[unconfined]
     pub fn update_event_exception(
         &self,
         guild_id: u64,
@@ -1375,6 +1481,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.event_users(guild_id, event_id, &EventUsersQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn event_users(
         &self,
         guild_id: u64,
@@ -1392,6 +1499,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.count_event_users(guild_id, event_id, &CountEventUsersQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn count_event_users(
         &self,
         guild_id: u64,
@@ -1409,6 +1517,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.event_exception_users(guild_id, event_id, exception_id, &EventExceptionUsersQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn event_exception_users(
         &self,
         guild_id: u64,
@@ -1427,6 +1536,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.guild_sounds(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn guild_sounds(&self, guild_id: u64) -> Result<Vec<Sound>, Error> {
         let path = format!("/guilds/{guild_id}/soundboard-sounds");
         read_list(self.call("GET", path.as_str(), None)?.get("items").clone(), Sound::from_json)
@@ -1439,6 +1549,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_sound(guild_id, &CreateSound::new("name", "sound"))?;
     /// ```
+    #[unconfined]
     pub fn create_sound(&self, guild_id: u64, settings: &CreateSound) -> Result<Sound, Error> {
         let path = format!("/guilds/{guild_id}/soundboard-sounds");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Sound::from_json)
@@ -1451,6 +1562,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.guild_sound(guild_id, sound_id)?;
     /// ```
+    #[unconfined]
     pub fn guild_sound(&self, guild_id: u64, sound_id: u64) -> Result<Sound, Error> {
         let path = format!("/guilds/{guild_id}/soundboard-sounds/{sound_id}");
         read(self.call("GET", path.as_str(), None)?, Sound::from_json)
@@ -1463,6 +1575,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_sound(guild_id, sound_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_sound(&self, guild_id: u64, sound_id: u64) -> Result<(), Error> {
         let path = format!("/guilds/{guild_id}/soundboard-sounds/{sound_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -1475,6 +1588,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_sound(guild_id, sound_id, &UpdateSound::new())?;
     /// ```
+    #[unconfined]
     pub fn update_sound(&self, guild_id: u64, sound_id: u64, settings: &UpdateSound) -> Result<Sound, Error> {
         let path = format!("/guilds/{guild_id}/soundboard-sounds/{sound_id}");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Sound::from_json)
@@ -1487,6 +1601,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.guild_stickers(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn guild_stickers(&self, guild_id: u64) -> Result<Vec<Sticker>, Error> {
         let path = format!("/guilds/{guild_id}/stickers");
         read_list(self.call("GET", path.as_str(), None)?, Sticker::from_json)
@@ -1499,6 +1614,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.guild_sticker(guild_id, sticker_id)?;
     /// ```
+    #[unconfined]
     pub fn guild_sticker(&self, guild_id: u64, sticker_id: u64) -> Result<Sticker, Error> {
         let path = format!("/guilds/{guild_id}/stickers/{sticker_id}");
         read(self.call("GET", path.as_str(), None)?, Sticker::from_json)
@@ -1511,6 +1627,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_sticker(guild_id, sticker_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_sticker(&self, guild_id: u64, sticker_id: u64) -> Result<(), Error> {
         let path = format!("/guilds/{guild_id}/stickers/{sticker_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -1523,6 +1640,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_sticker(guild_id, sticker_id, &UpdateSticker::new())?;
     /// ```
+    #[unconfined]
     pub fn update_sticker(&self, guild_id: u64, sticker_id: u64, settings: &UpdateSticker) -> Result<Sticker, Error> {
         let path = format!("/guilds/{guild_id}/stickers/{sticker_id}");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Sticker::from_json)
@@ -1535,6 +1653,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.templates(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn templates(&self, guild_id: u64) -> Result<Vec<Template>, Error> {
         let path = format!("/guilds/{guild_id}/templates");
         read_list(self.call("GET", path.as_str(), None)?, Template::from_json)
@@ -1547,6 +1666,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_template(guild_id, &CreateTemplate::new("name"))?;
     /// ```
+    #[unconfined]
     pub fn create_template(&self, guild_id: u64, settings: &CreateTemplate) -> Result<Template, Error> {
         let path = format!("/guilds/{guild_id}/templates");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Template::from_json)
@@ -1559,6 +1679,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.sync_template(guild_id, "code")?;
     /// ```
+    #[unconfined]
     pub fn sync_template(&self, guild_id: u64, code: &str) -> Result<Template, Error> {
         let code = encode(code);
         let path = format!("/guilds/{guild_id}/templates/{code}");
@@ -1572,6 +1693,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.delete_template(guild_id, "code")?;
     /// ```
+    #[unconfined]
     pub fn delete_template(&self, guild_id: u64, code: &str) -> Result<Template, Error> {
         let code = encode(code);
         let path = format!("/guilds/{guild_id}/templates/{code}");
@@ -1585,6 +1707,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_template(guild_id, "code", &UpdateTemplate::new())?;
     /// ```
+    #[unconfined]
     pub fn update_template(&self, guild_id: u64, code: &str, settings: &UpdateTemplate) -> Result<Template, Error> {
         let code = encode(code);
         let path = format!("/guilds/{guild_id}/templates/{code}");
@@ -1598,6 +1721,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.active_threads(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn active_threads(&self, guild_id: u64) -> Result<Threads, Error> {
         let path = format!("/guilds/{guild_id}/threads/active");
         read(self.call("GET", path.as_str(), None)?, Threads::from_json)
@@ -1610,6 +1734,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.vanity_invite(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn vanity_invite(&self, guild_id: u64) -> Result<VanityInvite, Error> {
         let path = format!("/guilds/{guild_id}/vanity-url");
         read(self.call("GET", path.as_str(), None)?, VanityInvite::from_json)
@@ -1622,6 +1747,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.my_voice_state(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn my_voice_state(&self, guild_id: u64) -> Result<VoiceState, Error> {
         let path = format!("/guilds/{guild_id}/voice-states/@me");
         read(self.call("GET", path.as_str(), None)?, VoiceState::from_json)
@@ -1634,6 +1760,7 @@ impl Rest {
     /// ```rattle
     /// rest.update_my_voice_state(guild_id, &UpdateMyVoiceState::new())?;
     /// ```
+    #[unconfined]
     pub fn update_my_voice_state(&self, guild_id: u64, settings: &UpdateMyVoiceState) -> Result<(), Error> {
         let path = format!("/guilds/{guild_id}/voice-states/@me");
         done(self.call("PATCH", path.as_str(), Some(settings.to_value())))
@@ -1646,6 +1773,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.voice_state(guild_id, user_id)?;
     /// ```
+    #[unconfined]
     pub fn voice_state(&self, guild_id: u64, user_id: u64) -> Result<VoiceState, Error> {
         let path = format!("/guilds/{guild_id}/voice-states/{user_id}");
         read(self.call("GET", path.as_str(), None)?, VoiceState::from_json)
@@ -1658,6 +1786,7 @@ impl Rest {
     /// ```rattle
     /// rest.update_voice_state(guild_id, user_id, &UpdateVoiceState::new())?;
     /// ```
+    #[unconfined]
     pub fn update_voice_state(&self, guild_id: u64, user_id: u64, settings: &UpdateVoiceState) -> Result<(), Error> {
         let path = format!("/guilds/{guild_id}/voice-states/{user_id}");
         done(self.call("PATCH", path.as_str(), Some(settings.to_value())))
@@ -1670,6 +1799,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.guild_webhooks(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn guild_webhooks(&self, guild_id: u64) -> Result<Vec<Webhook>, Error> {
         let path = format!("/guilds/{guild_id}/webhooks");
         read_list(self.call("GET", path.as_str(), None)?, Webhook::from_json)
@@ -1682,6 +1812,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.welcome_screen(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn welcome_screen(&self, guild_id: u64) -> Result<WelcomeScreen, Error> {
         let path = format!("/guilds/{guild_id}/welcome-screen");
         read(self.call("GET", path.as_str(), None)?, WelcomeScreen::from_json)
@@ -1694,6 +1825,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_welcome_screen(guild_id, &UpdateWelcomeScreen::new())?;
     /// ```
+    #[unconfined]
     pub fn update_welcome_screen(
         &self,
         guild_id: u64,
@@ -1710,6 +1842,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.widget_settings(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn widget_settings(&self, guild_id: u64) -> Result<WidgetSettings, Error> {
         let path = format!("/guilds/{guild_id}/widget");
         read(self.call("GET", path.as_str(), None)?, WidgetSettings::from_json)
@@ -1722,6 +1855,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_widget_settings(guild_id, &UpdateWidgetSettings::new())?;
     /// ```
+    #[unconfined]
     pub fn update_widget_settings(
         &self,
         guild_id: u64,
@@ -1738,6 +1872,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.widget(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn widget(&self, guild_id: u64) -> Result<Widget, Error> {
         let path = format!("/guilds/{guild_id}/widget.json");
         read(self.call("GET", path.as_str(), None)?, Widget::from_json)
@@ -1750,6 +1885,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.invite("code", &InviteQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn invite(&self, code: &str, query: &InviteQuery) -> Result<Invite, Error> {
         let code = encode(code);
         let path = format!("/invites/{code}?with_counts=true");
@@ -1763,6 +1899,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.delete_invite("code")?;
     /// ```
+    #[unconfined]
     pub fn delete_invite(&self, code: &str) -> Result<Invite, Error> {
         let code = encode(code);
         let path = format!("/invites/{code}");
@@ -1776,6 +1913,7 @@ impl Rest {
     /// ```rattle
     /// rest.add_invite_targets("code", &[user_id])?;
     /// ```
+    #[unconfined]
     pub fn add_invite_targets(&self, code: &str, user_ids: &[u64]) -> Result<(), Error> {
         let code = encode(code);
         let path = format!("/invites/{code}/target-users/bulk-add");
@@ -1789,6 +1927,7 @@ impl Rest {
     /// ```rattle
     /// rest.remove_invite_targets("code", &[user_id])?;
     /// ```
+    #[unconfined]
     pub fn remove_invite_targets(&self, code: &str, user_ids: &[u64]) -> Result<(), Error> {
         let code = encode(code);
         let path = format!("/invites/{code}/target-users/bulk-delete");
@@ -1802,6 +1941,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.invite_targets_status("code")?;
     /// ```
+    #[unconfined]
     pub fn invite_targets_status(&self, code: &str) -> Result<InviteTargetsStatus, Error> {
         let code = encode(code);
         let path = format!("/invites/{code}/target-users/job-status");
@@ -1815,6 +1955,7 @@ impl Rest {
     /// ```rattle
     /// rest.add_invite_target("code", user_id)?;
     /// ```
+    #[unconfined]
     pub fn add_invite_target(&self, code: &str, user_id: u64) -> Result<(), Error> {
         let code = encode(code);
         let path = format!("/invites/{code}/target-users/{user_id}");
@@ -1828,6 +1969,7 @@ impl Rest {
     /// ```rattle
     /// rest.remove_invite_target("code", user_id)?;
     /// ```
+    #[unconfined]
     pub fn remove_invite_target(&self, code: &str, user_id: u64) -> Result<(), Error> {
         let code = encode(code);
         let path = format!("/invites/{code}/target-users/{user_id}");
@@ -1841,6 +1983,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.join_lobby(&JoinLobby::new("secret"))?;
     /// ```
+    #[unconfined]
     pub fn join_lobby(&self, settings: &JoinLobby) -> Result<Lobby, Error> {
         let path = format!("/lobbies");
         read(self.call("PUT", path.as_str(), Some(settings.to_value()))?, Lobby::from_json)
@@ -1853,6 +1996,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_lobby(&CreateLobby::new())?;
     /// ```
+    #[unconfined]
     pub fn create_lobby(&self, settings: &CreateLobby) -> Result<Lobby, Error> {
         let path = format!("/lobbies");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Lobby::from_json)
@@ -1865,6 +2009,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.lobby(lobby_id)?;
     /// ```
+    #[unconfined]
     pub fn lobby(&self, lobby_id: u64) -> Result<Lobby, Error> {
         let path = format!("/lobbies/{lobby_id}");
         read(self.call("GET", path.as_str(), None)?, Lobby::from_json)
@@ -1877,6 +2022,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_lobby(lobby_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_lobby(&self, lobby_id: u64) -> Result<(), Error> {
         let path = format!("/lobbies/{lobby_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -1889,6 +2035,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_lobby(lobby_id, &UpdateLobby::new())?;
     /// ```
+    #[unconfined]
     pub fn update_lobby(&self, lobby_id: u64, settings: &UpdateLobby) -> Result<Lobby, Error> {
         let path = format!("/lobbies/{lobby_id}");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Lobby::from_json)
@@ -1901,6 +2048,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.link_lobby(lobby_id, &LinkLobby::new())?;
     /// ```
+    #[unconfined]
     pub fn link_lobby(&self, lobby_id: u64, settings: &LinkLobby) -> Result<Lobby, Error> {
         let path = format!("/lobbies/{lobby_id}/channel-linking");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Lobby::from_json)
@@ -1913,6 +2061,7 @@ impl Rest {
     /// ```rattle
     /// rest.leave_lobby(lobby_id)?;
     /// ```
+    #[unconfined]
     pub fn leave_lobby(&self, lobby_id: u64) -> Result<(), Error> {
         let path = format!("/lobbies/{lobby_id}/members/@me");
         done(self.call("DELETE", path.as_str(), None))
@@ -1925,6 +2074,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_my_lobby_invite(lobby_id)?;
     /// ```
+    #[unconfined]
     pub fn create_my_lobby_invite(&self, lobby_id: u64) -> Result<LobbyInvite, Error> {
         let path = format!("/lobbies/{lobby_id}/members/@me/invites");
         read(self.call("POST", path.as_str(), None)?, LobbyInvite::from_json)
@@ -1937,6 +2087,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.change_lobby_members(lobby_id, &[LobbyMemberChange::new(other_id)])?;
     /// ```
+    #[unconfined]
     pub fn change_lobby_members(&self, lobby_id: u64, all: &[LobbyMemberChange]) -> Result<Vec<LobbyMember>, Error> {
         let path = format!("/lobbies/{lobby_id}/members/bulk");
         read_list(self.call("POST", path.as_str(), Some(values(all)))?, LobbyMember::from_json)
@@ -1949,6 +2100,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.add_lobby_member(lobby_id, user_id, &AddLobbyMember::new())?;
     /// ```
+    #[unconfined]
     pub fn add_lobby_member(
         &self,
         lobby_id: u64,
@@ -1966,6 +2118,7 @@ impl Rest {
     /// ```rattle
     /// rest.remove_lobby_member(lobby_id, user_id)?;
     /// ```
+    #[unconfined]
     pub fn remove_lobby_member(&self, lobby_id: u64, user_id: u64) -> Result<(), Error> {
         let path = format!("/lobbies/{lobby_id}/members/{user_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -1978,6 +2131,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.create_lobby_invite(lobby_id, user_id)?;
     /// ```
+    #[unconfined]
     pub fn create_lobby_invite(&self, lobby_id: u64, user_id: u64) -> Result<LobbyInvite, Error> {
         let path = format!("/lobbies/{lobby_id}/members/{user_id}/invites");
         read(self.call("POST", path.as_str(), None)?, LobbyInvite::from_json)
@@ -1990,6 +2144,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.lobby_messages(lobby_id, &LobbyMessagesQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn lobby_messages(&self, lobby_id: u64, query: &LobbyMessagesQuery) -> Result<Vec<LobbyMessage>, Error> {
         let path = format!("/lobbies/{lobby_id}/messages");
         read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, LobbyMessage::from_json)
@@ -2002,6 +2157,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.authorization()?;
     /// ```
+    #[unconfined]
     pub fn authorization(&self) -> Result<Authorization, Error> {
         let path = format!("/oauth2/@me");
         read(self.call("GET", path.as_str(), None)?, Authorization::from_json)
@@ -2014,6 +2170,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.oauth2_application()?;
     /// ```
+    #[unconfined]
     pub fn oauth2_application(&self) -> Result<Application, Error> {
         let path = format!("/oauth2/applications/@me");
         read(self.call("GET", path.as_str(), None)?, Application::from_json)
@@ -2026,6 +2183,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.sign_in_keys()?;
     /// ```
+    #[unconfined]
     pub fn sign_in_keys(&self) -> Result<Vec<SignInKey>, Error> {
         let path = format!("/oauth2/keys");
         read_list(self.call("GET", path.as_str(), None)?.get("keys").clone(), SignInKey::from_json)
@@ -2038,6 +2196,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.openid_user()?;
     /// ```
+    #[unconfined]
     pub fn openid_user(&self) -> Result<OpenIdUser, Error> {
         let path = format!("/oauth2/userinfo");
         read(self.call("GET", path.as_str(), None)?, OpenIdUser::from_json)
@@ -2050,6 +2209,7 @@ impl Rest {
     /// ```rattle
     /// rest.bot_unmerge_account("external_user_id")?;
     /// ```
+    #[unconfined]
     pub fn bot_unmerge_account(&self, external_user_id: &str) -> Result<(), Error> {
         let path = format!("/partner-sdk/provisional-accounts/unmerge/bot");
         done(self.call("POST", path.as_str(), Some(Value::object().with("external_user_id", Value::from_text(external_user_id)))))
@@ -2062,6 +2222,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.bot_provisional_token(&BotProvisionalToken::new("external_user_id"))?;
     /// ```
+    #[unconfined]
     pub fn bot_provisional_token(&self, settings: &BotProvisionalToken) -> Result<ProvisionalToken, Error> {
         let path = format!("/partner-sdk/token/bot");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, ProvisionalToken::from_json)
@@ -2074,6 +2235,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.subscriptions(sku_id, &SubscriptionsQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn subscriptions(&self, sku_id: u64, query: &SubscriptionsQuery) -> Result<Vec<Subscription>, Error> {
         let path = format!("/skus/{sku_id}/subscriptions");
         read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, Subscription::from_json)
@@ -2086,6 +2248,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.subscription(sku_id, subscription_id, &SubscriptionQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn subscription(
         &self,
         sku_id: u64,
@@ -2103,6 +2266,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.default_sounds()?;
     /// ```
+    #[unconfined]
     pub fn default_sounds(&self) -> Result<Vec<Sound>, Error> {
         let path = format!("/soundboard-default-sounds");
         read_list(self.call("GET", path.as_str(), None)?, Sound::from_json)
@@ -2115,6 +2279,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.start_stage(&StartStage::new("topic", channel_id))?;
     /// ```
+    #[unconfined]
     pub fn start_stage(&self, settings: &StartStage) -> Result<Stage, Error> {
         let path = format!("/stage-instances");
         read(self.call("POST", path.as_str(), Some(settings.to_value()))?, Stage::from_json)
@@ -2127,6 +2292,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.stage(channel_id)?;
     /// ```
+    #[unconfined]
     pub fn stage(&self, channel_id: u64) -> Result<Stage, Error> {
         let path = format!("/stage-instances/{channel_id}");
         read(self.call("GET", path.as_str(), None)?, Stage::from_json)
@@ -2139,6 +2305,7 @@ impl Rest {
     /// ```rattle
     /// rest.end_stage(channel_id)?;
     /// ```
+    #[unconfined]
     pub fn end_stage(&self, channel_id: u64) -> Result<(), Error> {
         let path = format!("/stage-instances/{channel_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -2151,6 +2318,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_stage(channel_id, &UpdateStage::new())?;
     /// ```
+    #[unconfined]
     pub fn update_stage(&self, channel_id: u64, settings: &UpdateStage) -> Result<Stage, Error> {
         let path = format!("/stage-instances/{channel_id}");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Stage::from_json)
@@ -2163,6 +2331,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.sticker_packs()?;
     /// ```
+    #[unconfined]
     pub fn sticker_packs(&self) -> Result<Vec<StickerPack>, Error> {
         let path = format!("/sticker-packs");
         read_list(self.call("GET", path.as_str(), None)?.get("sticker_packs").clone(), StickerPack::from_json)
@@ -2175,6 +2344,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.sticker_pack(pack_id)?;
     /// ```
+    #[unconfined]
     pub fn sticker_pack(&self, pack_id: u64) -> Result<StickerPack, Error> {
         let path = format!("/sticker-packs/{pack_id}");
         read(self.call("GET", path.as_str(), None)?, StickerPack::from_json)
@@ -2187,6 +2357,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.sticker(sticker_id)?;
     /// ```
+    #[unconfined]
     pub fn sticker(&self, sticker_id: u64) -> Result<Sticker, Error> {
         let path = format!("/stickers/{sticker_id}");
         read(self.call("GET", path.as_str(), None)?, Sticker::from_json)
@@ -2199,6 +2370,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_me(&UpdateMe::new("username"))?;
     /// ```
+    #[unconfined]
     pub fn update_me(&self, settings: &UpdateMe) -> Result<User, Error> {
         let path = format!("/users/@me");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, User::from_json)
@@ -2211,6 +2383,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.my_entitlements(application_id, &MyEntitlementsQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn my_entitlements(
         &self,
         application_id: u64,
@@ -2227,6 +2400,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.my_connections()?;
     /// ```
+    #[unconfined]
     pub fn my_connections(&self) -> Result<Vec<ConnectedAccount>, Error> {
         let path = format!("/users/@me/connections");
         read_list(self.call("GET", path.as_str(), None)?, ConnectedAccount::from_json)
@@ -2239,6 +2413,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.my_guilds(&MyGuildsQuery::new())?;
     /// ```
+    #[unconfined]
     pub fn my_guilds(&self, query: &MyGuildsQuery) -> Result<Vec<MyGuild>, Error> {
         let path = format!("/users/@me/guilds?with_counts=true");
         read_list(self.call("GET", with_query(path, &query.to_value()).as_str(), None)?, MyGuild::from_json)
@@ -2251,6 +2426,7 @@ impl Rest {
     /// ```rattle
     /// rest.leave_guild(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn leave_guild(&self, guild_id: u64) -> Result<(), Error> {
         let path = format!("/users/@me/guilds/{guild_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -2263,6 +2439,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.my_member(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn my_member(&self, guild_id: u64) -> Result<Member, Error> {
         let path = format!("/users/@me/guilds/{guild_id}/member");
         read(self.call("GET", path.as_str(), None)?, Member::from_json)
@@ -2275,6 +2452,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.voice_regions()?;
     /// ```
+    #[unconfined]
     pub fn voice_regions(&self) -> Result<Vec<VoiceRegion>, Error> {
         let path = format!("/voice/regions");
         read_list(self.call("GET", path.as_str(), None)?, VoiceRegion::from_json)
@@ -2287,6 +2465,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.webhook(webhook_id)?;
     /// ```
+    #[unconfined]
     pub fn webhook(&self, webhook_id: u64) -> Result<Webhook, Error> {
         let path = format!("/webhooks/{webhook_id}");
         read(self.call("GET", path.as_str(), None)?, Webhook::from_json)
@@ -2299,6 +2478,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_webhook(webhook_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_webhook(&self, webhook_id: u64) -> Result<(), Error> {
         let path = format!("/webhooks/{webhook_id}");
         done(self.call("DELETE", path.as_str(), None))
@@ -2311,6 +2491,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_webhook(webhook_id, &UpdateWebhook::new())?;
     /// ```
+    #[unconfined]
     pub fn update_webhook(&self, webhook_id: u64, settings: &UpdateWebhook) -> Result<Webhook, Error> {
         let path = format!("/webhooks/{webhook_id}");
         read(self.call("PATCH", path.as_str(), Some(settings.to_value()))?, Webhook::from_json)
@@ -2323,6 +2504,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.webhook_by_token(webhook_id, "token")?;
     /// ```
+    #[unconfined]
     pub fn webhook_by_token(&self, webhook_id: u64, token: &str) -> Result<Webhook, Error> {
         let token = encode(token);
         let path = format!("/webhooks/{webhook_id}/{token}");
@@ -2336,6 +2518,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_webhook_by_token(webhook_id, "token")?;
     /// ```
+    #[unconfined]
     pub fn delete_webhook_by_token(&self, webhook_id: u64, token: &str) -> Result<(), Error> {
         let token = encode(token);
         let path = format!("/webhooks/{webhook_id}/{token}");
@@ -2349,6 +2532,7 @@ impl Rest {
     /// ```rattle
     /// let answer = rest.update_webhook_by_token(webhook_id, "token", &UpdateWebhookByToken::new())?;
     /// ```
+    #[unconfined]
     pub fn update_webhook_by_token(
         &self,
         webhook_id: u64,

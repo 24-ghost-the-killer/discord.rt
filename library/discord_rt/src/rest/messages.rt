@@ -14,6 +14,7 @@ impl Rest {
     /// ```rattle
     /// let sent = rest.send_message(channel_id, &NewMessage::text("Hello!"))?;
     /// ```
+    #[unconfined]
     pub fn send_message(&self, channel_id: u64, message: &NewMessage) -> Result<Message, Error> {
         message.check(Goal::Channel)?;
         let path = format!("/channels/{channel_id}/messages");
@@ -25,6 +26,7 @@ impl Rest {
     /// ```rattle
     /// rest.reply(message, &NewMessage::text("Pong!"))?;
     /// ```
+    #[unconfined]
     pub fn reply(&self, to: &Message, message: &NewMessage) -> Result<Message, Error> {
         self.send_message(to.channel_id, &message.clone().reply_to(to.id))
     }
@@ -34,6 +36,7 @@ impl Rest {
     /// ```rattle
     /// let message = rest.message(channel_id, message_id)?;
     /// ```
+    #[unconfined]
     pub fn message(&self, channel_id: u64, id: u64) -> Result<Message, Error> {
         read(self.call("GET", format!("/channels/{channel_id}/messages/{id}").as_str(), None)?, Message::from_json)
     }
@@ -45,6 +48,7 @@ impl Rest {
     ///     println!("{}", message.content);
     /// }
     /// ```
+    #[unconfined]
     pub fn messages(&self, channel_id: u64, count: u32) -> Result<Vec<Message>, Error> {
         let path = format!("/channels/{channel_id}/messages?limit={}", count.clamp(1, 100));
         read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
@@ -58,6 +62,7 @@ impl Rest {
     ///     page = rest.messages_before(channel_id, oldest.id, 100)?;
     /// }
     /// ```
+    #[unconfined]
     pub fn messages_before(&self, channel_id: u64, id: u64, count: u32) -> Result<Vec<Message>, Error> {
         let path = format!("/channels/{channel_id}/messages?limit={}&before={id}", count.clamp(1, 100));
         read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
@@ -68,6 +73,7 @@ impl Rest {
     /// ```rattle
     /// let newer = rest.messages_after(channel_id, message_id, 100)?;
     /// ```
+    #[unconfined]
     pub fn messages_after(&self, channel_id: u64, id: u64, count: u32) -> Result<Vec<Message>, Error> {
         let path = format!("/channels/{channel_id}/messages?limit={}&after={id}", count.clamp(1, 100));
         read_list(self.call("GET", path.as_str(), None)?, Message::from_json)
@@ -78,6 +84,7 @@ impl Rest {
     /// ```rattle
     /// rest.edit_message(channel_id, message_id, &NewMessage::text("Done."))?;
     /// ```
+    #[unconfined]
     pub fn edit_message(&self, channel_id: u64, id: u64, message: &NewMessage) -> Result<Message, Error> {
         message.check(Goal::Edit)?;
         let path = format!("/channels/{channel_id}/messages/{id}");
@@ -89,6 +96,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_message(message.channel_id, message.id)?;
     /// ```
+    #[unconfined]
     pub fn delete_message(&self, channel_id: u64, id: u64) -> Result<(), Error> {
         done(self.call("DELETE", format!("/channels/{channel_id}/messages/{id}").as_str(), None))
     }
@@ -102,6 +110,7 @@ impl Rest {
     /// }
     /// rest.delete_messages(channel_id, ids.as_slice())?;
     /// ```
+    #[unconfined]
     pub fn delete_messages(&self, channel_id: u64, ids: &[u64]) -> Result<(), Error> {
         if ids.len() < 2 || ids.len() > 100 {
             return Err(Error::Invalid("only 2 to 100 messages can be deleted at once"));
@@ -119,6 +128,7 @@ impl Rest {
     /// ```rattle
     /// rest.show_typing(message.channel_id)?;
     /// ```
+    #[unconfined]
     pub fn show_typing(&self, channel_id: u64) -> Result<(), Error> {
         done(self.call("POST", format!("/channels/{channel_id}/typing").as_str(), None))
     }

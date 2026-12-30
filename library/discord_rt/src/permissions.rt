@@ -27,6 +27,7 @@ pub(crate) fn is_thread(channel: &Channel) -> bool {
 }
 
 /// What a member may do in a channel. For a thread, `channel` is the one that it is in.
+#[unconfined]
 pub(crate) fn work_out(server: u64, channel: &Channel, guild_id: u64, user_id: u64, member: &Member, in_a_thread: bool) -> u64 {
     let mut special = Vec::new();
     for it in channel.raw.get("permission_overwrites").items().iter() {

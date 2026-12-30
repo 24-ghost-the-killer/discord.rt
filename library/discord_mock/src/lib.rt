@@ -111,6 +111,7 @@ impl Discord {
     /// ```rattle
     /// let discord = discord_mock::Discord::start();
     /// ```
+    #[unconfined]
     pub fn start() -> Discord {
         let listen = || TcpListener::bind(("127.0.0.1", 0u16)).expect("a port on this machine");
         let (http, sockets) = (listen(), listen());
@@ -168,6 +169,7 @@ impl Discord {
     /// ```rattle
     /// let guild_id = discord_mock::Discord::start().add_guild("Home");
     /// ```
+    #[unconfined]
     pub fn add_guild(&self, name: &str) -> u64 {
         let mut world = self.world.lock();
         let (id, owner, bots_role) = (world.new_id(), world.new_id(), world.new_id());
@@ -201,10 +203,12 @@ impl Discord {
     /// let discord = discord_mock::Discord::start();
     /// let channel_id = discord.add_channel(discord.add_guild("Home"), "general");
     /// ```
+    #[unconfined]
     pub fn add_channel(&self, guild_id: u64, name: &str) -> u64 {
         self.new_channel(guild_id, name, 0)
     }
 
+    #[unconfined]
     fn new_channel(&self, guild_id: u64, name: &str, kind: u64) -> u64 {
         let mut world = self.world.lock();
         let id = world.new_id();
@@ -226,6 +230,7 @@ impl Discord {
     /// let discord = discord_mock::Discord::start();
     /// let role_id = discord.add_role(discord.add_guild("Home"), "mod", permissions::KICK_MEMBERS);
     /// ```
+    #[unconfined]
     pub fn add_role(&self, guild_id: u64, name: &str, permissions: u64) -> u64 {
         let mut world = self.world.lock();
         let id = world.new_id();
@@ -242,6 +247,7 @@ impl Discord {
     /// ```rattle
     /// let ann = discord_mock::Discord::start().add_user("ann");
     /// ```
+    #[unconfined]
     pub fn add_user(&self, name: &str) -> u64 {
         let mut world = self.world.lock();
         let id = world.new_id();
@@ -261,6 +267,7 @@ impl Discord {
     /// let discord = discord_mock::Discord::start();
     /// discord.join(discord.add_guild("Home"), discord.add_user("ann"));
     /// ```
+    #[unconfined]
     pub fn join(&self, guild_id: u64, user_id: u64) {
         let mut world = self.world.lock();
         let _ = world.name_of(user_id);
@@ -279,6 +286,7 @@ impl Discord {
     ///     discord.leave(guild_id, ann);
     /// }
     /// ```
+    #[unconfined]
     pub fn leave(&self, guild_id: u64, user_id: u64) {
         let _ = rest::member_left(&mut *self.world.lock(), guild_id, user_id);
     }
@@ -292,6 +300,7 @@ impl Discord {
     ///     discord.give_role(guild_id, ann, discord.add_role(guild_id, "mod", permissions::BAN_MEMBERS));
     /// }
     /// ```
+    #[unconfined]
     pub fn give_role(&self, guild_id: u64, user_id: u64, role_id: u64) {
         rest::set_role(&mut *self.world.lock(), guild_id, user_id, role_id, true);
     }
@@ -302,6 +311,7 @@ impl Discord {
     /// let discord = discord_mock::Discord::start();
     /// let channel_id = discord.private_channel(discord.add_user("ann"));
     /// ```
+    #[unconfined]
     pub fn private_channel(&self, user_id: u64) -> u64 {
         let mut world = self.world.lock();
         let _ = world.name_of(user_id);
@@ -346,6 +356,7 @@ impl Discord {
     ///     let message_id = discord.say(channel_id, ann, "Hello");
     /// }
     /// ```
+    #[unconfined]
     pub fn say(&self, channel_id: u64, user_id: u64, content: &str) -> u64 {
         self.wait_until_online();
         let mut world = self.world.lock();
@@ -369,6 +380,7 @@ impl Discord {
     ///     assert!(discord.next_message(channel_id).content.as_str() == "Pong!");
     /// }
     /// ```
+    #[unconfined]
     pub fn next_message(&self, channel_id: u64) -> Message {
         let until = Instant::now() + act::PATIENCE;
         loop {
@@ -392,6 +404,7 @@ impl Discord {
     ///     assert!(discord.is_silent(channel_id, Duration::from_millis(300)));
     /// }
     /// ```
+    #[unconfined]
     pub fn is_silent(&self, channel_id: u64, how_long: Duration) -> bool {
         thread::sleep(how_long);
         self.unseen(channel_id).is_none()
@@ -460,6 +473,7 @@ impl Discord {
     /// let discord = discord_mock::Discord::start();
     /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
     /// ```
+    #[unconfined]
     pub fn add_voice_channel(&self, guild_id: u64, name: &str) -> u64 {
         self.new_channel(guild_id, name, 2)
     }
@@ -471,6 +485,7 @@ impl Discord {
     /// let discord = discord_mock::Discord::start();
     /// let channel_id = discord.add_stage_channel(discord.add_guild("Home"), "Talks");
     /// ```
+    #[unconfined]
     pub fn add_stage_channel(&self, guild_id: u64, name: &str) -> u64 {
         self.new_channel(guild_id, name, 13)
     }
@@ -482,6 +497,7 @@ impl Discord {
     /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
     /// discord.enter_voice(channel_id, discord.add_user("ann"));
     /// ```
+    #[unconfined]
     pub fn enter_voice(&self, channel_id: u64, user_id: u64) {
         let mut world = self.world.lock();
         let _ = world.name_of(user_id);
@@ -496,6 +512,7 @@ impl Discord {
     /// let discord = discord_mock::Discord::start();
     /// discord.leave_voice(discord.add_guild("Home"), discord.bot_id());
     /// ```
+    #[unconfined]
     pub fn leave_voice(&self, guild_id: u64, user_id: u64) {
         voice::exit(&mut *self.world.lock(), guild_id, user_id);
     }
@@ -507,6 +524,7 @@ impl Discord {
     /// let discord = discord_mock::Discord::start();
     /// discord.leave_voice_with_key(discord.add_guild("Home"), discord.add_user("ann"));
     /// ```
+    #[unconfined]
     pub fn leave_voice_with_key(&self, guild_id: u64, user_id: u64) {
         voice::exit_with_key(&mut *self.world.lock(), guild_id, user_id);
     }
@@ -531,6 +549,7 @@ impl Discord {
     /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
     /// assert!(discord.heard(channel_id).is_empty());
     /// ```
+    #[unconfined]
     pub fn heard(&self, channel_id: u64) -> Vec<Vec<u8>> {
         match self.world.lock().voice.rooms.get(&channel_id) {
             Some(room) => room.heard(),
@@ -549,6 +568,7 @@ impl Discord {
     ///     discord.speak(channel_id, ann, &[0xf8, 0xff, 0xfe]);
     /// }
     /// ```
+    #[unconfined]
     pub fn speak(&self, channel_id: u64, user_id: u64, packet: &[u8]) {
         if !self.world.lock().voice.speak(channel_id, user_id, packet) {
             fail(format!("user {user_id} can't talk to the bot in channel {channel_id}").as_str());
@@ -595,6 +615,7 @@ impl Discord {
     /// let channel_id = discord.add_voice_channel(discord.add_guild("Home"), "Music");
     /// discord.stop_encryption(channel_id);
     /// ```
+    #[unconfined]
     pub fn stop_encryption(&self, channel_id: u64) {
         if let Some(room) = self.world.lock().voice.rooms.get_mut(&channel_id) {
             room.stop_encryption();
@@ -609,6 +630,7 @@ impl Discord {
     /// discord.stop_encryption(channel_id);
     /// discord.start_encryption(channel_id);
     /// ```
+    #[unconfined]
     pub fn start_encryption(&self, channel_id: u64) {
         if let Some(room) = self.world.lock().voice.rooms.get_mut(&channel_id) {
             room.start_encryption(channel_id);
@@ -655,6 +677,7 @@ impl Discord {
     /// ```rattle
     /// discord_mock::Discord::start().flood_voice();
     /// ```
+    #[unconfined]
     pub fn flood_voice(&self) {
         self.world.lock().voice.flood();
     }
@@ -667,6 +690,7 @@ impl Discord {
     /// // The voice server crashes.
     /// discord.break_voice(channel_id, Some(4015));
     /// ```
+    #[unconfined]
     pub fn break_voice(&self, channel_id: u64, code: Option<u16>) {
         if let Some(room) = self.world.lock().voice.rooms.get_mut(&channel_id) {
             room.cut(code);
@@ -684,7 +708,12 @@ impl Discord {
     ///     discord.wait_until(|it| it.member(guild_id, bob).is_none());
     /// }
     /// ```
-    pub fn wait_until(&self, is_true: impl Fn(&Discord) -> bool + Drop) {
+    #[unconfined]
+    pub fn wait_until<F>(&self, is_true: F)
+    where
+        F: Fn(&Discord) -> bool + Drop,
+        requires { F-Fn.pre is_true self }
+    {
         let until = Instant::now() + act::PATIENCE;
         while !is_true(self) {
             if Instant::now() >= until {
@@ -703,6 +732,7 @@ impl Discord {
     ///     discord.wait_until_online();
     /// }
     /// ```
+    #[unconfined]
     pub fn wait_until_online(&self) {
         let until = Instant::now() + act::PATIENCE;
         while !self.world.lock().sessions.iter().any(|it| it.line.is_some()) {
@@ -723,6 +753,7 @@ impl Discord {
     ///     discord.send_event("TYPING_START", &data.with("user_id", Value::from_id(ann)));
     /// }
     /// ```
+    #[unconfined]
     pub fn send_event(&self, name: &str, data: &Value) {
         self.wait_until_online();
         for session in self.world.lock().sessions.iter_mut() {
@@ -741,6 +772,7 @@ impl Discord {
     ///     assert!(discord.next_message(channel_id).content.as_str() == "Pong!");
     /// }
     /// ```
+    #[unconfined]
     pub fn break_connection(&self) {
         for session in self.world.lock().sessions.iter_mut() {
             session.cut();

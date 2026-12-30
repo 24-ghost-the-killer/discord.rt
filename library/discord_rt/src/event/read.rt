@@ -13,6 +13,7 @@ use crate::token::Secret;
 use json::Value;
 use std::time::Duration;
 
+#[unconfined]
 pub(super) fn known(name: &str, data: &Value) -> Option<Event> {
     let guild_id = data.get("guild_id").as_id();
     let event = match name {

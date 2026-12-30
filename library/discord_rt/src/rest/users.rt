@@ -12,6 +12,7 @@ impl Rest {
     /// let me = rest.me()?;
     /// println!("{}", me.username);
     /// ```
+    #[unconfined]
     pub fn me(&self) -> Result<User, Error> {
         read(self.call("GET", "/users/@me", None)?, User::from_json)
     }
@@ -21,6 +22,7 @@ impl Rest {
     /// ```rattle
     /// let user = rest.user(user_id)?;
     /// ```
+    #[unconfined]
     pub fn user(&self, id: u64) -> Result<User, Error> {
         read(self.call("GET", format!("/users/{id}").as_str(), None)?, User::from_json)
     }
@@ -31,6 +33,7 @@ impl Rest {
     /// let channel = rest.direct_channel(user_id)?;
     /// rest.send_message(channel.id, &NewMessage::text("Hello!"))?;
     /// ```
+    #[unconfined]
     pub fn direct_channel(&self, user_id: u64) -> Result<Channel, Error> {
         let body = Value::object().with("recipient_id", Value::from_id(user_id));
         read(self.call("POST", "/users/@me/channels", Some(body))?, Channel::from_json)

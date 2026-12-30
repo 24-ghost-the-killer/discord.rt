@@ -4,6 +4,7 @@
 * eol=lf
 *.bat eol=crlf
 codegen/openapi.json linguist-generated=true -diff
+doctest/examples.rt linguist-generated=true
 library/discord_rt/src/generated/enums.rt linguist-generated=true
 library/discord_rt/src/generated/models.rt linguist-generated=true
 library/discord_rt/src/generated/requests.rt linguist-generated=true

@@ -226,6 +226,7 @@ impl<T: Collect> Collector<T> {
         self
     }
 
+    #[unconfined]
     pub(crate) fn start<E, F>(self, context: &Context, each: E, end: F) -> Arc<One>
     where
         E: Fn(&Context, &T) + Send + Sync + Unconditional + Drop + 'static,

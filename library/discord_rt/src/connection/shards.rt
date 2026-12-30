@@ -32,6 +32,7 @@ impl Start {
         Start { shards: 0, max_concurrency: 1, remaining: 0, reset_after: 0 }
     }
 
+    #[unconfined]
     pub(crate) fn ask(rest: &Rest) -> Result<Start, Error> {
         let answer = rest.call_once("GET", "/gateway/bot")?;
         let limit = answer.get("session_start_limit");
@@ -107,6 +108,7 @@ impl Shards {
     }
 
     /// When this shard may connect for a new session. With shared limits, this takes a turn, so ask only once.
+    #[unconfined]
     pub(super) fn dial_at(&self, shard: u64, now: Instant) -> Result<Instant, Error> {
         match &self.shared {
             Some(shared) => Ok(now + shared.turn(false, self.group_number(shard))?),
@@ -115,6 +117,7 @@ impl Shards {
     }
 
     /// Takes the next turn to identify, also from the shards of other processes if they share their limits.
+    #[unconfined]
     pub(super) fn identify_at(&self, shard: u64, now: Instant) -> Result<Instant, Error> {
         match &self.shared {
             Some(shared) => Ok(now + shared.turn(true, self.group_number(shard))?),
@@ -156,6 +159,7 @@ impl Shards {
         *presence = (version, Some(new.clone()));
     }
 
+    #[unconfined]
     pub(crate) fn presence(&self) -> (u64, Option<Value>) {
         let presence = self.presence.lock();
         let value = match &presence.1 {
@@ -181,6 +185,7 @@ impl Shards {
     }
 
     /// Asks for some members of a server, and gives the number that comes back with the answer.
+    #[unconfined]
     pub(crate) fn ask_for_some(&self, guild_id: u64, data: Value) -> Option<u64> {
         let number = {
             let mut questions = self.questions.lock();
@@ -226,7 +231,7 @@ impl Shards {
 
     #[cfg(test)]
     pub(crate) fn waiting(&self, shard: u64) -> usize {
-        self.outboxes[shard as usize].lock().len()
+        self.outboxes.get(shard as usize).unwrap().lock().len()
     }
 
     /// The next payload that waits to be sent, if its time has come.

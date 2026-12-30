@@ -7,6 +7,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::marker::Unconditional;
 use std::net::UdpSocket;
 use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 use voice::Transport;
 
 /// What happens to a call.
@@ -182,6 +183,11 @@ pub(crate) struct Inner {
     pub(crate) may_be_plain: bool,
 }
 
+/// A `Duration` in milliseconds. One of more than 500 million years counts as that.
+pub(crate) fn whole_millis(duration: Duration) -> u64 {
+    duration.as_millis().min(u64::MAX as u128) as u64
+}
+
 /// The reason alone, without what `Error` says around it.
 pub(crate) fn reason(error: &Error) -> String {
     match error {
@@ -253,6 +259,7 @@ impl Inner {
         }
     }
 
+    #[unconfined]
     pub(crate) fn tell(&self, event: VoiceEvent) {
         if self.has_handler {
             self.events.lock().push_back(event);
@@ -260,17 +267,20 @@ impl Inner {
         }
     }
 
+    #[unconfined]
     pub(crate) fn log(&self, level: LogLevel, text: &str) {
         self.context.write_log(level, format!("voice in server {}: {text}", self.guild_id).as_str());
     }
 
     /// Asks Discord to let the bot into this channel, or to show there whether it listens to somebody.
+    #[unconfined]
     pub(crate) fn enter(&self, channel_id: u64) -> Result<(), Error> {
         let is_deaf = self.ears.lock().agreed.is_empty();
         self.context.set_voice_channel(self.guild_id, Some(channel_id), false, is_deaf)
     }
 
     /// Stops listening to all of these, and shows it if nobody is left.
+    #[unconfined]
     pub(crate) fn forget(&self, is_one: impl Fn(u64) -> bool + Unconditional + Drop) {
         let is_last = {
             let mut ears = self.ears.lock();

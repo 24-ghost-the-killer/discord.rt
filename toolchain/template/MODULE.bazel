@@ -3,9 +3,10 @@ module(name = "NAME")
 bazel_dep(name = "discord_rt")
 DISCORD_RT
 
-# Rattle has no package registry, so this names the place where the container has it.
+# Rattle has no package registry, so this names a commit. The container of bot.sh has a copy of it, with the compiler built.
 bazel_dep(name = "rattle")
-local_path_override(
+git_override(
     module_name = "rattle",
-    path = "/rattle/rattle",
+    commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    remote = "https://github.com/anthropics/rattle.git",
 )

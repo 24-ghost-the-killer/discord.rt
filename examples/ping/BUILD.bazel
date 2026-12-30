@@ -2,7 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
     name = "ping",
-    # It uses `discord_rt`, which isn't proved.
+    # A proof would take over an hour the first time, since Rattle's own library is proved too.
     proved = False,
     deps = [
         "//library/discord_rt",

@@ -30,7 +30,7 @@ jobs:
         run: toolchain/install.sh
 
       - name: Check the proofs
-        run: toolchain/run.sh bazel build --color=no --curses=no --show_progress_rate_limit=60 //library/...
+        run: toolchain/run.sh bazel build --color=no --curses=no --show_progress_rate_limit=60 //...
 
       - name: Show how much room is left
         if: always()

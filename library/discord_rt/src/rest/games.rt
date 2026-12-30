@@ -15,6 +15,7 @@ impl Rest {
     ///     rest.for_user(token).send_lobby_message(lobby_id, &NewMessage::text("Ready?"))
     /// }
     /// ```
+    #[unconfined]
     pub fn send_lobby_message(&self, lobby_id: u64, message: &NewMessage) -> Result<LobbyMessage, Error> {
         message.check(Goal::Channel)?;
         let path = format!("/lobbies/{lobby_id}/messages");
@@ -28,6 +29,7 @@ impl Rest {
     /// ```rattle
     /// rest.set_lobby_message_moderation(lobby_id, message_id, &[("action", "hide"), ("reason", "spam")])?;
     /// ```
+    #[unconfined]
     pub fn set_lobby_message_moderation(
         &self,
         lobby_id: u64,
@@ -43,6 +45,7 @@ impl Rest {
     /// ```rattle
     /// rest.set_direct_message_moderation(user_id, other_id, message_id, &[("action", "hide")])?;
     /// ```
+    #[unconfined]
     pub fn set_direct_message_moderation(
         &self,
         user_id: u64,
@@ -64,6 +67,7 @@ impl Rest {
     /// let ticket = Secret::from_env("TICKET")?;
     /// let token = rest.provisional_token(application_id, Some(&secret), "STEAM_SESSION_TICKET", &ticket)?;
     /// ```
+    #[unconfined]
     pub fn provisional_token(
         &self,
         application_id: u64,
@@ -83,6 +87,7 @@ impl Rest {
     /// let ticket = Secret::from_env("TICKET")?;
     /// rest.unmerge_account(application_id, Some(&secret), "STEAM_SESSION_TICKET", &ticket)?;
     /// ```
+    #[unconfined]
     pub fn unmerge_account(
         &self,
         application_id: u64,

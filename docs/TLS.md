@@ -32,7 +32,7 @@ AES-128-GCM is the cipher that every TLS 1.3 server has to know, so a second cip
 
 ## How it is tested
 
-`toolchain/run.sh bazel test //...` runs, among others:
+`toolchain/run.sh bazel test --build_tests_only //...` runs, among others:
 
 - examples from the RFCs, answers from OpenSSL, and good and bad certificates
 - 3,342 cases from [Wycheproof](https://github.com/C2SP/wycheproof), which are made to find known mistakes. They are for X25519, ChaCha20-Poly1305, HMAC, HKDF, ECDSA, RSA and Ed25519, and are in `tests/wycheproof`

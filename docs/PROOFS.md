@@ -1,6 +1,6 @@
 # What is proved
 
-Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...` checks them again. The first time takes over an hour, since Rattle's own library is proved too.
+Rattle's prover accepts these parts. `toolchain/run.sh bazel build //...` checks them again. The first time takes over an hour, since Rattle's own library is proved too.
 
 | Part | What is proved |
 |---|---|
@@ -13,9 +13,10 @@ Rattle's prover accepts these parts. `toolchain/run.sh bazel build //library/...
 | `opus` | The same, whatever is in a packet. That it gives the right sound is only tested, against the reference and with the 12 official files |
 | `mp3` | The same, whatever is in a file. That it gives the right sound is only tested, against Apple's decoder |
 | `crypto`, `tls`, `mls`, `dave` | The same, also for the check of Discord's Ed25519 signatures and for messages and sound from strangers in a call. This doesn't mean that the encryption or the signatures are secure |
+| `discord_rt`, `discord_voice`, `discord_mock` | No undefined behavior: no index outside a list, no sum that overflows without a word, no memory that is used after its end. That is all. A panic isn't ruled out, and nothing is proved about what they do. Their own tests are only run |
 | Rattle's own `inflate`, for `Client::compressed` | It unpacks exactly what the zlib format says, and never panics. That proof comes with Rattle |
 
-**`discord_rt`, the library that bots use, isn't proved.** Its `BUILD.bazel` says `proved = False`. That includes the parts that take data from outside: `endpoint` and `web`, which answer HTTP, `login`, and `shared` and `outside` for large bots. **`discord_voice` isn't proved either**: it has the threads and connections of a call. `discord_mock`, the example bots and the programs that run the tests aren't proved.
+The two templates for new bots are proved the same way, with `NAME_proved` in their `BUILD.bazel`. The example bots and the programs that run the tests aren't proved. **Your own bot isn't either, until you prove it.** The scripts build it without a proof, which takes seconds and not over an hour. To check it, build a target without `proved = False`, as `NAME_proved` is.
 
 The tools `codegen`, `doctest` and `website` have no undefined behavior. `bazel build //...` checks that with `codegen_proved` and the like. The ones that you run are the same code without the proof, since they would have to prove Rattle's whole library first.
 
@@ -31,4 +32,5 @@ The tools `codegen`, `doctest` and `website` have no undefined behavior. `bazel 
 - That the encryption is secure, that certificates are judged rightly, or that timing gives nothing away. [TLS.md](TLS.md) says how it is tested.
 - That the encryption of voice is secure or right, that sound never goes out unencrypted, or that packets go out in time. All of that is tested. [VOICE.md](VOICE.md) says what the risks are.
 - That a forged request never reaches a bot. The check of the signature has no undefined behavior, and that is the proof. That it takes the right signatures and refuses others is tested, with Wycheproof's and Discord's cases.
-- Anything about a bot. It uses `discord_rt`, so Rattle gives no guarantees for it.
+- Anything about a bot that is built with `proved = False`, also if every library under it is proved. Rattle gives no guarantees for such a program.
+- Which compiler checked the proofs. `MODULE.bazel` names a commit of Rattle, and `toolchain/run.sh` takes its own copy of that commit instead, with a compiler that somebody else built. `toolchain/install.sh` only takes it if its hash is the known one, and `toolchain/bootstrap.sh` builds the same file from the source.

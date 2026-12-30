@@ -2,6 +2,24 @@
 
 [docs/STABILITY.md](docs/STABILITY.md) says what can change between versions.
 
+## 2.5.0, 30 December 2026
+
+This release proves the rest of the library. No bot has to change anything.
+
+### Added
+
+- **Proofs:** `discord_rt`, `discord_voice` and `discord_mock` are proved to have no undefined behavior, so everything in `library` is now. That says nothing about whether they do the right thing, see [docs/PROOFS.md](docs/PROOFS.md).
+- **New bots** have a target `NAME_proved`, for those who want to prove their bot too. `Window::take` in `rate_limit` promises which times it keeps.
+
+### Changed
+
+- **`MODULE.bazel` names the commit of Rattle,** also in new projects, and not only a place on the computer. `toolchain/run.sh` and the scripts of a bot still use the compiler that `toolchain/install.sh` checked, so nothing is built anew. Old projects go on as they are.
+- `bazel test //...` in this repository checks the proofs too. `--build_tests_only` leaves them out, as before.
+
+### Fixed
+
+- Sums and conversions of numbers that could have overflowed without a word stop at their limit. No bot is known to have met one.
+
 ## 2.4.0, 29 December 2026
 
 This release makes the encryption of voice stricter, and fixes weaknesses in it. Please update if your bot joins calls.

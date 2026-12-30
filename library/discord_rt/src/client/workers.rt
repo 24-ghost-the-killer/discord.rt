@@ -21,6 +21,7 @@ pub(crate) struct Queues {
 }
 
 /// Runs one shard until the bot is stopped.
+#[unconfined]
 pub(super) fn connect(mut session: Session, shard: u64, context: &Context, queues: &Queues, listeners: &[Listener]) -> Result<(), Error> {
     let mut result = Ok(());
     while !context.stopper.is_stopped() {
@@ -49,6 +50,7 @@ pub(super) fn connect(mut session: Session, shard: u64, context: &Context, queue
     result
 }
 
+#[unconfined]
 pub(super) fn work<H>(context: &Context, handler: &H, queues: &Queues, is_for_interactions: bool)
 where
     H: Fn(&Context, &Event) + Unconditional,

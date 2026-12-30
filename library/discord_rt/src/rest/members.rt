@@ -12,6 +12,7 @@ impl Rest {
     /// let member = rest.member(guild_id, user_id)?;
     /// println!("{} roles", member.roles.len());
     /// ```
+    #[unconfined]
     pub fn member(&self, guild_id: u64, user_id: u64) -> Result<Member, Error> {
         read(self.call("GET", format!("/guilds/{guild_id}/members/{user_id}").as_str(), None)?, Member::from_json)
     }
@@ -21,6 +22,7 @@ impl Rest {
     /// ```rattle
     /// rest.because("Passed the quiz").add_role(guild_id, user_id, role_id)?;
     /// ```
+    #[unconfined]
     pub fn add_role(&self, guild_id: u64, user_id: u64, role_id: u64) -> Result<(), Error> {
         done(self.call("PUT", format!("/guilds/{guild_id}/members/{user_id}/roles/{role_id}").as_str(), None))
     }
@@ -30,6 +32,7 @@ impl Rest {
     /// ```rattle
     /// rest.remove_role(guild_id, user_id, role_id)?;
     /// ```
+    #[unconfined]
     pub fn remove_role(&self, guild_id: u64, user_id: u64, role_id: u64) -> Result<(), Error> {
         done(self.call("DELETE", format!("/guilds/{guild_id}/members/{user_id}/roles/{role_id}").as_str(), None))
     }
@@ -39,6 +42,7 @@ impl Rest {
     /// ```rattle
     /// rest.because("Spam").kick(guild_id, user_id)?;
     /// ```
+    #[unconfined]
     pub fn kick(&self, guild_id: u64, user_id: u64) -> Result<(), Error> {
         done(self.call("DELETE", format!("/guilds/{guild_id}/members/{user_id}").as_str(), None))
     }
@@ -49,6 +53,7 @@ impl Rest {
     /// // This also deletes what they wrote in the last hour.
     /// rest.because("Spam").ban(guild_id, user_id, 3600)?;
     /// ```
+    #[unconfined]
     pub fn ban(&self, guild_id: u64, user_id: u64, delete_seconds: u32) -> Result<(), Error> {
         let body = Value::object().with("delete_message_seconds", Value::from_u64(delete_seconds.min(604800) as u64));
         done(self.call("PUT", format!("/guilds/{guild_id}/bans/{user_id}").as_str(), Some(body)))
@@ -59,6 +64,7 @@ impl Rest {
     /// ```rattle
     /// rest.unban(guild_id, user_id)?;
     /// ```
+    #[unconfined]
     pub fn unban(&self, guild_id: u64, user_id: u64) -> Result<(), Error> {
         done(self.call("DELETE", format!("/guilds/{guild_id}/bans/{user_id}").as_str(), None))
     }

@@ -12,6 +12,7 @@ impl Rest {
     /// let picture = std::fs::read("wave.png").unwrap();
     /// let sticker = rest.create_sticker(guild_id, "Wave", "A hand", "wave", "wave.png", &picture)?;
     /// ```
+    #[unconfined]
     pub fn create_sticker(
         &self,
         guild_id: u64,

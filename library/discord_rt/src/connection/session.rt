@@ -6,6 +6,7 @@ use crate::network::link::{GATEWAY, Way, gateway_host};
 use crate::random::random_thousandths;
 use crate::connection::shards::{Shards, Start};
 use crate::connection::socket::{Incoming, Socket};
+use crate::rest::millis;
 use crate::{Error, Rest, Token};
 use gateway::{AfterClose, Event as Step, Phase, after_close, step, wait_before_retry};
 use json::Value;
@@ -65,6 +66,7 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    #[unconfined]
     pub(crate) fn new(
         token: Token,
         way: Way,
@@ -106,6 +108,7 @@ impl Session {
     }
 
     /// Waits up to a second for the next event, and gives its name and data. An error is final.
+    #[unconfined]
     pub(crate) fn next(&mut self) -> Result<Option<(String, Value)>, Error> {
         let now = Instant::now();
         self.keep_time(now)?;
@@ -128,6 +131,7 @@ impl Session {
     }
 
     /// Says goodbye, so that the bot shows as offline at once.
+    #[unconfined]
     pub(crate) fn stop(&mut self) {
         self.advance(Step::Fatal);
         if let Some(socket) = &mut self.socket {
@@ -149,6 +153,7 @@ impl Session {
 
     // ---- Connecting
 
+    #[unconfined]
     fn dial(&mut self, now: Instant) -> Result<(), Error> {
         if self.id.is_none() {
             if !self.has_turn {
@@ -194,6 +199,7 @@ impl Session {
     }
 
     /// Asks Discord whether the bot may start another session today. Too many get its token reset.
+    #[unconfined]
     fn may_start(&mut self) -> Result<bool, Error> {
         match Start::ask(&self.rest) {
             Ok(start) => {
@@ -214,6 +220,7 @@ impl Session {
         }
     }
 
+    #[unconfined]
     fn dial_later(&mut self) {
         let wait = wait_before_retry(self.failures).saturating_add(random_thousandths()).min(self.longest_wait);
         self.failures = self.failures.saturating_add(1);
@@ -222,6 +229,7 @@ impl Session {
 
     // ---- What Discord sends
 
+    #[unconfined]
     fn take_payload(&mut self, payload: &Value) -> Option<(String, Value)> {
         let data = payload.get("d");
         match payload.get("op").as_u64() {
@@ -264,6 +272,7 @@ impl Session {
         None
     }
 
+    #[unconfined]
     fn take_event(&mut self, name: &str, data: &Value) {
         if name == "READY" {
             self.id = match data.get("session_id").as_text() {
@@ -287,6 +296,7 @@ impl Session {
         }
     }
 
+    #[unconfined]
     fn take_hello(&mut self, data: &Value) {
         let known = match (&self.id, self.sequence) {
             (Some(id), Some(sequence)) => Some((id.clone(), sequence)),
@@ -329,6 +339,7 @@ impl Session {
         }
     }
 
+    #[unconfined]
     fn identify(&mut self) {
         self.identify_at = None;
         let properties = Value::object()
@@ -350,6 +361,7 @@ impl Session {
 
     /// Sends a new presence, or else something that waits. It is one payload at a time, so of several new presences only
     /// the last goes out.
+    #[unconfined]
     fn send_what_waits(&mut self, now: Instant) {
         let (version, presence) = self.shards.presence();
         let payload = match presence {
@@ -367,13 +379,14 @@ impl Session {
     }
 
     /// Discord didn't answer a question for members, and says when to ask again.
+    #[unconfined]
     fn ask_again(&mut self, data: &Value) {
         if let (Some(8), Some(guild_id)) = (data.get("opcode").as_u64(), data.get("meta").get("guild_id").as_id()) {
-            let seconds = match data.get("retry_after") {
-                Value::Number(text) => text.as_str().parse::<f64>().unwrap_or(30.0).clamp(1.0, 3600.0),
-                _ => 30.0,
+            let wait = match data.get("retry_after") {
+                Value::Number(text) => millis(text.as_str()).unwrap_or(30_000).clamp(1000, 3_600_000),
+                _ => 30_000,
             };
-            let after = Instant::now() + Duration::from_secs(seconds as u64 + 1);
+            let after = Instant::now() + Duration::from_millis(wait + 1000);
             match data.get("meta").get("nonce").as_id() {
                 Some(number) => self.shards.ask_once_more(guild_id, number, after),
                 None => {
@@ -383,6 +396,7 @@ impl Session {
         }
     }
 
+    #[unconfined]
     fn send(&mut self, payload: &Value) {
         let result = match &mut self.socket {
             Some(socket) => socket.send(payload),
@@ -394,6 +408,7 @@ impl Session {
         }
     }
 
+    #[unconfined]
     fn send_heartbeat(&mut self) {
         let sequence = match self.sequence {
             Some(sequence) => Value::from_u64(sequence),
@@ -413,6 +428,7 @@ impl Session {
     }
 
     /// Leaves this connection for a new one. This code keeps the session alive.
+    #[unconfined]
     fn abandon(&mut self, reason: &str) {
         if self.advance(Step::Abandon) {
             self.shards.log.info(reason);
@@ -423,6 +439,7 @@ impl Session {
         }
     }
 
+    #[unconfined]
     fn take_close(&mut self, code: Option<u16>) -> Result<(), Error> {
         match after_close(code) {
             AfterClose::Resume => {}
@@ -436,6 +453,7 @@ impl Session {
         Ok(())
     }
 
+    #[unconfined]
     fn lose(&mut self) {
         if self.advance(Step::Lost) {
             self.socket = None;
@@ -461,6 +479,7 @@ impl Session {
 
     // ---- Time
 
+    #[unconfined]
     fn keep_time(&mut self, now: Instant) -> Result<(), Error> {
         if self.phase == Phase::Offline && self.dial_at <= now {
             return self.dial(now);

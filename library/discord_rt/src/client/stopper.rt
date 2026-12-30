@@ -33,6 +33,7 @@ impl Stopper {
 }
 
 /// Ends the bot at the first signal, and the program at one after that. Once `run` is over, any signal ends the program.
+#[unconfined]
 pub(super) fn listen(signals: &Signals, stopper: &Stopper, log: &Log) {
     while let Ok(signal) = signals.wait() {
         if stopper.is_stopped() {

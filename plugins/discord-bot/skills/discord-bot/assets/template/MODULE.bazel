@@ -4,12 +4,13 @@ bazel_dep(name = "discord_rt")
 git_override(
     module_name = "discord_rt",
     remote = "https://github.com/discord-rt/discord.rt.git",
-    tag = "v2.4.0",
+    commit = "58020ce61b3f60a9bbed20bb2a5850ca87a965a6",  # v2.4.0
 )
 
-# Rattle has no package registry, so this names the place where the container has it.
+# Rattle has no package registry, so this names a commit. The container of run.sh has a copy of it, with the compiler built.
 bazel_dep(name = "rattle")
-local_path_override(
+git_override(
     module_name = "rattle",
-    path = "/rattle/rattle",
+    commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    remote = "https://github.com/anthropics/rattle.git",
 )

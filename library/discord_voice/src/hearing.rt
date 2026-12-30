@@ -3,6 +3,7 @@
 use crate::state::{Inner, Said};
 use opus::Decoder;
 use std::collections::BTreeMap;
+use std::marker::Unconditional;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -41,13 +42,15 @@ struct Speaker {
 }
 
 impl Speaker {
+    #[unconfined]
     fn new(first: u16) -> Speaker {
         let (decoder, early) = (Decoder::new(), BTreeMap::new());
         Speaker { decoder, next: first, early, since: Instant::now(), length: 960, is_quiet: true }
     }
 
+    #[unconfined]
     fn take(&mut self, sequence: u16, packet: Vec<u8>) {
-        let distance = sequence.wrapping_sub(self.next) as i16;
+        let distance = sequence.wrapping_sub(self.next).cast_signed();
         if distance < -MAX_GAP || distance > MAX_GAP {
             self.early.clear();
             self.next = sequence;
@@ -62,6 +65,7 @@ impl Speaker {
     }
 
     /// The next sound, once it is clear what it is.
+    #[unconfined]
     fn next(&mut self, user_id: u64) -> Option<Heard> {
         if self.early.is_empty() {
             return None;
@@ -91,7 +95,8 @@ impl Speaker {
 }
 
 /// Runs until the call is over.
-pub(crate) fn run(call: &Inner, listener: impl Fn(&Heard) + Drop) {
+#[unconfined]
+pub(crate) fn run(call: &Inner, listener: impl Fn(&Heard) + Unconditional + Drop) {
     let mut speakers: BTreeMap<u64, Speaker> = BTreeMap::new();
     loop {
         let is_waiting = speakers.values().any(|it| !it.early.is_empty());

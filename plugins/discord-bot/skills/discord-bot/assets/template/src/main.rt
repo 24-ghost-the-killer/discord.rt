@@ -4,11 +4,13 @@
 
 use discord_rt::{Client, Error, Token};
 
+#[unconfined]
 fn run() -> Result<(), Error> {
     println!("Connecting to Discord...");
     bot::run(Client::new(Token::from_env()?, bot::INTENTS).stops_on_signals()?)
 }
 
+#[unconfined]
 fn main() -> u8 {
     match run() {
         Ok(()) => 0,

@@ -23,6 +23,7 @@ impl Rest {
     /// ```rattle
     /// context.rest.answer(interaction, &Reply::text("Done."))?;
     /// ```
+    #[unconfined]
     pub fn answer(&self, interaction: &Interaction, reply: &Reply) -> Result<(), Error> {
         reply.check()?;
         let path = format!("/interactions/{}/{}/callback", interaction.id, encode(interaction.token()));
@@ -36,6 +37,7 @@ impl Rest {
     /// let sent = rest.read_answer(interaction)?;
     /// rest.react(sent.channel_id, sent.id, &Emoji::unicode("\u{1f44d}"))?;
     /// ```
+    #[unconfined]
     pub fn read_answer(&self, interaction: &Interaction) -> Result<Message, Error> {
         let path = answer_path(interaction, None);
         read(self.call_for_interaction("GET", path.as_str(), Value::Null, &[])?, Message::from_json)
@@ -47,6 +49,7 @@ impl Rest {
     /// rest.answer(interaction, &Reply::Later { is_hidden: false })?;
     /// rest.edit_answer(interaction, &NewMessage::text("It took a while."))?;
     /// ```
+    #[unconfined]
     pub fn edit_answer(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
         message.check(Goal::Edit)?;
         let path = answer_path(interaction, None);
@@ -61,6 +64,7 @@ impl Rest {
     /// ```rattle
     /// rest.follow_up(interaction, &NewMessage::text("Only you see this.").hidden())?;
     /// ```
+    #[unconfined]
     pub fn follow_up(&self, interaction: &Interaction, message: &NewMessage) -> Result<Message, Error> {
         message.check(Goal::Webhook)?;
         let path = format!("/webhooks/{}/{}", interaction.application_id, encode(interaction.token()));
@@ -72,6 +76,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_answer(interaction)?;
     /// ```
+    #[unconfined]
     pub fn delete_answer(&self, interaction: &Interaction) -> Result<(), Error> {
         done(self.call_for_interaction("DELETE", answer_path(interaction, None).as_str(), Value::Null, &[]))
     }
@@ -82,6 +87,7 @@ impl Rest {
     /// let sent = rest.follow_up(interaction, &NewMessage::text("1"))?;
     /// rest.edit_follow_up(interaction, sent.id, &NewMessage::text("2"))?;
     /// ```
+    #[unconfined]
     pub fn edit_follow_up(&self, interaction: &Interaction, id: u64, message: &NewMessage) -> Result<Message, Error> {
         message.check(Goal::Edit)?;
         let path = answer_path(interaction, Some(id));
@@ -93,6 +99,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_follow_up(interaction, message_id)?;
     /// ```
+    #[unconfined]
     pub fn delete_follow_up(&self, interaction: &Interaction, id: u64) -> Result<(), Error> {
         done(self.call_for_interaction("DELETE", answer_path(interaction, Some(id)).as_str(), Value::Null, &[]))
     }

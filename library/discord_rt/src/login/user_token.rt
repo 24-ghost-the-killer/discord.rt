@@ -20,6 +20,7 @@ pub struct UserToken {
 }
 
 impl UserToken {
+    #[unconfined]
     pub(super) fn from_answer(value: &Value) -> Option<UserToken> {
         let mut scopes = Vec::new();
         for scope in value.get("scope").as_text()?.split(' ') {
@@ -39,6 +40,7 @@ impl UserToken {
     /// let token = rest.bot_provisional_token(&BotProvisionalToken::new("player 7"))?;
     /// println!("{}", rest.for_user(&UserToken::for_player(&token)).me()?.username);
     /// ```
+    #[unconfined]
     pub fn for_player(token: &ProvisionalToken) -> UserToken {
         let mut scopes = Vec::new();
         for scope in token.scope.split_whitespace() {
@@ -94,6 +96,7 @@ impl UserToken {
     ///     if token.has_ended() { login.refresh(rest, &token) } else { Ok(token) }
     /// }
     /// ```
+    #[unconfined]
     pub fn has_ended(&self) -> bool {
         now().saturating_add(60) >= self.ends_at
     }

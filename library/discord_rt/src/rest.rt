@@ -34,7 +34,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// How the library calls itself in its requests.
-pub const AGENT: &str = "DiscordBot (https://github.com/discord-rt/discord.rt, 2.4.0)";
+pub const AGENT: &str = "DiscordBot (https://github.com/discord-rt/discord.rt, 2.5.0)";
 
 /// How many requests may go out in a second, unless Discord gave the bot more.
 pub(crate) const PER_SECOND: u32 = 50;
@@ -79,6 +79,7 @@ impl Rest {
     /// ```rattle
     /// let rest = Rest::new(Token::from_env()?)?;
     /// ```
+    #[unconfined]
     pub fn new(token: Token) -> Result<Rest, Error> {
         Ok(Rest::over(token, Way::new(None)?))
     }
@@ -88,10 +89,12 @@ impl Rest {
     /// ```rattle
     /// let rest = Rest::through(Token::from_env()?, Tunnel::new())?;
     /// ```
+    #[unconfined]
     pub fn through(token: Token, tunnel: Tunnel) -> Result<Rest, Error> {
         Ok(Rest::over(token, Way::new(Some(tunnel))?))
     }
 
+    #[unconfined]
     pub(crate) fn over(token: Token, way: Way) -> Rest {
         Rest::with(format!("Bot {}", token.secret()), way)
     }
@@ -104,10 +107,12 @@ impl Rest {
     ///     Ok(format!("Hello {}", rest.for_user(token).me()?.username))
     /// }
     /// ```
+    #[unconfined]
     pub fn for_user(&self, token: &UserToken) -> Rest {
         Rest::with(format!("Bearer {}", token.access.as_str()), self.shared.way.clone())
     }
 
+    #[unconfined]
     fn with(authorization: String, way: Way) -> Rest {
         let state = State { limiter: Limiter::new(PER_SECOND), shared: None, spare: Vec::new(), is_unauthorized: false };
         let shared = Shared { authorization, way, started: Instant::now(), state: Mutex::new(state) };
@@ -120,6 +125,7 @@ impl Rest {
     /// ```rattle
     /// let rest = Rest::new(Token::from_env()?)?.requests_per_second(200)?;
     /// ```
+    #[unconfined]
     pub fn requests_per_second(self, count: u32) -> Result<Rest, Error> {
         if count == 0 {
             return Err(NO_REQUESTS);
@@ -136,6 +142,7 @@ impl Rest {
     /// let limits = SharedLimits::new("127.0.0.1:7070", Secret::from_env("LIMITS_KEY")?)?;
     /// let rest = Rest::new(Token::from_env()?)?.shared_limits(limits);
     /// ```
+    #[unconfined]
     pub fn shared_limits(self, limits: SharedLimits) -> Rest {
         self.shared.state.lock().shared = Some(limits);
         self
@@ -155,16 +162,19 @@ impl Rest {
     /// ```rattle
     /// let invites = rest.call("GET", "/channels/42/invites", None)?;
     /// ```
+    #[unconfined]
     pub fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, Error> {
         self.call_with_files(method, path, body, &[])
     }
 
     /// The same with one try, for a caller that tries again by itself.
+    #[unconfined]
     pub(crate) fn call_once(&self, method: &str, path: &str) -> Result<Value, Error> {
         let plan = Plan { tries: 1, ..usual(method, path) };
         self.prepare_and_send(method, path, None, &[], plan)
     }
 
+    #[unconfined]
     fn call_with_files(
         &self,
         method: &str,
@@ -176,6 +186,7 @@ impl Rest {
     }
 
     /// Sends a new message. Discord knows the nonce for some minutes, so trying again can't send it twice.
+    #[unconfined]
     fn send_once(&self, path: &str, body: Value, files: &[(String, Vec<u8>)]) -> Result<Value, Error> {
         let mut nonce = String::new();
         for byte in random::<12>()?.iter() {
@@ -187,6 +198,7 @@ impl Rest {
     }
 
     /// Answers an interaction that came at that moment. Discord takes one answer only, so trying again is safe.
+    #[unconfined]
     fn answer_in_time(
         &self,
         path: &str,
@@ -200,6 +212,7 @@ impl Rest {
     }
 
     /// Changes the answer to an interaction, or sends another message after it.
+    #[unconfined]
     fn call_for_interaction(
         &self,
         method: &str,
@@ -212,6 +225,7 @@ impl Rest {
         self.prepare_and_send(method, path, body, files, plan)
     }
 
+    #[unconfined]
     fn prepare_and_send(
         &self,
         method: &str,
@@ -232,6 +246,7 @@ impl Rest {
     }
 
     /// Sends a file with some texts, for the endpoints that take no JSON.
+    #[unconfined]
     fn call_with_form(
         &self,
         method: &str,
@@ -245,12 +260,14 @@ impl Rest {
     }
 
     /// Gets what is no JSON, such as a picture.
+    #[unconfined]
     fn call_for_bytes(&self, path: &str) -> Result<Vec<u8>, Error> {
         let who = self.shared.authorization.as_str();
         Ok(self.deliver_all(who, "GET", path, None, None, usual("GET", path))?.1)
     }
 
     /// The same as `call`, with one more header.
+    #[unconfined]
     fn call_with_header(&self, path: &str, header: (&str, &str), body: &Value) -> Result<(), Error> {
         let content = ("application/json".to_string(), body.to_json().into_bytes());
         let who = self.shared.authorization.as_str();
@@ -259,6 +276,7 @@ impl Rest {
     }
 
     /// Asks for a user's token. The bot proves with its secret who it is, and not with its token.
+    #[unconfined]
     pub(crate) fn call_for_login(&self, path: &str, form: String, authorization: &str) -> Result<Value, Error> {
         let content = ("application/x-www-form-urlencoded".to_string(), form.into_bytes());
         // A refused secret says nothing about the bot's token.
@@ -289,6 +307,7 @@ fn form_kind(boundary: &str) -> String {
     format!("multipart/form-data; boundary={boundary}")
 }
 
+#[unconfined]
 fn boundary() -> Result<String, Error> {
     let bytes = random::<16>()?;
     let mut out = "discord-rt-".to_string();

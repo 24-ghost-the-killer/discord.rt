@@ -109,6 +109,7 @@ impl Rest {
     ///     Ok(rest.for_user(token).linked_account(application_id)?.values.len())
     /// }
     /// ```
+    #[unconfined]
     pub fn linked_account(&self, application_id: u64) -> Result<LinkedAccount, Error> {
         read(self.call("GET", linked_path(application_id).as_str(), None)?, LinkedAccount::from_json)
     }
@@ -122,6 +123,7 @@ impl Rest {
     ///     rest.for_user(token).set_linked_account(application_id, &account)
     /// }
     /// ```
+    #[unconfined]
     pub fn set_linked_account(&self, application_id: u64, account: &LinkedAccount) -> Result<(), Error> {
         done(self.call("PUT", linked_path(application_id).as_str(), Some(account.to_value()?)))
     }
@@ -133,6 +135,7 @@ impl Rest {
     ///     rest.for_user(token).remove_linked_account(application_id)
     /// }
     /// ```
+    #[unconfined]
     pub fn remove_linked_account(&self, application_id: u64) -> Result<(), Error> {
         done(self.call("DELETE", linked_path(application_id).as_str(), None))
     }

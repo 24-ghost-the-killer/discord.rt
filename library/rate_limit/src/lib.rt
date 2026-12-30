@@ -54,6 +54,11 @@ impl Window {
     pub fn take(&mut self, now: u64) -> Result<(), u64>
         ensures same { (self.new.limit ≡ self.old.limit) × (self.new.length ≡ self.old.length) }
         ensures room { self.old.used < self.old.limit → result ≡ Ok tt }
+        ensures times {
+            (result ≡ Ok tt →
+                (self.new.times ≡ self.old.times ++ [ now ]) ⊎ (self.new.times ≡ drop 1 self.old.times ++ [ now ]))
+            × ((wait : ℕ) → result ≡ Err wait → self.new.times ≡ self.old.times)
+        }
         ensures later { (wait : ℕ) → result ≡ Err wait → (1 ≤ wait) × (self.new.used ≡ self.old.used) }
     {
         let mut used = self.used;

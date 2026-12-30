@@ -1,4 +1,4 @@
-# Without this, a test run also checks every proof. `bazel build` is for that.
-test --build_tests_only
+# `bazel test //...` checks every proof too, which takes over an hour the first time. With `--build_tests_only`, it only runs
+# the tests.
 test --test_output=errors
 try-import %workspace%/user.bazelrc

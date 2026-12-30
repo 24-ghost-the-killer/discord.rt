@@ -77,6 +77,7 @@ impl Endpoint {
         self
     }
 
+    #[unconfined]
     pub(crate) fn open(self) -> Result<Open, Error> {
         let address = self.address;
         let listener = match TcpListener::bind(address) {
@@ -91,7 +92,7 @@ impl Endpoint {
 
 fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
     let mut out = [0u8; N];
-    if text.len() != N * 2 {
+    if N.checked_mul(2) != Some(text.len()) {
         return None;
     }
     for (place, pair) in out.iter_mut().zip(text.as_bytes().chunks(2)) {

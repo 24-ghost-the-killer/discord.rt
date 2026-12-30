@@ -80,6 +80,7 @@ fn without(value: &Value, names: &[&str]) -> Value {
 }
 
 /// Whether Discord has exactly these commands. Their order doesn't matter.
+#[unconfined]
 pub(crate) fn has_all(ours: &[Value], theirs: &[Value], is_for_one_server: bool) -> bool {
     let left_out: &[&str] = if is_for_one_server { &ONLY_GLOBAL } else { &[] };
     ours.len() == theirs.len()
@@ -100,6 +101,7 @@ impl Rest {
     /// ```
     ///
     /// If `Command::installed_on` is taken out of a command, it doesn't notice that.
+    #[unconfined]
     pub fn update_commands(
         &self,
         application_id: u64,

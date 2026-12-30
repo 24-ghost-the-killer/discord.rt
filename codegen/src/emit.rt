@@ -356,7 +356,7 @@ impl<'a> Writer<'a> {
         let before = if result.as_str() == "()" { "" } else { "let answer = " };
         let text = format!(
             "    /// {doc}\n    ///\n    /// `{method} {path}`\n    ///\n    /// ```rattle\n    \
-            /// {before}rest.{function}({})?;\n    /// ```\n{signature}\n{setup}        \
+            /// {before}rest.{function}({})?;\n    /// ```\n    #[unconfined]\n{signature}\n{setup}        \
             let path = format!(\"{url}\");\n        {}\n    }}\n",
             examples.join(", "),
             reader.replace("CALL", call.as_str())

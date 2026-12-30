@@ -164,6 +164,7 @@ pub enum Event {
 }
 
 impl Event {
+    #[unconfined]
     pub(crate) fn from_json(name: &str, data: &Value) -> Event {
         match known(name, data) {
             Some(event) => event,
@@ -172,6 +173,7 @@ impl Event {
     }
 
     /// What Discord sends to an `Endpoint` as a webhook event.
+    #[unconfined]
     pub(crate) fn from_webhook(name: &str, data: &Value) -> Event {
         let user = User::from_json(data.get("user"));
         match (name, user) {

@@ -20,6 +20,7 @@ pub(crate) enum Way {
 }
 
 impl Way {
+    #[unconfined]
     pub(crate) fn new(tunnel: Option<Tunnel>) -> Result<Way, Error> {
         if let Some(tunnel) = tunnel {
             tunnel.check()?;
@@ -37,6 +38,7 @@ impl Way {
     }
 
     /// Opening it may take as long as `patience`, but no longer than usual.
+    #[unconfined]
     pub(crate) fn to_rest(&self, patience: Duration) -> Result<Link, Error> {
         let opening = patience.min(OPENING);
         match self {
@@ -46,6 +48,7 @@ impl Way {
     }
 
     /// A tunnel leads to the usual gateway, whatever the host is.
+    #[unconfined]
     pub(crate) fn to_gateway(&self, host: &str, patience: Duration) -> Result<Link, Error> {
         match self {
             Way::Direct(roots) => encrypted(&**roots, host, OPENING, patience),
@@ -62,6 +65,7 @@ pub(crate) enum Link {
 }
 
 impl Link {
+    #[unconfined]
     fn timed(&self) -> &Timed {
         match self {
             Link::Encrypted(stream) => stream.inner(),
@@ -70,17 +74,20 @@ impl Link {
     }
 
     /// From now on, each read may take as long as `each`, and all together as long as `most`, however slowly the bytes come.
+    #[unconfined]
     pub(crate) fn limit(&self, each: Duration, most: Duration) {
         self.timed().limit(each, most);
     }
 
     /// Whether another request can go out on it. The server may have closed it since the last one.
+    #[unconfined]
     pub(crate) fn is_open(&self) -> bool {
         self.timed().is_quiet()
     }
 }
 
 impl Read for Link {
+    #[unconfined]
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         match self {
             Link::Encrypted(stream) => stream.read(buffer),
@@ -90,6 +97,7 @@ impl Read for Link {
 }
 
 impl Write for Link {
+    #[unconfined]
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         match self {
             Link::Encrypted(stream) => stream.write(bytes),
@@ -97,6 +105,7 @@ impl Write for Link {
         }
     }
 
+    #[unconfined]
     fn flush(&mut self) -> io::Result<()> {
         match self {
             Link::Encrypted(stream) => stream.flush(),
@@ -105,6 +114,7 @@ impl Write for Link {
     }
 }
 
+#[unconfined]
 fn encrypted(roots: &Roots, host: &str, opening: Duration, patience: Duration) -> Result<Link, Error> {
     let stream = match dial(host, opening, patience) {
         Ok(stream) => stream,
@@ -117,6 +127,7 @@ fn encrypted(roots: &Roots, host: &str, opening: Duration, patience: Duration) -
     }
 }
 
+#[unconfined]
 fn through(address: SocketAddr, opening: Duration, patience: Duration) -> Result<Link, Error> {
     match open(&address, opening, patience) {
         Ok(stream) => Ok(Link::Plain(Timed::new(stream, patience))),
@@ -125,10 +136,12 @@ fn through(address: SocketAddr, opening: Duration, patience: Duration) -> Result
 }
 
 /// Tries each address of the host in turn.
+#[unconfined]
 fn dial(host: &str, opening: Duration, patience: Duration) -> io::Result<TcpStream> {
     first_that_answers((host, 443u16).to_socket_addrs()?.collect::<Vec<SocketAddr>>().as_slice(), opening, patience)
 }
 
+#[unconfined]
 pub(crate) fn first_that_answers(addresses: &[SocketAddr], opening: Duration, patience: Duration) -> io::Result<TcpStream> {
     let mut result = Err(ErrorKind::NotFound.into());
     for address in addresses.iter() {
@@ -141,6 +154,7 @@ pub(crate) fn first_that_answers(addresses: &[SocketAddr], opening: Duration, pa
 }
 
 /// Opens a connection whose reads and writes give up after a while.
+#[unconfined]
 fn open(address: &SocketAddr, opening: Duration, patience: Duration) -> io::Result<TcpStream> {
     let stream = TcpStream::connect_timeout(address, opening)?;
     stream.set_nodelay(true)?;

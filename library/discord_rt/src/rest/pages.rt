@@ -8,6 +8,7 @@ use crate::generated::write::{ToValue, with_query};
 use crate::model::{Channel, Emoji, Member, Message, User};
 use crate::{Error, Rest};
 use json::Value;
+use std::marker::Unconditional;
 
 /// How the pages of a list follow each other.
 #[derive(Clone, Copy)]
@@ -37,6 +38,7 @@ impl Rest {
     /// ```rattle
     /// let messages = rest.all_messages(channel_id, 500)?;
     /// ```
+    #[unconfined]
     pub fn all_messages(&self, channel_id: u64, most: usize) -> Result<Vec<Message>, Error> {
         self.all(format!("/channels/{channel_id}/messages"), "", most, 100, Order::Down, own_id, Message::from_json)
     }
@@ -49,6 +51,7 @@ impl Rest {
     ///     println!("{:?}", member.nick);
     /// }
     /// ```
+    #[unconfined]
     pub fn all_members(&self, guild_id: u64, most: usize) -> Result<Vec<Member>, Error> {
         self.all(format!("/guilds/{guild_id}/members"), "", most, 1000, Order::Up, user_id, Member::from_json)
     }
@@ -58,6 +61,7 @@ impl Rest {
     /// ```rattle
     /// println!("{} bans", rest.all_bans(guild_id, 5000)?.len());
     /// ```
+    #[unconfined]
     pub fn all_bans(&self, guild_id: u64, most: usize) -> Result<Vec<Ban>, Error> {
         self.all(format!("/guilds/{guild_id}/bans"), "", most, 1000, Order::Up, user_id, Ban::from_json)
     }
@@ -69,6 +73,7 @@ impl Rest {
     /// let bans = AuditLogQuery::new().action_type(AuditLogAction::MemberBanAdd);
     /// let entries = rest.all_audit_log(guild_id, &bans, 300)?;
     /// ```
+    #[unconfined]
     pub fn all_audit_log(&self, guild_id: u64, query: &AuditLogQuery, most: usize) -> Result<Vec<AuditLogEntry>, Error> {
         let mut fields = Vec::new();
         let mut before = None;
@@ -89,6 +94,7 @@ impl Rest {
     /// ```rattle
     /// let voters = rest.all_reactions(channel_id, message_id, &Emoji::unicode("\u{1f44d}"), 1000)?;
     /// ```
+    #[unconfined]
     pub fn all_reactions(&self, channel_id: u64, message_id: u64, emoji: &Emoji, most: usize) -> Result<Vec<User>, Error> {
         let path = format!("/channels/{channel_id}/messages/{message_id}/reactions/{}", emoji_part(emoji));
         self.all(path, "", most, 100, Order::Up, own_id, User::from_json)
@@ -103,6 +109,7 @@ impl Rest {
     ///     println!("{:?}", thread.name);
     /// }
     /// ```
+    #[unconfined]
     pub fn all_archived_threads(&self, channel_id: u64, is_private: bool, most: usize) -> Result<Vec<Channel>, Error> {
         let kind = if is_private { "private" } else { "public" };
         let mut found: Vec<Channel> = Vec::new();
@@ -132,6 +139,7 @@ impl Rest {
         Ok(found)
     }
 
+    #[unconfined]
     fn all<T: Drop>(
         &self,
         path: String,
@@ -141,11 +149,16 @@ impl Rest {
         order: Order,
         id: fn(&Value) -> Option<u64>,
         read: fn(&Value) -> Option<T>,
-    ) -> Result<Vec<T>, Error> {
+    ) -> Result<Vec<T>, Error>
+    where
+        fn(&Value) -> Option<u64>: Unconditional,
+        fn(&Value) -> Option<T>: Unconditional,
+    {
         self.all_from(path, list, most, page, order, None, id, read)
     }
 
     /// Asks for one page after the other. `list` names the field with the items, if the answer isn't a list itself.
+    #[unconfined]
     fn all_from<T: Drop>(
         &self,
         path: String,
@@ -156,7 +169,11 @@ impl Rest {
         start: Option<u64>,
         id: fn(&Value) -> Option<u64>,
         read: fn(&Value) -> Option<T>,
-    ) -> Result<Vec<T>, Error> {
+    ) -> Result<Vec<T>, Error>
+    where
+        fn(&Value) -> Option<u64>: Unconditional,
+        fn(&Value) -> Option<T>: Unconditional,
+    {
         let mut found = Vec::new();
         let mut mark = start;
         while found.len() < most {

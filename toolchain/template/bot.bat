@@ -40,5 +40,5 @@ rem The container stays, so that the next build is quick.
 docker info >nul 2>&1 || (echo Docker isn't running. Start Docker Desktop, and try again.& exit /b 1)
 docker volume inspect rattle-toolchain >nul 2>&1 || (echo Run toolchain\install.bat of discord.rt first.& exit /b 1)
 docker container inspect NAME-build >nul 2>&1 && exit /b 0
-docker run --detach --rm --init --name NAME-build --platform linux/amd64 -v rattle-toolchain:/rattle:ro -v NAME-cache:/root/.cache -v "%cd%:/work" discord-rt-toolchain sleep infinity >nul
+docker run --detach --rm --init --name NAME-build --platform linux/amd64 -v rattle-toolchain:/rattle:ro -v NAME-cache:/root/.cache -v "%cd%:/work" discord-rt-toolchain sh -c "echo common --override_module=rattle=/rattle/rattle > /etc/bazel.bazelrc && exec sleep infinity" >nul
 exit /b %errorlevel%

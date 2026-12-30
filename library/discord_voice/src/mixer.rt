@@ -114,13 +114,13 @@ impl Playing {
     /// Adds 20 ms to `sum`. At the end of the sound it can be less.
     fn add_to(&mut self, sum: &mut [i64], volume: u32) -> Result<(), Error> {
         self.fill(sum.len())?;
-        let wanted = self.track.volume as i64 * volume as i64 * ONE / 10_000;
+        let wanted = (self.track.volume as i64).saturating_mul(volume as i64).saturating_mul(ONE) / 10_000;
         let before = self.gain.unwrap_or(wanted);
         self.gain = Some(wanted);
         for (i, it) in sum.iter_mut().enumerate() {
             let Some(sample) = self.ready.pop_front() else { break };
-            let gain = before + (wanted - before) * (i as i64 / 2) / (FRAME as i64 / 2);
-            *it += sample as i64 * gain;
+            let gain = between(before, wanted, i / 2, FRAME / 2);
+            *it = it.saturating_add((sample as i64).saturating_mul(gain));
         }
         Ok(())
     }
@@ -129,6 +129,12 @@ impl Playing {
     pub(crate) fn is_done(&self) -> bool {
         self.has_ended && self.ready.is_empty()
     }
+}
+
+/// What is `step` of `steps` on the way from one number to another. Nothing here is near the limits of an `i64`.
+fn between(from: i64, to: i64, step: usize, steps: usize) -> i64 {
+    let way = to.saturating_sub(from).saturating_mul(step.min(FRAME) as i64);
+    from.saturating_add(way / steps.clamp(1, FRAME) as i64)
 }
 
 #[derive(Drop)]
@@ -185,13 +191,13 @@ impl Mixer {
         let peak = sum.iter().map(|it| it.abs() >> 15).max().unwrap_or(0);
         let most = if peak > 32767 { 32767 * ONE / peak } else { ONE };
         let before = self.limit;
-        self.limit = most.min(before + ONE / 100).min(ONE);
+        self.limit = most.min(before.saturating_add(ONE / 100)).min(ONE);
         sum.iter()
             .enumerate()
             .map(|(i, it)| {
                 // It is down after 2.5 ms.
-                let gain = before + (self.limit - before) * (i as i64 / 2).min(120) / 120;
-                ((*it >> 15) * gain >> 15).clamp(-32768, 32767) as i16
+                let gain = between(before, self.limit, (i / 2).min(120), 120);
+                ((*it >> 15).saturating_mul(gain) >> 15).clamp(-32768, 32767) as i16
             })
             .collect()
     }

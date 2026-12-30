@@ -23,7 +23,8 @@ fi
 in_container() {
   if [ -z "$(docker ps --quiet --filter 'name=^NAME-build$')" ]; then
     docker run --detach --rm --init --name NAME-build --platform linux/amd64 \
-      -v rattle-toolchain:/rattle:ro -v NAME-cache:/root/.cache -v "$PWD:/work" discord-rt-toolchain sleep infinity > /dev/null
+      -v rattle-toolchain:/rattle:ro -v NAME-cache:/root/.cache -v "$PWD:/work" discord-rt-toolchain \
+      sh -c "echo 'common --override_module=rattle=/rattle/rattle' > /etc/bazel.bazelrc && exec sleep infinity" > /dev/null
   fi
   docker exec NAME-build "$@"
 }

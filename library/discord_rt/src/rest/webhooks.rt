@@ -92,6 +92,7 @@ impl Rest {
     ///     rest.run_webhook(webhook.id, token.as_str(), &NewMessage::text("Sunny."), &Sender::new())?;
     /// }
     /// ```
+    #[unconfined]
     pub fn run_webhook(
         &self,
         webhook_id: u64,
@@ -115,6 +116,7 @@ impl Rest {
     /// ```rattle
     /// let message = rest.webhook_message(webhook_id, "the webhook's token", message_id, None)?;
     /// ```
+    #[unconfined]
     pub fn webhook_message(
         &self,
         webhook_id: u64,
@@ -130,6 +132,7 @@ impl Rest {
     /// ```rattle
     /// rest.edit_webhook_message(webhook_id, "the webhook's token", message_id, None, &NewMessage::text("Rain."))?;
     /// ```
+    #[unconfined]
     pub fn edit_webhook_message(
         &self,
         webhook_id: u64,
@@ -150,6 +153,7 @@ impl Rest {
     /// ```rattle
     /// rest.delete_webhook_message(webhook_id, "the webhook's token", message_id, None)?;
     /// ```
+    #[unconfined]
     pub fn delete_webhook_message(
         &self,
         webhook_id: u64,
@@ -166,6 +170,7 @@ impl Rest {
     /// ```rattle
     /// rest.run_github_webhook(webhook_id, "the webhook's token", None, "push", value)?;
     /// ```
+    #[unconfined]
     pub fn run_github_webhook(
         &self,
         webhook_id: u64,
@@ -184,6 +189,7 @@ impl Rest {
     /// let message = Value::object().with("text", Value::from_text("It works again."));
     /// rest.run_slack_webhook(webhook_id, "the webhook's token", None, &message)?;
     /// ```
+    #[unconfined]
     pub fn run_slack_webhook(
         &self,
         webhook_id: u64,

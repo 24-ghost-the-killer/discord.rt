@@ -2,15 +2,17 @@
 
 module(
     name = "discord_rt",
-    version = "2.4.0",
+    version = "2.5.0",
 )
 
-# Rattle has no package registry, so this names a local checkout with a built compiler.
-# toolchain/run.sh puts one here. For another place, pass --override_module=rattle=/path/to/rattle/rattle.
+# Rattle has no package registry, so this names a commit, the same as toolchain/versions.env. toolchain/run.sh has a copy of it
+# with the compiler built already, and tells Bazel to take that. For another place, pass
+# --override_module=rattle=/path/to/rattle/rattle.
 bazel_dep(name = "rattle")
-local_path_override(
+git_override(
     module_name = "rattle",
-    path = "/rattle/rattle",
+    commit = "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+    remote = "https://github.com/anthropics/rattle.git",
 )
 
 # The official test cases of MLS, for //tests/mls. They come without a license, so there is no copy of them here.

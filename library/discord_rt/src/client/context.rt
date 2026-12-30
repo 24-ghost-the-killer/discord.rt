@@ -45,6 +45,7 @@ impl Context {
     /// ```rattle
     /// context.write_log(LogLevel::Info, "the shop opens");
     /// ```
+    #[unconfined]
     pub fn write_log(&self, level: LogLevel, text: &str) {
         self.shards.log.line(level, text);
     }
@@ -67,6 +68,7 @@ impl Context {
     /// // Out of the channel.
     /// context.set_voice_channel(guild_id, None, false, false)?;
     /// ```
+    #[unconfined]
     pub fn set_voice_channel(&self, guild_id: u64, channel_id: Option<u64>, is_muted: bool, is_deaf: bool) -> Result<(), Error> {
         let data = Value::object()
             .with("guild_id", Value::from_id(guild_id))
@@ -217,6 +219,7 @@ impl Context {
     ///     let _ = context.rest.send_message(channel_id, &NewMessage::text(text.as_str()));
     /// });
     /// ```
+    #[unconfined]
     pub fn collect<T, E, F>(&self, collector: Collector<T>, each: E, end: F) -> Collecting
     where
         T: Collect,
@@ -269,6 +272,7 @@ impl Context {
     ///     context.load_members(guild.id)?;
     /// }
     /// ```
+    #[unconfined]
     pub fn load_members(&self, guild_id: u64) -> Result<(), Error> {
         if self.intents & intents::GUILD_MEMBERS == 0 {
             return Err(Error::Invalid("asking for all members needs the intent GUILD_MEMBERS"));
@@ -286,6 +290,7 @@ impl Context {
     /// let request = context.find_members(guild_id, "ann", 10)?;
     /// println!("Waiting for the answer to {request}");
     /// ```
+    #[unconfined]
     pub fn find_members(&self, guild_id: u64, name: &str, most: u64) -> Result<u64, Error> {
         if name.is_empty() || most == 0 || most > 100 {
             return Err(Error::Invalid("this finds 1 to 100 members, and needs the start of their name"));
@@ -300,6 +305,7 @@ impl Context {
     /// let request = context.ask_for_members(guild_id, &[user_id])?;
     /// println!("Waiting for the answer to {request}");
     /// ```
+    #[unconfined]
     pub fn ask_for_members(&self, guild_id: u64, user_ids: &[u64]) -> Result<u64, Error> {
         if user_ids.is_empty() || user_ids.len() > 100 {
             return Err(Error::Invalid("this asks for 1 to 100 members"));
@@ -307,6 +313,7 @@ impl Context {
         self.ask_for(guild_id, Value::object().with("user_ids", ids(user_ids)))
     }
 
+    #[unconfined]
     fn ask_for(&self, guild_id: u64, data: Value) -> Result<u64, Error> {
         self.shards.ask_for_some(guild_id, data).ok_or(NOT_OURS)
     }
@@ -316,6 +323,7 @@ impl Context {
     /// ```rattle
     /// context.load_sounds(&[guild_id])?;
     /// ```
+    #[unconfined]
     pub fn load_sounds(&self, guild_ids: &[u64]) -> Result<(), Error> {
         if guild_ids.iter().any(|it| !self.shards.has(self.shards.of_guild(*it))) {
             return Err(NOT_OURS);
@@ -344,6 +352,7 @@ impl Context {
     /// ```rattle
     /// context.load_channel_info(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn load_channel_info(&self, guild_id: u64) -> Result<(), Error> {
         let fields = Value::Array(vec![Value::from_text("status"), Value::from_text("voice_start_time")]);
         let data = Value::object().with("guild_id", Value::from_id(guild_id)).with("fields", fields);
@@ -359,6 +368,7 @@ impl Context {
     ///     return Ok(());
     /// }
     /// ```
+    #[unconfined]
     pub fn permissions(&self, channel_id: u64, user_id: u64) -> Result<u64, Error> {
         if let Some(have) = self.cache.permissions(channel_id, user_id) {
             return Ok(have);
@@ -393,6 +403,7 @@ impl Context {
         Ok(permissions::work_out(server, &channel, guild_id, user_id, &member, in_a_thread))
     }
 
+    #[unconfined]
     fn visible_channel(&self, id: u64) -> Result<Channel, Error> {
         match self.cache.channel(id) {
             Some(channel) if !permissions::is_hidden(&channel) => Ok(channel),

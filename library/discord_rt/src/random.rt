@@ -3,6 +3,7 @@ use std::fs::File;
 use std::io::Read;
 
 /// Random bytes from the system, for masks, nonces and the boundaries of forms.
+#[unconfined]
 pub(crate) fn random<const N: usize>() -> Result<[u8; N], Error> {
     let read = || -> std::io::Result<[u8; N]> {
         let mut bytes = [0u8; N];
@@ -16,6 +17,7 @@ pub(crate) fn random<const N: usize>() -> Result<[u8; N], Error> {
 }
 
 /// A random number below 1000, to spread bots out.
+#[unconfined]
 pub(crate) fn random_thousandths() -> u64 {
     match random::<2>() {
         Ok(bytes) => u16::from_le_bytes(bytes) as u64 % 1000,

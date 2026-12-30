@@ -5,6 +5,7 @@
 use crate::endpoint::server::Timed;
 use crate::rest::PER_SECOND;
 use crate::connection::shards::{IDENTIFY_EVERY, MAX_SHARDS};
+use crate::time::whole_millis;
 use crate::{Error, Secret, Value};
 use crypto::{Hash, same};
 use rate_limit::{Limiter, Report};
@@ -55,12 +56,13 @@ impl Lines {
         Lines { stream, waiting: Vec::new() }
     }
 
+    #[unconfined]
     fn receive(&mut self, patience: Duration) -> Option<Value> {
         let until = Instant::now() + patience;
         loop {
             if let Some(end) = self.waiting.iter().position(|it| *it == b'\n') {
                 let mut line = std::mem::take(&mut self.waiting);
-                self.waiting = line.split_off(end + 1);
+                self.waiting = line.split_off(end.saturating_add(1).min(line.len()));
                 line.truncate(end);
                 return json::parse(std::str::from_utf8(line.as_slice()).ok()?).ok();
             }
@@ -72,10 +74,11 @@ impl Lines {
             if count == 0 {
                 return None;
             }
-            self.waiting.extend_from_slice(&buffer[..count]);
+            self.waiting.extend_from_slice(buffer.get(..count)?);
         }
     }
 
+    #[unconfined]
     fn send(&mut self, line: &Value) -> Option<()> {
         let mut line = line.to_json();
         line.push('\n');
@@ -124,6 +127,7 @@ impl LimitServer {
     /// let server = LimitServer::new("127.0.0.1:7070", Secret::from_env("LIMITS_KEY")?)?;
     /// std::thread::spawn(move || server.run());
     /// ```
+    #[unconfined]
     pub fn run(self) -> Result<(), Error> {
         let listener = match TcpListener::bind(self.address) {
             Ok(listener) => listener,
@@ -160,6 +164,7 @@ impl LimitServer {
 }
 
 impl Central {
+    #[unconfined]
     fn serve(&self, mut lines: Lines) -> Option<()> {
         let _ = lines.stream.set_write_timeout(Some(PATIENCE));
         let first = lines.receive(PATIENCE)?;
@@ -174,9 +179,10 @@ impl Central {
     }
 
     /// It is `None` for something that isn't a question.
+    #[unconfined]
     fn answer(&self, question: &Value) -> Option<Value> {
         let mut counts = self.counts.lock();
-        let now = self.started.elapsed().as_millis() as u64;
+        let now = whole_millis(self.started.elapsed());
         let mut wait = 0;
         if let Some(route) = question.get("take").as_text() {
             if let Err(more) = counts.limiter.take(route, now) {
@@ -191,7 +197,7 @@ impl Central {
             }
             let key = (question.get("turn").as_text()? == "identify", group);
             let turn = counts.turns.get(&key).copied().unwrap_or(0).max(now);
-            let _ = counts.turns.insert(key, turn + IDENTIFY_EVERY.as_millis() as u64);
+            let _ = counts.turns.insert(key, turn.saturating_add(whole_millis(IDENTIFY_EVERY)));
             wait = turn - now;
         }
         Some(Value::object().with("wait", Value::from_u64(wait)))
@@ -228,6 +234,7 @@ impl SharedLimits {
     }
 
     /// Counts a request, or says how many milliseconds to wait before asking again.
+    #[unconfined]
     pub(crate) fn take(&self, route: &str) -> Result<Result<(), u64>, Error> {
         match self.ask(&Value::object().with("take", Value::Text(without_tokens(route))))? {
             0 => Ok(Ok(())),
@@ -236,6 +243,7 @@ impl SharedLimits {
     }
 
     /// Tells the others what Discord said about a limit.
+    #[unconfined]
     pub(crate) fn tell(&self, route: &str, report: &Report) -> Result<(), Error> {
         let bucket = report.bucket.as_ref().map(|it| Value::Text(it.clone()));
         let question = Value::object()
@@ -252,12 +260,14 @@ impl SharedLimits {
 
     /// Takes a turn to connect, or to identify, and says how long it is until then. The turns of one group are 5 seconds
     /// apart.
+    #[unconfined]
     pub(crate) fn turn(&self, is_identify: bool, group: u64) -> Result<Duration, Error> {
         let kind = if is_identify { "identify" } else { "dial" };
         let question = Value::object().with("turn", Value::from_text(kind)).with("group", Value::from_u64(group));
         Ok(Duration::from_millis(self.ask(&question)?))
     }
 
+    #[unconfined]
     fn ask(&self, question: &Value) -> Result<u64, Error> {
         let spare = self.0.spare.lock().pop();
         if let Some(mut lines) = spare {
@@ -277,6 +287,7 @@ impl SharedLimits {
         self.finish(lines, &answer)
     }
 
+    #[unconfined]
     fn finish(&self, lines: Lines, answer: &Value) -> Result<u64, Error> {
         if answer.get("wrong_key").as_bool() == Some(true) {
             return Err(Error::Invalid("the limit server has another key"));
@@ -290,6 +301,7 @@ impl SharedLimits {
     }
 }
 
+#[unconfined]
 fn exchange(lines: &mut Lines, question: &Value) -> Option<Value> {
     lines.send(question)?;
     lines.receive(PATIENCE)

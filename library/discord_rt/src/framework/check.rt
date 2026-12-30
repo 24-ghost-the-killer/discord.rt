@@ -6,14 +6,16 @@ use crate::framework::cooldown::Usage;
 use crate::framework::register::owners_of;
 use crate::interaction::{InteractionKind, Reply};
 use crate::{Error, permissions};
+use std::marker::Unconditional;
 use std::time::{Duration, Instant};
 
 impl Framework {
+    #[unconfined]
     pub(super) fn checked(
         &self,
         call: &Call<'_>,
         action: Option<(usize, &Action)>,
-        run: impl Fn(&Call<'_>) -> Result<(), Error> + Drop,
+        run: impl Fn(&Call<'_>) -> Result<(), Error> + Unconditional + Drop,
     ) -> Result<(), Error> {
         if let Some((_, action)) = action {
             self.check(call, action)?;
@@ -33,6 +35,7 @@ impl Framework {
         run(call)
     }
 
+    #[unconfined]
     pub(super) fn check(&self, call: &Call<'_>, action: &Action) -> Result<(), Error> {
         let it = call.interaction;
         if action.is_for_servers && it.guild_id.is_none() {
@@ -52,6 +55,7 @@ impl Framework {
         Ok(())
     }
 
+    #[unconfined]
     fn is_owner(&self, call: &Call<'_>) -> Result<bool, Error> {
         let id = call.interaction.user.id;
         if !self.owners.is_empty() {
@@ -66,6 +70,7 @@ impl Framework {
         Ok(is_owner)
     }
 
+    #[unconfined]
     pub(super) fn finish(&self, call: &Call<'_>, result: Result<(), Error>) {
         match &result {
             Err(error) => match &self.on_error {
@@ -91,6 +96,7 @@ impl Framework {
 }
 
 /// What happens to an error if the bot has no function for that.
+#[unconfined]
 fn tell(call: &Call<'_>, error: &Error) {
     let text = match error {
         Error::Say(text) => text.as_str(),
@@ -104,6 +110,7 @@ fn tell(call: &Call<'_>, error: &Error) {
     }
 }
 
+#[unconfined]
 fn warn(call: &Call<'_>, error: &Error) {
     call.context.log().warning(format!("{} went wrong: {error}", call.interaction.name).as_str());
 }

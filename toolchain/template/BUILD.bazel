@@ -4,21 +4,34 @@ load("@rattle//bazel:rules.bzl", "rattle_binary", "rattle_library", "rattle_test
 rattle_library(
     name = "bot",
     srcs = glob(["src/**"], exclude = ["src/main.rt"]),
-    # It uses `discord_rt`, which isn't proved.
-    proved = False,
     test_deps = [
         "@discord_rt//:discord_mock",
     ],
+    unproved_tests = ["tests"],
     deps = [
         "@discord_rt",
         "@rattle//library/std",
     ],
 )
 
+# The bot itself, without its proof, so that it is built in seconds.
 rattle_binary(
     name = "NAME",
     srcs = ["src/main.rt"],
     proved = False,
+    root = "src/main.rt",
+    deps = [
+        ":bot",
+        "@discord_rt",
+        "@rattle//library/std",
+    ],
+)
+
+# The same code with its proof, that it has no undefined behavior. You don't need it to run the bot. It takes over an hour
+# the first time, since Rattle's own library is proved too: `bazel build //:NAME_proved`.
+rattle_binary(
+    name = "NAME_proved",
+    srcs = ["src/main.rt"],
     root = "src/main.rt",
     deps = [
         ":bot",

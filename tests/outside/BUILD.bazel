@@ -2,7 +2,7 @@ load("@rattle//bazel:rules.bzl", "rattle_binary")
 
 rattle_binary(
     name = "mybot",
-    # The library can be named by its short name or by its folder. It isn't proved.
+    # The library can be named by its short name or by its folder. This shows how to use it, so nothing is proved here.
     proved = False,
     deps = [
         "@discord_rt",

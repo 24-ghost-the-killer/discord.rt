@@ -4,10 +4,12 @@
 
 use discord_rt::{Client, Error, Token};
 
+#[unconfined]
 fn run() -> Result<(), Error> {
     Client::new(Token::from_env()?, bot::INTENTS).stops_on_signals()?.run_framework(bot::framework())
 }
 
+#[unconfined]
 fn main() -> u8 {
     match run() {
         Ok(()) => 0,

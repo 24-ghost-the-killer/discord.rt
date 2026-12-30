@@ -2,8 +2,10 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "discord_mock",
-    # It is only for tests, and nothing here is proved.
-    proved = False,
+    # Its constants of type `Duration` need this.
+    const_eval = True,
+    # They take items of a list without a look at its length, and may fail there.
+    unproved_tests = ["tests"],
     visibility = ["//visibility:public"],
     deps = [
         "//library/dave",

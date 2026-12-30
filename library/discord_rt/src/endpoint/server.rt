@@ -86,6 +86,7 @@ pub(super) struct Server {
 }
 
 /// Wakes the thread that waits for connections, so that it sees that the bot stops.
+#[unconfined]
 pub(crate) fn wake(mut address: SocketAddr) {
     if address.ip().is_unspecified() {
         address = SocketAddr::new(IpAddr::from([127u8, 0, 0, 1]), address.port());
@@ -95,6 +96,7 @@ pub(crate) fn wake(mut address: SocketAddr) {
 
 impl Open {
     /// Takes connections until the bot is stopped.
+    #[unconfined]
     pub(crate) fn listen(self, context: &Context, queues: &Arc<Queues>) {
         loop {
             let accepted = self.listener.accept();
@@ -135,6 +137,7 @@ pub(crate) struct Timed<'a> {
 }
 
 impl Read for Timed<'_> {
+    #[unconfined]
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let left = self.until.saturating_duration_since(Instant::now());
         if left < Duration::from_millis(1) {
@@ -157,6 +160,7 @@ struct Metered<'a> {
 }
 
 impl Read for Metered<'_> {
+    #[unconfined]
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if self.count > SMALL && !self.has_place {
             if self.is_refused || self.large.fetch_add(1, Ordering::AcqRel) >= LARGE_AT_ONCE {
@@ -174,6 +178,7 @@ impl Read for Metered<'_> {
     }
 }
 
+#[unconfined]
 fn say(mut stream: TcpStream, page: &Page) -> Result<(), Error> {
     let bytes = answer(page.status, page.headers.as_slice(), page.body.as_slice())?;
     let _ = stream.set_write_timeout(Some(READING));
@@ -200,6 +205,7 @@ fn empty(status: u16) -> Page {
 }
 
 impl Server {
+    #[unconfined]
     fn serve(&self, stream: TcpStream, context: &Context, queues: &Queues) {
         let timed = Timed { stream: &stream, until: Instant::now() + READING };
         let mut metered = Metered { timed, count: 0, large: &self.large, has_place: false, is_refused: false };
@@ -220,6 +226,7 @@ impl Server {
         }
     }
 
+    #[unconfined]
     fn page(&self, request: &Received, context: &Context, queues: &Queues) -> Page {
         match request.method.as_str() {
             "POST" => match &self.endpoint.key {
@@ -240,6 +247,7 @@ impl Server {
     }
 
     /// Takes what Discord sends, if it is really from Discord.
+    #[unconfined]
     fn receive(&self, request: &Received, key: &PublicKey, context: &Context, queues: &Queues) -> Page {
         let (Some(signature), Some(timestamp)) =
             (request.header("X-Signature-Ed25519"), request.header("X-Signature-Timestamp"))
@@ -300,6 +308,7 @@ impl Server {
     }
 }
 
+#[unconfined]
 fn now() -> u64 {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(since) => since.as_secs(),

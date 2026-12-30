@@ -246,6 +246,7 @@ impl Client {
     /// let limits = SharedLimits::new("127.0.0.1:7070", Secret::from_env("LIMITS_KEY")?)?;
     /// let client = client.shards(0..8, 16).shared_limits(limits);
     /// ```
+    #[unconfined]
     pub fn shared_limits(mut self, limits: SharedLimits) -> Client {
         self.shared = Some(limits);
         self
@@ -333,6 +334,7 @@ impl Client {
     /// ```rattle
     /// let client = Client::new(Token::from_env()?, intents::GUILD_MESSAGES).stops_on_signals()?;
     /// ```
+    #[unconfined]
     pub fn stops_on_signals(mut self) -> Result<Client, Error> {
         match Signals::new(&[Signal::Interrupt, Signal::Terminate]) {
             Ok(signals) => {
@@ -372,6 +374,7 @@ impl Client {
     ///     }
     /// })?;
     /// ```
+    #[unconfined]
     pub fn run<H>(mut self, handler: H) -> Result<(), Error>
     where
         H: Fn(&Context, &Event) + Send + Sync + Unconditional + Drop + 'static,
@@ -412,7 +415,7 @@ impl Client {
         let Some((me, start)) = self.may_start(&rest)? else { return Ok(()) };
         let (first, count, total) = match &self.shards {
             _ if !self.has_gateway => (0, 0, 1),
-            Some((which, total)) => (which.start, which.end - which.start, *total),
+            Some((which, total)) => (which.start, which.end.saturating_sub(which.start), *total),
             None => (0, start.shards, start.shards),
         };
         let mut shards = Shards::new(first, count, total, start.max_concurrency, self.presence.clone());
@@ -439,7 +442,7 @@ impl Client {
         });
         let handler = Arc::new(handler);
         let mut workers = Vec::new();
-        for number in 0..self.workers + self.interaction_workers {
+        for number in 0..self.workers.saturating_add(self.interaction_workers) {
             let (context, handler, queues) = (context.clone(), handler.clone(), queues.clone());
             let is_for_interactions = number >= self.workers;
             workers.push(thread::spawn(move || work(&context, &*handler, &*queues, is_for_interactions)));
@@ -510,8 +513,9 @@ impl Client {
 
     /// Asks how to start, until Discord answers and lets the bot start. It gives `None` if the bot is stopped first.
     /// Without the gateway, it asks who the bot is, which the gateway says otherwise.
+    #[unconfined]
     fn may_start(&self, rest: &Rest) -> Result<Option<(Option<Value>, Start)>, Error> {
-        let mut failures = 0;
+        let mut failures = 0u32;
         while !self.stopper.is_stopped() {
             let answer = if self.has_gateway {
                 Start::ask(rest).map(|start| (None, start))
@@ -521,7 +525,7 @@ impl Client {
             let wait = match answer {
                 Ok((me, start)) => {
                     let count = match &self.shards {
-                        Some((which, _)) => which.end - which.start,
+                        Some((which, _)) => which.end.saturating_sub(which.start),
                         None => start.shards,
                     };
                     if start.remaining >= count || me.is_some() {
@@ -533,8 +537,9 @@ impl Client {
                 Err(Error::Unauthorized) => return Err(Error::Unauthorized),
                 Err(error) => {
                     self.log.warning(error.to_string().as_str());
-                    failures += 1;
-                    gateway::wait_before_retry(failures - 1).min(self.longest_wait)
+                    let wait = gateway::wait_before_retry(failures).min(self.longest_wait);
+                    failures = failures.saturating_add(1);
+                    wait
                 }
             };
             let until = Instant::now() + Duration::from_millis(wait);

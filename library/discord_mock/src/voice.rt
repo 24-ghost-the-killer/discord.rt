@@ -127,6 +127,7 @@ impl Calls {
     }
 }
 
+#[unconfined]
 fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
     std::fs::File::open("/dev/urandom").and_then(|mut it| it.read_exact(&mut bytes)).unwrap();
@@ -139,6 +140,7 @@ fn payload(opcode: u64, data: Value) -> Value {
 
 impl Bot {
     /// Sends a message that has a number, and keeps it.
+    #[unconfined]
     fn tell(&mut self, kind: u8, body: Vec<u8>) {
         if let Some(line) = &self.line {
             write_frame(&**line, kind, body.as_slice());
@@ -146,18 +148,21 @@ impl Bot {
         self.log.push((kind, body));
     }
 
+    #[unconfined]
     fn tell_json(&mut self, opcode: u64, data: Value) {
         let whole = payload(opcode, data).with("seq", Value::from_u64(self.log.len() as u64));
         self.tell(1, whole.to_json().into_bytes());
     }
 
+    #[unconfined]
     fn tell_binary(&mut self, opcode: u8, body: &[u8]) {
-        let mut whole = (self.log.len() as u16).to_be_bytes().to_vec();
+        let mut whole = ((self.log.len() & 0xffff) as u16).to_be_bytes().to_vec();
         whole.push(opcode);
         whole.extend_from_slice(body);
         self.tell(2, whole);
     }
 
+    #[unconfined]
     fn give(&mut self, order: &Order) {
         let id = |it: u16| Value::object().with("transition_id", Value::from_u64(it as u64));
         match order {
@@ -181,6 +186,7 @@ impl Bot {
 }
 
 impl Room {
+    #[unconfined]
     fn new(channel_id: u64, is_encrypted: bool) -> Room {
         Room {
             server: Server::new(channel_id).unwrap(),
@@ -198,14 +204,16 @@ impl Room {
         }
     }
 
+    #[unconfined]
     fn now(&self) -> u64 {
-        self.since.elapsed().as_millis() as u64
+        self.since.elapsed().as_millis().min(u64::MAX as u128) as u64
     }
 
     pub fn is_connected(&self) -> bool {
         self.bot.as_ref().is_some_and(|it| it.is_in && it.line.is_some())
     }
 
+    #[unconfined]
     pub fn heard(&self) -> Vec<Vec<u8>> {
         if let Some(problem) = &self.problem {
             fail(problem.as_str());
@@ -218,6 +226,7 @@ impl Room {
     }
 
     /// Ends the bot's connection, but keeps its session.
+    #[unconfined]
     pub fn cut(&mut self, code: Option<u16>) {
         let Some(bot) = &mut self.bot else { return };
         let Some(line) = bot.line.take() else { return };
@@ -230,6 +239,7 @@ impl Room {
     }
 
     /// Passes on what the server and the users have to say to each other, until all are quiet.
+    #[unconfined]
     fn settle(&mut self) {
         loop {
             let orders = self.server.orders();
@@ -264,6 +274,7 @@ impl Room {
         }
     }
 
+    #[unconfined]
     fn enter(&mut self, user: u64, channel_id: u64) {
         let mut session = Session::new(user, channel_id).unwrap();
         let answers = session.begin(if self.is_encrypted || self.is_starting { 1 } else { 0 }).unwrap();
@@ -281,6 +292,7 @@ impl Room {
         self.settle();
     }
 
+    #[unconfined]
     fn exit_with_key(&mut self, user: u64) {
         if self.users.remove(&user).is_some() {
             self.server.disconnect_with_key(user);
@@ -288,6 +300,7 @@ impl Room {
         }
     }
 
+    #[unconfined]
     fn exit(&mut self, user: u64) {
         let was_in = match user {
             BOT => self.bot.take().is_some_and(|it| it.is_in),
@@ -299,6 +312,7 @@ impl Room {
         }
     }
 
+    #[unconfined]
     pub fn stop_encryption(&mut self) {
         let id = 60000;
         let now = self.now();
@@ -314,6 +328,7 @@ impl Room {
     }
 
     /// Everybody goes into a new group.
+    #[unconfined]
     pub fn start_encryption(&mut self, channel_id: u64) {
         self.server = Server::new(channel_id).unwrap();
         self.is_starting = true;
@@ -334,6 +349,7 @@ impl Room {
     }
 
     /// The bot is ready for a change.
+    #[unconfined]
     fn is_ready(&mut self, id: u16) {
         if self.ending == Some(id) {
             self.ending = None;
@@ -359,6 +375,7 @@ impl Room {
     }
 
     /// A user says a packet of 20 ms. The bot gets it even if it didn't ask for it.
+    #[unconfined]
     fn speak(&mut self, user: u64, packet: &[u8]) -> Option<Option<(Vec<u8>, SocketAddr)>> {
         let bot = self.bot.as_mut()?;
         let listener = self.users.get_mut(&user)?;
@@ -384,6 +401,7 @@ impl Room {
     }
 
     /// Lets all users hear a packet of the bot.
+    #[unconfined]
     fn hear(&mut self, packet: &[u8]) {
         let now = self.now();
         let Some(bot) = &mut self.bot else { return };
@@ -429,6 +447,7 @@ impl Room {
 }
 
 impl Calls {
+    #[unconfined]
     pub fn speak(&mut self, channel_id: u64, user_id: u64, packet: &[u8]) -> bool {
         let Some(packet) = self.rooms.get_mut(&channel_id).and_then(|it| it.speak(user_id, packet)) else { return false };
         if let Some((packet, to)) = packet {
@@ -438,6 +457,7 @@ impl Calls {
     }
 
     /// Sends a packet to the bot, if the network lets it through.
+    #[unconfined]
     fn send(&mut self, packet: Vec<u8>, to: SocketAddr) {
         let packets = match &mut self.network {
             Some(network) => network(packet),
@@ -451,6 +471,7 @@ impl Calls {
     }
 
     /// Sends pings without an end to all bots in calls.
+    #[unconfined]
     pub fn flood(&self) {
         for room in self.rooms.values() {
             if let Some(line) = room.bot.as_ref().and_then(|it| it.line.clone()) {
@@ -477,6 +498,7 @@ impl Calls {
 
 // ---- Who is where
 
+#[unconfined]
 fn announce(world: &mut World, guild_id: u64, user_id: u64, channel_id: Option<u64>, session_id: &str) {
     let member = world.guilds.get(&guild_id).and_then(|it| it.members.get(&user_id)).cloned();
     let flag = |is: bool| Value::Bool(is);
@@ -500,6 +522,7 @@ fn announce(world: &mut World, guild_id: u64, user_id: u64, channel_id: Option<u
     world.emit("VOICE_STATE_UPDATE", &state, Some(guild_id));
 }
 
+#[unconfined]
 fn leave_room(world: &mut World, guild_id: u64, user_id: u64) -> bool {
     let Some(old) = world.voice.channel_of(guild_id, user_id) else { return false };
     if let Some(room) = world.voice.rooms.get_mut(&old) {
@@ -511,12 +534,14 @@ fn leave_room(world: &mut World, guild_id: u64, user_id: u64) -> bool {
     true
 }
 
+#[unconfined]
 pub fn exit(world: &mut World, guild_id: u64, user_id: u64) {
     if leave_room(world, guild_id, user_id) {
         announce(world, guild_id, user_id, None, "");
     }
 }
 
+#[unconfined]
 pub fn exit_with_key(world: &mut World, guild_id: u64, user_id: u64) {
     let Some(old) = world.voice.channel_of(guild_id, user_id) else { return };
     if let Some(room) = world.voice.rooms.get_mut(&old) {
@@ -526,6 +551,7 @@ pub fn exit_with_key(world: &mut World, guild_id: u64, user_id: u64) {
 }
 
 /// It gives `false` if there is no such voice channel.
+#[unconfined]
 pub fn enter(world: &mut World, channel_id: u64, user_id: u64) -> bool {
     let Some(channel) = world.channels.get(&channel_id) else { return false };
     let (kind, guild_id) = (channel.get("type").as_u64(), channel.get("guild_id").as_id());
@@ -576,6 +602,7 @@ pub fn enter(world: &mut World, channel_id: u64, user_id: u64) -> bool {
 }
 
 /// The bot asks to be in a channel, or in none.
+#[unconfined]
 pub fn ask(data: &Value, world: &mut World) {
     let Some(guild_id) = data.get("guild_id").as_id() else { return };
     let channel_id = data.get("channel_id").as_id();
@@ -599,6 +626,7 @@ pub fn ask(data: &Value, world: &mut World) {
 
 // ---- The voice server
 
+#[unconfined]
 pub fn listen(listener: TcpListener, world: Arc<Mutex<World>>) {
     loop {
         if let Ok((stream, _)) = listener.accept() {
@@ -610,6 +638,7 @@ pub fn listen(listener: TcpListener, world: Arc<Mutex<World>>) {
     }
 }
 
+#[unconfined]
 fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
     shake_hands(&mut stream)?;
     let line = Arc::new(Mutex::new(stream.try_clone().ok()?));
@@ -641,7 +670,7 @@ fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
         }
         let whole = json::parse(std::str::from_utf8(message.as_slice()).ok()?).ok()?;
         let data = whole.get("d");
-        let id = data.get("transition_id").as_u64().unwrap_or(0) as u16;
+        let id = data.get("transition_id").as_u64().and_then(|it| u16::try_from(it).ok()).unwrap_or(0);
         let udp_port = world.voice.udp_port;
         match whole.get("op").as_u64()? {
             3 => say(payload(6, Value::object().with("t", data.get("t").clone()))),
@@ -693,13 +722,13 @@ fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
             }
             7 => {
                 channel_id = identify(data, &line, &mut *world);
-                let after = data.get("seq_ack").as_i64().unwrap_or(-1) + 1;
+                let after = data.get("seq_ack").as_i64().unwrap_or(-1).saturating_add(1);
                 let bot = channel_id.and_then(|it| world.voice.rooms.get_mut(&it)).and_then(|it| it.bot.as_mut());
                 let Some(bot) = bot.filter(|it| it.is_in) else {
                     write_frame(&*line, 8, &4006u16.to_be_bytes());
                     return None;
                 };
-                for (kind, message) in bot.log.iter().skip(after as usize) {
+                for (kind, message) in bot.log.iter().skip(usize::try_from(after).unwrap_or(0)) {
                     write_frame(&*line, *kind, message.as_slice());
                 }
                 say(payload(9, Value::Null));
@@ -716,6 +745,7 @@ fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
 }
 
 /// Finds the call that these words are for, and gives it this line.
+#[unconfined]
 fn identify(data: &Value, line: &Arc<Mutex<TcpStream>>, world: &mut World) -> Option<u64> {
     let guild_id = data.get("server_id").as_id()?;
     let channel_id = world.voice.channel_of(guild_id, BOT)?;
@@ -731,26 +761,30 @@ fn identify(data: &Value, line: &Arc<Mutex<TcpStream>>, world: &mut World) -> Op
 }
 
 /// Takes the packets of all calls.
+#[unconfined]
 pub fn hear(socket: UdpSocket, world: Arc<Mutex<World>>) {
     let mut buffer = [0u8; 4096];
     loop {
         let Ok((count, from)) = socket.recv_from(&mut buffer) else { continue };
-        let packet = &buffer[..count];
-        if count == 74 && packet[..4] == [0, 1, 0, 70] {
-            let ssrc = u32::from_be_bytes([packet[4], packet[5], packet[6], packet[7]]);
+        let packet = buffer.get(..count).unwrap_or(&[]);
+        let Some((kind, rest)) = packet.split_first_chunk::<4>() else { continue };
+        if count == 74 && *kind == [0, 1, 0, 70] {
+            let Some(ssrc) = rest.first_chunk::<4>().map(|it| u32::from_be_bytes(*it)) else { continue };
             for room in world.lock().voice.rooms.values_mut() {
                 if let Some(bot) = room.bot.as_mut().filter(|it| it.ssrc == ssrc) {
                     bot.address = Some(from);
                 }
             }
-            let mut answer = packet.to_vec();
-            answer[1] = 2;
-            let address = from.ip().to_string();
-            answer[8..8 + address.len()].copy_from_slice(address.as_bytes());
-            answer[72..].copy_from_slice(&from.port().to_be_bytes());
+            // The address has 64 bytes, and zeros after it.
+            let mut answer = vec![0, 2, 0, 70];
+            answer.extend_from_slice(&ssrc.to_be_bytes());
+            answer.extend_from_slice(from.ip().to_string().as_bytes());
+            while answer.len() < 72 {
+                answer.push(0);
+            }
+            answer.extend_from_slice(&from.port().to_be_bytes());
             world.lock().voice.send(answer, from);
-        } else if count >= 12 {
-            let ssrc = u32::from_be_bytes([packet[8], packet[9], packet[10], packet[11]]);
+        } else if let Some(ssrc) = rest.get(4..).and_then(|it| it.first_chunk::<4>()).map(|it| u32::from_be_bytes(*it)) {
             for room in world.lock().voice.rooms.values_mut() {
                 if room.bot.as_ref().is_some_and(|it| it.ssrc == ssrc) {
                     room.hear(packet);

@@ -109,11 +109,13 @@ impl Voice {
     /// let voice = Voice::new();
     /// let client = voice.attach(Client::new(Token::from_env()?, intents::GUILDS | intents::GUILD_VOICE_STATES));
     /// ```
+    #[unconfined]
     pub fn attach(&self, client: Client) -> Client {
         let voice = self.clone();
         client.before_handlers(move |context, event| voice.hear(context, event))
     }
 
+    #[unconfined]
     fn hear(&self, context: &Context, event: &Event) {
         match event {
             Event::VoiceServer { guild_id, endpoint, token } => {
@@ -160,6 +162,7 @@ impl Voice {
     ///     call.leave();
     /// }
     /// ```
+    #[unconfined]
     pub fn call(&self, guild_id: u64) -> Option<VoiceCall> {
         let mut calls = self.calls.lock();
         let call = calls.get(&guild_id)?.clone();
@@ -181,6 +184,7 @@ impl Voice {
     /// ```rattle
     /// let call = voice.join(context, guild_id, channel_id)?;
     /// ```
+    #[unconfined]
     pub fn join(&self, context: &Context, guild_id: u64, channel_id: u64) -> Result<VoiceCall, Error> {
         if context.intents() & intents::GUILD_VOICE_STATES == 0 {
             return Err(Error::Invalid("voice needs the intent GUILD_VOICE_STATES"));
@@ -246,6 +250,7 @@ impl Debug for VoiceCall {
 }
 
 impl VoiceCall {
+    #[unconfined]
     fn start(&self, handler: Option<Arc<Handler>>, listener: Option<Arc<Listener>>) {
         let (one, two) = (self.0.clone(), self.0.clone());
         thread::spawn_detached(move || {
@@ -321,7 +326,7 @@ impl VoiceCall {
         if desk.is_over || self.is_over() {
             return Err(Error::Refused("the call is over".to_string()));
         }
-        if is_over_others && desk.over.len() + desk.playing_over >= MAX_OVER {
+        if is_over_others && desk.over.len().saturating_add(desk.playing_over) >= MAX_OVER {
             return Err(Error::Limit("16 sounds play over another already".to_string()));
         }
         if desk.waiting.len() >= MAX_WAITING {
@@ -440,6 +445,7 @@ impl VoiceCall {
     /// // They pressed the button that says "You may listen to me".
     /// call.listen_to(interaction.user.id)?;
     /// ```
+    #[unconfined]
     pub fn listen_to(&self, user_id: u64) -> Result<(), Error> {
         if !self.0.can_listen {
             return Err(Error::Invalid("listening needs Voice::on_sound"));
@@ -472,6 +478,7 @@ impl VoiceCall {
     /// ```rattle
     /// call.stop_listening_to(interaction.user.id);
     /// ```
+    #[unconfined]
     pub fn stop_listening_to(&self, user_id: u64) {
         self.0.forget(move |it| it == user_id);
     }
@@ -552,6 +559,7 @@ impl VoiceCall {
     /// ```rattle
     /// call.leave();
     /// ```
+    #[unconfined]
     pub fn leave(&self) {
         let was_over = self.is_over();
         self.0.state.lock().is_leaving = true;

@@ -11,6 +11,7 @@ use discord_rt::{Client, Error, intents};
 pub const INTENTS: u64 = intents::GUILDS;
 
 /// Runs the bot until it stops. The tests give it a client of the pretend Discord.
+#[unconfined]
 pub fn run(client: Client) -> Result<(), Error> {
     let framework = commands::framework();
     client.run(move |context, event| {

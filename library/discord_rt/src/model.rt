@@ -25,6 +25,7 @@ pub use role::Role;
 pub use user::User;
 
 use json::Value;
+use std::marker::Unconditional;
 
 fn text(value: &Value, name: &str) -> String {
     value.get(name).as_text().unwrap_or("").to_string()
@@ -45,7 +46,10 @@ fn flag(value: &Value, name: &str) -> bool {
     value.get(name).as_bool() == Some(true)
 }
 
-fn list<T: Drop>(value: &Value, name: &str, read: fn(&Value) -> Option<T>) -> Vec<T> {
+fn list<T: Drop>(value: &Value, name: &str, read: fn(&Value) -> Option<T>) -> Vec<T>
+where
+    fn(&Value) -> Option<T>: Unconditional,
+{
     let mut all = Vec::new();
     for item in value.get(name).items().iter() {
         if let Some(item) = read(item) {

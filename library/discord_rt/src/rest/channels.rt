@@ -15,6 +15,7 @@ impl Rest {
     /// ```rattle
     /// let channel = rest.channel(channel_id)?;
     /// ```
+    #[unconfined]
     pub fn channel(&self, id: u64) -> Result<Channel, Error> {
         read(self.call("GET", format!("/channels/{id}").as_str(), None)?, Channel::from_json)
     }
@@ -26,6 +27,7 @@ impl Rest {
     /// ```rattle
     /// let post = rest.create_post(forum_id, "It crashes", &NewMessage::text("How to fix this?"), &[])?;
     /// ```
+    #[unconfined]
     pub fn create_post(&self, forum_id: u64, title: &str, message: &NewMessage, tags: &[u64]) -> Result<Channel, Error> {
         message.check(Goal::Post)?;
         let mut body = Value::object().with("name", Value::from_text(title)).with("message", message.to_value());
@@ -44,6 +46,7 @@ impl Rest {
     ///     rest.for_user(owner).add_group_member(channel_id, user_id, token, Some("Ann"))
     /// }
     /// ```
+    #[unconfined]
     pub fn add_group_member(
         &self,
         channel_id: u64,

@@ -4,6 +4,7 @@ mod ping;
 
 use discord_rt::Framework;
 
+#[unconfined]
 pub fn framework() -> Framework {
     let framework = Framework::new();
     let framework = ping::add_to(framework);

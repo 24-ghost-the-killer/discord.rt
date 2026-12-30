@@ -12,6 +12,7 @@ impl Rest {
     /// let guild = rest.guild(guild_id)?;
     /// println!("{}", guild.name);
     /// ```
+    #[unconfined]
     pub fn guild(&self, id: u64) -> Result<Guild, Error> {
         read(self.call("GET", format!("/guilds/{id}?with_counts=true").as_str(), None)?, Guild::from_json)
     }
@@ -23,6 +24,7 @@ impl Rest {
     ///     println!("{}", channel.mention());
     /// }
     /// ```
+    #[unconfined]
     pub fn guild_channels(&self, guild_id: u64) -> Result<Vec<Channel>, Error> {
         read_list(self.call("GET", format!("/guilds/{guild_id}/channels").as_str(), None)?, Channel::from_json)
     }
@@ -32,6 +34,7 @@ impl Rest {
     /// ```rattle
     /// let roles = rest.guild_roles(guild_id)?;
     /// ```
+    #[unconfined]
     pub fn guild_roles(&self, guild_id: u64) -> Result<Vec<Role>, Error> {
         read_list(self.call("GET", format!("/guilds/{guild_id}/roles").as_str(), None)?, Role::from_json)
     }
@@ -42,6 +45,7 @@ impl Rest {
     /// ```rattle
     /// std::fs::write("widget.png", rest.widget_picture(guild_id, "banner2")?.as_slice()).unwrap();
     /// ```
+    #[unconfined]
     pub fn widget_picture(&self, guild_id: u64, style: &str) -> Result<Vec<u8>, Error> {
         self.call_for_bytes(format!("/guilds/{guild_id}/widget.png?style={}", encode(style)).as_str())
     }

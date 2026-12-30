@@ -96,6 +96,7 @@ impl Queue {
     /// Waits for the oldest event, and gives it. It is `None` once the queue is closed and
     /// empty. After a loss, `Event::Lost` comes as soon as half of the queue is free. Sooner, it would only take the
     /// place of other events.
+    #[unconfined]
     pub(crate) fn next(&self) -> Option<Job> {
         let mut state = self.news.wait_while(self.state.lock(), |state| {
             state.events.is_empty() && state.endings.is_empty() && state.lost == 0 && !state.is_closed

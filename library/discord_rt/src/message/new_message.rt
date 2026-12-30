@@ -347,6 +347,7 @@ impl NewMessage {
     }
 
     /// Whether Discord can take it.
+    #[unconfined]
     pub(crate) fn check(&self, goal: Goal) -> Result<(), Error> {
         self.check_goal(goal)?;
         if self.stickers.len() > 3 {

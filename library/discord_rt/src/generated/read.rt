@@ -2,6 +2,7 @@
 
 use crate::Error;
 use json::Value;
+use std::marker::Unconditional;
 
 pub(crate) fn text(value: &Value, name: &str) -> String {
     value.get(name).as_text().unwrap_or("").to_string()
@@ -23,7 +24,10 @@ pub(crate) fn decimal(value: &Value) -> Option<f64> {
 }
 
 /// The items that can be read. One of a kind that is new to this library doesn't lose the others.
-pub(crate) fn items<T: Drop>(value: &Value, read: fn(&Value) -> Option<T>) -> Vec<T> {
+pub(crate) fn items<T: Drop>(value: &Value, read: fn(&Value) -> Option<T>) -> Vec<T>
+where
+    fn(&Value) -> Option<T>: Unconditional,
+{
     let mut all = Vec::new();
     for item in value.items().iter() {
         if let Some(item) = read(item) {
@@ -33,7 +37,10 @@ pub(crate) fn items<T: Drop>(value: &Value, read: fn(&Value) -> Option<T>) -> Ve
     all
 }
 
-pub(crate) fn read<T>(value: Value, model: fn(&Value) -> Option<T>) -> Result<T, Error> {
+pub(crate) fn read<T>(value: Value, model: fn(&Value) -> Option<T>) -> Result<T, Error>
+where
+    fn(&Value) -> Option<T>: Unconditional,
+{
     match model(&value) {
         Some(it) => Ok(it),
         None => Err(Error::BadAnswer("a field is missing".to_string())),
@@ -41,14 +48,20 @@ pub(crate) fn read<T>(value: Value, model: fn(&Value) -> Option<T>) -> Result<T,
 }
 
 /// The same for an answer that can be empty.
-pub(crate) fn read_maybe<T>(value: Value, model: fn(&Value) -> Option<T>) -> Result<Option<T>, Error> {
+pub(crate) fn read_maybe<T>(value: Value, model: fn(&Value) -> Option<T>) -> Result<Option<T>, Error>
+where
+    fn(&Value) -> Option<T>: Unconditional,
+{
     if value.is_null() {
         return Ok(None);
     }
     Ok(Some(read(value, model)?))
 }
 
-pub(crate) fn read_list<T: Drop>(value: Value, model: fn(&Value) -> Option<T>) -> Result<Vec<T>, Error> {
+pub(crate) fn read_list<T: Drop>(value: Value, model: fn(&Value) -> Option<T>) -> Result<Vec<T>, Error>
+where
+    fn(&Value) -> Option<T>: Unconditional,
+{
     match &value {
         Value::Array(_) | Value::Null => Ok(items(&value, model)),
         _ => Err(Error::BadAnswer("a list is missing".to_string())),

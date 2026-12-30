@@ -33,6 +33,7 @@ impl Log {
         self.write = Some(Arc::new(write));
     }
 
+    #[unconfined]
     pub(crate) fn line(&self, level: LogLevel, text: &str) {
         if level < self.least {
             return;
@@ -43,18 +44,22 @@ impl Log {
         }
     }
 
+    #[unconfined]
     pub(crate) fn debug(&self, text: &str) {
         self.line(LogLevel::Debug, text);
     }
 
+    #[unconfined]
     pub(crate) fn info(&self, text: &str) {
         self.line(LogLevel::Info, text);
     }
 
+    #[unconfined]
     pub(crate) fn warning(&self, text: &str) {
         self.line(LogLevel::Warning, text);
     }
 
+    #[unconfined]
     pub(crate) fn error(&self, text: &str) {
         self.line(LogLevel::Error, text);
     }

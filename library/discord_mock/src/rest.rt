@@ -48,6 +48,7 @@ fn unknown(what: &str) -> Reply {
     refuse(404, code, format!("Unknown {what}").as_str())
 }
 
+#[unconfined]
 pub fn listen(listener: TcpListener, world: Arc<Mutex<World>>) {
     loop {
         if let Ok((mut stream, _)) = listener.accept() {
@@ -64,6 +65,7 @@ pub fn listen(listener: TcpListener, world: Arc<Mutex<World>>) {
     }
 }
 
+#[unconfined]
 fn send(stream: &mut TcpStream, reply: &Reply) -> bool {
     let body = if reply.status == 204 { String::new() } else { reply.body.to_json() };
     let mut head = format!("HTTP/1.1 {} X\r\nContent-Type: application/json\r\n", reply.status);
@@ -78,11 +80,14 @@ fn send(stream: &mut TcpStream, reply: &Reply) -> bool {
 /// Finds this text in the bytes.
 fn find(bytes: &[u8], text: &[u8], from: usize) -> Option<usize> {
     let mut at = from;
-    while at + text.len() <= bytes.len() {
-        if bytes[at..].starts_with(text) {
+    while let Some(rest) = bytes.get(at..) {
+        if rest.starts_with(text) {
             return Some(at);
         }
-        at += 1;
+        if rest.is_empty() {
+            break;
+        }
+        at = at.saturating_add(1);
     }
     None
 }
@@ -100,14 +105,15 @@ fn read_body(request: &Received) -> (Value, Vec<(String, usize)>) {
     line.push_str(boundary.trim_matches('"'));
     let (mut body, mut at) = (Value::Null, 0);
     while let Some(start) = find(bytes, line.as_bytes(), at) {
-        let start = start + line.len();
+        let start = start.saturating_add(line.len());
         let (Some(head_end), Some(end)) = (find(bytes, b"\r\n\r\n", start), find(bytes, line.as_bytes(), start)) else { break };
         at = end;
-        if head_end + 4 > end {
+        let first = head_end.saturating_add(4);
+        if first > end {
             continue;
         }
-        let head = std::str::from_utf8(&bytes[start..head_end]).unwrap_or("");
-        let content = &bytes[head_end + 4..end.saturating_sub(2).max(head_end + 4)];
+        let head = std::str::from_utf8(bytes.get(start..head_end).unwrap_or(&[])).unwrap_or("");
+        let content = bytes.get(first..end.saturating_sub(2).max(first)).unwrap_or(&[]);
         if head.contains("name=\"payload_json\"") {
             body = json::parse(std::str::from_utf8(content).unwrap_or("")).unwrap_or(Value::Null);
         } else if let Some((_, rest)) = head.split_once("filename=\"") {
@@ -117,6 +123,7 @@ fn read_body(request: &Received) -> (Value, Vec<(String, usize)>) {
     (body, files)
 }
 
+#[unconfined]
 fn answer(request: &Received, world: &Mutex<World>) -> Reply {
     let full = request.path.strip_prefix("/api/v10").unwrap_or(request.path.as_str());
     let (path, query) = full.split_once('?').unwrap_or((full, ""));
@@ -146,7 +153,7 @@ fn answer(request: &Received, world: &Mutex<World>) -> Reply {
 
 fn prepared(world: &mut World, method: &str, path: &str) -> Option<Reply> {
     let place = world.prepared.iter().position(|it| it.method.as_str() == method && it.path.as_str() == path)?;
-    let one = &world.prepared[place];
+    let one = world.prepared.get(place)?;
     let reply = Reply { status: one.status, body: one.body.clone() };
     if one.is_for_once {
         let _ = world.prepared.remove(place);
@@ -186,6 +193,7 @@ fn unquote(text: &str) -> String {
     String::from_utf8(bytes).unwrap_or(String::new())
 }
 
+#[unconfined]
 fn route(world: &mut World, method: &str, path: &str, query: &str, body: &Value, files: &[(String, usize)]) -> Option<Reply> {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/').skip(1) {
@@ -216,6 +224,7 @@ fn route(world: &mut World, method: &str, path: &str, query: &str, body: &Value,
     }
 }
 
+#[unconfined]
 fn users(world: &mut World, method: &str, parts: &[&str], body: &Value) -> Option<Reply> {
     match (method, parts) {
         ("GET", ["@me"]) => Some(fine(world.users.get(&BOT)?.clone())),
@@ -245,6 +254,7 @@ fn users(world: &mut World, method: &str, parts: &[&str], body: &Value) -> Optio
 // ---- Commands
 
 /// A command as Discord keeps it.
+#[unconfined]
 fn kept(world: &mut World, command: &Value, guild: u64) -> Value {
     let id = world.new_id();
     let mut kept = Value::object()
@@ -268,6 +278,7 @@ fn is_same_command(one: &Value, other: &Value) -> bool {
     same(one.get("name"), other.get("name")) && one.get("type").as_u64().unwrap_or(1) == other.get("type").as_u64().unwrap_or(1)
 }
 
+#[unconfined]
 fn applications(world: &mut World, method: &str, parts: &[&str], body: &Value) -> Option<Reply> {
     let (guild, rest) = match parts {
         ["@me"] if method == "GET" => {
@@ -307,16 +318,17 @@ fn applications(world: &mut World, method: &str, parts: &[&str], body: &Value) -
                 return Some(unknown("application command"));
             };
             match method {
-                "GET" => fine(commands[place].clone()),
+                "GET" => fine(commands.get(place)?.clone()),
                 "DELETE" => {
                     let _ = commands.remove(place);
                     done()
                 }
                 "PATCH" => {
+                    let command = commands.get_mut(place)?;
                     for (name, value) in body.fields().iter() {
-                        set(&mut commands[place], name.as_str(), value.clone());
+                        set(command, name.as_str(), value.clone());
                     }
-                    fine(commands[place].clone())
+                    fine(command.clone())
                 }
                 _ => return None,
             }
@@ -346,6 +358,7 @@ fn wrong_message(body: &Value, files: &[(String, usize)]) -> Option<Reply> {
     None
 }
 
+#[unconfined]
 fn delete_message(world: &mut World, channel: u64, message: u64) -> Reply {
     match world.messages.remove(&message) {
         Some(old) => {
@@ -362,6 +375,7 @@ fn delete_message(world: &mut World, channel: u64, message: u64) -> Reply {
 }
 
 /// Adds or takes away a reaction, and tells the bot.
+#[unconfined]
 pub fn react(world: &mut World, message_id: u64, user_id: u64, emoji: &str, is_added: bool) -> bool {
     let Some(mut message) = world.messages.get(&message_id).cloned() else { return false };
     let (name, custom) = match emoji.split_once(':') {
@@ -380,7 +394,7 @@ pub fn react(world: &mut World, message_id: u64, user_id: u64, emoji: &str, is_a
             reactions.push(reaction.clone());
         }
     }
-    count = if is_added { count + 1 } else { count.saturating_sub(1) };
+    count = if is_added { count.saturating_add(1) } else { count.saturating_sub(1) };
     if user_id == BOT {
         is_mine = is_added;
     }
@@ -409,6 +423,7 @@ pub fn react(world: &mut World, message_id: u64, user_id: u64, emoji: &str, is_a
     true
 }
 
+#[unconfined]
 fn channels(
     world: &mut World,
     method: &str,
@@ -536,6 +551,7 @@ fn channels(
 // ---- Servers
 
 /// Tells the bot what a member is now.
+#[unconfined]
 pub fn member_changed(world: &mut World, guild_id: u64, user_id: u64) {
     if let Some(member) = world.guilds.get(&guild_id).and_then(|it| it.members.get(&user_id)).cloned() {
         world.emit("GUILD_MEMBER_UPDATE", &member.with("guild_id", Value::from_id(guild_id)), Some(guild_id));
@@ -543,6 +559,7 @@ pub fn member_changed(world: &mut World, guild_id: u64, user_id: u64) {
 }
 
 /// Lets a member go, and tells the bot.
+#[unconfined]
 pub fn member_left(world: &mut World, guild_id: u64, user_id: u64) -> bool {
     let Some(place) = world.guilds.get_mut(&guild_id) else { return false };
     if place.members.remove(&user_id).is_none() {
@@ -553,6 +570,7 @@ pub fn member_left(world: &mut World, guild_id: u64, user_id: u64) -> bool {
     true
 }
 
+#[unconfined]
 fn guilds(world: &mut World, method: &str, parts: &[&str], query: &str, body: &Value) -> Option<Reply> {
     let guild_id = id(*parts.first()?);
     if !world.guilds.contains_key(&guild_id) {
@@ -656,6 +674,7 @@ fn ban_of(world: &World, user_id: u64) -> Reply {
 }
 
 /// Gives a member a role, or takes it away.
+#[unconfined]
 pub fn set_role(world: &mut World, guild_id: u64, user_id: u64, role_id: u64, has_it: bool) {
     if let Some(member) = world.guilds.get_mut(&guild_id).and_then(|it| it.members.get_mut(&user_id)) {
         let mut roles = Vec::new();
@@ -674,9 +693,10 @@ pub fn set_role(world: &mut World, guild_id: u64, user_id: u64, role_id: u64, ha
 
 // ---- Answers to interactions
 
+#[unconfined]
 fn callback(world: &mut World, token: &str, query: &str, body: &Value, files: &[(String, usize)]) -> Reply {
     let Some(place) = world.asked.iter().position(|it| it.token.as_str() == token) else { return unknown("interaction") };
-    let mut asked = world.asked[place].clone();
+    let Some(mut asked) = world.asked.get(place).cloned() else { return unknown("interaction") };
     if asked.first.is_some() {
         return refuse(400, 40060, "Interaction has already been acknowledged.");
     }
@@ -714,7 +734,9 @@ fn callback(world: &mut World, token: &str, query: &str, body: &Value, files: &[
     }
     asked.first = Some(body.clone());
     let message = asked.original.and_then(|it| world.messages.get(&it)).cloned();
-    world.asked[place] = asked;
+    if let Some(it) = world.asked.get_mut(place) {
+        *it = asked;
+    }
     if query.contains("with_response=true") {
         let resource = Value::object().with("type", Value::from_u64(kind)).with_some("message", message);
         return fine(Value::object().with("resource", resource));
@@ -723,6 +745,7 @@ fn callback(world: &mut World, token: &str, query: &str, body: &Value, files: &[
 }
 
 /// Sends a message that belongs to an interaction.
+#[unconfined]
 fn answer_message(world: &mut World, asked: &Asked, body: &Value, files: &[(String, usize)]) -> Value {
     let message = world.write(asked.channel_id, BOT, body, files);
     let about = Value::object().with("id", Value::from_id(asked.id)).with("type", Value::from_u64(asked.kind));
@@ -732,10 +755,11 @@ fn answer_message(world: &mut World, asked: &Asked, body: &Value, files: &[(Stri
     message
 }
 
+#[unconfined]
 fn webhooks(world: &mut World, method: &str, parts: &[&str], body: &Value, files: &[(String, usize)]) -> Option<Reply> {
     let token = *parts.get(1)?;
     let Some(place) = world.asked.iter().position(|it| it.token.as_str() == token) else { return Some(unknown("Webhook")) };
-    let mut asked = world.asked[place].clone();
+    let mut asked = world.asked.get(place)?.clone();
     let Some(first) = asked.first.clone() else { return Some(unknown("Webhook")) };
     // What the bot says after "thinking" is hidden if that was.
     let is_thinking = first.get("type").as_u64() == Some(5) && asked.original.is_none();
@@ -781,11 +805,14 @@ fn webhooks(world: &mut World, method: &str, parts: &[&str], body: &Value, files
         }
         _ => return None,
     };
-    world.asked[place] = asked;
+    if let Some(it) = world.asked.get_mut(place) {
+        *it = asked;
+    }
     Some(reply)
 }
 
 /// A member of a server that joins now.
+#[unconfined]
 pub fn new_member(world: &World, user_id: u64) -> Value {
     Value::object()
         .with("user", world.users.get(&user_id).unwrap().clone())

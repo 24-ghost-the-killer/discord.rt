@@ -78,6 +78,7 @@ impl Reply {
         Value::object().with("type", Value::from_u64(kind)).with("data", data)
     }
 
+    #[unconfined]
     pub(crate) fn check(&self) -> Result<(), Error> {
         match self {
             Reply::Message(message) => message.check(Goal::Answer),

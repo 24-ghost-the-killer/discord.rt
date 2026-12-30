@@ -18,9 +18,6 @@ if [ -e "$folder" ] && { [ ! -d "$folder" ] || [ -n "$(ls -A "$folder")" ]; }; t
   exit 1
 fi
 case $(uname -s) in MINGW* | MSYS* | CYGWIN*) script=run.bat ;; *) script=run.sh ;; esac
-# A tag can be moved to other code later, and a commit can't. Without git or a network, it stays with the tag.
-tag=$(sed -n 's/^    tag = "\(.*\)",$/\1/p' "$template/MODULE.bazel")
-commit=$(git ls-remote https://github.com/discord-rt/discord.rt.git "refs/tags/$tag^{}" 2> /dev/null | cut -f 1) || true
 mkdir -p "$folder/src/commands" "$folder/src/tests"
 for path in MODULE.bazel BUILD.bazel README.md $script bazelversion gitignore env \
   src/{main,lib,commands,events,tests}.rt src/{commands,tests}/ping.rt; do
@@ -28,9 +25,6 @@ for path in MODULE.bazel BUILD.bazel README.md $script bazelversion gitignore en
   case $path in bazelversion | gitignore | env) to=.$path ;; *) to=$path ;; esac
   text=$(cat "$template/$path")
   [ $script = run.sh ] || text=${text//.\/run.sh/.\\run.bat}
-  if [ "$path" = MODULE.bazel ] && [[ $commit =~ ^[0-9a-f]{40}$ ]]; then
-    text=${text/tag = \"$tag\",/commit = \"$commit\",  # $tag}
-  fi
   printf '%s\n' "${text//NAME/$name}" > "$folder/$to"
 done
 [ $script = run.bat ] || chmod +x "$folder/run.sh"

@@ -92,7 +92,7 @@ cd ../my_bot
 ## Good to know
 
 - **The encryption is its own.** The library brings a TLS 1.3 client in Rattle that no expert has reviewed. [TLS.md](docs/TLS.md) says how it is tested. Until an expert has looked at it, let [stunnel](docs/TUNNEL.md) do the encryption.
-- **Proofs cover only some parts.** [PROOFS.md](docs/PROOFS.md) says which, and what they don't promise.
+- **The proofs promise little about what a bot does.** The library is proved to have no undefined behavior, and only small parts are proved to do the right thing. [PROOFS.md](docs/PROOFS.md) says which.
 - **Voice is new.** It has only been in a few short calls on the real Discord.
 
 ## Help out

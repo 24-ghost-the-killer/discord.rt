@@ -16,6 +16,7 @@ use crate::permissions::{self, is_hidden, is_thread, work_out};
 use crate::client::UserPresence;
 use json::Value;
 use std::collections::BTreeMap;
+use std::marker::Unconditional;
 use std::sync::{Arc, Mutex};
 
 /// What the cache had before an event changed it.
@@ -33,7 +34,10 @@ pub(crate) enum Old {
 }
 
 impl Old {
-    fn of<T: Drop>(value: Option<T>, wrap: fn(T) -> Old) -> Old {
+    fn of<T: Drop>(value: Option<T>, wrap: fn(T) -> Old) -> Old
+    where
+        fn(T) -> Old: Unconditional,
+    {
         match value {
             Some(value) => wrap(value),
             None => Old::Nothing,
@@ -261,6 +265,7 @@ impl Cache {
     ///     None => false,
     /// };
     /// ```
+    #[unconfined]
     pub fn permissions(&self, channel_id: u64, user_id: u64) -> Option<u64> {
         let guild_id = self.0.lock().places.get(&channel_id).copied()?;
         let member = self.member(guild_id, user_id)?;
@@ -274,6 +279,7 @@ impl Cache {
     ///     let have = cache.permissions_of(message.channel_id, author.id, member);
     /// }
     /// ```
+    #[unconfined]
     pub fn permissions_of(&self, channel_id: u64, user_id: u64, member: &Member) -> Option<u64> {
         let state = self.0.lock();
         let server = state.server_of(channel_id)?;
@@ -313,7 +319,7 @@ impl Cache {
 
     /// Takes in what an event says, and gives what was there before. `is_ours` tells which servers belong to the shard
     /// that got it.
-    pub(crate) fn learn(&self, event: &Event, data: &Value, is_ours: impl Fn(u64) -> bool + Drop) -> Old {
+    pub(crate) fn learn(&self, event: &Event, data: &Value, is_ours: impl Fn(u64) -> bool + Unconditional + Drop) -> Old {
         let mut state = self.0.lock();
         let old = state.before(event);
         match event {
@@ -337,12 +343,12 @@ impl Cache {
                     state.forget(*id);
                 }
                 // Nor does it know what changed about members. The bot itself comes again with each server.
-                let (mut lost, mut lost_presences) = (0, 0);
+                let (mut lost, mut lost_presences) = (0usize, 0usize);
                 for (id, server) in state.servers.iter_mut() {
                     if is_ours(*id) {
-                        lost += server.members.len();
+                        lost = lost.saturating_add(server.members.len());
                         server.members = BTreeMap::new();
-                        lost_presences += server.presences.len();
+                        lost_presences = lost_presences.saturating_add(server.presences.len());
                         server.presences = BTreeMap::new();
                     }
                 }

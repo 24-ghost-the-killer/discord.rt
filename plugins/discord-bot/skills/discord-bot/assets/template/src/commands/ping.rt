@@ -3,10 +3,12 @@
 use discord_rt::{Action, Call, Command, Error, Framework};
 
 /// Adds the commands of this file.
+#[unconfined]
 pub fn add_to(framework: Framework) -> Framework {
     framework.add(Action::new(Command::slash("ping", "Says pong"), ping))
 }
 
+#[unconfined]
 fn ping(call: &Call) -> Result<(), Error> {
     call.say("Pong!")
 }

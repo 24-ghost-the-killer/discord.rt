@@ -9,6 +9,7 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
+#[unconfined]
 pub fn listen(listener: TcpListener, world: Arc<Mutex<World>>) {
     loop {
         if let Ok((stream, _)) = listener.accept() {
@@ -21,6 +22,7 @@ pub fn listen(listener: TcpListener, world: Arc<Mutex<World>>) {
 }
 
 /// Reads one message of the bot. The end of the connection is `None`.
+#[unconfined]
 pub fn read_frame(stream: &mut TcpStream, most: usize) -> Option<(u8, Vec<u8>)> {
     let mut head = [0u8; 2];
     stream.read_exact(&mut head).ok()?;
@@ -48,17 +50,20 @@ pub fn read_frame(stream: &mut TcpStream, most: usize) -> Option<(u8, Vec<u8>)> 
     Some((head[0] & 15, plain))
 }
 
+#[unconfined]
 fn say(line: &Mutex<TcpStream>, op: u64, data: Value) {
     let payload = Value::object().with("op", Value::from_u64(op)).with("d", data);
     write_frame(line, 1, payload.to_json().as_bytes());
 }
 
+#[unconfined]
 fn close(line: &Mutex<TcpStream>, code: u16) -> Option<()> {
     write_frame(line, 8, &code.to_be_bytes());
     None
 }
 
 /// Answers the handshake of a WebSocket.
+#[unconfined]
 pub fn shake_hands(stream: &mut TcpStream) -> Option<()> {
     let request = read_request(stream, 0).ok()?;
     let mut key = request.header("Sec-WebSocket-Key")?.to_string();
@@ -70,6 +75,7 @@ pub fn shake_hands(stream: &mut TcpStream) -> Option<()> {
     stream.write_all(answer.as_bytes()).ok()
 }
 
+#[unconfined]
 fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
     shake_hands(&mut stream)?;
     let line = Arc::new(Mutex::new(stream.try_clone().ok()?));
@@ -84,6 +90,7 @@ fn serve(mut stream: TcpStream, world: &Mutex<World>) -> Option<()> {
     result
 }
 
+#[unconfined]
 fn talk(stream: &mut TcpStream, line: &Arc<Mutex<TcpStream>>, world: &Mutex<World>) -> Option<()> {
     loop {
         // Discord takes no more than 4096 bytes.
@@ -118,6 +125,7 @@ fn talk(stream: &mut TcpStream, line: &Arc<Mutex<TcpStream>>, world: &Mutex<Worl
     }
 }
 
+#[unconfined]
 fn identify(data: &Value, line: &Arc<Mutex<TcpStream>>, world: &mut World) {
     if !data.get("presence").is_null() {
         world.presence = data.get("presence").clone();
@@ -134,7 +142,7 @@ fn identify(data: &Value, line: &Arc<Mutex<TcpStream>>, world: &mut World) {
     let mut ours = Vec::new();
     let mut guilds = Vec::new();
     for id in world.guilds.keys() {
-        if (*id >> 22) % session.total == session.shard {
+        if (*id >> 22).checked_rem(session.total) == Some(session.shard) {
             ours.push(*id);
             guilds.push(Value::object().with("id", Value::from_id(*id)).with("unavailable", Value::Bool(true)));
         }
@@ -156,6 +164,7 @@ fn identify(data: &Value, line: &Arc<Mutex<TcpStream>>, world: &mut World) {
     world.sessions.push(session);
 }
 
+#[unconfined]
 fn resume(data: &Value, line: &Arc<Mutex<TcpStream>>, world: &mut World) {
     let after = data.get("seq").as_u64().unwrap_or(0) as usize;
     for session in world.sessions.iter_mut() {
@@ -171,6 +180,7 @@ fn resume(data: &Value, line: &Arc<Mutex<TcpStream>>, world: &mut World) {
     say(&**line, 9, Value::Bool(false));
 }
 
+#[unconfined]
 fn members(data: &Value, world: &mut World) {
     let Some(guild_id) = data.get("guild_id").as_id() else { return };
     let (mut found, mut missing) = (Vec::new(), Vec::new());
@@ -204,7 +214,7 @@ fn members(data: &Value, world: &mut World) {
         .with("not_found", Value::Array(missing))
         .with_some("nonce", if nonce.is_null() { None } else { Some(nonce.clone()) });
     for session in world.sessions.iter_mut() {
-        if (guild_id >> 22) % session.total == session.shard {
+        if (guild_id >> 22).checked_rem(session.total) == Some(session.shard) {
             session.tell("GUILD_MEMBERS_CHUNK", &chunk);
         }
     }

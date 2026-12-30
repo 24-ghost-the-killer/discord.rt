@@ -9,10 +9,10 @@ A map for those who change the library. For those who write bots, nothing here m
 | `library/discord_rt` | The library itself |
 | `library/discord_voice` | Voice channels, for bots that use them |
 | `library/discord_mock` | A pretend Discord, for testing bots |
-| The other folders in `library` | One small job each, such as `json`, `tls` or `opus`. Most are proved, see [PROOFS.md](PROOFS.md) |
+| The other folders in `library` | One small job each, such as `json`, `tls` or `opus`. All are proved, see [PROOFS.md](PROOFS.md) |
 | `codegen` | Writes `library/discord_rt/src/generated` from Discord's OpenAPI file |
 | `examples` | Bots to start from. `examples/bot` uses every feature once, and tests them on the real Discord |
-| `doctest` | Compiles each example in the comments and the docs |
+| `doctest` | Compiles each example in the comments and the docs. `examples.rt` has them all, and a test keeps it up to date |
 | `tests` | Tests of the proved parts, and `tests/outside`, a bot in a project of its own |
 | `toolchain` | The compiler, and scripts |
 | `website` | Makes the website out of the comments and the docs |

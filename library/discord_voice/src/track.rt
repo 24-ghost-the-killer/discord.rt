@@ -45,6 +45,7 @@ impl Track {
     /// ```rattle
     /// let track = Track::file("music/song.mp3")?;
     /// ```
+    #[unconfined]
     pub fn file(path: &str) -> Result<Track, Error> {
         match File::open(path) {
             Ok(file) => Ok(Track::read(file)),

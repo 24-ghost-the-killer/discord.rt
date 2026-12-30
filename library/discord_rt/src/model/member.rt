@@ -36,6 +36,7 @@ impl Member {
     ///     return Ok(());
     /// }
     /// ```
+    #[unconfined]
     pub fn is_in_timeout(&self) -> bool {
         match &self.timeout_until {
             Some(until) => is_ahead(until.as_str()),

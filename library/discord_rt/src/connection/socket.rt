@@ -28,6 +28,7 @@ pub(super) enum Incoming {
 }
 
 impl Socket {
+    #[unconfined]
     pub(crate) fn open(way: &Way, host: &str, log: Log) -> Result<Socket, Error> {
         let mut stream = way.to_gateway(host, Duration::from_secs(15))?;
         let nonce = random::<16>()?;
@@ -42,6 +43,7 @@ impl Socket {
         Ok(Socket { stream, decoder: Decoder::new(), log })
     }
 
+    #[unconfined]
     pub(crate) fn send(&mut self, payload: &Value) -> Result<(), Error> {
         let text = payload.to_json();
         // Discord closes the connection after a longer one.
@@ -51,6 +53,7 @@ impl Socket {
         self.write(text_frame(text.as_str(), random::<4>()?))
     }
 
+    #[unconfined]
     pub(crate) fn close(&mut self, code: u16) {
         // The connection is given up either way.
         if let Ok(mask) = random::<4>() {
@@ -58,6 +61,7 @@ impl Socket {
         }
     }
 
+    #[unconfined]
     fn write(&mut self, frame: Vec<u8>) -> Result<(), Error> {
         match self.stream.write_all(frame.as_slice()) {
             Ok(()) => Ok(()),
@@ -65,6 +69,7 @@ impl Socket {
         }
     }
 
+    #[unconfined]
     fn parsed(&self, text: &str) -> Option<Value> {
         match json::parse(text) {
             Ok(payload) => Some(payload),
@@ -76,6 +81,7 @@ impl Socket {
     }
 
     /// Waits this long for the next payload.
+    #[unconfined]
     pub(crate) fn receive(&mut self, wait: Duration) -> Incoming {
         let mut buffer = [0u8; 16384];
         // A payload that comes slowly, or many pings, must not hold up the heartbeat.

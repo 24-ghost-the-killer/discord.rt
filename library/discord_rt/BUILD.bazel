@@ -2,8 +2,14 @@ load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
 
 rattle_library(
     name = "discord_rt",
-    # Only its small parts have contracts so far, so nothing here is proved yet.
-    proved = False,
+    # Its constants of type `Duration` need this.
+    const_eval = True,
+    # They take the first item of a list without a look at its length, and may fail there.
+    unproved_tests = [
+        "connection-session-tests",
+        "rest-send-tests",
+        "tests",
+    ],
     visibility = ["//visibility:public"],
     deps = [
         "//library/crypto",

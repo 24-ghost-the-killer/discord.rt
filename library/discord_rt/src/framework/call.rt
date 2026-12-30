@@ -97,6 +97,7 @@ impl<'a> Call<'a> {
     ///     call.say("Pong!")
     /// }
     /// ```
+    #[unconfined]
     pub fn say(&self, text: &str) -> Result<(), Error> {
         self.send(&NewMessage::text(text))
     }
@@ -108,6 +109,7 @@ impl<'a> Call<'a> {
     ///     call.whisper("Nobody else sees this.")
     /// }
     /// ```
+    #[unconfined]
     pub fn whisper(&self, text: &str) -> Result<(), Error> {
         self.send(&NewMessage::text(text).hidden())
     }
@@ -119,6 +121,7 @@ impl<'a> Call<'a> {
     ///     call.send(&NewMessage::new().embed(Embed::new().title("Hello")))
     /// }
     /// ```
+    #[unconfined]
     pub fn send(&self, message: &NewMessage) -> Result<(), Error> {
         let (rest, answer) = (&self.context.rest, *self.answer.lock());
         match answer {
@@ -144,6 +147,7 @@ impl<'a> Call<'a> {
     ///     call.say(format!("{} members", all.len()).as_str())
     /// }
     /// ```
+    #[unconfined]
     pub fn later(&self, is_hidden: bool) -> Result<(), Error> {
         self.answer(&Reply::Later { is_hidden })
     }
@@ -155,6 +159,7 @@ impl<'a> Call<'a> {
     ///     call.answer(&Reply::Update(NewMessage::text("You voted.")))
     /// }
     /// ```
+    #[unconfined]
     pub fn answer(&self, reply: &Reply) -> Result<(), Error> {
         self.context.rest.answer(self.interaction, reply)?;
         *self.answer.lock() = if let Reply::Later { .. } = reply { Answer::Later } else { Answer::Given };

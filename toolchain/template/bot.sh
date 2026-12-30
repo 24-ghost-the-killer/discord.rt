@@ -20,7 +20,8 @@ docker volume inspect rattle-toolchain > /dev/null 2>&1 || { echo "Run toolchain
 in_container() {
   if [ -z "$(docker ps --quiet --filter "name=^$builder\$")" ]; then
     docker run --detach --rm --init --name "$builder" --platform linux/amd64 --memory "${MEMORY:-11g}" \
-      -v rattle-toolchain:/rattle:ro -v NAME-cache:/root/.cache -v "$PWD:/work"MOUNT discord-rt-toolchain sleep infinity > /dev/null
+      -v rattle-toolchain:/rattle:ro -v NAME-cache:/root/.cache -v "$PWD:/work"MOUNT discord-rt-toolchain \
+      sh -c "echo 'common --override_module=rattle=/rattle/rattle' > /etc/bazel.bazelrc && exec sleep infinity" > /dev/null
   fi
   docker exec "$builder" "$@"
 }

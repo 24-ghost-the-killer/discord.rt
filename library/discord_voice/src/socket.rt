@@ -18,6 +18,7 @@ enum Link {
 }
 
 impl Read for Link {
+    #[unconfined]
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         match self {
             Link::Encrypted(stream) => stream.read(buffer),
@@ -27,6 +28,7 @@ impl Read for Link {
 }
 
 impl Write for Link {
+    #[unconfined]
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         match self {
             Link::Encrypted(stream) => stream.write(bytes),
@@ -34,6 +36,7 @@ impl Write for Link {
         }
     }
 
+    #[unconfined]
     fn flush(&mut self) -> io::Result<()> {
         match self {
             Link::Encrypted(stream) => stream.flush(),
@@ -58,6 +61,7 @@ pub(crate) struct VoiceSocket {
     decoder: Decoder,
 }
 
+#[unconfined]
 pub(crate) fn random<const N: usize>() -> Result<[u8; N], Error> {
     let read = || -> io::Result<[u8; N]> {
         let mut bytes = [0u8; N];
@@ -72,6 +76,7 @@ fn lost(host: &str, error: impl ToString + Drop) -> Error {
 }
 
 /// Tries each address of the host in turn.
+#[unconfined]
 fn dial(host: &str, port: u16) -> io::Result<TcpStream> {
     let mut result = Err(ErrorKind::NotFound.into());
     for address in (host, port).to_socket_addrs()? {
@@ -89,6 +94,7 @@ fn dial(host: &str, port: u16) -> io::Result<TcpStream> {
 
 impl VoiceSocket {
     /// Connects to the server that Discord named. A pretend one has to be on this machine, and gets no encryption.
+    #[unconfined]
     pub(crate) fn open(endpoint: &str, is_pretend: bool) -> Result<VoiceSocket, Error> {
         let (mut link, host) = if is_pretend {
             let port = endpoint.strip_prefix("127.0.0.1:").and_then(|it| it.parse::<u16>().ok());
@@ -120,21 +126,25 @@ impl VoiceSocket {
         Ok(VoiceSocket { link, decoder: Decoder::new() })
     }
 
+    #[unconfined]
     fn write(&mut self, frame: Vec<u8>) -> Result<(), Error> {
         self.link.write_all(frame.as_slice()).map_err(|it| lost("the voice server", it))
     }
 
+    #[unconfined]
     pub(crate) fn send(&mut self, opcode: u64, data: Value) -> Result<(), Error> {
         let payload = Value::object().with("op", Value::from_u64(opcode)).with("d", data);
         self.write(text_frame(payload.to_json().as_str(), random::<4>()?))
     }
 
+    #[unconfined]
     pub(crate) fn send_binary(&mut self, opcode: u8, body: &[u8]) -> Result<(), Error> {
         let mut message: Vec<u8> = vec![opcode];
         message.extend_from_slice(body);
         self.write(binary_frame(message.as_slice(), random::<4>()?))
     }
 
+    #[unconfined]
     pub(crate) fn close(&mut self, code: u16) {
         // The connection is given up either way.
         if let Ok(mask) = random::<4>() {
@@ -146,6 +156,7 @@ impl VoiceSocket {
     }
 
     /// Waits this long for the next message.
+    #[unconfined]
     pub(crate) fn receive(&mut self, wait: Duration) -> Incoming {
         let mut buffer = [0u8; 16384];
         // A payload that comes slowly, or many pings, must not hold up the heartbeat.

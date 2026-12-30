@@ -39,12 +39,12 @@ From the bottom to the top, since each crate needs those before it:
 ```sh
 docker rm -f discord-rt     # the container still has the old one
 for crate in json permissions rate_limit gateway crypto http websocket tls mls dave voice discord_rt discord_voice discord_mock; do
-  toolchain/run.sh bazel test "//library/$crate/..." || break
+  toolchain/run.sh bazel test --build_tests_only "//library/$crate/..." || break
 done
-toolchain/run.sh bazel test //tests/...
+toolchain/run.sh bazel test --build_tests_only //tests/...
 ```
 
-`bazel test` leaves the proofs out, so this is quick once Rattle's own library is built. What has changed before, or is likely to:
+`--build_tests_only` leaves the proofs out, so this is quick once Rattle's own library is built. What has changed before, or is likely to:
 
 - **Names and types in `std`.** Rattle's follows Rust's, but isn't the same, and it fills gaps over time. Look into its source and not into Rust's documents.
 - **What a closure or a trait object needs,** such as `Unconditional` and `Drop`. `framework/action.rt`, `endpoint.rt` and `cache/outside.rt` have the hard cases.
@@ -67,7 +67,7 @@ The first time takes over an hour, as Rattle's own library is proved again too. 
 
 ## 4. Test it
 
-1. `toolchain/run.sh bazel test //...` runs every test, and compiles every example.
+1. `toolchain/run.sh bazel test --build_tests_only //...` runs every test, and compiles every example.
 2. The check of the generated code, as `.github/workflows/tests.yml` runs it.
 3. `toolchain/new_bot.sh --local build/trial_bot && build/trial_bot/bot.sh test` for a project of its own.
 4. The example bots at the real Discord: `/testall` in `examples/bot`, and a day of running. The tests don't see a slow leak, or a timer that is off.

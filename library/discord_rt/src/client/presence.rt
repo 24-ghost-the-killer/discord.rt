@@ -112,6 +112,7 @@ impl Presence {
         self
     }
 
+    #[unconfined]
     pub(crate) fn to_value(&self) -> Value {
         let since = match SystemTime::now().duration_since(UNIX_EPOCH) {
             Ok(since) if self.status == "idle" => Value::from_u64(since.as_secs().saturating_mul(1000)),

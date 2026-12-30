@@ -10,6 +10,7 @@ impl Rest {
     /// ```rattle
     /// let users = rest.invite_targets("code")?;
     /// ```
+    #[unconfined]
     pub fn invite_targets(&self, code: &str) -> Result<Vec<u64>, Error> {
         let bytes = self.call_for_bytes(format!("/invites/{}/target-users", encode(code)).as_str())?;
         let Ok(text) = std::str::from_utf8(bytes.as_slice()) else {
@@ -24,6 +25,7 @@ impl Rest {
     /// ```rattle
     /// rest.set_invite_targets("code", &[user_id])?;
     /// ```
+    #[unconfined]
     pub fn set_invite_targets(&self, code: &str, user_ids: &[u64]) -> Result<(), Error> {
         let mut text = "user_id\n".to_string();
         for id in user_ids.iter() {

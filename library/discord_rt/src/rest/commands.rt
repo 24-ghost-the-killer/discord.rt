@@ -23,6 +23,7 @@ impl Rest {
     /// let commands = [Command::slash("ping", "Says pong")];
     /// rest.set_commands(rest.me()?.id, Some(guild_id), &commands)?;
     /// ```
+    #[unconfined]
     pub fn set_commands(&self, application_id: u64, guild_id: Option<u64>, commands: &[Command]) -> Result<(), Error> {
         let mut all = Vec::new();
         for command in commands.iter() {
@@ -40,6 +41,7 @@ impl Rest {
     ///     println!("{}", command.name);
     /// }
     /// ```
+    #[unconfined]
     pub fn commands(&self, application_id: u64, guild_id: Option<u64>) -> Result<Vec<RegisteredCommand>, Error> {
         let path = commands_path(application_id, guild_id);
         read_list(self.call("GET", path.as_str(), None)?, RegisteredCommand::from_json)
@@ -51,6 +53,7 @@ impl Rest {
     /// let command = rest.add_command(rest.me()?.id, None, &Command::slash("ping", "Says pong"))?;
     /// println!("{}", command.mention());
     /// ```
+    #[unconfined]
     pub fn add_command(
         &self,
         application_id: u64,
@@ -70,6 +73,7 @@ impl Rest {
     /// let command = Command::slash("roll", "Rolls a die");
     /// rest.edit_command(interaction.application_id, None, command_id, &command)?;
     /// ```
+    #[unconfined]
     pub fn edit_command(
         &self,
         application_id: u64,
@@ -94,6 +98,7 @@ impl Rest {
     /// ```rattle
     /// let command = rest.command(interaction.application_id, None, command_id)?;
     /// ```
+    #[unconfined]
     pub fn command(&self, application_id: u64, guild_id: Option<u64>, id: u64) -> Result<RegisteredCommand, Error> {
         let path = format!("{}/{id}", commands_path(application_id, guild_id));
         read(self.call("GET", path.as_str(), None)?, RegisteredCommand::from_json)
@@ -107,6 +112,7 @@ impl Rest {
     ///     println!("{:?} {}: {}", rule.kind, rule.id, rule.is_allowed);
     /// }
     /// ```
+    #[unconfined]
     pub fn command_permissions(&self, application_id: u64, guild_id: u64, id: u64) -> Result<CommandPermissions, Error> {
         let path = format!("{}/{id}/permissions", commands_path(application_id, Some(guild_id)));
         read(self.call("GET", path.as_str(), None)?, CommandPermissions::from_json)
@@ -117,6 +123,7 @@ impl Rest {
     /// ```rattle
     /// let all = rest.all_command_permissions(interaction.application_id, guild_id)?;
     /// ```
+    #[unconfined]
     pub fn all_command_permissions(&self, application_id: u64, guild_id: u64) -> Result<Vec<CommandPermissions>, Error> {
         let path = format!("{}/permissions", commands_path(application_id, Some(guild_id)));
         read_list(self.call("GET", path.as_str(), None)?, CommandPermissions::from_json)
@@ -131,6 +138,7 @@ impl Rest {
     ///     rest.for_user(token).set_command_permissions(application_id, guild_id, id, &nobody_else)
     /// }
     /// ```
+    #[unconfined]
     pub fn set_command_permissions(
         &self,
         application_id: u64,
@@ -151,6 +159,7 @@ impl Rest {
     /// ```rattle
     /// rest.remove_command(rest.me()?.id, None, command_id)?;
     /// ```
+    #[unconfined]
     pub fn remove_command(&self, application_id: u64, guild_id: Option<u64>, id: u64) -> Result<(), Error> {
         let mut path = commands_path(application_id, guild_id);
         path.push_str(format!("/{id}").as_str());

@@ -83,6 +83,7 @@ pub struct World {
 }
 
 /// Ends the test. The program that runs tests doesn't show why one panicked, so this says it first.
+#[unconfined]
 pub fn fail(why: &str) -> ! {
     eprintln!("discord_mock: {why}");
     panic!("{why}")
@@ -120,15 +121,18 @@ pub fn all(values: &BTreeMap<u64, Value>) -> Value {
     Value::Array(list)
 }
 
+#[unconfined]
 pub fn now() -> String {
     time_after(Duration::from_secs(0))
 }
 
+#[unconfined]
 fn milliseconds() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis().min(u64::MAX as u128) as u64
 }
 
 /// Writes one message of a WebSocket.
+#[unconfined]
 pub fn write_frame(line: &Mutex<TcpStream>, kind: u8, payload: &[u8]) {
     let mut frame = vec![0x80 | kind];
     if payload.len() < 126 {
@@ -146,6 +150,7 @@ pub fn write_frame(line: &Mutex<TcpStream>, kind: u8, payload: &[u8]) {
 }
 
 /// What a bot has to ask for in order to get this event, in a server and in direct messages.
+#[unconfined]
 fn intents_for(name: &str) -> (u64, u64) {
     if name.starts_with("MESSAGE_REACTION") {
         (intents::GUILD_MESSAGE_REACTIONS, intents::DIRECT_MESSAGE_REACTIONS)
@@ -194,9 +199,10 @@ impl World {
     }
 
     /// Like Discord's: they go up, and have the time in them.
+    #[unconfined]
     pub fn new_id(&mut self) -> u64 {
-        let id = (milliseconds() - 1420070400000) << 22;
-        self.last_id = id.max(self.last_id + 1);
+        let id = milliseconds().saturating_sub(1420070400000) << 22;
+        self.last_id = id.max(self.last_id.saturating_add(1));
         self.last_id
     }
 
@@ -204,6 +210,7 @@ impl World {
         self.channels.get(&channel_id)?.get("guild_id").as_id()
     }
 
+    #[unconfined]
     pub fn name_of(&self, user_id: u64) -> String {
         match self.users.get(&user_id) {
             Some(user) => user.get("username").as_text().unwrap_or("").to_string(),
@@ -214,6 +221,7 @@ impl World {
     // ---- Events
 
     /// Tells the shard that this belongs to, if it asked for such events.
+    #[unconfined]
     pub fn emit(&mut self, name: &str, data: &Value, guild_id: Option<u64>) {
         let (in_server, in_private) = intents_for(name);
         let wanted = if guild_id.is_some() { in_server } else { in_private };
@@ -278,6 +286,7 @@ impl World {
     }
 
     /// Makes a message of what somebody sends, and keeps it.
+    #[unconfined]
     pub fn write(&mut self, channel_id: u64, author: u64, body: &Value, files: &[(String, usize)]) -> Value {
         let id = self.new_id();
         let guild_id = self.guild_of(channel_id);
@@ -295,13 +304,13 @@ impl World {
         for (number, (name, size)) in files.iter().enumerate() {
             attachments.push(
                 Value::object()
-                    .with("id", Value::from_id(id + number as u64 + 1))
+                    .with("id", Value::from_id(id.saturating_add(number as u64).saturating_add(1)))
                     .with("filename", text(name.as_str()))
                     .with("size", Value::from_u64(*size as u64))
                     .with("url", Value::Text(format!("https://cdn.discordapp.com/attachments/{channel_id}/{id}/{name}"))),
             );
         }
-        self.last_id = self.last_id + files.len() as u64;
+        self.last_id = self.last_id.saturating_add(files.len() as u64);
         let mut message = Value::object()
             .with("id", Value::from_id(id))
             .with("channel_id", Value::from_id(channel_id))
@@ -328,7 +337,7 @@ impl World {
         if !poll.is_null() {
             let mut answers = Vec::new();
             for (number, answer) in poll.get("answers").items().iter().enumerate() {
-                answers.push(answer.clone().with("answer_id", Value::from_u64(number as u64 + 1)));
+                answers.push(answer.clone().with("answer_id", Value::from_u64((number as u64).saturating_add(1))));
             }
             message = message.with("poll", poll.clone().with("answers", Value::Array(answers)));
         }
@@ -347,6 +356,7 @@ impl World {
     }
 
     /// Changes what is in `body`, and gives the new message.
+    #[unconfined]
     pub fn edit(&mut self, id: u64, body: &Value, files: &[(String, usize)]) -> Option<Value> {
         let mut message = self.messages.get(&id)?.clone();
         for name in ["content", "components", "flags"] {
@@ -383,6 +393,7 @@ impl World {
     }
 
     /// Tells the bot of a message, unless only one user sees it.
+    #[unconfined]
     pub fn announce(&mut self, name: &str, message: &Value) {
         if message.get("flags").as_u64().unwrap_or(0) & HIDDEN == 0 {
             self.emit(name, message, message.get("guild_id").as_id());
@@ -390,6 +401,7 @@ impl World {
     }
 
     /// The channel of direct messages with a user. It is made when somebody needs it.
+    #[unconfined]
     pub fn private_channel(&mut self, user_id: u64) -> u64 {
         for (id, channel) in self.channels.iter() {
             if channel.get("type").as_u64() == Some(1) && channel.get("recipients").items().iter().any(|it| it.get("id").as_id() == Some(user_id)) {
@@ -408,6 +420,7 @@ impl World {
 }
 
 impl Session {
+    #[unconfined]
     pub fn tell(&mut self, name: &str, data: &Value) {
         let payload = Value::object()
             .with("op", Value::from_u64(0))
@@ -422,6 +435,7 @@ impl Session {
     }
 
     /// Breaks the connection, as the internet does.
+    #[unconfined]
     pub fn cut(&mut self) {
         if let Some(line) = self.line.take() {
             let _ = line.lock().shutdown(Shutdown::Both);

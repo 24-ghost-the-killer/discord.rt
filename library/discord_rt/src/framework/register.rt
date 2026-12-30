@@ -26,6 +26,7 @@ impl Framework {
         all
     }
 
+    #[unconfined]
     pub(super) fn register_once(&self, context: &Context) {
         {
             // Every shard has an `Event::Ready`, and each new session too.
@@ -53,6 +54,7 @@ impl Framework {
     /// let framework = Framework::new().in_guild(guild_id).help("Shows what I can do");
     /// let has_changed = framework.register(rest)?;
     /// ```
+    #[unconfined]
     pub fn register(&self, rest: &Rest) -> Result<bool, Error> {
         // The application's id isn't the bot's own for some old bots.
         let application = rest.application()?;
