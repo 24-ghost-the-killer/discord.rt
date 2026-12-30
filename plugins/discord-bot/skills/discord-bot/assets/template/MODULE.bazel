@@ -4,7 +4,7 @@ bazel_dep(name = "discord_rt")
 git_override(
     module_name = "discord_rt",
     remote = "https://github.com/discord-rt/discord.rt.git",
-    commit = "58020ce61b3f60a9bbed20bb2a5850ca87a965a6",  # v2.4.0
+    commit = "d73417a115e8f0eb3990725a365f50fead658b10",  # v2.5.0
 )
 
 # Rattle has no package registry, so this names a commit. The container of run.sh has a copy of it, with the compiler built.
